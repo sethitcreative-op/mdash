@@ -1,0 +1,407 @@
+<?php
+require_once dirname(__DIR__, 2) . '/backend/bootstrap/app.php';
+ini_set('display_errors', 0);
+error_reporting(0);
+
+require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
+require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
+require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
+
+require_role(['ACCOUNTING', 'ADMIN', 'EMPLOYEE']);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf_token();
+}
+
+include(MDASH_BACKEND_ROOT . '/database/connect.php');
+
+function json_response(array $data, int $code = 200): void
+{
+    http_response_code($code);
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode($data);
+    exit;
+}
+
+function safe_trim($value): string
+{
+    return trim((string)($value ?? ''));
+}
+
+// ======================================================
+// FETCH HISTORY
+// ======================================================
+if (isset($_POST['action']) && $_POST['action'] === 'fetch_history') {
+    $id = isset($_POST['id']) ? (int)$_POST['id'] : 0;
+    if ($id <= 0) {
+        json_response(['status' => 'error', 'message' => 'Record ID missing.'], 400);
+    }
+
+    $stmt = $conn->prepare("
+        SELECT
+            DATE_FORMAT(date, '%b %d, %Y %h:%i %p') AS formatted_date,
+            description
+        FROM mgptracker_logs
+        WHERE mgptracker_id = ?
+        ORDER BY date DESC
+    ");
+    if (!$stmt) {
+        error_log('update_tracker history prepare failed: ' . $conn->error);
+        json_response(['status' => 'error', 'message' => 'Failed to load history.'], 500);
+    }
+
+    $stmt->bind_param('i', $id);
+    if (!$stmt->execute()) {
+        error_log('update_tracker history execute failed: ' . $stmt->error);
+        $stmt->close();
+        json_response(['status' => 'error', 'message' => 'Failed to fetch history.'], 500);
+    }
+
+    $result = $stmt->get_result();
+    $logs = [];
+    while ($row = $result->fetch_assoc()) {
+        $logs[] = [
+            'date'        => $row['formatted_date'],
+            'description' => $row['description']
+        ];
+    }
+
+    $stmt->close();
+    json_response(['status' => 'success', 'data' => $logs]);
+}
+
+// ======================================================
+// CSV EXPORT (Preserves live Tracking Number column)
+// ======================================================
+if ((isset($_GET['export']) && $_GET['export'] === 'csv') || (isset($_GET['action']) && $_GET['action'] === 'export_csv')) {
+    $searchValue = safe_trim($_GET['search'] ?? '');
+    $startDate   = safe_trim($_GET['start_date'] ?? '');
+    $endDate     = safe_trim($_GET['end_date'] ?? '');
+
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) { $startDate = ''; }
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) { $endDate = ''; }
+
+    $filename = 'maintracker_data';
+    if ($startDate !== '' && $endDate !== '') {
+        $filename .= '_' . $startDate . '_to_' . $endDate;
+    }
+    if ($searchValue !== '') {
+        $filename .= '_filtered';
+    }
+    $filename .= '_' . date('Y-m-d_H-i-s') . '.csv';
+
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+
+    $output = fopen('php://output', 'w');
+
+    fputcsv($output, [
+        'ID',
+        'Date',
+        'Account Name',
+        'Invoice No',
+        'Total Amount',
+        'Payment Status',
+        'Delivery Status',
+        'Tracking Number',
+        'Notes',
+        'Uploaded By'
+    ]);
+
+    $whereConditions = ['(is_deleted = 0 OR is_deleted IS NULL)'];
+    $params = [];
+    $types = '';
+
+    if ($searchValue !== '') {
+        $likeSearch = '%' . $searchValue . '%';
+        $whereConditions[] = "(account_name LIKE ? OR inv_no LIKE ? OR payment_status LIKE ? OR delivery_status LIKE ? OR tracking_number LIKE ? OR notes LIKE ?)";
+        array_push($params, $likeSearch, $likeSearch, $likeSearch, $likeSearch, $likeSearch, $likeSearch);
+        $types .= 'ssssss';
+    }
+
+    if ($startDate !== '' && $endDate !== '') {
+        $whereConditions[] = "DATE(date) BETWEEN ? AND ?";
+        array_push($params, $startDate, $endDate);
+        $types .= 'ss';
+    }
+
+    $whereClause = 'WHERE ' . implode(' AND ', $whereConditions);
+
+    $sql = "
+        SELECT
+            mgptracker_id AS id,
+            date,
+            account_name,
+            inv_no,
+            total_amount,
+            payment_status,
+            delivery_status,
+            tracking_number,
+            notes,
+            uploaded_by
+        FROM mgp_maintracker
+        {$whereClause}
+        ORDER BY date DESC
+    ";
+
+    if (!empty($params)) {
+        $stmt = $conn->prepare($sql);
+        if (!$stmt) {
+            error_log('update_tracker CSV prepare failed: ' . $conn->error);
+            fclose($output);
+            exit;
+        }
+        $stmt->bind_param($types, ...$params);
+        if (!$stmt->execute()) {
+            error_log('update_tracker CSV execute failed: ' . $stmt->error);
+            $stmt->close();
+            fclose($output);
+            exit;
+        }
+        $result = $stmt->get_result();
+    } else {
+        $result = $conn->query($sql);
+        if (!$result) {
+            error_log('update_tracker CSV query failed: ' . $conn->error);
+            fclose($output);
+            exit;
+        }
+    }
+
+    while ($row = $result->fetch_assoc()) {
+        fputcsv($output, [
+            $row['id'],
+            $row['date'],
+            $row['account_name'],
+            $row['inv_no'],
+            $row['total_amount'],
+            $row['payment_status'],
+            $row['delivery_status'],
+            $row['tracking_number'] ?? '',
+            $row['notes'] ?? '',
+            $row['uploaded_by'] ?? 'N/A'
+        ]);
+    }
+
+    if (isset($stmt) && $stmt instanceof mysqli_stmt) {
+        $stmt->close();
+    }
+
+    fclose($output);
+    $conn->close();
+    exit;
+}
+
+// ======================================================
+// ADD ENTRY (Preserves live Tracking Number)
+// ======================================================
+if (isset($_POST['action']) && $_POST['action'] === 'add') {
+    $date            = safe_trim($_POST['date'] ?? '');
+    $account_name    = safe_trim($_POST['account_name'] ?? '');
+    $inv_no          = safe_trim($_POST['inv_no'] ?? '');
+    $total_amount    = (float)str_replace([',', '$', ' '], '', (string)($_POST['total_amount'] ?? '0'));
+    $payment_status  = safe_trim($_POST['payment_status'] ?? '');
+    $delivery_status = safe_trim($_POST['delivery_status'] ?? '');
+    $tracking_number = safe_trim($_POST['tracking_number'] ?? '');
+    $notes           = safe_trim($_POST['notes'] ?? '');
+    $uploaded_by     = (string)($_SESSION['username'] ?? '');
+
+    if ($date === '' || $account_name === '' || $inv_no === '') {
+        json_response(['status' => 'error', 'message' => 'Missing required fields.'], 400);
+    }
+
+    $stmt = $conn->prepare("
+        INSERT INTO mgp_maintracker
+        (customerID, date, account_name, inv_no, total_amount, payment_status, delivery_status, tracking_number, notes, uploaded_by)
+        VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ");
+    if (!$stmt) {
+        error_log('update_tracker add prepare failed: ' . $conn->error);
+        json_response(['status' => 'error', 'message' => 'Failed to add entry.'], 500);
+    }
+
+    $stmt->bind_param(
+        'sssdsssss',
+        $date,
+        $account_name,
+        $inv_no,
+        $total_amount,
+        $payment_status,
+        $delivery_status,
+        $tracking_number,
+        $notes,
+        $uploaded_by
+    );
+
+    if (!$stmt->execute()) {
+        error_log('update_tracker add execute failed: ' . $stmt->error);
+        $stmt->close();
+        json_response(['status' => 'error', 'message' => 'Failed to add entry.'], 500);
+    }
+
+    $new_id = (int)$conn->insert_id;
+    $stmt->close();
+
+    $uName = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'));
+    $log_desc = "{$uName} CREATED NEW ENTRY FOR " . strtoupper($account_name) . ": INV# {$inv_no}";
+
+    $l1 = @$conn->prepare("INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)");
+    if ($l1) {
+        $l1->bind_param('is', $new_id, $log_desc);
+        $l1->execute();
+        $l1->close();
+    }
+
+    $l2 = @$conn->prepare("INSERT INTO log_entries (date, description, log_type, username) VALUES (NOW(), ?, 'Main_tracker', ?)");
+    if ($l2) {
+        $l2->bind_param('ss', $log_desc, $uploaded_by);
+        $l2->execute();
+        $l2->close();
+    }
+
+    json_response(['status' => 'success', 'message' => 'Entry added successfully.']);
+}
+
+// ======================================================
+// UPDATE ENTRY (Preserves live Tracking Number)
+// ======================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $id              = isset($_POST['id']) ? (int)$_POST['id'] : 0;
+    $date            = safe_trim($_POST['date'] ?? '');
+    $account_name    = safe_trim($_POST['account_name'] ?? '');
+    $inv_no          = safe_trim($_POST['inv_no'] ?? '');
+    $total_amount    = (float)str_replace([',', '$', ' '], '', (string)($_POST['total_amount'] ?? '0'));
+    $payment_status  = safe_trim($_POST['payment_status'] ?? '');
+    $delivery_status = safe_trim($_POST['delivery_status'] ?? '');
+    $notes           = safe_trim($_POST['notes'] ?? '');
+
+    if ($id <= 0 || $date === '' || $account_name === '' || $inv_no === '') {
+        json_response(['status' => 'error', 'message' => 'Missing required fields.'], 400);
+    }
+
+    $stmt_old = $conn->prepare("SELECT * FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1");
+    if (!$stmt_old) {
+        error_log('update_tracker old prepare failed: ' . $conn->error);
+        json_response(['status' => 'error', 'message' => 'Failed to load existing record.'], 500);
+    }
+    $stmt_old->bind_param('i', $id);
+    if (!$stmt_old->execute()) {
+        error_log('update_tracker old execute failed: ' . $stmt_old->error);
+        $stmt_old->close();
+        json_response(['status' => 'error', 'message' => 'Failed to fetch existing record.'], 500);
+    }
+
+    $old = $stmt_old->get_result()->fetch_assoc();
+    $stmt_old->close();
+
+    if (!$old) {
+        json_response(['status' => 'error', 'message' => 'Record not found.'], 404);
+    }
+
+    // Preserve existing tracking_number if field not sent in POST
+    $tracking_number = array_key_exists('tracking_number', $_POST)
+        ? safe_trim($_POST['tracking_number'])
+        : safe_trim($old['tracking_number'] ?? '');
+
+    $diffs = [];
+    $user_name = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'));
+    $actorUser = (string)($_SESSION['username'] ?? '');
+    $pName     = strtoupper((string)($old['account_name'] ?? ''));
+    $invoice   = strtoupper((string)($old['inv_no'] ?? ''));
+
+    $fields = [
+        'date'            => 'Date',
+        'account_name'    => 'Pharmacy Name',
+        'inv_no'          => 'Invoice No',
+        'total_amount'    => 'Total Amount',
+        'payment_status'  => 'Payment Status',
+        'delivery_status' => 'Delivery Status',
+        'tracking_number' => 'Tracking Number',
+        'notes'           => 'Notes'
+    ];
+
+    $newValues = [
+        'date'            => $date,
+        'account_name'    => $account_name,
+        'inv_no'          => $inv_no,
+        'total_amount'    => (string)$total_amount,
+        'payment_status'  => $payment_status,
+        'delivery_status' => $delivery_status,
+        'tracking_number' => $tracking_number,
+        'notes'           => $notes
+    ];
+
+    foreach ($fields as $key => $label) {
+        $old_val = trim((string)($old[$key] ?? ''));
+        $new_val = trim((string)($newValues[$key] ?? ''));
+        if ($old_val !== $new_val) {
+            $old_display = ($old_val === '') ? 'N/A' : $old_val;
+            $new_display = ($new_val === '') ? 'N/A' : $new_val;
+            $diffs[] = "{$label} from {$old_display} to {$new_display}";
+        }
+    }
+
+    $stmt = $conn->prepare("
+        UPDATE mgp_maintracker
+        SET
+            date = ?,
+            account_name = ?,
+            inv_no = ?,
+            total_amount = ?,
+            payment_status = ?,
+            delivery_status = ?,
+            tracking_number = ?,
+            notes = ?
+        WHERE mgptracker_id = ?
+          AND (is_deleted = 0 OR is_deleted IS NULL)
+    ");
+    if (!$stmt) {
+        error_log('update_tracker update prepare failed: ' . $conn->error);
+        json_response(['status' => 'error', 'message' => 'Failed to update record.'], 500);
+    }
+
+    $stmt->bind_param(
+        'sssdssssi',
+        $date,
+        $account_name,
+        $inv_no,
+        $total_amount,
+        $payment_status,
+        $delivery_status,
+        $tracking_number,
+        $notes,
+        $id
+    );
+
+    if (!$stmt->execute()) {
+        error_log('update_tracker update execute failed: ' . $stmt->error);
+        $stmt->close();
+        json_response(['status' => 'error', 'message' => 'Update failed.'], 500);
+    }
+
+    $stmt->close();
+
+    if (!empty($diffs)) {
+        $log_desc = "{$user_name} UPDATED invoice {$invoice} for {$pName} - " . implode(', ', $diffs);
+
+        $log_stmt = @$conn->prepare("INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)");
+        if ($log_stmt) {
+            $log_stmt->bind_param('is', $id, $log_desc);
+            $log_stmt->execute();
+            $log_stmt->close();
+        }
+
+        $global_stmt = @$conn->prepare("INSERT INTO log_entries (date, description, log_type, username) VALUES (NOW(), ?, 'Main_tracker', ?)");
+        if ($global_stmt) {
+            $global_stmt->bind_param('ss', $log_desc, $actorUser);
+            $global_stmt->execute();
+            $global_stmt->close();
+        }
+    }
+
+    json_response(['status' => 'success', 'message' => 'Record updated successfully.']);
+}
+
+json_response(['status' => 'error', 'message' => 'Invalid request.'], 400);

@@ -1,0 +1,1045 @@
+<?php
+require_once dirname(__DIR__, 2) . '/backend/bootstrap/app.php';
+require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
+require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
+require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
+
+require_role(['ACCOUNTING', 'ADMIN', 'EMPLOYEE']);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf_token();
+}
+
+include(MDASH_BACKEND_ROOT . '/database/connect.php');
+require_once MDASH_BACKEND_ROOT . '/services/AgingReportService.php';
+
+agingSyncMysqlTimezone($conn);
+
+$userRole = strtoupper((string)($_SESSION['user_type'] ?? ''));
+$sessionFullName = (string)($_SESSION['full_name'] ?? '');
+$sessionUsername = (string)($_SESSION['username'] ?? '');
+$canEditAccounting = in_array($userRole, ['ADMIN', 'ACCOUNTING'], true);
+if (function_exists('agingCanUserReopenMonth')) {
+    $canReopenMonth = agingCanUserReopenMonth($userRole, $sessionFullName, $sessionUsername);
+} else {
+    $normFull = preg_replace('/\s+/', ' ', strtoupper(trim($sessionFullName)));
+    $normUser = preg_replace('/\s+/', ' ', strtoupper(trim($sessionUsername)));
+    $allowedLeads = ['ALY JAVIER', 'ANGEL RUIZ'];
+    $canReopenMonth = ($userRole === 'ADMIN')
+        || ($userRole === 'ACCOUNTING' && (in_array($normFull, $allowedLeads, true) || in_array($normUser, $allowedLeads, true)));
+}
+$canCloseMonth = function_exists('agingCanUserCloseMonth')
+    ? agingCanUserCloseMonth($userRole, $sessionFullName, $sessionUsername)
+    : $canReopenMonth;
+
+$actor = [
+    'id'       => (int)($_SESSION['user_id'] ?? 0),
+    'name'     => (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'),
+    'username' => $sessionUsername,
+    'role'     => $userRole,
+];
+
+if (isset($_GET['export']) && in_array($_GET['export'], ['csv', 'summary_pdf'], true)) {
+    $exportType = $_GET['export'];
+    $today = agingGetToday();
+    $rawDateFrom = trim((string)($_GET['date_from'] ?? ''));
+    $rawDateTo = trim((string)($_GET['date_to'] ?? ''));
+    $rawReportDate = trim((string)($_GET['report_date'] ?? ''));
+    $customReportDate = null;
+    $customRangeFrom = null;
+
+    if ($rawDateFrom !== '' || $rawDateTo !== '') {
+        $parsedFrom = agingParseDate($rawDateFrom);
+        $parsedTo = agingParseDate($rawDateTo);
+        if ($parsedFrom === null || $parsedTo === null) {
+            http_response_code(400);
+            exit('Invalid date range. Both From Date and To Date must be valid (YYYY-MM-DD).');
+        }
+        $customRangeFrom = $parsedFrom->format('Y-m-d');
+        $customReportDate = $parsedTo->format('Y-m-d');
+        if ($customRangeFrom > $customReportDate) {
+            http_response_code(400);
+            exit('From Date cannot be later than To Date.');
+        }
+        $month = $parsedTo->format('Y-m');
+    } elseif ($rawReportDate !== '') {
+        $parsedReportDate = agingParseDate($rawReportDate);
+        if ($parsedReportDate === null) {
+            http_response_code(400);
+            exit('Invalid report date. Expected YYYY-MM-DD.');
+        }
+        $customReportDate = $parsedReportDate->format('Y-m-d');
+        $month = $parsedReportDate->format('Y-m');
+    } else {
+        $month = agingParseMonth($_GET['month'] ?? null) ?? $today->format('Y-m');
+    }
+
+    agingAutoClosePreviousMonthIfDue($conn);
+    $report = agingFetchMonthlyReportFromDb($conn, $month, $today, false, $customReportDate, $customRangeFrom);
+    $filteredRows = agingFilterAndSortRows($report['rows'], $_GET);
+    $totals = agingComputeGrandTotals($filteredRows);
+    $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate);
+
+    if ($exportType === 'summary_pdf') {
+        require_once MDASH_BACKEND_ROOT . '/services/AgingPdfService.php';
+
+        $filterNotes = agingDescribeActiveFilters($_GET);
+        $totalRowCount = count($report['rows']);
+        $filteredRowCount = count($filteredRows);
+        $pdfBytes = agingBuildSummaryReportPdf($report, $summary, [
+            'total_rows'    => $totalRowCount,
+            'filtered_rows' => $filteredRowCount,
+            'is_filtered'   => (!empty($filterNotes) || $filteredRowCount < $totalRowCount),
+            'filter_notes'  => $filterNotes,
+            'custom_date'   => $customReportDate ?? '',
+            'date_from'     => $customRangeFrom ?? '',
+            'date_to'       => ($customRangeFrom !== null ? ($customReportDate ?? '') : ''),
+            'exported_by'   => $actor['name'],
+        ]);
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+
+        if ($customRangeFrom !== null && $customReportDate !== null) {
+            $filename = 'aging_summary_report_' . $customRangeFrom . '_to_' . $customReportDate . '.pdf';
+        } elseif ($customReportDate !== null) {
+            $filename = 'aging_summary_report_as_of_' . $customReportDate . '.pdf';
+        } else {
+            $filename = 'aging_summary_report_' . $report['month'] . '.pdf';
+        }
+        $disposition = (($_GET['mode'] ?? 'download') === 'preview') ? 'inline' : 'attachment';
+
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: ' . $disposition . '; filename="' . $filename . '"');
+        header('Content-Length: ' . strlen($pdfBytes));
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-cache, no-store, must-revalidate');
+        header('Pragma: no-cache');
+        header('Expires: 0');
+
+        echo $pdfBytes;
+        $conn->close();
+        exit;
+    }
+
+    $filename = 'aging_report_' . $report['month'] . '.csv';
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+
+    $fmt = static function ($amount, bool $blankIfZero = false): string {
+        $num = (float)$amount;
+        if ($blankIfZero && abs($num) < 0.005) {
+            return '';
+        }
+        return ($num < -0.004 ? '-$' : '$') . number_format(abs($num), 2);
+    };
+
+    fputcsv($out, ['MGP - ACCOUNTS RECEIVABLE / COLLECTION']);
+    fputcsv($out, [
+        $report['month_label'],
+        'As of: ' . $report['as_of_date'] . ' (America/New_York)',
+        'Status: ' . strtoupper((string)($report['period']['status'] ?? 'open')),
+    ]);
+    fputcsv($out, []);
+
+    fputcsv($out, [
+        'Pharmacy',
+        'Current',
+        '1-10',
+        '11-30',
+        '31-60',
+        '61-90',
+        '90+',
+        'Total Due',
+        'Collected',
+        'Balance'
+    ]);
+
+    foreach ($filteredRows as $row) {
+        fputcsv($out, [
+            $row['pharmacy_name'],
+            $fmt($row['current'], true),
+            $fmt($row['1_10'], true),
+            $fmt($row['11_30'], true),
+            $fmt($row['31_60'], true),
+            $fmt($row['61_90'], true),
+            $fmt($row['90_plus'], true),
+            $fmt($row['total_due'], false),
+            $fmt($row['collected'], false),
+            $fmt($row['balance'], false)
+        ]);
+    }
+
+    fputcsv($out, [
+        'GRAND TOTAL',
+        $fmt($totals['current'], false),
+        $fmt($totals['1_10'], false),
+        $fmt($totals['11_30'], false),
+        $fmt($totals['31_60'], false),
+        $fmt($totals['61_90'], false),
+        $fmt($totals['90_plus'], false),
+        $fmt($totals['total_due'], false),
+        $fmt($totals['collected'], false),
+        $fmt($totals['balance'], false)
+    ]);
+
+    fputcsv($out, []);
+    fputcsv($out, [$summary['company_title'] . ' - SUMMARY REPORT']);
+    fputcsv($out, ['', 'Amount', '']);
+    fputcsv($out, ['Current', $fmt($summary['current'], false), '']);
+    fputcsv($out, ['1-30', $fmt($summary['days_1_30'], false), '']);
+    fputcsv($out, ['30 +', $fmt($summary['days_30_plus'], false), '']);
+    fputcsv($out, [$summary['total_ar_label'], $fmt($summary['total_ar'], false), '']);
+    fputcsv($out, ['Collections', $fmt($summary['collections'], false), number_format($summary['collection_rate_pct'], 2) . '%']);
+    fputcsv($out, ['AR Balance', $fmt($summary['ar_balance'], false), '']);
+
+    fclose($out);
+    $conn->close();
+    exit;
+}
+
+$action = trim((string)($_REQUEST['action'] ?? 'fetch_report'));
+
+function agingServeSafeDirectoryFile(mysqli $conn, string $baseSubdir, string $rawFile, string $mode, string $notFoundMsg): void
+{
+    $fileName = basename($rawFile);
+    $cleanMode = ($mode === 'download') ? 'download' : 'preview';
+
+    if (
+        $fileName === '' ||
+        $fileName === '.' ||
+        $fileName === '..' ||
+        strpos($rawFile, '..') !== false ||
+        strpos($fileName, "\0") !== false
+    ) {
+        http_response_code(400);
+        exit('Invalid file requested.');
+    }
+
+    $cleanSub = trim(str_replace('\\', '/', $baseSubdir), '/');
+    $storageMap = [
+        'invoices'                 => mdash_storage_path('invoices'),
+        'uploads/credit_memos'     => mdash_storage_path('credit_memos'),
+        'uploads/incident_reports' => mdash_storage_path('incident_reports'),
+    ];
+    $baseDir = isset($storageMap[$cleanSub]) ? realpath($storageMap[$cleanSub]) : realpath(mdash_storage_path($cleanSub));
+    $filePath = $baseDir !== false ? ($baseDir . DIRECTORY_SEPARATOR . $fileName) : '';
+    $resolvedPath = $filePath !== '' ? realpath($filePath) : false;
+
+    if (
+        $baseDir === false ||
+        $resolvedPath === false ||
+        strpos($resolvedPath, $baseDir . DIRECTORY_SEPARATOR) !== 0 ||
+        !is_file($resolvedPath)
+    ) {
+        http_response_code(404);
+        exit($notFoundMsg);
+    }
+
+    $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+    $mimeMap = [
+        'pdf'  => 'application/pdf',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png'  => 'image/png',
+        'gif'  => 'image/gif',
+        'webp' => 'image/webp',
+    ];
+    $contentType = $mimeMap[$ext] ?? 'application/octet-stream';
+    $disposition = ($cleanMode === 'download') ? 'attachment' : 'inline';
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+
+    header('Content-Type: ' . $contentType);
+    header('Content-Disposition: ' . $disposition . '; filename="' . str_replace('"', '', $fileName) . '"');
+    header('Content-Length: ' . filesize($resolvedPath));
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=3600');
+
+    readfile($resolvedPath);
+    $conn->close();
+    exit;
+}
+
+if ($action === 'invoice_file') {
+    agingServeSafeDirectoryFile(
+        $conn,
+        'invoices',
+        trim((string)($_GET['file'] ?? '')),
+        (string)($_GET['mode'] ?? 'preview'),
+        'Invoice file not found.'
+    );
+}
+
+if ($action === 'credit_memo_file') {
+    agingServeSafeDirectoryFile(
+        $conn,
+        'uploads/credit_memos',
+        trim((string)($_GET['file'] ?? '')),
+        (string)($_GET['mode'] ?? 'preview'),
+        'Credit memo file not found.'
+    );
+}
+
+if ($action === 'incident_report_file') {
+    agingServeSafeDirectoryFile(
+        $conn,
+        'uploads/incident_reports',
+        trim((string)($_GET['file'] ?? '')),
+        (string)($_GET['mode'] ?? 'preview'),
+        'Supporting document not found.'
+    );
+}
+
+header('Content-Type: application/json; charset=utf-8');
+
+try {
+    if ($action === 'fetch_report') {
+        $today = agingGetToday();
+        $month = agingParseMonth($_REQUEST['month'] ?? null) ?? $today->format('Y-m');
+        agingAutoClosePreviousMonthIfDue($conn);
+        $report = agingFetchMonthlyReportFromDb($conn, $month, $today, true);
+
+        $compactRows = array_map(static function ($row) {
+            $row['future_invoice_count'] = count($row['future_invoices'] ?? []);
+            unset($row['invoices'], $row['future_invoices'], $row['payments'], $row['credit_memos']);
+            return $row;
+        }, $report['rows']);
+
+        $customersList = [];
+        if ($canEditAccounting) {
+            $hasTermsCols = agingCustomerHasTermsColumns($conn);
+            $cSql = $hasTermsCols
+                ? "SELECT customer_id, customer_name, payment_terms_label, payment_terms_days FROM customer WHERE (is_deleted = 0 OR is_deleted IS NULL) AND customer_name IS NOT NULL AND TRIM(customer_name) != '' ORDER BY customer_name ASC"
+                : "SELECT customer_id, customer_name FROM customer WHERE (is_deleted = 0 OR is_deleted IS NULL) AND customer_name IS NOT NULL AND TRIM(customer_name) != '' ORDER BY customer_name ASC";
+            if ($cRes = $conn->query($cSql)) {
+                while ($cr = $cRes->fetch_assoc()) {
+                    $terms = agingNormalizeTerms($cr['payment_terms_label'] ?? null, $cr['payment_terms_days'] ?? null);
+                    $customersList[] = [
+                        'customer_id'   => (int)$cr['customer_id'],
+                        'customer_name' => agingNormalizePharmacyName($cr['customer_name']) ?: trim((string)$cr['customer_name']),
+                        'terms_label'   => $terms['label'],
+                        'terms_days'    => $terms['days'],
+                        'terms_is_set'  => $terms['is_set'],
+                    ];
+                }
+                $cRes->free();
+            }
+        }
+
+        echo json_encode([
+            'success'           => true,
+            'month'             => $report['month'],
+            'month_label'       => $report['month_label'],
+            'as_of_date'        => $report['as_of_date'],
+            'default_as_of_day' => $report['default_as_of_day'],
+            'timezone'          => $report['timezone'],
+            'period'            => $report['period'],
+            'permissions'       => [
+                'can_resolve_review'    => $canEditAccounting,
+                'can_edit_terms'        => $canEditAccounting,
+                'can_override_due_date' => $canEditAccounting,
+                'can_edit_as_of'        => $canEditAccounting,
+                'can_close_month'       => $canCloseMonth,
+                'can_reopen_month'      => $canReopenMonth,
+            ],
+            'rows'              => $compactRows,
+            'grand_totals'      => $report['grand_totals'],
+            'summary_report'    => $report['summary_report'],
+            'needs_review'      => $report['needs_review'],
+            'available_months'  => agingListAvailableMonths($conn, $today),
+            'customers'         => $customersList,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'fetch_summary_preview') {
+        $today = agingGetToday();
+        $rawDateFrom = trim((string)($_REQUEST['date_from'] ?? ''));
+        $rawDateTo = trim((string)($_REQUEST['date_to'] ?? ''));
+        $rawReportDate = trim((string)($_REQUEST['report_date'] ?? ''));
+        $customReportDate = null;
+        $customRangeFrom = null;
+
+        if ($rawDateFrom !== '' || $rawDateTo !== '') {
+            $parsedFrom = agingParseDate($rawDateFrom);
+            $parsedTo = agingParseDate($rawDateTo);
+            if ($parsedFrom === null || $parsedTo === null) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Please enter valid From and To dates (YYYY-MM-DD).']);
+                $conn->close();
+                exit;
+            }
+            $customRangeFrom = $parsedFrom->format('Y-m-d');
+            $customReportDate = $parsedTo->format('Y-m-d');
+            if ($customRangeFrom > $customReportDate) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'From Date cannot be later than To Date.']);
+                $conn->close();
+                exit;
+            }
+            $month = $parsedTo->format('Y-m');
+        } elseif ($rawReportDate !== '') {
+            $parsedReportDate = agingParseDate($rawReportDate);
+            if ($parsedReportDate === null) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Please enter a valid date (YYYY-MM-DD).']);
+                $conn->close();
+                exit;
+            }
+            $customReportDate = $parsedReportDate->format('Y-m-d');
+            $month = $parsedReportDate->format('Y-m');
+        } else {
+            $month = agingParseMonth($_REQUEST['month'] ?? null) ?? $today->format('Y-m');
+        }
+
+        agingAutoClosePreviousMonthIfDue($conn);
+        $report = agingFetchMonthlyReportFromDb($conn, $month, $today, false, $customReportDate, $customRangeFrom);
+        $filteredRows = agingFilterAndSortRows($report['rows'], $_REQUEST);
+        $totals = agingComputeGrandTotals($filteredRows);
+        $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate);
+
+        echo json_encode([
+            'success'        => true,
+            'month'          => $report['month'],
+            'month_label'    => $report['month_label'],
+            'as_of_date'     => $report['as_of_date'],
+            'is_custom_date' => ($customReportDate !== null),
+            'custom_date'    => $customReportDate,
+            'date_from'      => $customRangeFrom,
+            'date_to'        => ($customRangeFrom !== null ? $customReportDate : null),
+            'period_status'  => (string)($report['period']['status'] ?? 'open'),
+            'total_rows'     => count($report['rows']),
+            'filtered_rows'  => count($filteredRows),
+            'summary_report' => $summary,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'fetch_pharmacy_details') {
+        $rawKey = trim((string)($_REQUEST['pharmacy_key'] ?? ''));
+        $targetKey = agingNormalizePharmacyName($rawKey);
+        if ($targetKey === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Pharmacy key is required.']);
+            $conn->close();
+            exit;
+        }
+
+        $today = agingGetToday();
+        $month = agingParseMonth($_REQUEST['month'] ?? null) ?? $today->format('Y-m');
+        $report = agingFetchMonthlyReportFromDb($conn, $month, $today);
+
+        $matched = null;
+        foreach ($report['rows'] as $row) {
+            if ($row['pharmacy_key'] === $targetKey) {
+                $matched = $row;
+                break;
+            }
+        }
+
+        if ($matched === null) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Pharmacy not found in this period.']);
+            $conn->close();
+            exit;
+        }
+
+        echo json_encode([
+            'success'     => true,
+            'month'       => $report['month'],
+            'month_label' => $report['month_label'],
+            'as_of_date'  => $report['as_of_date'],
+            'today_date'  => $today->format('Y-m-d'),
+            'period'      => $report['period'],
+            'pharmacy'    => $matched,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'resolve_review') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+
+        if (!$canEditAccounting) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only Admin and Accounting can resolve review items.']);
+            $conn->close();
+            exit;
+        }
+
+        $trackerId   = (int)($_POST['mgptracker_id'] ?? 0);
+        $customerId  = (int)($_POST['customer_id'] ?? 0);
+        $accountName = trim((string)($_POST['account_name'] ?? ''));
+        $invNo       = trim((string)($_POST['inv_no'] ?? ''));
+        $dateStr     = trim((string)($_POST['date'] ?? ''));
+        $amountRaw   = str_replace([',', '$', ' '], '', trim((string)($_POST['total_amount'] ?? '')));
+        $amount      = is_numeric($amountRaw) ? round((float)$amountRaw, 2) : 0.0;
+
+        if ($trackerId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invalid tracker record ID.']);
+            $conn->close();
+            exit;
+        }
+
+        $parsedDate = agingParseDate($dateStr);
+        if ($parsedDate === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please enter a valid invoice date (YYYY-MM-DD).']);
+            $conn->close();
+            exit;
+        }
+
+        if ($amount <= 0.0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invoice amount must be greater than $0.00.']);
+            $conn->close();
+            exit;
+        }
+
+        $normInvNo = agingNormalizeInvoiceNo($invNo);
+        if ($normInvNo === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please enter a valid invoice number (cannot be PENDING).']);
+            $conn->close();
+            exit;
+        }
+
+        $hasTermsColsOrig = agingTrackerHasTermsColumns($conn);
+        $origCols = $hasTermsColsOrig
+            ? 'mgptracker_id, customerID, account_name, inv_no, date, total_amount, terms_days_applied, terms_label_applied, due_date'
+            : 'mgptracker_id, customerID, account_name, inv_no, date, total_amount';
+        $stmtOrig = $conn->prepare("
+            SELECT {$origCols}
+            FROM mgp_maintracker
+            WHERE mgptracker_id = ?
+              AND (is_deleted = 0 OR is_deleted IS NULL)
+            LIMIT 1
+        ");
+        $stmtOrig->bind_param('i', $trackerId);
+        $stmtOrig->execute();
+        $origRow = $stmtOrig->get_result()->fetch_assoc();
+        $stmtOrig->close();
+
+        if (!$origRow) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Invoice record not found.']);
+            $conn->close();
+            exit;
+        }
+
+        $hasCustTermsCols = agingCustomerHasTermsColumns($conn);
+        $custTermsLabel = null;
+        $custTermsDays = null;
+
+        if ($customerId > 0) {
+            $cSel = $hasCustTermsCols
+                ? 'customer_name, payment_terms_label, payment_terms_days'
+                : 'customer_name';
+            $stmtCust = $conn->prepare("
+                SELECT {$cSel}
+                FROM customer
+                WHERE customer_id = ?
+                  AND (is_deleted = 0 OR is_deleted IS NULL)
+                LIMIT 1
+            ");
+            $stmtCust->bind_param('i', $customerId);
+            $stmtCust->execute();
+            $custRow = $stmtCust->get_result()->fetch_assoc();
+            $stmtCust->close();
+
+            if ($custRow) {
+                $accountName = trim((string)$custRow['customer_name']);
+                $custTermsLabel = $custRow['payment_terms_label'] ?? null;
+                $custTermsDays = $custRow['payment_terms_days'] ?? null;
+            } else {
+                $customerId = 0;
+            }
+        }
+
+        $normPharm = agingNormalizePharmacyName($accountName);
+        if ($normPharm === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please select or enter a valid pharmacy name.']);
+            $conn->close();
+            exit;
+        }
+
+        if ($customerId <= 0) {
+            $cSelAll = $hasCustTermsCols
+                ? 'customer_id, customer_name, payment_terms_label, payment_terms_days'
+                : 'customer_id, customer_name';
+            if ($cRes = $conn->query("SELECT {$cSelAll} FROM customer WHERE is_deleted = 0 OR is_deleted IS NULL")) {
+                while ($cr = $cRes->fetch_assoc()) {
+                    if (agingNormalizePharmacyName($cr['customer_name'] ?? '') === $normPharm) {
+                        $customerId = (int)$cr['customer_id'];
+                        $accountName = trim((string)$cr['customer_name']);
+                        $custTermsLabel = $cr['payment_terms_label'] ?? null;
+                        $custTermsDays = $cr['payment_terms_days'] ?? null;
+                        break;
+                    }
+                }
+                $cRes->free();
+            }
+        }
+
+        $dup = agingFindDuplicateInvoice($conn, $customerId, $accountName, $normInvNo, $trackerId);
+        if ($dup !== null) {
+            http_response_code(409);
+            echo json_encode([
+                'success' => false,
+                'message' => "Invoice already exists: {$normInvNo} for {$normPharm} (Tracker ID #{$dup['mgptracker_id']})."
+            ]);
+            $conn->close();
+            exit;
+        }
+
+        $termsInfo = agingNormalizeTerms($custTermsLabel, $custTermsDays);
+        $termsDaysApplied = (int)$termsInfo['days'];
+        $termsLabelApplied = (string)$termsInfo['label'];
+        $cleanDate = $parsedDate->format('Y-m-d');
+        $dueDate = agingComputeDueDate($cleanDate, $termsDaysApplied);
+        $cleanAccountName = mb_substr($accountName, 0, 255);
+        $cleanInvNo = mb_substr($normInvNo, 0, 255);
+
+        $hasReviewCols = agingTrackerHasReviewColumns($conn);
+        $hasTermsCols = agingTrackerHasTermsColumns($conn);
+
+        if ($hasReviewCols && $hasTermsCols) {
+            $stmtUpd = $conn->prepare("
+                UPDATE mgp_maintracker
+                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?,
+                    needs_review = 0, review_reason = NULL,
+                    terms_days_applied = COALESCE(terms_days_applied, ?),
+                    terms_label_applied = COALESCE(terms_label_applied, ?),
+                    due_date = COALESCE(due_date, ?)
+                WHERE mgptracker_id = ?
+            ");
+            $stmtUpd->bind_param(
+                'isssdissi',
+                $customerId,
+                $cleanAccountName,
+                $cleanInvNo,
+                $cleanDate,
+                $amount,
+                $termsDaysApplied,
+                $termsLabelApplied,
+                $dueDate,
+                $trackerId
+            );
+        } elseif ($hasReviewCols) {
+            $stmtUpd = $conn->prepare("
+                UPDATE mgp_maintracker
+                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?, needs_review = 0, review_reason = NULL
+                WHERE mgptracker_id = ?
+            ");
+            $stmtUpd->bind_param('isssdi', $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $amount, $trackerId);
+        } else {
+            $stmtUpd = $conn->prepare("
+                UPDATE mgp_maintracker
+                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?
+                WHERE mgptracker_id = ?
+            ");
+            $stmtUpd->bind_param('isssdi', $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $amount, $trackerId);
+        }
+
+        if (!$stmtUpd->execute()) {
+            throw new Exception('Failed to update tracker record: ' . $stmtUpd->error);
+        }
+        $stmtUpd->close();
+
+        $origCustId = (int)($origRow['customerID'] ?? 0);
+        $origInvNo = (string)($origRow['inv_no'] ?? '');
+        if ($stmtInvUpd = $conn->prepare("UPDATE invoice SET customerID = ?, invoice_no = ? WHERE customerID = ? AND invoice_no = ?")) {
+            $stmtInvUpd->bind_param('isis', $customerId, $cleanInvNo, $origCustId, $origInvNo);
+            @$stmtInvUpd->execute();
+            $stmtInvUpd->close();
+        }
+
+        $effectiveTermsDays = ($hasTermsCols && isset($origRow['terms_days_applied']) && $origRow['terms_days_applied'] !== null && $origRow['terms_days_applied'] !== '')
+            ? (int)$origRow['terms_days_applied']
+            : $termsDaysApplied;
+        $effectiveTermsLabel = ($hasTermsCols && !empty($origRow['terms_label_applied']))
+            ? (string)$origRow['terms_label_applied']
+            : $termsLabelApplied;
+        $origDueObj = $hasTermsCols ? agingParseDate($origRow['due_date'] ?? null) : null;
+        $effectiveDueDate = $origDueObj !== null ? $origDueObj->format('Y-m-d') : $dueDate;
+
+        $prepaymentsApplied = [];
+        if ($effectiveDueDate !== null) {
+            $prepaymentsApplied = agingAutoApplyPrepaymentsForInvoice($conn, $trackerId, $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $effectiveDueDate);
+        }
+
+        $entryMonth = $effectiveDueDate ? substr($effectiveDueDate, 0, 7) : null;
+        $entryMonthLabel = $entryMonth ? agingFormatMonthLabel($entryMonth) : null;
+
+        agingWriteAuditLog(
+            $conn,
+            'resolve_review',
+            'mgp_maintracker',
+            $trackerId,
+            $entryMonth,
+            $actor,
+            'Resolved Needs Review invoice',
+            json_encode($origRow),
+            "{$cleanInvNo} ({$cleanDate}, due {$effectiveDueDate}, \$" . number_format($amount, 2) . ")",
+            "{$actor['name']} resolved Aging Report review item #{$trackerId}: {$normPharm} ({$cleanInvNo}, {$cleanDate}, due {$effectiveDueDate}, \$" . number_format($amount, 2) . ")"
+        );
+
+        $resolvedDetails = [
+            'mgptracker_id'             => $trackerId,
+            'customer_id'               => $customerId,
+            'pharmacy_name'             => $normPharm,
+            'inv_no'                    => $cleanInvNo,
+            'date'                      => $cleanDate,
+            'due_date'                  => $effectiveDueDate,
+            'terms_label'               => $effectiveTermsLabel,
+            'terms_days'                => $effectiveTermsDays,
+            'amount'                    => $amount,
+            'entry_month'               => $entryMonth,
+            'entry_month_label'         => $entryMonthLabel,
+            'prepayments_applied_count' => count($prepaymentsApplied),
+        ];
+
+        $notificationsSent = 0;
+        try {
+            if (function_exists('agingSendReviewResolvedNotifications')) {
+                $notificationsSent = agingSendReviewResolvedNotifications($conn, $resolvedDetails, $actor);
+            } elseif (agingHasTable($conn, 'notifications') && agingHasTable($conn, 'user')) {
+                $actorId = (int)($actor['id'] ?? 0);
+                $actorName = mb_substr(trim((string)($actor['name'] ?? 'Accounting')) ?: 'Accounting', 0, 255);
+                $notifType = 'aging_review_resolved';
+                $notifTitle = 'Unreadable Upload Fixed (Aging Report)';
+                $movedTargetNotif = $entryMonthLabel ? "{$entryMonthLabel} Aging Report" : 'Aging Report';
+                $notifMsg = mb_substr(
+                    "{$actorName} fixed unreadable upload #{$trackerId}: {$normPharm} ({$cleanInvNo}, {$cleanDate}, due {$effectiveDueDate}, \$" . number_format($amount, 2) . ") -> {$movedTargetNotif}.",
+                    0,
+                    255
+                );
+                $querySuffix = $entryMonth ? ('?month=' . rawurlencode($entryMonth)) : '';
+                $userStmt = $actorId > 0
+                    ? $conn->prepare("SELECT emp_id, emp_type FROM user WHERE UPPER(TRIM(emp_type)) IN ('ADMIN', 'ACCOUNTING') AND emp_id != ?")
+                    : $conn->prepare("SELECT emp_id, emp_type FROM user WHERE UPPER(TRIM(emp_type)) IN ('ADMIN', 'ACCOUNTING')");
+                if ($userStmt) {
+                    if ($actorId > 0) {
+                        $userStmt->bind_param('i', $actorId);
+                    }
+                    if ($userStmt->execute()) {
+                        $uRes = $userStmt->get_result();
+                        $insNotif = $conn->prepare("INSERT INTO notifications (user_id, type, title, message, link, created_by, date, is_read) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), 0)");
+                        if ($insNotif) {
+                            while ($uRow = $uRes->fetch_assoc()) {
+                                $recId = (int)($uRow['emp_id'] ?? 0);
+                                if ($recId <= 0) {
+                                    continue;
+                                }
+                                $recRole = strtoupper(trim((string)($uRow['emp_type'] ?? '')));
+                                $recLink = ($recRole === 'ADMIN' ? '/access/admin/aging_report.php' : '/access/receivable/aging_report.php') . $querySuffix;
+                                $insNotif->bind_param('isssss', $recId, $notifType, $notifTitle, $notifMsg, $recLink, $actorName);
+                                if (@$insNotif->execute()) {
+                                    $notificationsSent++;
+                                }
+                            }
+                            $insNotif->close();
+                        }
+                    }
+                    $userStmt->close();
+                }
+            }
+        } catch (Throwable $notifEx) {
+            error_log('Aging review resolved notification error: ' . $notifEx->getMessage());
+        }
+
+        $movedTarget = $entryMonthLabel ? "{$entryMonthLabel} Aging Report" : 'Aging Report';
+        $responseMessage = "Invoice {$cleanInvNo} for {$normPharm} (\$" . number_format($amount, 2) . ") has been fixed and moved to {$movedTarget}.";
+        if (!empty($prepaymentsApplied)) {
+            $ppCount = count($prepaymentsApplied);
+            $responseMessage .= ' ' . $ppCount . ' matching ' . ($ppCount === 1 ? 'prepayment was' : 'prepayments were') . ' automatically applied.';
+        }
+
+        echo json_encode([
+            'success'            => true,
+            'message'            => $responseMessage,
+            'notifications_sent' => $notificationsSent,
+            'resolved'           => $resolvedDetails,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'update_customer_terms') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canEditAccounting) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only Admin and Accounting can edit customer payment terms.']);
+            $conn->close();
+            exit;
+        }
+
+        $customerId = (int)($_POST['customer_id'] ?? 0);
+        $termsLabel = trim((string)($_POST['terms_label'] ?? ''));
+        $termsDaysRaw = trim((string)($_POST['terms_days'] ?? ''));
+        $reason = trim((string)($_POST['reason'] ?? ''));
+        if ($customerId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid customer ID is required.']);
+            $conn->close();
+            exit;
+        }
+        if ($reason === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Reason is required when setting customer payment terms.']);
+            $conn->close();
+            exit;
+        }
+
+        $upperLabel = strtoupper($termsLabel);
+        if ($upperLabel === 'NET15') {
+            $termsDays = 15;
+        } elseif ($upperLabel === 'NET30') {
+            $termsDays = 30;
+        } elseif ($upperLabel === 'AUTOPAY') {
+            $termsDays = ($termsDaysRaw !== '' && is_numeric($termsDaysRaw)) ? max(0, (int)$termsDaysRaw) : AGING_DEFAULT_AUTOPAY_DAYS;
+        } else {
+            if ($termsDaysRaw === '' || !is_numeric($termsDaysRaw) || (int)$termsDaysRaw < 0) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Please enter a valid non-negative number of days for custom terms.']);
+                $conn->close();
+                exit;
+            }
+            $upperLabel = 'CUSTOM';
+            $termsDays = (int)$termsDaysRaw;
+        }
+
+        $reasonClean = mb_substr($reason, 0, 255);
+        $saved = agingUpdateCustomerTerms($conn, $customerId, $upperLabel, $termsDays, $actor, $reasonClean);
+        echo json_encode([
+            'success' => true,
+            'message' => "Customer terms updated to {$saved['display']}. Existing invoices retain their snapshotted terms.",
+            'terms'   => $saved,
+            'reason'  => $reasonClean,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'override_invoice_due_date') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canEditAccounting) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only Admin and Accounting can override invoice due dates.']);
+            $conn->close();
+            exit;
+        }
+
+        $trackerId = (int)($_POST['mgptracker_id'] ?? 0);
+        $overrideDate = trim((string)($_POST['due_date_override'] ?? ''));
+        $reason = trim((string)($_POST['reason'] ?? ''));
+
+        if ($trackerId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid invoice ID is required.']);
+            $conn->close();
+            exit;
+        }
+        if ($reason === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Reason is required when overriding a due date.']);
+            $conn->close();
+            exit;
+        }
+
+        $res = agingOverrideInvoiceDueDate($conn, $trackerId, $overrideDate === '' ? null : $overrideDate, $reason, $actor);
+        echo json_encode([
+            'success' => true,
+            'message' => $overrideDate === '' ? 'Invoice due date override cleared.' : "Invoice due date overridden to {$res['due_date_override']}.",
+            'data'    => $res,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'update_as_of_date') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canEditAccounting) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only Admin and Accounting can update the as-of date.']);
+            $conn->close();
+            exit;
+        }
+
+        $month = agingParseMonth($_POST['month'] ?? null);
+        $asOfDate = trim((string)($_POST['as_of_date'] ?? ''));
+        $defaultDayRaw = trim((string)($_POST['default_as_of_day'] ?? ''));
+
+        if ($defaultDayRaw !== '') {
+            if (!is_numeric($defaultDayRaw) || (int)$defaultDayRaw < 1 || (int)$defaultDayRaw > 31) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Default day of month must be between 1 and 31.']);
+                $conn->close();
+                exit;
+            }
+            agingSetDefaultAsOfDay($conn, (int)$defaultDayRaw, $actor);
+        }
+
+        $updatedPeriod = null;
+        if ($month !== null && $asOfDate !== '') {
+            $updatedPeriod = agingUpdatePeriodAsOfDate($conn, $month, $asOfDate, $actor);
+        }
+
+        echo json_encode([
+            'success'           => true,
+            'message'           => 'As-of date settings updated.',
+            'default_as_of_day' => agingGetDefaultAsOfDay($conn),
+            'period'            => $updatedPeriod,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'close_month') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canCloseMonth) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only ADMIN or authorized Accounting users can close a month.']);
+            $conn->close();
+            exit;
+        }
+
+        $month = agingParseMonth($_POST['month'] ?? null);
+        if ($month === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid month (YYYY-MM) is required.']);
+            $conn->close();
+            exit;
+        }
+
+        $closedReport = agingClosePeriod($conn, $month, $actor);
+        echo json_encode([
+            'success' => true,
+            'message' => "{$closedReport['month_label']} has been closed and frozen.",
+            'period'  => $closedReport['period'],
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'reopen_month') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canReopenMonth) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only ADMIN or authorized Accounting users can reopen a closed month.']);
+            $conn->close();
+            exit;
+        }
+
+        $month = agingParseMonth($_POST['month'] ?? null);
+        $password = (string)($_POST['password'] ?? '');
+        if ($month === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid month (YYYY-MM) is required.']);
+            $conn->close();
+            exit;
+        }
+        if ($password === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Universal Password is required to reopen a closed month.']);
+            $conn->close();
+            exit;
+        }
+
+        $pwdCheck = agingVerifyUniversalPassword($conn, $password);
+        if (!$pwdCheck['configured']) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Universal Password is not configured in system settings.']);
+            $conn->close();
+            exit;
+        }
+        if (!$pwdCheck['valid']) {
+            agingWriteAuditLog(
+                $conn,
+                'reopen_month_failed',
+                'aging_report_period',
+                null,
+                $month,
+                $actor,
+                'Incorrect Universal Password',
+                'closed',
+                'closed',
+                "{$actor['name']} failed to reopen Aging Report for {$month}: incorrect Universal Password."
+            );
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Incorrect Universal Password.']);
+            $conn->close();
+            exit;
+        }
+
+        $reopenedReport = agingReopenPeriod($conn, $month, 'Verified via Universal Password', $actor);
+        echo json_encode([
+            'success' => true,
+            'message' => "{$reopenedReport['month_label']} has been reopened.",
+            'period'  => $reopenedReport['period'],
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Unknown action.']);
+} catch (InvalidArgumentException $e) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+} catch (RuntimeException $e) {
+    error_log('Aging Report API runtime notice: ' . $e->getMessage());
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+} catch (Throwable $e) {
+    error_log('Aging Report API error: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'An unexpected error occurred while processing the Aging Report request.']);
+}
+
+if (isset($conn) && $conn instanceof mysqli) {
+    @$conn->close();
+}

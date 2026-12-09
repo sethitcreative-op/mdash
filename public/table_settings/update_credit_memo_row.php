@@ -1,0 +1,56 @@
+<?php
+require_once dirname(__DIR__, 2) . '/backend/bootstrap/app.php';
+ini_set('display_errors', 0);
+error_reporting(0);
+
+require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
+require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
+require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
+
+require_role(['ACCOUNTING', 'ADMIN']);
+header('Content-Type: application/json');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Invalid request method.']);
+    exit;
+}
+
+verify_csrf_token();
+include(MDASH_BACKEND_ROOT . '/database/connect.php');
+
+$creditmemo_id  = isset($_POST['creditmemo_id']) ? (int)$_POST['creditmemo_id'] : 0;
+$date           = trim((string)($_POST['date'] ?? ''));
+$credit_no      = trim((string)($_POST['credit_no'] ?? ''));
+$balance_credit = isset($_POST['balance_credit']) ? (float)$_POST['balance_credit'] : 0.0;
+
+if ($creditmemo_id <= 0) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Invalid Credit Memo ID.']);
+    exit;
+}
+if ($date === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || $credit_no === '') {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Valid Date and Credit No. are required.']);
+    exit;
+}
+
+try {
+    $stmt = $conn->prepare("UPDATE credit_memo SET date = ?, credit_no = ?, balance_credit = ? WHERE creditmemo_id = ?");
+    $stmt->bind_param('ssdi', $date, $credit_no, $balance_credit, $creditmemo_id);
+
+    if ($stmt->execute()) {
+        echo json_encode(['success' => true, 'message' => 'Credit Memo details updated successfully!']);
+    } else {
+        error_log('update_credit_memo_row execute error: ' . $stmt->error);
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Database update failed.']);
+    }
+    $stmt->close();
+} catch (Exception $e) {
+    error_log('Error updating credit memo: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'A server error occurred.']);
+}
+
+$conn->close();

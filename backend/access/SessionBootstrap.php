@@ -1,0 +1,293 @@
+<?php
+/**
+ * Shared Session Bootstrap, Secure Cookie Policy & DB-Backed Rate Limiter
+ */
+
+if (!function_exists('mdash_is_local_http')) {
+    function mdash_is_local_http(): bool
+    {
+        $host = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
+        $hostNoPort = preg_replace('/:\d+$/', '', $host);
+        $isLocalHost = in_array($hostNoPort, ['localhost', '127.0.0.1'], true);
+        if (!$isLocalHost) {
+            return false;
+        }
+        $httpsOn = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+            || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+        return !$httpsOn;
+    }
+}
+
+if (!function_exists('mdash_cookie_params')) {
+    function mdash_cookie_params(): array
+    {
+        return [
+            'lifetime' => 0,
+            'path'     => '/',
+            'domain'   => '',
+            'secure'   => !mdash_is_local_http(),
+            'httponly' => true,
+            'samesite' => 'Strict',
+        ];
+    }
+}
+
+if (!function_exists('mdash_start_session')) {
+    function mdash_start_session(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            @ini_set('session.gc_maxlifetime', '86400');
+            @ini_set('session.cookie_lifetime', '0');
+            @ini_set('session.use_strict_mode', '1');
+            @ini_set('session.use_only_cookies', '1');
+
+            $params = mdash_cookie_params();
+            @ini_set('session.cookie_httponly', '1');
+            @ini_set('session.cookie_secure', $params['secure'] ? '1' : '0');
+            @ini_set('session.cookie_samesite', $params['samesite']);
+
+            if (!headers_sent()) {
+                session_set_cookie_params($params);
+            }
+            @session_start();
+        }
+    }
+}
+
+if (!function_exists('mdash_destroy_session')) {
+    function mdash_destroy_session(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            mdash_start_session();
+        }
+
+        $_SESSION = [];
+
+        if (ini_get('session.use_cookies')) {
+            $cookieName = session_name();
+            $current = session_get_cookie_params();
+            $secure = !mdash_is_local_http();
+            $options = [
+                'expires'  => time() - 42000,
+                'path'     => $current['path'] ?: '/',
+                'domain'   => $current['domain'] ?: '',
+                'secure'   => $secure,
+                'httponly' => true,
+                'samesite' => 'Strict',
+            ];
+            if (!headers_sent()) {
+                setcookie($cookieName, '', $options);
+            }
+        }
+
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_destroy();
+        }
+    }
+}
+
+if (!function_exists('mdash_get_client_ip')) {
+    function mdash_get_client_ip(): string
+    {
+        $candidates = [
+            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
+            $_SERVER['REMOTE_ADDR'] ?? '',
+        ];
+        foreach ($candidates as $ip) {
+            $ip = trim((string)$ip);
+            if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                return $ip;
+            }
+        }
+        return '0.0.0.0';
+    }
+}
+
+if (!function_exists('mdash_rate_limit_key_hash')) {
+    function mdash_rate_limit_key_hash(string $scope, string $identifier): string
+    {
+        return hash('sha256', strtolower(trim($scope)) . '|' . strtolower(trim($identifier)));
+    }
+}
+
+if (!function_exists('mdash_rate_limit_check')) {
+    function mdash_rate_limit_check(?mysqli $conn, string $scope, string $identifier): array
+    {
+        $now = time();
+        $keyHash = mdash_rate_limit_key_hash($scope, $identifier);
+
+        if ($conn instanceof mysqli) {
+            try {
+                $stmt = @$conn->prepare(
+                    "SELECT attempts, UNIX_TIMESTAMP(locked_until) AS locked_ts
+                     FROM auth_rate_limits
+                     WHERE rate_key = ?
+                     LIMIT 1"
+                );
+                if ($stmt) {
+                    $stmt->bind_param('s', $keyHash);
+                    $stmt->execute();
+                    $res = $stmt->get_result();
+                    $row = $res ? $res->fetch_assoc() : null;
+                    $stmt->close();
+
+                    if ($row) {
+                        $lockedTs = (int)($row['locked_ts'] ?? 0);
+                        $attempts = (int)($row['attempts'] ?? 0);
+                        if ($lockedTs > $now) {
+                            return [
+                                'blocked'     => true,
+                                'attempts'    => $attempts,
+                                'retry_after' => $lockedTs - $now,
+                            ];
+                        }
+                        return [
+                            'blocked'     => false,
+                            'attempts'    => $attempts,
+                            'retry_after' => 0,
+                        ];
+                    }
+                    return ['blocked' => false, 'attempts' => 0, 'retry_after' => 0];
+                }
+            } catch (\Throwable $e) {
+                // Fallback to session
+            }
+        }
+
+        $sess = $_SESSION['_mdash_rl'][$keyHash] ?? ['attempts' => 0, 'locked_until' => 0];
+        $lockedUntil = (int)($sess['locked_until'] ?? 0);
+        return [
+            'blocked'     => $lockedUntil > $now,
+            'attempts'    => (int)($sess['attempts'] ?? 0),
+            'retry_after' => max(0, $lockedUntil - $now),
+        ];
+    }
+}
+
+if (!function_exists('mdash_rate_limit_hit')) {
+    function mdash_rate_limit_hit(
+        ?mysqli $conn,
+        string $scope,
+        string $identifier,
+        int $lockoutSeconds = 0,
+        int $windowSeconds = 3600
+    ): int {
+        $now = time();
+        $keyHash = mdash_rate_limit_key_hash($scope, $identifier);
+
+        if ($conn instanceof mysqli) {
+            try {
+                $stmt = @$conn->prepare(
+                    "SELECT attempts, UNIX_TIMESTAMP(last_attempt_at) AS last_ts
+                     FROM auth_rate_limits
+                     WHERE rate_key = ?
+                     LIMIT 1"
+                );
+                if ($stmt) {
+                    $stmt->bind_param('s', $keyHash);
+                    $stmt->execute();
+                    $res = $stmt->get_result();
+                    $row = $res ? $res->fetch_assoc() : null;
+                    $stmt->close();
+
+                    $attempts = 1;
+                    if ($row) {
+                        $lastTs = (int)($row['last_ts'] ?? 0);
+                        if ($lastTs > 0 && ($now - $lastTs) <= $windowSeconds) {
+                            $attempts = (int)$row['attempts'] + 1;
+                        }
+                    }
+
+                    $lockedUntilSql = $lockoutSeconds > 0
+                        ? date('Y-m-d H:i:s', $now + $lockoutSeconds)
+                        : null;
+                    $nowSql = date('Y-m-d H:i:s', $now);
+
+                    $up = @$conn->prepare(
+                        "INSERT INTO auth_rate_limits (rate_key, scope, attempts, last_attempt_at, locked_until)
+                         VALUES (?, ?, ?, ?, ?)
+                         ON DUPLICATE KEY UPDATE
+                             attempts = VALUES(attempts),
+                             last_attempt_at = VALUES(last_attempt_at),
+                             locked_until = COALESCE(VALUES(locked_until), locked_until)"
+                    );
+                    if ($up) {
+                        $up->bind_param('ssiss', $keyHash, $scope, $attempts, $nowSql, $lockedUntilSql);
+                        $up->execute();
+                        $up->close();
+                    }
+
+                    $_SESSION['_mdash_rl'][$keyHash] = [
+                        'attempts'     => $attempts,
+                        'locked_until' => $lockoutSeconds > 0 ? ($now + $lockoutSeconds) : (int)($_SESSION['_mdash_rl'][$keyHash]['locked_until'] ?? 0),
+                    ];
+                    return $attempts;
+                }
+            } catch (\Throwable $e) {
+                // Fallback to session
+            }
+        }
+
+        $prev = $_SESSION['_mdash_rl'][$keyHash] ?? ['attempts' => 0, 'locked_until' => 0, 'last_ts' => 0];
+        $attempts = ((int)($prev['last_ts'] ?? 0) > 0 && ($now - (int)$prev['last_ts']) <= $windowSeconds)
+            ? ((int)$prev['attempts'] + 1)
+            : 1;
+        $lockedUntil = $lockoutSeconds > 0 ? ($now + $lockoutSeconds) : (int)($prev['locked_until'] ?? 0);
+        $_SESSION['_mdash_rl'][$keyHash] = [
+            'attempts'     => $attempts,
+            'locked_until' => $lockedUntil,
+            'last_ts'      => $now,
+        ];
+        return $attempts;
+    }
+}
+
+if (!function_exists('mdash_rate_limit_set_lock')) {
+    function mdash_rate_limit_set_lock(?mysqli $conn, string $scope, string $identifier, int $lockoutSeconds): void
+    {
+        $now = time();
+        $keyHash = mdash_rate_limit_key_hash($scope, $identifier);
+        $lockedUntilSql = date('Y-m-d H:i:s', $now + $lockoutSeconds);
+
+        if ($conn instanceof mysqli) {
+            try {
+                $stmt = @$conn->prepare("UPDATE auth_rate_limits SET locked_until = ? WHERE rate_key = ?");
+                if ($stmt) {
+                    $stmt->bind_param('ss', $lockedUntilSql, $keyHash);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            } catch (\Throwable $e) {
+                // Ignore
+            }
+        }
+
+        if (!isset($_SESSION['_mdash_rl'][$keyHash])) {
+            $_SESSION['_mdash_rl'][$keyHash] = ['attempts' => 0, 'locked_until' => 0, 'last_ts' => $now];
+        }
+        $_SESSION['_mdash_rl'][$keyHash]['locked_until'] = $now + $lockoutSeconds;
+    }
+}
+
+if (!function_exists('mdash_rate_limit_reset')) {
+    function mdash_rate_limit_reset(?mysqli $conn, string $scope, string $identifier): void
+    {
+        $keyHash = mdash_rate_limit_key_hash($scope, $identifier);
+
+        if ($conn instanceof mysqli) {
+            try {
+                $stmt = @$conn->prepare("DELETE FROM auth_rate_limits WHERE rate_key = ?");
+                if ($stmt) {
+                    $stmt->bind_param('s', $keyHash);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            } catch (\Throwable $e) {
+                // Ignore
+            }
+        }
+
+        unset($_SESSION['_mdash_rl'][$keyHash]);
+    }
+}

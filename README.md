@@ -1,1 +1,33 @@
-# mdash
+# MDash & OneUp ERP
+
+Merged React + Pure-PHP architecture.
+
+## Directory Structure
+
+- `backend/` — Pure PHP backend (outside the HTTP web root)
+  - `bootstrap/` — Configuration loader (`config.php`) and PSR-style autoloader (`app.php`)
+  - `database/` — MySQLi connection (`Connection.php`, `connect.php`) and SQL migrations (`migrations/`)
+  - `access/` — Session bootstrap, Auth/Role/CSRF/Upload guards, AES-256-GCM crypto, text normalizer, and role-scoped access backends (`roles/AdminAccess.php`, `ReceivableAccess.php`, `OperationsAccess.php`, `AccAccess.php`, `MemAccess.php`)
+  - `services/` — Domain business & SQL services (`AuthService`, `DashboardService`, `CustomerService`, `PaymentService`, `TrackerService`, `AgingReportService`, `LogsService`, `ChatService`, `NotificationService`, `AdminOpsService`, `ErpService`, `PdfGeneratorService`)
+  - `controllers/` — Thin pure-PHP HTTP controllers (`AuthController`, `DashboardController`, `CustomerController`, `PaymentController`, `TrackerController`, `AdminOpsController`, `RoleAccessController`, `ChatController`, `NotificationController`, `ErpController`)
+  - `storage/` — Protected upload storage
+  - `vendor/` — PHP Composer dependencies (`smalot/pdfparser`)
+- `frontend/` — React 18 + TypeScript + Vite + Tailwind CSS source
+  - `src/config/` — Central API endpoint registry
+  - `src/services/` — Compiled domain API services (`services/index.ts`)
+  - `src/features/` — Feature-organized UI modules (`auth`, `dashboard`, `erp`, `customers`, `payments`, `trackers`, `aging`, `credit-memos`, `chat`, `training`, `logs`, `users`, `junk-files`)
+  - `src/components/` — Shared UI components (`AppShell`, `Modal`, `Pagination`, `StatusBadge`, `ChangePasswordModal`)
+  - `src/types/` — Domain-split TypeScript types
+- `public/` — Unified HTTP web root
+  - `app/` — Compiled React production bundle (`npm run build`)
+  - `api/` — API entrypoints & front-controller router
+  - `access/` — Role-scoped PHP backend endpoints (`admin`, `receivable`, `operations`, `acc`, `mem`)
+  - `table_settings/` — Endpoint shims delegating to `backend/`
+  - `login.php` & `index.php`
+
+## Setup
+
+1. Copy `config.ini.example` to `../config.ini` (one directory above the web root) and set database, encryption key (64 hex chars), and SMTP credentials.
+2. Run `backend/database/migrations/001_audit_and_oneup_erp.sql` against MySQL if ERP/audit tables are not yet created.
+3. Build frontend: `cd frontend && npm install && npm run build`.
+4. Point Apache/Nginx document root to `public/`.

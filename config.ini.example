@@ -1,0 +1,20 @@
+; MDash & OneUp ERP Configuration Template
+; Place the real config.ini ONE level above the web root (e.g., ../config.ini)
+; NEVER commit real credentials or encryption keys to version control.
+
+[database]
+host = localhost
+username = root
+password =
+name = mgpdb
+
+[security]
+; Exactly 64 hex characters (32 bytes for AES-256-GCM)
+encryption_key = 0000000000000000000000000000000000000000000000000000000000000000
+
+[email]
+admin_email = admin@example.com
+username = smtp-user@example.com
+password = smtp-app-password
+host = smtp.gmail.com
+port = 587

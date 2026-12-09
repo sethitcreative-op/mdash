@@ -1,0 +1,10 @@
+Options -Indexes
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule \.(php|phtml|php3|php4|php5|php7|php8|phar|pl|py|cgi|sh|exe|html|htm|svg)$ - [F,NC,L]
+</IfModule>
+<IfModule mod_authz_core.c>
+    <FilesMatch "\.(php|phtml|php3|php4|php5|php7|php8|phar|pl|py|cgi|sh|exe|html|htm|svg)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>

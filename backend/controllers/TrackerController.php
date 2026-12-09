@@ -1,0 +1,57 @@
+<?php
+
+namespace Mdash\Controllers;
+
+use Mdash\Access\AuthGuard;
+use Mdash\Access\RoleGuard;
+use Mdash\Database\Connection;
+use Mdash\Services\TrackerService;
+
+/**
+ * Pure-PHP Trackers Controller (/api/trackers.php)
+ */
+class TrackerController extends BaseController
+{
+    public static function handle(): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+
+        $action = strtolower(trim((string)($_GET['action'] ?? 'main_tracker')));
+        $q = (string)($_GET['q'] ?? '');
+        $startDate = (string)($_GET['start_date'] ?? '');
+        $endDate = (string)($_GET['end_date'] ?? '');
+        $page = (int)($_GET['page'] ?? 1);
+        $limit = (int)($_GET['limit'] ?? 25);
+
+        try {
+            $conn = Connection::getConnection();
+
+            switch ($action) {
+                case 'main_tracker':
+                    $mode = strtolower(trim((string)($_GET['mode'] ?? 'all')));
+                    $data = TrackerService::fetchMainTracker($conn, $mode, $q, $startDate, $endDate, $page, $limit);
+                    self::jsonSuccess($data);
+
+                case 'process_tracker':
+                    $filterStatus = strtolower(trim((string)($_GET['filter_status'] ?? 'all')));
+                    $data = TrackerService::fetchProcessTracker($conn, $filterStatus, $q, $startDate, $endDate, $page, $limit);
+                    self::jsonSuccess($data);
+
+                case 'sales_orders':
+                    $data = TrackerService::fetchLegacySalesOrders($conn, $q, $startDate, $endDate, $page, $limit);
+                    self::jsonSuccess($data);
+
+                case 'transactions':
+                    $data = TrackerService::fetchTransactions($conn, $q, $startDate, $endDate, $page, $limit);
+                    self::jsonSuccess($data);
+
+                default:
+                    self::jsonError('Unsupported tracker action.', 400);
+            }
+        } catch (\Throwable $e) {
+            error_log('TrackerController error: ' . $e->getMessage());
+            self::jsonError('Unable to load tracker records.', 500);
+        }
+    }
+}

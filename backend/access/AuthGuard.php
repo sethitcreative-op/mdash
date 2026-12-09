@@ -1,0 +1,133 @@
+<?php
+
+namespace Mdash\Access;
+
+use DateTime;
+use DateTimeZone;
+
+require_once __DIR__ . '/SessionBootstrap.php';
+require_once __DIR__ . '/CsrfGuard.php';
+
+/**
+ * Pure-PHP Authentication & Session Expiration Guard
+ */
+class AuthGuard
+{
+    public static function checkSessionStatus(): array
+    {
+        mdash_start_session();
+
+        if (!headers_sent()) {
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+            header('Expires: 0');
+        }
+
+        $sessionExpired = false;
+        if (!empty($_SESSION['logged_in']) && $_SESSION['logged_in'] === true) {
+            if (empty($_SESSION['session_expires_at'])) {
+                $sessionExpired = true;
+            } else {
+                $nowTimestamp = (new DateTime('now', new DateTimeZone('Asia/Manila')))->getTimestamp();
+                if ($nowTimestamp >= (int)$_SESSION['session_expires_at']) {
+                    $sessionExpired = true;
+                }
+            }
+
+            if (!$sessionExpired && isset($_SESSION['shift_expiry']) && time() >= (int)$_SESSION['shift_expiry']) {
+                $sessionExpired = true;
+            }
+
+            $inactivityTimeout = 1800;
+            if (!$sessionExpired && isset($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity'] > $inactivityTimeout)) {
+                $sessionExpired = true;
+            }
+
+            $isPolling = false;
+            $uri = (string)($_SERVER['REQUEST_URI'] ?? '');
+            if (
+                stripos($uri, 'get_unread_count') !== false ||
+                stripos($uri, 'fetch_convo') !== false ||
+                stripos($uri, 'get_users_unread_chat') !== false ||
+                stripos($uri, 'server_dashboard') !== false ||
+                stripos($uri, 'notification') !== false
+            ) {
+                $isPolling = true;
+            }
+
+            if (!$sessionExpired && !$isPolling) {
+                $_SESSION['last_activity'] = time();
+            }
+        }
+
+        if ($sessionExpired) {
+            mdash_destroy_session();
+            mdash_start_session();
+            return ['authenticated' => false, 'expired' => true];
+        }
+
+        $authenticated = !empty($_SESSION['logged_in']) && $_SESSION['logged_in'] === true;
+        if ($authenticated) {
+            csrf_token();
+        }
+
+        return ['authenticated' => $authenticated, 'expired' => false];
+    }
+
+    public static function requireAuth(bool $forceJson = false): void
+    {
+        $status = self::checkSessionStatus();
+
+        if ($status['expired'] || !$status['authenticated']) {
+            $accept = (string)($_SERVER['HTTP_ACCEPT'] ?? '');
+            $requestUri = (string)($_SERVER['REQUEST_URI'] ?? '');
+            $isAjax = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+            $expectsJson = $forceJson || $isAjax
+                || stripos($accept, 'application/json') !== false
+                || stripos($requestUri, '/api/') !== false
+                || stripos($requestUri, '/table_settings/') !== false
+                || stripos($requestUri, '/access/') !== false
+                || stripos($requestUri, 'get_dashboard_data') !== false
+                || stripos($requestUri, 'update_goal') !== false;
+
+            if ($expectsJson) {
+                http_response_code(401);
+                if (!headers_sent()) {
+                    header('Content-Type: application/json');
+                }
+                echo json_encode([
+                    'success' => false,
+                    'status'  => 'error',
+                    'message' => $status['expired']
+                        ? 'Session expired. Please log in again.'
+                        : 'Unauthorized. Please log in again.',
+                ]);
+                exit;
+            }
+
+            header('Location: /app/login');
+            exit;
+        }
+    }
+
+    public static function currentUser(): ?array
+    {
+        if (empty($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true) {
+            return null;
+        }
+
+        $role = strtoupper(trim((string)($_SESSION['user_type'] ?? 'EMPLOYEE')));
+        $photo = !empty($_SESSION['photo']) ? basename((string)$_SESSION['photo']) : 'default.png';
+
+        return [
+            'id'            => (int)($_SESSION['user_id'] ?? 0),
+            'username'      => (string)($_SESSION['username'] ?? ''),
+            'full_name'     => (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? ''),
+            'email'         => (string)($_SESSION['email'] ?? ''),
+            'role'          => $role,
+            'photo'         => $photo,
+            'photo_url'     => '/img/userspic/' . rawurlencode($photo),
+            'portal_prefix' => RoleGuard::portalPrefixForRole($role),
+        ];
+    }
+}

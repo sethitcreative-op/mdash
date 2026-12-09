@@ -1,0 +1,33 @@
+import { API_ENDPOINTS } from '../config/endpoints';
+import { apiGet, apiPostFormUrlEncoded } from '../lib/api';
+
+export const trackerService = {
+  list: (action: string, params: Record<string, string | number | boolean | null | undefined>) =>
+    apiGet<{ success: boolean; data: { rows: any[]; total: number } }>(API_ENDPOINTS.trackers.list, {
+      action,
+      ...params,
+    }),
+
+  saveMainTracker: (payload: Record<string, string>) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.updateMain, payload),
+
+  deleteMainTracker: (trackerId: number) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.deleteMain, { tracker_id: trackerId }),
+
+  fetchMainTrackerHistory: (id: number) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.updateMain, { action: 'fetch_history', id }),
+
+  exportMainTrackerCsvUrl: (q: string, startDate: string, endDate: string) =>
+    `${API_ENDPOINTS.trackers.updateMain}?action=export_csv&search=${encodeURIComponent(q)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
+
+  saveProcessTracker: (payload: Record<string, string | number>) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.processTracker, { action: 'save', ...payload }),
+
+  deleteProcessTracker: (id: number) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.processTracker, { action: 'delete', id }),
+
+  addTransaction: (payload: Record<string, string>) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.addTransaction, payload),
+
+  exportSalesOrdersCsvUrl: () => API_ENDPOINTS.trackers.exportSalesOrdersCsv,
+};
