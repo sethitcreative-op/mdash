@@ -1,0 +1,14 @@
+{
+    "name": "mdash/backend",
+    "description": "MDash & OneUp ERP Pure-PHP Backend",
+    "type": "project",
+    "require": {
+        "php": ">=8.0",
+        "phpmailer/phpmailer": "^7.0",
+        "setasign/fpdf": "^1.8",
+        "smalot/pdfparser": "^2.12"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
