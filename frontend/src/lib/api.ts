@@ -50,23 +50,24 @@ async function coreRequest<T = any>(
     });
 
     const ct = res.headers.get('content-type') || '';
-    const isJson = ct.includes('application/json');
+    const isJson = ct.toLowerCase().includes('application/json');
     let data: any = null;
     if (isJson) {
       const raw = await res.text();
-      if (raw.trim() !== '') {
+      const cleaned = raw.replace(/^\uFEFF/, '').trim();
+      if (cleaned !== '') {
         try {
-          data = JSON.parse(raw);
+          data = JSON.parse(cleaned);
         } catch {
           throw new ApiError('Server returned an invalid JSON response.', res.status, raw);
         }
       }
     } else {
       const text = await res.text();
-      const trimmed = text.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      const cleaned = text.replace(/^\uFEFF/, '').trim();
+      if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
         try {
-          data = JSON.parse(trimmed);
+          data = JSON.parse(cleaned);
         } catch {
           data = text;
         }
@@ -92,6 +93,13 @@ async function coreRequest<T = any>(
     }
 
     if (res.status !== 204 && (typeof data !== 'object' || data === null)) {
+      const cleaned = typeof data === 'string' ? data.replace(/^\uFEFF/, '').trim() : '';
+      if (cleaned === '') {
+        throw new ApiError(`Server returned an empty response (${res.status}).`, res.status, data);
+      }
+      if (/^(?:<!doctype\s+html|<html[\s>])/i.test(cleaned)) {
+        throw new ApiError('Server returned HTML instead of JSON. Please verify the PHP API backend is reachable.', res.status, data);
+      }
       throw new ApiError('Unexpected non-JSON response from server.', res.status, data);
     }
 

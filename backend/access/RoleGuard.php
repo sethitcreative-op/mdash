@@ -39,13 +39,16 @@ class RoleGuard
 
             http_response_code(403);
             if ($expectsJson) {
+                while (ob_get_level() > 0) {
+                    @ob_end_clean();
+                }
                 if (!headers_sent()) {
-                    header('Content-Type: application/json');
+                    header('Content-Type: application/json; charset=UTF-8');
                 }
                 echo json_encode([
                     'success' => false,
                     'message' => 'Access denied.',
-                ]);
+                ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
                 exit;
             }
 

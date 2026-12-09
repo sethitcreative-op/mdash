@@ -125,8 +125,8 @@ class AuthService
 
                     $_SESSION['temp_user_id']   = (int)$row['emp_id'];
                     $_SESSION['temp_email']     = strtolower(trim((string)($row['email'] ?? $email))) ?: $email;
-                    $_SESSION['temp_user_type'] = $row['emp_type'];
-                    $_SESSION['temp_user_name'] = $row['emp_name'];
+                    $_SESSION['temp_user_type'] = $row['emp_type'] ?? '';
+                    $_SESSION['temp_user_name'] = $row['emp_name'] ?? '';
 
                     $now = new DateTime('now', new DateTimeZone('Asia/Manila'));
                     $expiry = new DateTime('tomorrow 7:00', new DateTimeZone('Asia/Manila'));
@@ -158,9 +158,9 @@ class AuthService
                         $otpExpiry = $expiry->format('Y-m-d H:i:s');
                         $expiryDisplay = $expiry->format('F j, Y \a\t g:i A');
 
-                        $safeEmpUser = htmlspecialchars((string)$row['emp_user'], ENT_QUOTES, 'UTF-8');
-                        $safeEmpName = htmlspecialchars((string)$row['emp_name'], ENT_QUOTES, 'UTF-8');
-                        $safeSubjectName = preg_replace('/[\r\n]+/', ' ', (string)$row['emp_name']);
+                        $safeEmpUser = htmlspecialchars((string)($row['emp_user'] ?? ''), ENT_QUOTES, 'UTF-8');
+                        $safeEmpName = htmlspecialchars((string)($row['emp_name'] ?? ''), ENT_QUOTES, 'UTF-8');
+                        $safeSubjectName = preg_replace('/[\r\n]+/', ' ', (string)($row['emp_name'] ?? ''));
 
                         $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
                         try {
@@ -169,8 +169,11 @@ class AuthService
                             $mail->SMTPAuth   = true;
                             $mail->Username   = $smtpUser;
                             $mail->Password   = $smtpPass;
-                            $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+                            $mail->SMTPSecure = ($smtpPort === 465)
+                                ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+                                : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
                             $mail->Port       = $smtpPort;
+                            $mail->Timeout    = 15;
 
                             $mail->setFrom($smtpUser, 'MDASH AUTHENTICATION');
                             $mail->addAddress($adminEmail);
@@ -308,11 +311,11 @@ class AuthService
                 $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
                 $_SESSION['logged_in']  = true;
                 $_SESSION['user_id']    = (int)$user['emp_id'];
-                $_SESSION['full_name']  = $user['emp_name'];
-                $_SESSION['user_type']  = strtoupper(trim((string)$user['emp_type']));
-                $_SESSION['username']   = $user['emp_user'];
-                $_SESSION['email']      = $user['email'];
-                $_SESSION['photo']      = $user['photo'];
+                $_SESSION['full_name']  = $user['emp_name'] ?? '';
+                $_SESSION['user_type']  = strtoupper(trim((string)($user['emp_type'] ?? '')));
+                $_SESSION['username']   = $user['emp_user'] ?? '';
+                $_SESSION['email']      = $user['email'] ?? '';
+                $_SESSION['photo']      = $user['photo'] ?? '';
 
                 $nowManila = new DateTime('now', new DateTimeZone('Asia/Manila'));
                 $sessionExpiry = new DateTime('tomorrow 7:00', new DateTimeZone('Asia/Manila'));

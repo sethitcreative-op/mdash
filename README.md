@@ -18,8 +18,8 @@ Merged React + Pure-PHP architecture.
   - `src/features/` — Feature-organized UI modules (`auth`, `dashboard`, `erp`, `customers`, `payments`, `trackers`, `aging`, `credit-memos`, `chat`, `training`, `logs`, `users`, `junk-files`)
   - `src/components/` — Shared UI components (`AppShell`, `Modal`, `Pagination`, `StatusBadge`, `ChangePasswordModal`)
   - `src/types/` — Domain-split TypeScript types
-- `public/` — Unified HTTP web root
-  - `app/` — Compiled React production bundle (`npm run build`)
+  - `dist/` — Compiled React production bundle (`npm run build`)
+- `public/` — Unified HTTP web root (also serves `frontend/dist/` assets/entry or uploaded `dist/` files)
   - `api/` — API entrypoints & front-controller router
   - `access/` — Role-scoped PHP backend endpoints (`admin`, `receivable`, `operations`, `acc`, `mem`)
   - `table_settings/` — Endpoint shims delegating to `backend/`
@@ -35,7 +35,8 @@ Merged React + Pure-PHP architecture.
 ## Hostinger Deployment
 
 1. Upload the contents of `public/` into `domains/<yourdomain>/public_html/` (including `.htaccess`).
-2. Upload `backend/` into `domains/<yourdomain>/backend/` (one level above `public_html/`).
-3. Create `domains/<yourdomain>/config.php` (from `config.php.example`) or `config.ini` (from `config.ini.example`) with your Hostinger MySQL `host` (`localhost` or the MySQL host in hPanel), `port` (`3306`), `user` (`uXXXXXXXXX_...`), `pass`, `name` (`uXXXXXXXXX_...`), `app_key` (or 64-hex-char `encryption_key`), `cors.allowed_origin`, and optional `email` SMTP credentials.
-4. Import your base SQL schema and `backend/database/migrations/001_audit_and_oneup_erp.sql` in Hostinger phpMyAdmin.
-5. Ensure `backend/storage/` is writable (`755`) and install PHP Composer packages (`smalot/pdfparser` and `phpmailer/phpmailer`) inside `backend/` if PDF parsing or SMTP emails are used.
+2. Upload the contents of `frontend/dist/` (`index.html` and `assets/`) into `domains/<yourdomain>/public_html/` (or inside `public_html/dist/`).
+3. Upload `backend/` into `domains/<yourdomain>/backend/` (one level above `public_html/`).
+4. Create `domains/<yourdomain>/config.php` (from `config.php.example`) or `config.ini` (from `config.ini.example`) with your Hostinger MySQL `host` (`localhost` or the MySQL host in hPanel), `port` (`3306`), `user` (`uXXXXXXXXX_...`), `pass`, `name` (`uXXXXXXXXX_...`), `app_key` (or 64-hex-char `encryption_key`), `cors.allowed_origin`, and optional `email` SMTP credentials.
+5. Import your base SQL schema and `backend/database/migrations/001_audit_and_oneup_erp.sql` in Hostinger phpMyAdmin.
+6. Ensure `backend/storage/` is writable (`755`) and install PHP Composer packages (`smalot/pdfparser` and `phpmailer/phpmailer`) inside `backend/` if PDF parsing or SMTP emails are used.

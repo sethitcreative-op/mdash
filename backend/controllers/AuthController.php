@@ -17,17 +17,17 @@ class AuthController extends BaseController
 {
     public static function handleLogin(): void
     {
-        mdash_start_session();
-        if (!headers_sent()) {
-            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-            header('Pragma: no-cache');
-            header('Expires: 0');
-        }
-
-        self::requirePost();
-        verify_csrf_token();
-
         try {
+            mdash_start_session();
+            if (!headers_sent()) {
+                header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+                header('Pragma: no-cache');
+                header('Expires: 0');
+            }
+
+            self::requirePost();
+            verify_csrf_token();
+
             $conn = Connection::getConnection();
             $input = self::readJsonOrPost();
             $result = AuthService::handleLoginStep($conn, $input);
@@ -40,20 +40,25 @@ class AuthController extends BaseController
 
     public static function handleSession(): void
     {
-        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-        $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
-        $action = strtolower(trim((string)($_GET['action'] ?? $input['action'] ?? 'status')));
+        try {
+            $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+            $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
+            $action = strtolower(trim((string)($_GET['action'] ?? $input['action'] ?? 'status')));
 
-        if ($method === 'POST' || $action === 'logout') {
-            if ($method === 'POST') {
-                verify_csrf_token();
+            if ($method === 'POST' || $action === 'logout') {
+                if ($method === 'POST') {
+                    verify_csrf_token();
+                }
+                if ($action === 'logout') {
+                    self::jsonRaw(AuthService::logout());
+                }
             }
-            if ($action === 'logout') {
-                self::jsonRaw(AuthService::logout());
-            }
+
+            self::jsonRaw(AuthService::getSessionResponse());
+        } catch (\Throwable $e) {
+            error_log('AuthController::handleSession error: ' . $e->getMessage());
+            self::jsonError('Unable to check session status.', 500);
         }
-
-        self::jsonRaw(AuthService::getSessionResponse());
     }
 
     public static function handleChangeOwnPassword(): void

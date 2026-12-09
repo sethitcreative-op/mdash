@@ -32,6 +32,77 @@ if (!defined('MDASH_VENDOR_AUTOLOAD')) {
 
 require_once __DIR__ . '/config.php';
 
+if (!function_exists('mdash_is_api_request')) {
+    function mdash_is_api_request(): bool
+    {
+        if (PHP_SAPI === 'cli') {
+            return false;
+        }
+        $uriPath = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+        $isAjax = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+        return $isAjax
+            || strpos($accept, 'application/json') !== false
+            || preg_match('#^/api(/|$)#i', $uriPath) === 1;
+    }
+}
+
+if (!function_exists('mdash_bootstrap_api_error_handling')) {
+    function mdash_bootstrap_api_error_handling(): void
+    {
+        static $initialized = false;
+        if ($initialized || !mdash_is_api_request()) {
+            return;
+        }
+        $initialized = true;
+
+        // Prevent PHP notices/warnings from leaking HTML into JSON API responses.
+        @ini_set('display_errors', '0');
+        @ini_set('html_errors', '0');
+
+        $uriPath = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        $isApiPath = preg_match('#^/api(/|$)#i', $uriPath) === 1;
+        if ($isApiPath && ob_get_level() === 0) {
+            ob_start();
+        }
+
+        register_shutdown_function(static function () use ($isApiPath): void {
+            $err = error_get_last();
+            $fatalTypes = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR];
+            if ($err === null || !in_array($err['type'], $fatalTypes, true)) {
+                return;
+            }
+
+            error_log(sprintf(
+                'MDash API fatal error [%d]: %s in %s:%d',
+                $err['type'],
+                $err['message'] ?? '',
+                $err['file'] ?? '',
+                $err['line'] ?? 0
+            ));
+
+            while (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
+
+            if (!headers_sent()) {
+                http_response_code(500);
+                header('Content-Type: application/json; charset=UTF-8');
+            }
+
+            if ($isApiPath || !headers_sent()) {
+                echo json_encode([
+                    'success' => false,
+                    'status'  => 'error',
+                    'message' => 'A server error occurred while processing the request.',
+                ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            }
+        });
+    }
+}
+
+mdash_bootstrap_api_error_handling();
+
 if (!function_exists('mdash_apply_cors')) {
     function mdash_apply_cors(): void
     {
@@ -71,26 +142,40 @@ if (!function_exists('mdash_apply_cors')) {
 
 mdash_apply_cors();
 
-if (@is_file(MDASH_VENDOR_AUTOLOAD)) {
-    $vendorFilesIndex = MDASH_BACKEND_ROOT . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
-    $vendorReady = true;
-    if (@is_file($vendorFilesIndex)) {
-        $requiredVendorFiles = @require $vendorFilesIndex;
-        if (is_array($requiredVendorFiles)) {
-            foreach ($requiredVendorFiles as $vendorFile) {
-                if (!is_string($vendorFile) || !@is_file($vendorFile)) {
-                    $vendorReady = false;
-                    break;
+if (!function_exists('mdash_load_vendor_autoload')) {
+    function mdash_load_vendor_autoload(): bool
+    {
+        static $attempted = false;
+        static $loaded = false;
+        if ($attempted) {
+            return $loaded;
+        }
+        $attempted = true;
+
+        if (!@is_file(MDASH_VENDOR_AUTOLOAD)) {
+            return false;
+        }
+
+        $vendorFilesIndex = MDASH_BACKEND_ROOT . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
+        if (@is_file($vendorFilesIndex)) {
+            $requiredVendorFiles = @require $vendorFilesIndex;
+            if (is_array($requiredVendorFiles)) {
+                foreach ($requiredVendorFiles as $vendorFile) {
+                    if (!is_string($vendorFile) || !@is_file($vendorFile)) {
+                        error_log('WARNING: Composer vendor packages are incomplete in ' . MDASH_BACKEND_ROOT . '/vendor; run composer install in backend/ for PDF/SMTP features.');
+                        return false;
+                    }
                 }
             }
         }
-    }
-    if ($vendorReady) {
+
         require_once MDASH_VENDOR_AUTOLOAD;
-    } else {
-        error_log('WARNING: Composer vendor packages are incomplete in ' . MDASH_BACKEND_ROOT . '/vendor; run composer install in backend/ for PDF/SMTP features.');
+        $loaded = true;
+        return true;
     }
 }
+
+mdash_load_vendor_autoload();
 
 spl_autoload_register(static function (string $class): void {
     $prefix = 'Mdash\\';

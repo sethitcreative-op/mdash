@@ -61,15 +61,18 @@ if (!function_exists('verify_csrf_token')) {
             : '';
 
         if ($submitted === '' || $stored === '' || !hash_equals($stored, $submitted)) {
+            while (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
             http_response_code(403);
             if (!headers_sent()) {
-                header('Content-Type: application/json');
+                header('Content-Type: application/json; charset=UTF-8');
             }
             echo json_encode([
                 'success' => false,
                 'status'  => 'error',
                 'message' => 'Invalid security token. Please refresh the page and try again.',
-            ]);
+            ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             exit;
         }
     }

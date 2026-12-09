@@ -9,14 +9,17 @@ require_once dirname(__DIR__) . '/bootstrap/app.php';
 try {
     $conn = \Mdash\Database\Connection::getConnection();
 } catch (\Throwable $e) {
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
     http_response_code(500);
     if (!headers_sent()) {
-        header('Content-Type: application/json');
+        header('Content-Type: application/json; charset=UTF-8');
     }
     die(json_encode([
         'success' => false,
         'status'  => 'error',
         'error'   => $e->getMessage(),
         'message' => $e->getMessage(),
-    ]));
+    ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
 }

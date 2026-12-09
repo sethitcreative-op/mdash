@@ -9,11 +9,24 @@ class BaseController
 {
     public static function jsonRaw(array $payload, int $status = 200): void
     {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) {
+            error_log('BaseController::jsonRaw json_encode failed: ' . json_last_error_msg());
+            $status = 500;
+            $json = json_encode([
+                'success' => false,
+                'status'  => 'error',
+                'message' => 'Failed to encode server response.',
+            ]);
+        }
         http_response_code($status);
         if (!headers_sent()) {
             header('Content-Type: application/json; charset=UTF-8');
         }
-        echo json_encode($payload);
+        echo $json;
         exit;
     }
 
