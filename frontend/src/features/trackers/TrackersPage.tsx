@@ -288,8 +288,8 @@ export const TrackersPage: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Trackers &amp; Order Logs</h1>
-          <p className="text-sm text-slate-500">Main Tracker, Open Invoices, Process Queue, Legacy SOs &amp; Transactions</p>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Trackers &amp; Order Logs</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Main Tracker, Open Invoices, Process Queue, Legacy SOs &amp; Transactions</p>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -297,22 +297,22 @@ export const TrackersPage: React.FC = () => {
             <>
               <a
                 href={trackerService.exportMainTrackerCsvUrl(q, startDate, endDate)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
               >
                 <Download className="w-3.5 h-3.5" /> CSV
               </a>
-              <button type="button" onClick={() => openMtModal(null)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold">
+              <button type="button" onClick={() => openMtModal(null)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
                 <Plus className="w-4 h-4" /> Add Main Tracker
               </button>
             </>
           )}
           {tab === 'process' && (
-            <button type="button" onClick={() => openPtModal(null)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold">
+            <button type="button" onClick={() => openPtModal(null)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
               <Plus className="w-4 h-4" /> Add Process Entry
             </button>
           )}
           {tab === 'sales_orders' && (
-            <a href={trackerService.exportSalesOrdersCsvUrl()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold">
+            <a href={trackerService.exportSalesOrdersCsvUrl()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700">
               <Download className="w-4 h-4" /> Export SO CSV
             </a>
           )}
@@ -323,7 +323,7 @@ export const TrackersPage: React.FC = () => {
                 ensureCustomers();
                 setTrModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800"
             >
               <Plus className="w-4 h-4" /> Add Transaction
             </button>
@@ -341,7 +341,7 @@ export const TrackersPage: React.FC = () => {
             className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
               tab === t.key
                 ? 'bg-brand-800 border-brand-800 text-white'
-                : 'bg-white border-slate-200 text-slate-600 hover:border-brand-600'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-600 dark:hover:border-brand-500'
             }`}
           >
             {t.label}
@@ -350,7 +350,7 @@ export const TrackersPage: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap gap-3 items-center">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap gap-3 items-center">
         <input
           type="text"
           value={q}
@@ -359,12 +359,12 @@ export const TrackersPage: React.FC = () => {
             setQ(e.target.value);
           }}
           placeholder="Search account, invoice #, status, notes..."
-          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
         />
-        <input type="date" value={startDate} onChange={(e) => { setPage(1); setStartDate(e.target.value); }} className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white" />
-        <input type="date" value={endDate} onChange={(e) => { setPage(1); setEndDate(e.target.value); }} className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white" />
+        <input type="date" value={startDate} onChange={(e) => { setPage(1); setStartDate(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" />
+        <input type="date" value={endDate} onChange={(e) => { setPage(1); setEndDate(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" />
         {tab === 'process' && (
-          <select value={ptFilter} onChange={(e) => { setPage(1); setPtFilter(e.target.value as any); }} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white">
+          <select value={ptFilter} onChange={(e) => { setPage(1); setPtFilter(e.target.value as any); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
             <option value="all">All Queue</option>
             <option value="pending">Pending Only</option>
             <option value="processed">Processed Only</option>
@@ -373,11 +373,11 @@ export const TrackersPage: React.FC = () => {
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           {isMainTab && (
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
                 <tr>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Account</th>
@@ -389,27 +389,27 @@ export const TrackersPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading ? (
-                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500">Loading...</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
                 ) : !rows.length ? (
-                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500">No entries found.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No entries found.</td></tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.mgptracker_id} className="hover:bg-slate-50">
+                    <tr key={r.mgptracker_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 text-xs">{fmtDate(r.date)}</td>
-                      <td className="px-4 py-3 font-semibold">{r.account_name}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.account_name}</td>
                       <td className="px-4 py-3 font-mono text-xs">{r.inv_no}</td>
                       <td className="px-4 py-3 text-right font-semibold">{fmtMoney(String(r.total_amount || '0').replace(/,/g, ''))}</td>
                       <td className="px-4 py-3"><StatusBadge status={r.payment_status} /></td>
                       <td className="px-4 py-3 text-xs">{r.delivery_status || '—'}</td>
                       <td className="px-4 py-3 text-xs">{r.uploaded_by_name || '—'}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => openMtModal(r)} className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">Edit</button>
-                        <button type="button" onClick={() => openHistory(r.mgptracker_id, r.inv_no)} className="p-1.5 rounded-lg border border-slate-300 text-slate-600" title="History">
+                        <button type="button" onClick={() => openMtModal(r)} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">Edit</button>
+                        <button type="button" onClick={() => openHistory(r.mgptracker_id, r.inv_no)} className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800" title="History">
                           <History className="w-3.5 h-3.5" />
                         </button>
-                        <button type="button" onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)} className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50" title="Delete">
+                        <button type="button" onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)} className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40" title="Delete">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </td>
@@ -422,7 +422,7 @@ export const TrackersPage: React.FC = () => {
 
           {tab === 'process' && (
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
                 <tr>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Pharmacy</th>
@@ -433,23 +433,23 @@ export const TrackersPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">Loading...</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
                 ) : !rows.length ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">No entries found.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No entries found.</td></tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.proc_trackerid} className="hover:bg-slate-50">
+                    <tr key={r.proc_trackerid} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 text-xs">{fmtDate(r.date)}</td>
-                      <td className="px-4 py-3 font-semibold">{r.pharmacy_name}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.pharmacy_name}</td>
                       <td className="px-4 py-3 font-mono text-xs">{r.inv_number}</td>
                       <td className="px-4 py-3 font-mono text-xs">{r.ccdigit || '—'}</td>
                       <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.processed_amount)}</td>
                       <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => openPtModal(r)} className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">Edit</button>
-                        <button type="button" onClick={() => deleteProcessTracker(r.proc_trackerid)} className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50">
+                        <button type="button" onClick={() => openPtModal(r)} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">Edit</button>
+                        <button type="button" onClick={() => deleteProcessTracker(r.proc_trackerid)} className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </td>
@@ -462,7 +462,7 @@ export const TrackersPage: React.FC = () => {
 
           {tab === 'sales_orders' && (
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
                 <tr>
                   <th className="px-4 py-3">Sales Date</th>
                   <th className="px-4 py-3">Order No</th>
@@ -473,22 +473,22 @@ export const TrackersPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">PDF</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">Loading...</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
                 ) : !rows.length ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">No legacy sales orders found.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No legacy sales orders found.</td></tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.sales_order} className="hover:bg-slate-50">
+                    <tr key={r.sales_order} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 text-xs">{fmtDate(r.sales_date)}</td>
-                      <td className="px-4 py-3 font-mono font-semibold text-brand-700">{r.order_no}</td>
+                      <td className="px-4 py-3 font-mono font-semibold text-brand-700 dark:text-brand-400">{r.order_no}</td>
                       <td className="px-4 py-3 font-medium">{r.account_name}</td>
                       <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.total_amount)}</td>
                       <td className="px-4 py-3"><StatusBadge status={r.payment_status} /></td>
                       <td className="px-4 py-3"><StatusBadge status={r.delivery_status} /></td>
                       <td className="px-4 py-3 text-right">
-                        <a href={r.download_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">PDF</a>
+                        <a href={r.download_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">PDF</a>
                       </td>
                     </tr>
                   ))
@@ -499,7 +499,7 @@ export const TrackersPage: React.FC = () => {
 
           {tab === 'transactions' && (
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
                 <tr>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Trans #</th>
@@ -510,18 +510,18 @@ export const TrackersPage: React.FC = () => {
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">Loading...</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
                 ) : !rows.length ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">No transactions found.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No transactions found.</td></tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.trans_id} className="hover:bg-slate-50">
+                    <tr key={r.trans_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 text-xs">{fmtDate(r.trans_date)}</td>
                       <td className="px-4 py-3 font-mono text-xs">{r.trans_no}</td>
                       <td className="px-4 py-3 font-mono text-xs">{r.trans_invoice || '—'}</td>
-                      <td className="px-4 py-3 font-semibold">{r.pharmacy_name || r.customer_name || '—'}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.pharmacy_name || r.customer_name || '—'}</td>
                       <td className="px-4 py-3 text-xs">{r.card_used || ''} {r.trans_cc ? `•••• ${r.trans_cc}` : ''}</td>
                       <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.trans_sales)}</td>
                       <td className="px-4 py-3"><StatusBadge status={r.trans_status} /></td>
@@ -540,56 +540,56 @@ export const TrackersPage: React.FC = () => {
         <form onSubmit={saveMainTracker} className="space-y-3 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Date *</label>
-              <input type="date" required value={mtDate} onChange={(e) => setMtDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Date *</label>
+              <input type="date" required value={mtDate} onChange={(e) => setMtDate(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Invoice # *</label>
-              <input type="text" required value={mtInv} onChange={(e) => setMtInv(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Invoice # *</label>
+              <input type="text" required value={mtInv} onChange={(e) => setMtInv(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Account / Pharmacy *</label>
-            <input type="text" required list="mtCustList" value={mtAccount} onChange={(e) => setMtAccount(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Account / Pharmacy *</label>
+            <input type="text" required list="mtCustList" value={mtAccount} onChange={(e) => setMtAccount(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
             <datalist id="mtCustList">
               {customers.map((c) => <option key={c.customer_id} value={c.customer_name} />)}
             </datalist>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Amount</label>
-              <input type="number" step="0.01" value={mtAmt} onChange={(e) => setMtAmt(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Amount</label>
+              <input type="number" step="0.01" value={mtAmt} onChange={(e) => setMtAmt(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Status</label>
-              <input type="text" value={mtPayStat} onChange={(e) => setMtPayStat(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Status</label>
+              <input type="text" value={mtPayStat} onChange={(e) => setMtPayStat(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Status</label>
-              <input type="text" value={mtDelStat} onChange={(e) => setMtDelStat(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Delivery Status</label>
+              <input type="text" value={mtDelStat} onChange={(e) => setMtDelStat(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
-            <textarea rows={2} value={mtNotes} onChange={(e) => setMtNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Notes</label>
+            <textarea rows={2} value={mtNotes} onChange={(e) => setMtNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setMtModal({ open: false, row: null })} className="px-4 py-2 rounded-lg border border-slate-300">Cancel</button>
-            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold disabled:opacity-50">Save</button>
+            <button type="button" onClick={() => setMtModal({ open: false, row: null })} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
+            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 disabled:opacity-50">Save</button>
           </div>
         </form>
       </Modal>
 
       {/* Main Tracker History Modal */}
       <Modal open={histModal.open} onClose={() => setHistModal({ open: false, inv: '', logs: [] })} title={`Audit History — ${histModal.inv}`} size="md">
-        <div className="space-y-2 max-h-80 overflow-y-auto">
+        <div className="space-y-2 max-h-80 overflow-y-auto erp-scroll-thin">
           {!histModal.logs.length ? (
-            <div className="text-xs text-slate-500 text-center py-6">No field history found.</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">No field history found.</div>
           ) : (
             histModal.logs.map((l, idx) => (
-              <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                <div className="font-semibold text-slate-400">{l.formatted_date}</div>
-                <div className="text-slate-800 mt-0.5">{l.description}</div>
+              <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
+                <div className="font-semibold text-slate-400 dark:text-slate-500">{l.formatted_date}</div>
+                <div className="text-slate-800 dark:text-slate-200 mt-0.5">{l.description}</div>
               </div>
             ))
           )}
@@ -600,15 +600,15 @@ export const TrackersPage: React.FC = () => {
       <Modal open={ptModal.open} onClose={() => setPtModal({ open: false, row: null })} title={ptModal.row ? 'Edit Process Tracker Record' : 'New Process Tracker Record'} size="md">
         <form onSubmit={saveProcessTracker} className="space-y-3 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="date" required value={ptDate} onChange={(e) => setPtDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" required placeholder="Pharmacy Name" list="ptCustList" value={ptPharmacy} onChange={(e) => setPtPharmacy(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="date" required value={ptDate} onChange={(e) => setPtDate(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
+            <input type="text" required placeholder="Pharmacy Name" list="ptCustList" value={ptPharmacy} onChange={(e) => setPtPharmacy(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
             <datalist id="ptCustList">{customers.map((c) => <option key={c.customer_id} value={c.customer_name} />)}</datalist>
-            <input type="text" required placeholder="Invoice Number" value={ptInv} onChange={(e) => setPtInv(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" placeholder="CC Last 4 Digits" value={ptCc} onChange={(e) => setPtCc(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="number" step="0.01" placeholder="Processed Amount" value={ptAmt} onChange={(e) => setPtAmt(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" placeholder="Authorized By" value={ptAuthBy} onChange={(e) => setPtAuthBy(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" placeholder="Transaction Number" value={ptTransNo} onChange={(e) => setPtTransNo(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <select value={ptStatus} onChange={(e) => setPtStatus(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+            <input type="text" required placeholder="Invoice Number" value={ptInv} onChange={(e) => setPtInv(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="text" placeholder="CC Last 4 Digits" value={ptCc} onChange={(e) => setPtCc(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="number" step="0.01" placeholder="Processed Amount" value={ptAmt} onChange={(e) => setPtAmt(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="text" placeholder="Authorized By" value={ptAuthBy} onChange={(e) => setPtAuthBy(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="text" placeholder="Transaction Number" value={ptTransNo} onChange={(e) => setPtTransNo(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <select value={ptStatus} onChange={(e) => setPtStatus(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
               <option value="Pending">Pending</option>
               <option value="PAID">PAID</option>
               <option value="WEBSITE PAID">WEBSITE PAID</option>
@@ -618,11 +618,11 @@ export const TrackersPage: React.FC = () => {
               <option value="Cancelled">Cancelled</option>
             </select>
           </div>
-          <input type="email" placeholder="Receipt Email" value={ptEmail} onChange={(e) => setPtEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-          <textarea rows={2} placeholder="Notes" value={ptNotes} onChange={(e) => setPtNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <input type="email" placeholder="Receipt Email" value={ptEmail} onChange={(e) => setPtEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+          <textarea rows={2} placeholder="Notes" value={ptNotes} onChange={(e) => setPtNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setPtModal({ open: false, row: null })} className="px-4 py-2 rounded-lg border border-slate-300">Cancel</button>
-            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold">Save</button>
+            <button type="button" onClick={() => setPtModal({ open: false, row: null })} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
+            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800">Save</button>
           </div>
         </form>
       </Modal>
@@ -630,31 +630,31 @@ export const TrackersPage: React.FC = () => {
       {/* Add Transaction Modal */}
       <Modal open={trModalOpen} onClose={() => setTrModalOpen(false)} title="Record Card / ACH Transaction" size="md">
         <form onSubmit={saveTransaction} className="space-y-3 text-sm">
-          <select required value={trCustId} onChange={(e) => setTrCustId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+          <select required value={trCustId} onChange={(e) => setTrCustId(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
             <option value="">-- Select Customer --</option>
             {customers.map((c) => <option key={c.customer_id} value={c.customer_id}>{c.customer_name}</option>)}
           </select>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="date" required value={trDate} onChange={(e) => setTrDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" required placeholder="Transaction # *" value={trNo} onChange={(e) => setTrNo(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" placeholder="Invoice #" value={trInv} onChange={(e) => setTrInv(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="number" step="0.01" placeholder="Amount ($)" value={trSales} onChange={(e) => setTrSales(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" placeholder="Card Type (VISA/MC)" value={trCardUsed} onChange={(e) => setTrCardUsed(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-            <input type="text" maxLength={4} placeholder="Last 4 Digits" value={trLast4} onChange={(e) => setTrLast4(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="date" required value={trDate} onChange={(e) => setTrDate(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
+            <input type="text" required placeholder="Transaction # *" value={trNo} onChange={(e) => setTrNo(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="text" placeholder="Invoice #" value={trInv} onChange={(e) => setTrInv(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="number" step="0.01" placeholder="Amount ($)" value={trSales} onChange={(e) => setTrSales(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="text" placeholder="Card Type (VISA/MC)" value={trCardUsed} onChange={(e) => setTrCardUsed(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+            <input type="text" maxLength={4} placeholder="Last 4 Digits" value={trLast4} onChange={(e) => setTrLast4(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <select value={trStatus} onChange={(e) => setTrStatus(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+            <select value={trStatus} onChange={(e) => setTrStatus(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
               <option value="SUCCESS">SUCCESS</option>
               <option value="DECLINED">DECLINED</option>
               <option value="REFUND">REFUND</option>
               <option value="CARD INVALID">CARD INVALID</option>
               <option value="PENDING">PENDING</option>
             </select>
-            <input type="text" placeholder="Processed By / Note" value={trSign} onChange={(e) => setTrSign(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="text" placeholder="Processed By / Note" value={trSign} onChange={(e) => setTrSign(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setTrModalOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300">Cancel</button>
-            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold">Save Transaction</button>
+            <button type="button" onClick={() => setTrModalOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
+            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800">Save Transaction</button>
           </div>
         </form>
       </Modal>

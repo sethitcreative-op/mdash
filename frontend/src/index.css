@@ -3,8 +3,16 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900;
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100;
   }
 }
 
@@ -16,4 +24,12 @@
 .erp-scroll-thin::-webkit-scrollbar-thumb {
   background: #cbd5e1;
   border-radius: 999px;
+}
+
+.dark .erp-scroll-thin::-webkit-scrollbar-thumb {
+  background: #475569;
+}
+
+.dark .erp-scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
 }

@@ -104,8 +104,8 @@ export const CustomersPage: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Customers &amp; Pharmacies</h1>
-          <p className="text-sm text-slate-500">Unified directory with notes, payment profiles, invoices, and orders</p>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Customers &amp; Pharmacies</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Unified directory with notes, payment profiles, invoices, and orders</p>
         </div>
         <button
           type="button"
@@ -117,9 +117,9 @@ export const CustomersPage: React.FC = () => {
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap gap-3 items-center">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-2.5" />
           <input
             type="text"
             value={q}
@@ -128,7 +128,7 @@ export const CustomersPage: React.FC = () => {
               setQ(e.target.value);
             }}
             placeholder="Search name, CUS#, DBA, phone, email..."
-            className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm focus:border-brand-600 focus:outline-none"
+            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 pl-9 pr-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
           />
         </div>
         <select
@@ -137,7 +137,7 @@ export const CustomersPage: React.FC = () => {
             setPage(1);
             setStatus(e.target.value);
           }}
-          className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
         >
           <option value="All">All Statuses</option>
           <option value="ACTIVE">ACTIVE</option>
@@ -150,7 +150,7 @@ export const CustomersPage: React.FC = () => {
             setPage(1);
             setRep(e.target.value);
           }}
-          className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
         >
           <option value="All">All Account Owners</option>
           {reps.map((r) => (
@@ -160,10 +160,10 @@ export const CustomersPage: React.FC = () => {
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase">
+            <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
               <tr>
                 <th className="px-4 py-3">No.</th>
                 <th className="px-4 py-3">Pharmacy Name</th>
@@ -174,23 +174,23 @@ export const CustomersPage: React.FC = () => {
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">Loading customers...</td></tr>
+                <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading customers...</td></tr>
               ) : !rows.length ? (
-                <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">No customers matched filters.</td></tr>
+                <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No customers matched filters.</td></tr>
               ) : (
                 rows.map((c) => (
-                  <tr key={c.customer_id} className="hover:bg-slate-50">
+                  <tr key={c.customer_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                     <td className="px-4 py-3 font-mono text-xs">{c.customer_no || '—'}</td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{c.customer_name}</div>
-                      {c.dba && <div className="text-xs text-slate-500">DBA: {c.dba}</div>}
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{c.customer_name}</div>
+                      {c.dba && <div className="text-xs text-slate-500 dark:text-slate-400">DBA: {c.dba}</div>}
                     </td>
                     <td className="px-4 py-3 text-xs font-medium">{c.sales_rep || '—'}</td>
                     <td className="px-4 py-3 text-xs">
                       <div>{c.customer_contact || '—'}</div>
-                      <div className="text-slate-500">{c.customer_phone || c.direct_number || ''}</div>
+                      <div className="text-slate-500 dark:text-slate-400">{c.customer_phone || c.direct_number || ''}</div>
                     </td>
                     <td className="px-4 py-3 text-xs">{c.customer_email || '—'}</td>
                     <td className="px-4 py-3"><StatusBadge status={c.pharmacy_status || 'ACTIVE'} /></td>
@@ -198,14 +198,14 @@ export const CustomersPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => loadDetail(c.customer_id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-brand-700 text-xs font-semibold hover:bg-blue-100"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-brand-900/60"
                       >
                         <Eye className="w-3.5 h-3.5" /> Profile
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditModal({ open: true, id: c.customer_id })}
-                        className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100"
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         Edit
                       </button>
@@ -213,7 +213,7 @@ export const CustomersPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleDeleteCustomer(c.customer_id, c.customer_name)}
-                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                          className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                           title="Archive customer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -238,10 +238,10 @@ export const CustomersPage: React.FC = () => {
         size="xl"
       >
         {!detailData ? (
-          <div className="py-12 text-center text-sm text-slate-500">Loading customer details...</div>
+          <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading customer details...</div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3">
+            <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
               {(
                 [
                   ['overview', 'Overview'],
@@ -257,7 +257,7 @@ export const CustomersPage: React.FC = () => {
                   type="button"
                   onClick={() => setDetailTab(k)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    detailTab === k ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    detailTab === k ? 'bg-brand-700 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   {label}
@@ -267,23 +267,23 @@ export const CustomersPage: React.FC = () => {
 
             {detailTab === 'overview' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <div className="text-xs font-bold uppercase text-slate-500">Contact &amp; Billing</div>
-                  <div><span className="text-slate-500">Contact:</span> {detailData.customer.customer_contact || '—'}</div>
-                  <div><span className="text-slate-500">Phone:</span> {detailData.customer.customer_phone || '—'}</div>
-                  <div><span className="text-slate-500">Email:</span> {detailData.customer.customer_email || '—'}</div>
-                  <div><span className="text-slate-500">Billing Address:</span> {detailData.customer.billing_address || '—'}</div>
-                  <div><span className="text-slate-500">Shipping Address:</span> {detailData.customer.shipping_address || '—'}</div>
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <div className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Contact &amp; Billing</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Contact:</span> {detailData.customer.customer_contact || '—'}</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Phone:</span> {detailData.customer.customer_phone || '—'}</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Email:</span> {detailData.customer.customer_email || '—'}</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Billing Address:</span> {detailData.customer.billing_address || '—'}</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Shipping Address:</span> {detailData.customer.shipping_address || '—'}</div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="text-xs font-bold uppercase text-slate-500">Additional Contacts</div>
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Additional Contacts</div>
                   {!detailData.contacts?.length ? (
-                    <div className="text-xs text-slate-500">No structured contacts recorded yet.</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">No structured contacts recorded yet.</div>
                   ) : (
                     detailData.contacts.map((ct: any) => (
-                      <div key={ct.contact_id} className="text-xs border-b border-slate-200 pb-1.5 last:border-none">
-                        <div className="font-semibold text-slate-900">{ct.contact_name} {ct.role_title ? `(${ct.role_title})` : ''}</div>
-                        <div className="text-slate-500">{ct.email || ''} {ct.phone ? `• ${ct.phone}` : ''}</div>
+                      <div key={ct.contact_id} className="text-xs border-b border-slate-200 dark:border-slate-700 pb-1.5 last:border-none">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{ct.contact_name} {ct.role_title ? `(${ct.role_title})` : ''}</div>
+                        <div className="text-slate-500 dark:text-slate-400">{ct.email || ''} {ct.phone ? `• ${ct.phone}` : ''}</div>
                       </div>
                     ))
                   )}
@@ -299,27 +299,27 @@ export const CustomersPage: React.FC = () => {
                     value={noteInput}
                     onChange={(e) => setNoteInput(e.target.value)}
                     placeholder="Add internal customer note..."
-                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm"
                   />
                   <button
                     type="submit"
                     disabled={savingNote || !noteInput.trim()}
-                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 disabled:opacity-50"
                   >
                     <MessageSquarePlus className="w-4 h-4" /> Add Note
                   </button>
                 </form>
-                <div className="space-y-2 max-h-72 overflow-y-auto">
+                <div className="space-y-2 max-h-72 overflow-y-auto erp-scroll-thin">
                   {!detailData.notes?.length ? (
-                    <div className="text-xs text-slate-500 text-center py-4">No notes yet.</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">No notes yet.</div>
                   ) : (
                     detailData.notes.map((n: any) => (
-                      <div key={n.notes_id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                        <div className="flex justify-between font-semibold text-slate-700">
+                      <div key={n.notes_id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
+                        <div className="flex justify-between font-semibold text-slate-700 dark:text-slate-300">
                           <span>{n.user_name}</span>
-                          <span className="text-slate-400">{n.date}</span>
+                          <span className="text-slate-400 dark:text-slate-500">{n.date}</span>
                         </div>
-                        <p className="text-slate-700 mt-1 whitespace-pre-wrap">{n.notes}</p>
+                        <p className="text-slate-700 dark:text-slate-300 mt-1 whitespace-pre-wrap">{n.notes}</p>
                       </div>
                     ))
                   )}
@@ -330,7 +330,7 @@ export const CustomersPage: React.FC = () => {
             {detailTab === 'payments' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 font-semibold text-slate-500">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2">MOP</th>
                       <th className="px-3 py-2">Terms</th>
@@ -339,9 +339,9 @@ export const CustomersPage: React.FC = () => {
                       <th className="px-3 py-2">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {!detailData.payments?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500">No payment methods on file.</td></tr>
+                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No payment methods on file.</td></tr>
                     ) : (
                       detailData.payments.map((p: any) => (
                         <tr key={p.pay_id}>
@@ -361,7 +361,7 @@ export const CustomersPage: React.FC = () => {
             {detailTab === 'orders' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 font-semibold text-slate-500">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2">Order #</th>
                       <th className="px-3 py-2">Date</th>
@@ -370,9 +370,9 @@ export const CustomersPage: React.FC = () => {
                       <th className="px-3 py-2">Assigned</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {!detailData.sales_orders?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500">No orders found.</td></tr>
+                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No orders found.</td></tr>
                     ) : (
                       detailData.sales_orders.map((s: any) => (
                         <tr key={s.sales_order}>
@@ -392,7 +392,7 @@ export const CustomersPage: React.FC = () => {
             {detailTab === 'invoices' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 font-semibold text-slate-500">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2">Invoice #</th>
                       <th className="px-3 py-2">Status</th>
@@ -401,9 +401,9 @@ export const CustomersPage: React.FC = () => {
                       <th className="px-3 py-2 text-right">File</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {!detailData.invoices?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500">No invoices found.</td></tr>
+                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No invoices found.</td></tr>
                     ) : (
                       detailData.invoices.map((i: any) => (
                         <tr key={i.invoice_id}>
@@ -412,7 +412,7 @@ export const CustomersPage: React.FC = () => {
                           <td className="px-3 py-2">{i.assigned_to || '—'}</td>
                           <td className="px-3 py-2">{fmtDate(i.date_uploaded)}</td>
                           <td className="px-3 py-2 text-right">
-                            <a href={i.download_url} target="_blank" rel="noreferrer" className="text-brand-600 font-semibold hover:underline">PDF</a>
+                            <a href={i.download_url} target="_blank" rel="noreferrer" className="text-brand-600 dark:text-brand-400 font-semibold hover:underline">PDF</a>
                           </td>
                         </tr>
                       ))
@@ -425,7 +425,7 @@ export const CustomersPage: React.FC = () => {
             {detailTab === 'transactions' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 font-semibold text-slate-500">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2">Date</th>
                       <th className="px-3 py-2">Trans #</th>
@@ -434,9 +434,9 @@ export const CustomersPage: React.FC = () => {
                       <th className="px-3 py-2">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {!detailData.transactions?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500">No transactions found.</td></tr>
+                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No transactions found.</td></tr>
                     ) : (
                       detailData.transactions.map((t: any) => (
                         <tr key={t.trans_id}>

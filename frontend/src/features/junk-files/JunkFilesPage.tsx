@@ -20,23 +20,23 @@ export const JunkFilesPage: React.FC = () => {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Junk / Upload Vault Files</h1>
-        <p className="text-sm text-slate-500">Authenticated Admin download stream for archived files</p>
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Junk / Upload Vault Files</h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400">Authenticated Admin download stream for archived files</p>
       </div>
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm divide-y divide-slate-100 dark:divide-slate-800">
         {loading ? (
-          <div className="p-10 text-center text-sm text-slate-500">Scanning files directory...</div>
+          <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">Scanning files directory...</div>
         ) : !files.length ? (
-          <div className="p-10 text-center text-sm text-slate-500 flex flex-col items-center gap-2">
-            <FolderOpen className="w-8 h-8 text-slate-300" />
+          <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400 flex flex-col items-center gap-2">
+            <FolderOpen className="w-8 h-8 text-slate-300 dark:text-slate-600" />
             <span>No uploaded junk files found.</span>
           </div>
         ) : (
           files.map((f) => (
-            <div key={f.name} className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50">
+            <div key={f.name} className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/60">
               <div className="min-w-0">
-                <div className="font-semibold text-sm text-slate-900 truncate">{f.name}</div>
-                <div className="text-xs text-slate-400">
+                <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">{f.name}</div>
+                <div className="text-xs text-slate-400 dark:text-slate-500">
                   {(Number(f.size_bytes || 0) / 1024).toFixed(1)} KB • {f.modified_at}
                 </div>
               </div>

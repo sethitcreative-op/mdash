@@ -542,8 +542,8 @@ export const OneUpErpPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {summary?.schema_ready === false && (
-        <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-900 flex items-center gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800/70 px-4 py-3 text-sm text-amber-900 dark:text-amber-200 flex items-center gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>
             ERP schema migration (<code className="font-mono">001_audit_and_oneup_erp.sql</code>) has not been executed yet in MySQL.
           </span>
@@ -566,7 +566,7 @@ export const OneUpErpPage: React.FC = () => {
                 className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
                   active
                     ? 'bg-brand-800 border-brand-800 text-white shadow-sm'
-                    : 'bg-white border-slate-200 text-slate-600 hover:border-brand-600 hover:text-brand-700'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-600 dark:hover:border-brand-500 hover:text-brand-700 dark:hover:text-brand-400'
                 }`}
               >
                 {t.label}
@@ -603,14 +603,14 @@ export const OneUpErpPage: React.FC = () => {
       {/* VIEW: HUB LAUNCHER */}
       {view === 'hub' && (
         <div className="max-w-3xl mx-auto py-4 sm:py-8 space-y-8 text-center">
-          <h1 className="text-2xl sm:text-3xl font-semibold text-slate-800 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-slate-800 dark:text-slate-100 tracking-tight">
             {greetingForHour()} {user?.full_name || 'User'}!
           </h1>
 
           {/* Command Search */}
           <div className="relative max-w-xl mx-auto text-left">
-            <div className="flex items-center bg-white border border-slate-300 rounded-xl px-4 py-1 shadow-sm focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-100">
-              <Search className="w-5 h-5 text-slate-400 mr-2.5 shrink-0" />
+            <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-1 shadow-sm focus-within:border-brand-600 dark:focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-100 dark:focus-within:ring-brand-900/40">
+              <Search className="w-5 h-5 text-slate-400 dark:text-slate-500 mr-2.5 shrink-0" />
               <input
                 type="text"
                 value={cmdQuery}
@@ -636,34 +636,34 @@ export const OneUpErpPage: React.FC = () => {
                   }
                 }}
                 placeholder="What do you want to do?"
-                className="w-full py-2.5 text-sm bg-transparent focus:outline-none"
+                className="w-full py-2.5 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
               />
             </div>
 
             {cmdOpen && (
-              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-2xl z-40 max-h-80 overflow-y-auto">
+              <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl z-40 max-h-80 overflow-y-auto erp-scroll-thin">
                 {cmdData.actions.length > 0 && (
                   <>
-                    <div className="px-3.5 py-1.5 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <div className="px-3.5 py-1.5 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Actions
                     </div>
                     {cmdData.actions.map((a, idx) => (
                       <div
                         key={a.id}
                         onMouseDown={() => executeCommand({ kind: 'action', ...a })}
-                        className={`px-4 py-2.5 flex items-center justify-between text-sm cursor-pointer border-b border-slate-100 ${
-                          cmdIdx === idx ? 'bg-blue-50 text-brand-700' : 'hover:bg-slate-50'
+                        className={`px-4 py-2.5 flex items-center justify-between text-sm cursor-pointer border-b border-slate-100 dark:border-slate-800 ${
+                          cmdIdx === idx ? 'bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300' : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
                         }`}
                       >
                         <span className="font-medium">{a.label}</span>
-                        <span className="text-xs text-slate-400">{a.category}</span>
+                        <span className="text-xs text-slate-400 dark:text-slate-500">{a.category}</span>
                       </div>
                     ))}
                   </>
                 )}
                 {cmdData.records.length > 0 && (
                   <>
-                    <div className="px-3.5 py-1.5 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <div className="px-3.5 py-1.5 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Records
                     </div>
                     {cmdData.records.map((r, rIdx) => {
@@ -672,19 +672,19 @@ export const OneUpErpPage: React.FC = () => {
                         <div
                           key={`${r.type}-${r.id}`}
                           onMouseDown={() => executeCommand({ kind: 'record', ...r })}
-                          className={`px-4 py-2.5 flex items-center justify-between text-sm cursor-pointer border-b border-slate-100 ${
-                            cmdIdx === flatIdx ? 'bg-blue-50 text-brand-700' : 'hover:bg-slate-50'
+                          className={`px-4 py-2.5 flex items-center justify-between text-sm cursor-pointer border-b border-slate-100 dark:border-slate-800 ${
+                            cmdIdx === flatIdx ? 'bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300' : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
                           }`}
                         >
                           <span className="font-medium truncate pr-2">{r.label}</span>
-                          <span className="text-xs text-slate-400 shrink-0">{r.sub}</span>
+                          <span className="text-xs text-slate-400 dark:text-slate-500 shrink-0">{r.sub}</span>
                         </div>
                       );
                     })}
                   </>
                 )}
                 {!combinedCmdList.length && (
-                  <div className="p-4 text-center text-xs text-slate-500">No matching commands or records.</div>
+                  <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">No matching commands or records.</div>
                 )}
               </div>
             )}
@@ -692,7 +692,7 @@ export const OneUpErpPage: React.FC = () => {
 
           {/* 6 Colored App Tiles */}
           <div>
-            <div className="text-left text-base font-medium text-slate-500 mb-3">Apps</div>
+            <div className="text-left text-base font-medium text-slate-500 dark:text-slate-400 mb-3">Apps</div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               <button
                 type="button"
@@ -769,13 +769,13 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: NEW / EDIT SALES ORDER */}
       {view === 'new_sales_order' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 {soHeaderId > 0 ? `Sales Order ${soCode}` : 'New Sales Order'}
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-blue-50 text-brand-700">
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300">
                 {soCode}
               </span>
             </div>
@@ -785,12 +785,12 @@ export const OneUpErpPage: React.FC = () => {
                   href={erpService.documentPdfUrl('so', soHeaderId)}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   <FileDown className="w-3.5 h-3.5" /> PDF
                 </a>
               )}
-              <button type="button" onClick={() => setView('sales_orders')} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold">
+              <button type="button" onClick={() => setView('sales_orders')} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700">
                 Cancel
               </button>
               <button
@@ -809,15 +809,15 @@ export const OneUpErpPage: React.FC = () => {
               <div className="space-y-3">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Customer *</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Customer *</label>
                     <div className="flex gap-2 text-xs">
-                      <button type="button" onClick={() => setView('customers')} className="text-brand-600 hover:underline">
+                      <button type="button" onClick={() => setView('customers')} className="text-brand-600 dark:text-brand-400 hover:underline">
                         View all Leads and Customers
                       </button>
                       <button
                         type="button"
                         onClick={() => setCustModal({ open: true, id: 0, pickForSo: true })}
-                        className="font-semibold text-emerald-700 hover:underline"
+                        className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                       >
                         + Create Customer
                       </button>
@@ -827,7 +827,7 @@ export const OneUpErpPage: React.FC = () => {
                     disabled={soLocked}
                     value={soCustomerId}
                     onChange={(e) => handleCustomerSelectChange(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Select Customer / Pharmacy --</option>
                     {customers.map((c) => (
@@ -838,52 +838,52 @@ export const OneUpErpPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Recipient</label>
-                  <input type="text" value={soRecipient} onChange={(e) => setSoRecipient(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Recipient</label>
+                  <input type="text" value={soRecipient} onChange={(e) => setSoRecipient(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Address</label>
-                  <textarea rows={2} value={soAddress} onChange={(e) => setSoAddress(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Address</label>
+                  <textarea rows={2} value={soAddress} onChange={(e) => setSoAddress(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
               </div>
 
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">PO Number</label>
-                    <input type="text" value={soPoNum} onChange={(e) => setSoPoNum(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">PO Number</label>
+                    <input type="text" value={soPoNum} onChange={(e) => setSoPoNum(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
-                    <input type="date" value={soOrderDate} onChange={(e) => setSoOrderDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Date</label>
+                    <input type="date" value={soOrderDate} onChange={(e) => setSoOrderDate(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
-                    <select disabled={soLocked} value={soStatus} onChange={(e) => setSoStatus(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                    <select disabled={soLocked} value={soStatus} onChange={(e) => setSoStatus(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
                       <option value="Open">Open</option>
                       <option value="Confirmed">Confirmed</option>
                       <option value="Cancelled">Cancelled</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Date</label>
-                    <input type="date" value={soDelivDate} onChange={(e) => setSoDelivDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Delivery Date</label>
+                    <input type="date" value={soDelivDate} onChange={(e) => setSoDelivDate(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Terms</label>
-                  <input type="text" value={soTerms} onChange={(e) => setSoTerms(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Terms</label>
+                  <input type="text" value={soTerms} onChange={(e) => setSoTerms(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
               </div>
             </div>
 
             {/* SO Line Items */}
             <div>
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 font-semibold text-slate-600">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-600 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2.5 min-w-[200px]">Description</th>
                       <th className="px-2 py-2.5 w-20 text-right">Pack Qty</th>
@@ -895,9 +895,9 @@ export const OneUpErpPage: React.FC = () => {
                       <th className="px-2 py-2.5 w-10"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {!soItems.length ? (
-                      <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">No items added yet. Click &ldquo;+ Add Product or Service&rdquo;.</td></tr>
+                      <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400 dark:text-slate-500">No items added yet. Click &ldquo;+ Add Product or Service&rdquo;.</td></tr>
                     ) : (
                       soItems.map((it, idx) => {
                         const lineTot = Math.round(it.qty * it.unit_price * (1 - (it.discount_pct || 0) / 100) * 100) / 100;
@@ -908,7 +908,7 @@ export const OneUpErpPage: React.FC = () => {
                                 type="text"
                                 value={it.description}
                                 onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, description: e.target.value } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -918,7 +918,7 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.pack_qty}
                                 onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, pack_qty: parseFloat(e.target.value) || 1 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -928,7 +928,7 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.qty}
                                 onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, qty: parseFloat(e.target.value) || 0 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -938,7 +938,7 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.unit_price}
                                 onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, unit_price: parseFloat(e.target.value) || 0 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -949,7 +949,7 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.discount_pct}
                                 onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, discount_pct: parseFloat(e.target.value) || 0 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-3 py-1.5 text-right font-semibold">{fmtMoney(lineTot)}</td>
@@ -958,11 +958,11 @@ export const OneUpErpPage: React.FC = () => {
                                 type="text"
                                 value={it.location || ''}
                                 onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, location: e.target.value } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1"
                               />
                             </td>
                             <td className="px-1.5 py-1.5 text-right">
-                              <button type="button" onClick={() => setSoItems(soItems.filter((_, j) => j !== idx))} className="text-rose-600 hover:bg-rose-50 p-1 rounded">
+                              <button type="button" onClick={() => setSoItems(soItems.filter((_, j) => j !== idx))} className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 p-1 rounded">
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </td>
@@ -978,7 +978,7 @@ export const OneUpErpPage: React.FC = () => {
                   type="button"
                   disabled={soLocked}
                   onClick={() => setPickerModal({ open: true, target: 'so' })}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand-200 bg-blue-50 text-brand-700 text-xs font-semibold hover:bg-blue-100"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand-200 dark:border-brand-800 bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-brand-900/60"
                 >
                   <Search className="w-3.5 h-3.5" /> Add Product or Service
                 </button>
@@ -986,7 +986,7 @@ export const OneUpErpPage: React.FC = () => {
                   type="button"
                   disabled={soLocked}
                   onClick={() => setSoItems([...soItems, { description: '', pack_qty: 1, qty: 1, unit_price: 0, discount_pct: 0, location: 'MAIN WAREHOUSE' }])}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Blank Row
                 </button>
@@ -996,28 +996,28 @@ export const OneUpErpPage: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Document Note</label>
-                  <textarea rows={2} value={soDocNote} onChange={(e) => setSoDocNote(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Document Note</label>
+                  <textarea rows={2} value={soDocNote} onChange={(e) => setSoDocNote(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
-                <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-4 bg-slate-50 cursor-pointer hover:border-brand-600">
-                  <Upload className="w-4 h-4 text-slate-500 mb-1" />
-                  <span className="text-xs text-slate-600">Click to attach PDF/Image</span>
+                <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-4 bg-slate-50 dark:bg-slate-800/50 cursor-pointer hover:border-brand-600 dark:hover:border-brand-500">
+                  <Upload className="w-4 h-4 text-slate-500 dark:text-slate-400 mb-1" />
+                  <span className="text-xs text-slate-600 dark:text-slate-300">Click to attach PDF/Image</span>
                   <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('so', e.target.files[0])} />
                 </label>
                 {soAttachFile && (
-                  <div className="text-xs text-emerald-700 font-medium">
+                  <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                     Attached: <a className="underline" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(soAttachFile)}>{soAttachFile}</a>
                   </div>
                 )}
               </div>
 
-              <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-2.5">
+              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5">
                 <div className="flex justify-between text-sm">
-                  <span className="text-slate-600">Subtotal</span>
+                  <span className="text-slate-600 dark:text-slate-400">Subtotal</span>
                   <span className="font-semibold">{fmtMoney(soTotals.subtotal)}</span>
                 </div>
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-slate-600">Discount Rate (%)</span>
+                  <span className="text-slate-600 dark:text-slate-400">Discount Rate (%)</span>
                   <input
                     type="number"
                     min="0"
@@ -1025,15 +1025,15 @@ export const OneUpErpPage: React.FC = () => {
                     step="0.01"
                     value={soDiscRate}
                     onChange={(e) => setSoDiscRate(parseFloat(e.target.value) || 0)}
-                    className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right bg-white"
+                    className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-right bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div className="flex justify-between text-sm">
-                  <span className="text-slate-600">Discount Amount</span>
+                  <span className="text-slate-600 dark:text-slate-400">Discount Amount</span>
                   <span>-{fmtMoney(soTotals.discAmt)}</span>
                 </div>
-                <hr className="border-slate-200" />
-                <div className="flex justify-between text-base font-bold text-slate-900">
+                <hr className="border-slate-200 dark:border-slate-700" />
+                <div className="flex justify-between text-base font-bold text-slate-900 dark:text-slate-100">
                   <span>Total</span>
                   <span>{fmtMoney(soTotals.total)}</span>
                 </div>
@@ -1045,12 +1045,12 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: SALES ORDERS LIST */}
       {view === 'sales_orders' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">Sales Orders</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Sales Orders</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search SO#, Pharmacy, PO..." value={soQ} onChange={(e) => setSoQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56" />
-              <select value={soStatusFilter} onChange={(e) => setSoStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+              <input type="text" placeholder="Search SO#, Pharmacy, PO..." value={soQ} onChange={(e) => setSoQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-xs w-56" />
+              <select value={soStatusFilter} onChange={(e) => setSoStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
                 <option value="All">All Statuses</option>
                 <option value="Open">Open</option>
                 <option value="Confirmed">Confirmed</option>
@@ -1058,18 +1058,18 @@ export const OneUpErpPage: React.FC = () => {
                 <option value="Cancelled">Cancelled</option>
               </select>
               {canConvert && (
-                <button type="button" onClick={() => setConvertModalOpen(true)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand-200 bg-blue-50 text-brand-700 text-xs font-semibold">
+                <button type="button" onClick={() => setConvertModalOpen(true)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand-200 dark:border-brand-800 bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-brand-900/60">
                   <RefreshCw className="w-3.5 h-3.5" /> Convert SO to Invoice
                 </button>
               )}
-              <button type="button" onClick={() => openNewSalesOrder()} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold">
+              <button type="button" onClick={() => openNewSalesOrder()} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
                 + New Sales Order
               </button>
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Order Code</th>
                   <th className="px-4 py-3">Date</th>
@@ -1082,13 +1082,13 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!soList.length ? (
-                  <tr><td colSpan={9} className="px-4 py-8 text-center text-xs text-slate-500">No sales orders found.</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No sales orders found.</td></tr>
                 ) : (
                   soList.map((r) => (
-                    <tr key={r.so_header_id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-semibold text-brand-700">{r.so_code}</td>
+                    <tr key={r.so_header_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                      <td className="px-4 py-3 font-semibold text-brand-700 dark:text-brand-400">{r.so_code}</td>
                       <td className="px-4 py-3">{r.order_date}</td>
                       <td className="px-4 py-3">{r.customer_name}</td>
                       <td className="px-4 py-3">{r.po_number || '—'}</td>
@@ -1097,10 +1097,10 @@ export const OneUpErpPage: React.FC = () => {
                       <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
                       <td className="px-4 py-3">{r.converted_invoice_no || '—'}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => openEditSalesOrder(r.so_header_id)} className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100">
+                        <button type="button" onClick={() => openEditSalesOrder(r.so_header_id)} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">
                           {r.status === 'Converted' ? 'View' : 'Edit'}
                         </button>
-                        <a href={erpService.documentPdfUrl('so', r.so_header_id)} target="_blank" rel="noreferrer" className="inline-block px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100">
+                        <a href={erpService.documentPdfUrl('so', r.so_header_id)} target="_blank" rel="noreferrer" className="inline-block px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">
                           PDF
                         </a>
                       </td>
@@ -1117,16 +1117,16 @@ export const OneUpErpPage: React.FC = () => {
       {view === 'invoices' && canConvert && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xl font-bold text-slate-900">Invoices</h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">Invoices</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search Invoices, Customer, SO#..." value={invQ} onChange={(e) => setInvQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white w-64" />
+              <input type="text" placeholder="Search Invoices, Customer, SO#..." value={invQ} onChange={(e) => setInvQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 w-64" />
               <button type="button" onClick={() => setConvertModalOpen(true)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 shadow-sm">
                 <RefreshCw className="w-3.5 h-3.5" /> Convert Sales Orders to Invoices
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+          <div className="grid grid-cols-2 sm:grid-cols-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
             {(['all', 'draft', 'unpaid', 'paid', 'cancelled'] as const).map((k) => {
               const b = invData.buckets?.[k] || { count: 0, total: 0 };
               const active = invBucket === k;
@@ -1136,24 +1136,24 @@ export const OneUpErpPage: React.FC = () => {
                   type="button"
                   onClick={() => setInvBucket(k)}
                   className={`p-3 text-center border-b-4 transition ${
-                    active ? 'border-b-brand-600 bg-blue-50/50' : 'border-b-transparent hover:bg-slate-50'
+                    active ? 'border-b-brand-600 dark:border-b-brand-500 bg-blue-50/50 dark:bg-brand-950/50' : 'border-b-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60'
                   }`}
                 >
-                  <div className="text-xs font-semibold capitalize text-slate-600 flex items-center justify-center gap-1.5">
+                  <div className="text-xs font-semibold capitalize text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1.5">
                     {k}
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${active ? 'bg-brand-600 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${active ? 'bg-brand-600 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>
                       {b.count}
                     </span>
                   </div>
-                  <div className="text-sm font-bold text-slate-900 mt-1">{fmtMoney(b.total)}</div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">{fmtMoney(b.total)}</div>
                 </button>
               );
             })}
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Invoice #</th>
                   <th className="px-4 py-3">Customer</th>
@@ -1165,12 +1165,12 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">PDF</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!invData.rows?.length ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">No matching invoices found.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No matching invoices found.</td></tr>
                 ) : (
                   invData.rows.map((r) => (
-                    <tr key={r.invoice_id} className="hover:bg-slate-50">
+                    <tr key={r.invoice_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 font-semibold">{r.invoice_no}</td>
                       <td className="px-4 py-3">{r.customer_name}</td>
                       <td className="px-4 py-3">{r.source_so_code || 'Direct'}</td>
@@ -1179,7 +1179,7 @@ export const OneUpErpPage: React.FC = () => {
                       <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.total_amount)}</td>
                       <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
                       <td className="px-4 py-3 text-right">
-                        <a href={r.download_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100">
+                        <a href={r.download_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">
                           PDF
                         </a>
                       </td>
@@ -1194,23 +1194,23 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: NEW / EDIT PURCHASE ORDER */}
       {view === 'new_purchase_order' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 {poId > 0 ? `Purchase Order ${poCode}` : 'New Purchase Order'}
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-sky-50 text-sky-700">
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
                 {poCode}
               </span>
             </div>
             <div className="flex items-center gap-2">
               {poId > 0 && (
-                <a href={erpService.documentPdfUrl('po', poId)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold">
+                <a href={erpService.documentPdfUrl('po', poId)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700">
                   PDF
                 </a>
               )}
-              <button type="button" onClick={() => setView('purchase_orders')} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold">
+              <button type="button" onClick={() => setView('purchase_orders')} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700">
                 Cancel
               </button>
               <button
@@ -1229,10 +1229,10 @@ export const OneUpErpPage: React.FC = () => {
               <div className="space-y-3">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Vendor *</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Vendor *</label>
                     <div className="flex gap-2 text-xs">
-                      <button type="button" onClick={() => setView('vendors')} className="text-brand-600 hover:underline">View all Vendors</button>
-                      <button type="button" onClick={() => setVndModal({ open: true, vendor: null, pickForPo: true })} className="font-semibold text-emerald-700 hover:underline">+ Create Vendor</button>
+                      <button type="button" onClick={() => setView('vendors')} className="text-brand-600 dark:text-brand-400 hover:underline">View all Vendors</button>
+                      <button type="button" onClick={() => setVndModal({ open: true, vendor: null, pickForPo: true })} className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">+ Create Vendor</button>
                     </div>
                   </div>
                   <select
@@ -1248,7 +1248,7 @@ export const OneUpErpPage: React.FC = () => {
                         setPoTerms(v.payment_terms_label || 'Due on receipt');
                       }
                     }}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Select Vendor --</option>
                     {vendors.map((v) => (
@@ -1259,36 +1259,36 @@ export const OneUpErpPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Vendor Address</label>
-                  <textarea rows={2} value={poAddress} onChange={(e) => setPoAddress(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Vendor Address</label>
+                  <textarea rows={2} value={poAddress} onChange={(e) => setPoAddress(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Recipient</label>
-                  <input type="text" value={poRecipient} onChange={(e) => setPoRecipient(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Recipient</label>
+                  <input type="text" value={poRecipient} onChange={(e) => setPoRecipient(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
               </div>
 
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Ref. Number (Your Name &amp; Date)</label>
-                  <input type="text" value={poRefNum} onChange={(e) => setPoRefNum(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Ref. Number (Your Name &amp; Date)</label>
+                  <input type="text" value={poRefNum} onChange={(e) => setPoRefNum(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Date *</label>
-                  <input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Date *</label>
+                  <input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Terms</label>
-                  <input type="text" value={poTerms} onChange={(e) => setPoTerms(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Terms</label>
+                  <input type="text" value={poTerms} onChange={(e) => setPoTerms(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
                 </div>
               </div>
             </div>
 
             {/* PO Line Items */}
             <div>
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 font-semibold text-slate-600">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-600 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2.5 min-w-[200px]">Description</th>
                       <th className="px-2 py-2.5 w-20 text-right">Pack Qty</th>
@@ -1300,9 +1300,9 @@ export const OneUpErpPage: React.FC = () => {
                       <th className="px-2 py-2.5 w-10"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {!poItems.length ? (
-                      <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">No items added yet. Click &ldquo;+ Add Product&rdquo;.</td></tr>
+                      <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400 dark:text-slate-500">No items added yet. Click &ldquo;+ Add Product&rdquo;.</td></tr>
                     ) : (
                       poItems.map((it, idx) => {
                         const lineTot = Math.round(it.qty * it.unit_price * (1 - (it.discount_pct || 0) / 100) * 100) / 100;
@@ -1313,7 +1313,7 @@ export const OneUpErpPage: React.FC = () => {
                                 type="text"
                                 value={it.description}
                                 onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, description: e.target.value } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -1323,7 +1323,7 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.pack_qty}
                                 onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, pack_qty: parseFloat(e.target.value) || 1 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -1336,11 +1336,11 @@ export const OneUpErpPage: React.FC = () => {
                                   const qVal = parseFloat(e.target.value) || 0;
                                   setPoItems(poItems.map((r, j) => (j === idx ? { ...r, qty: qVal, outstanding_qty: qVal } : r)));
                                 }}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
-                              <input type="number" readOnly value={it.outstanding_qty ?? it.qty} className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1 text-right text-slate-500" />
+                              <input type="number" readOnly value={it.outstanding_qty ?? it.qty} className="w-full rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-1 text-right text-slate-500 dark:text-slate-400" />
                             </td>
                             <td className="px-1.5 py-1.5">
                               <input
@@ -1349,7 +1349,7 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.unit_price}
                                 onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, unit_price: parseFloat(e.target.value) || 0 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-1.5 py-1.5">
@@ -1360,12 +1360,12 @@ export const OneUpErpPage: React.FC = () => {
                                 step="0.01"
                                 value={it.discount_pct}
                                 onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, discount_pct: parseFloat(e.target.value) || 0 } : r)))}
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-right"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right"
                               />
                             </td>
                             <td className="px-3 py-1.5 text-right font-semibold">{fmtMoney(lineTot)}</td>
                             <td className="px-1.5 py-1.5 text-right">
-                              <button type="button" onClick={() => setPoItems(poItems.filter((_, j) => j !== idx))} className="text-rose-600 hover:bg-rose-50 p-1 rounded">
+                              <button type="button" onClick={() => setPoItems(poItems.filter((_, j) => j !== idx))} className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 p-1 rounded">
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </td>
@@ -1381,7 +1381,7 @@ export const OneUpErpPage: React.FC = () => {
                   type="button"
                   disabled={poLocked}
                   onClick={() => setPickerModal({ open: true, target: 'po' })}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand-200 bg-blue-50 text-brand-700 text-xs font-semibold"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand-200 dark:border-brand-800 bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-brand-900/60"
                 >
                   <Search className="w-3.5 h-3.5" /> Add Product
                 </button>
@@ -1389,7 +1389,7 @@ export const OneUpErpPage: React.FC = () => {
                   type="button"
                   disabled={poLocked}
                   onClick={() => setPoItems([...poItems, { description: '', pack_qty: 1, qty: 1, outstanding_qty: 1, unit_price: 0, discount_pct: 0 }])}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Blank Row
                 </button>
@@ -1399,28 +1399,28 @@ export const OneUpErpPage: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Document Note (Pharmacy Address)</label>
-                  <textarea rows={2} value={poDocNote} onChange={(e) => setPoDocNote(e.target.value)} placeholder="Put the pharmacy delivery address & zone note here..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Document Note (Pharmacy Address)</label>
+                  <textarea rows={2} value={poDocNote} onChange={(e) => setPoDocNote(e.target.value)} placeholder="Put the pharmacy delivery address & zone note here..." className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
                 </div>
-                <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-4 bg-slate-50 cursor-pointer hover:border-brand-600">
-                  <Upload className="w-4 h-4 text-slate-500 mb-1" />
-                  <span className="text-xs text-slate-600">Click to attach Vendor/Zone quote</span>
+                <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-4 bg-slate-50 dark:bg-slate-800/50 cursor-pointer hover:border-brand-600 dark:hover:border-brand-500">
+                  <Upload className="w-4 h-4 text-slate-500 dark:text-slate-400 mb-1" />
+                  <span className="text-xs text-slate-600 dark:text-slate-300">Click to attach Vendor/Zone quote</span>
                   <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('po', e.target.files[0])} />
                 </label>
                 {poAttachFile && (
-                  <div className="text-xs text-emerald-700 font-medium">
+                  <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                     Attached: <a className="underline" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(poAttachFile)}>{poAttachFile}</a>
                   </div>
                 )}
               </div>
 
-              <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-2.5">
+              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5">
                 <div className="flex justify-between text-sm">
-                  <span className="text-slate-600">Subtotal</span>
+                  <span className="text-slate-600 dark:text-slate-400">Subtotal</span>
                   <span className="font-semibold">{fmtMoney(poTotals.subtotal)}</span>
                 </div>
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-slate-600">Discount Rate (%)</span>
+                  <span className="text-slate-600 dark:text-slate-400">Discount Rate (%)</span>
                   <input
                     type="number"
                     min="0"
@@ -1428,15 +1428,15 @@ export const OneUpErpPage: React.FC = () => {
                     step="0.01"
                     value={poDiscRate}
                     onChange={(e) => setPoDiscRate(parseFloat(e.target.value) || 0)}
-                    className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right bg-white"
+                    className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-right bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div className="flex justify-between text-sm">
-                  <span className="text-slate-600">Discount Amount</span>
+                  <span className="text-slate-600 dark:text-slate-400">Discount Amount</span>
                   <span>-{fmtMoney(poTotals.discAmt)}</span>
                 </div>
-                <hr className="border-slate-200" />
-                <div className="flex justify-between text-base font-bold text-slate-900">
+                <hr className="border-slate-200 dark:border-slate-700" />
+                <div className="flex justify-between text-base font-bold text-slate-900 dark:text-slate-100">
                   <span>Total</span>
                   <span>{fmtMoney(poTotals.total)}</span>
                 </div>
@@ -1448,26 +1448,26 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: PURCHASE ORDERS LIST */}
       {view === 'purchase_orders' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">Purchase Orders</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Purchase Orders</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search PO#, Vendor, Ref..." value={poQ} onChange={(e) => setPoQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56" />
-              <select value={poStatusFilter} onChange={(e) => setPoStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+              <input type="text" placeholder="Search PO#, Vendor, Ref..." value={poQ} onChange={(e) => setPoQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-xs w-56" />
+              <select value={poStatusFilter} onChange={(e) => setPoStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
                 <option value="All">All Statuses</option>
                 <option value="Not Received">Not Received</option>
                 <option value="Received">Received</option>
                 <option value="Billed">Billed</option>
                 <option value="Cancelled">Cancelled</option>
               </select>
-              <button type="button" onClick={() => openNewPurchaseOrder()} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold">
+              <button type="button" onClick={() => openNewPurchaseOrder()} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
                 + New Purchase Order
               </button>
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">PO Code</th>
                   <th className="px-4 py-3">Date</th>
@@ -1479,15 +1479,15 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!poList.length ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">No purchase orders found.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No purchase orders found.</td></tr>
                 ) : (
                   poList.map((r) => {
                     const canReceive = r.status === 'Not Received' || r.status === 'Partially Received';
                     return (
-                      <tr key={r.po_id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-semibold text-brand-700">{r.po_code}</td>
+                      <tr key={r.po_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                        <td className="px-4 py-3 font-semibold text-brand-700 dark:text-brand-400">{r.po_code}</td>
                         <td className="px-4 py-3">{r.po_date}</td>
                         <td className="px-4 py-3">{r.vendor_name}</td>
                         <td className="px-4 py-3">{r.ref_number || '—'}</td>
@@ -1495,7 +1495,7 @@ export const OneUpErpPage: React.FC = () => {
                         <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
                         <td className="px-4 py-3">{r.supplier_invoice_no || '—'}</td>
                         <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                          <button type="button" onClick={() => openEditPurchaseOrder(r.po_id)} className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">
+                          <button type="button" onClick={() => openEditPurchaseOrder(r.po_id)} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">
                             {r.status === 'Billed' ? 'View' : 'Edit'}
                           </button>
                           {canReceive && (
@@ -1512,7 +1512,7 @@ export const OneUpErpPage: React.FC = () => {
                               <ArrowDownToLine className="w-3 h-3" /> Receive
                             </button>
                           )}
-                          <a href={erpService.documentPdfUrl('po', r.po_id)} target="_blank" rel="noreferrer" className="inline-block px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">
+                          <a href={erpService.documentPdfUrl('po', r.po_id)} target="_blank" rel="noreferrer" className="inline-block px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">
                             PDF
                           </a>
                         </td>
@@ -1528,12 +1528,12 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: RECEIVING NOTES */}
       {view === 'receiving_notes' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">Receiving Notes (Inventory)</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Receiving Notes (Inventory)</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search RN#, PO#, Supplier Inv..." value={rnQ} onChange={(e) => setRnQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56" />
-              <select value={rnStatusFilter} onChange={(e) => setRnStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+              <input type="text" placeholder="Search RN#, PO#, Supplier Inv..." value={rnQ} onChange={(e) => setRnQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-xs w-56" />
+              <select value={rnStatusFilter} onChange={(e) => setRnStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
                 <option value="All">All Statuses</option>
                 <option value="To Bill">To Bill</option>
                 <option value="Billed">Billed</option>
@@ -1542,7 +1542,7 @@ export const OneUpErpPage: React.FC = () => {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">RN Code</th>
                   <th className="px-4 py-3">Receive Date</th>
@@ -1554,13 +1554,13 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!rnList.length ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">No receiving notes found.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No receiving notes found.</td></tr>
                 ) : (
                   rnList.map((r) => (
-                    <tr key={r.rn_id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-semibold text-brand-700">{r.rn_code}</td>
+                    <tr key={r.rn_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                      <td className="px-4 py-3 font-semibold text-brand-700 dark:text-brand-400">{r.rn_code}</td>
                       <td className="px-4 py-3">{r.receive_date}</td>
                       <td className="px-4 py-3">{r.po_code}</td>
                       <td className="px-4 py-3">{r.vendor_name}</td>
@@ -1578,7 +1578,7 @@ export const OneUpErpPage: React.FC = () => {
                             <CheckCircle2 className="w-3.5 h-3.5" /> Mark Billed
                           </button>
                         ) : (
-                          <span className="text-xs font-semibold text-emerald-700">Billed</span>
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Billed</span>
                         )}
                       </td>
                     </tr>
@@ -1592,17 +1592,17 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: CUSTOMERS DIRECTORY */}
       {view === 'customers' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">Leads &amp; Customers</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Leads &amp; Customers</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search customer..." value={custQ} onChange={(e) => setCustQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56" />
-              <button type="button" onClick={() => setCustModal({ open: true, id: 0 })} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold">+ New Customer</button>
+              <input type="text" placeholder="Search customer..." value={custQ} onChange={(e) => setCustQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-xs w-56" />
+              <button type="button" onClick={() => setCustModal({ open: true, id: 0 })} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">+ New Customer</button>
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Code</th>
                   <th className="px-4 py-3">Customer Name</th>
@@ -1613,21 +1613,21 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!customers.length ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">No customers found.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No customers found.</td></tr>
                 ) : (
                   customers.map((c) => (
-                    <tr key={c.customer_id} className="hover:bg-slate-50">
+                    <tr key={c.customer_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 font-mono text-xs">{c.customer_no}</td>
-                      <td className="px-4 py-3 font-semibold">{c.customer_name}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{c.customer_name}</td>
                       <td className="px-4 py-3 text-xs">{c.customer_email || '—'}</td>
                       <td className="px-4 py-3 text-xs">{c.customer_phone || '—'}</td>
                       <td className="px-4 py-3 text-xs max-w-xs truncate">{c.billing_address || c.shipping_address || '—'}</td>
                       <td className="px-4 py-3"><StatusBadge status={c.payment_terms_label || 'NET 30'} /></td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => setCustModal({ open: true, id: c.customer_id })} className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">Edit</button>
-                        <button type="button" onClick={() => openNewSalesOrder(c.customer_id)} className="px-2.5 py-1 rounded-lg border border-emerald-300 text-emerald-700 text-xs font-semibold">+ SO</button>
+                        <button type="button" onClick={() => setCustModal({ open: true, id: c.customer_id })} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">Edit</button>
+                        <button type="button" onClick={() => openNewSalesOrder(c.customer_id)} className="px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/40">+ SO</button>
                       </td>
                     </tr>
                   ))
@@ -1640,17 +1640,17 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: VENDORS DIRECTORY */}
       {view === 'vendors' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">Vendors Directory</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Vendors Directory</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search vendor..." value={vndQ} onChange={(e) => setVndQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56" />
-              <button type="button" onClick={() => setVndModal({ open: true, vendor: null })} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold">+ New Vendor</button>
+              <input type="text" placeholder="Search vendor..." value={vndQ} onChange={(e) => setVndQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-xs w-56" />
+              <button type="button" onClick={() => setVndModal({ open: true, vendor: null })} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">+ New Vendor</button>
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Code</th>
                   <th className="px-4 py-3">Vendor Name</th>
@@ -1661,21 +1661,21 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!vendors.length ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">No vendors found.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No vendors found.</td></tr>
                 ) : (
                   vendors.map((v) => (
-                    <tr key={v.vendor_id} className="hover:bg-slate-50">
+                    <tr key={v.vendor_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 font-mono text-xs">{v.vendor_code}</td>
-                      <td className="px-4 py-3 font-semibold">{v.vendor_name}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{v.vendor_name}</td>
                       <td className="px-4 py-3 text-xs">{v.contact_person || '—'}</td>
                       <td className="px-4 py-3 text-xs">{v.email || '—'}</td>
                       <td className="px-4 py-3 text-xs">{v.phone || '—'}</td>
                       <td className="px-4 py-3 text-xs">{v.payment_terms_label || 'Due on receipt'}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => setVndModal({ open: true, vendor: v })} className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold">Edit</button>
-                        <button type="button" onClick={() => openNewPurchaseOrder(v.vendor_id)} className="px-2.5 py-1 rounded-lg border border-sky-300 text-sky-700 text-xs font-semibold">+ PO</button>
+                        <button type="button" onClick={() => setVndModal({ open: true, vendor: v })} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">Edit</button>
+                        <button type="button" onClick={() => openNewPurchaseOrder(v.vendor_id)} className="px-2.5 py-1 rounded-lg border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-semibold hover:bg-sky-50 dark:hover:bg-sky-950/40">+ PO</button>
                       </td>
                     </tr>
                   ))
@@ -1688,17 +1688,17 @@ export const OneUpErpPage: React.FC = () => {
 
       {/* VIEW: PRODUCTS CATALOG */}
       {view === 'products' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">Products Catalog</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Products Catalog</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" placeholder="Search SKU or Product..." value={prdQ} onChange={(e) => setPrdQ(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56" />
-              <button type="button" onClick={() => setProdModalOpen(true)} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold">+ New Product</button>
+              <input type="text" placeholder="Search SKU or Product..." value={prdQ} onChange={(e) => setPrdQ(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-xs w-56" />
+              <button type="button" onClick={() => setProdModalOpen(true)} className="px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">+ New Product</button>
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">SKU</th>
                   <th className="px-4 py-3">Product Name</th>
@@ -1708,14 +1708,14 @@ export const OneUpErpPage: React.FC = () => {
                   <th className="px-4 py-3">Location</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!products.length ? (
-                  <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">No products found.</td></tr>
+                  <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No products found.</td></tr>
                 ) : (
                   products.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50">
+                    <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 font-mono text-xs">{p.sku || '—'}</td>
-                      <td className="px-4 py-3 font-semibold">{p.name}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{p.name}</td>
                       <td className="px-4 py-3 text-xs">{p.collection || 'GENERAL'}</td>
                       <td className="px-4 py-3 text-right font-semibold">{fmtMoney(p.final_price)}</td>
                       <td className="px-4 py-3 text-right">{p.stock_qty}</td>
@@ -1806,7 +1806,7 @@ export const OneUpErpPage: React.FC = () => {
         size="sm"
         footer={
           <>
-            <button type="button" onClick={() => setReceiveModal({ open: false, poId: 0, poCode: '' })} className="px-4 py-2 rounded-lg text-sm border border-slate-300">Cancel</button>
+            <button type="button" onClick={() => setReceiveModal({ open: false, poId: 0, poCode: '' })} className="px-4 py-2 rounded-lg text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
             <button type="button" disabled={busyAction} onClick={handleReceivePo} className="px-4 py-2 rounded-lg text-sm font-semibold bg-amber-500 text-white hover:bg-amber-600">
               {busyAction ? 'Creating...' : 'Create Receiving Note'}
             </button>
@@ -1815,16 +1815,16 @@ export const OneUpErpPage: React.FC = () => {
       >
         <div className="space-y-3 text-sm">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Supplier Invoice / Reference # *</label>
-            <input type="text" value={recSupInv} onChange={(e) => setRecSupInv(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" autoFocus />
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier Invoice / Reference # *</label>
+            <input type="text" value={recSupInv} onChange={(e) => setRecSupInv(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" autoFocus />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Receive Date</label>
-            <input type="date" value={recDate} onChange={(e) => setRecDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Receive Date</label>
+            <input type="date" value={recDate} onChange={(e) => setRecDate(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
-            <textarea rows={2} value={recNotes} onChange={(e) => setRecNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Notes</label>
+            <textarea rows={2} value={recNotes} onChange={(e) => setRecNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
           </div>
         </div>
       </Modal>
