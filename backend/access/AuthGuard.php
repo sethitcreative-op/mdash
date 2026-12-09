@@ -105,7 +105,7 @@ class AuthGuard
                 exit;
             }
 
-            header('Location: /app/login');
+            header('Location: /login');
             exit;
         }
     }

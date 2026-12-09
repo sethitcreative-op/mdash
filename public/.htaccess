@@ -1,14 +1,34 @@
 Options -Indexes
 DirectoryIndex index.php index.html
 
+# Protect configuration, environment, SQL, and log files if placed under web root
+<FilesMatch "(^config\.(ini|php)(\.example)?$|\.(ini|env(\..+)?|sql|log|bak|sh)$|^composer\.(json|lock)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Serve React SPA under /app/
-    RewriteCond %{REQUEST_URI} ^/app(/.*)?$
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteRule ^app(/.*)?$ /app/index.html [L]
+    # Block dotfiles/directories except .well-known (SSL verification)
+    RewriteCond %{REQUEST_URI} !(^|/)\.well-known(/|$)
+    RewriteRule (^|/)\. - [F,L]
+
+    # Map Vite production assets (/assets/*) to /app/assets/*
+    RewriteRule ^assets/(.*)$ /app/assets/$1 [L]
+
+    # Redirect legacy /app/* SPA URLs (except /app/assets/*) to root /*
+    RewriteCond %{THE_REQUEST} \s/+app/index\.html(\s|\?) [NC]
+    RewriteRule ^app/index\.html$ / [R=302,L]
+
+    RewriteCond %{THE_REQUEST} \s/+app(/|\s|\?) [NC]
+    RewriteCond %{REQUEST_URI} !^/app/assets/
+    RewriteRule ^app/?(.*)$ /$1 [R=302,L]
 
     # Route /api/* cleanly through PHP router when no physical file matches
     RewriteCond %{REQUEST_URI} ^/api/
@@ -21,4 +41,10 @@ DirectoryIndex index.php index.html
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME}.php -f
     RewriteRule ^(.+)$ /$1.php [QSA,L]
+
+    # Serve React SPA at root for all frontend routes (excluding backend & static asset prefixes)
+    RewriteCond %{REQUEST_URI} !^/(api|table_settings|access|img|pics|app)(/|$)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ /app/index.html [L]
 </IfModule>

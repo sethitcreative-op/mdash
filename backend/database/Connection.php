@@ -3,6 +3,7 @@
 namespace Mdash\Database;
 
 use mysqli;
+use mysqli_result;
 use RuntimeException;
 
 /**
@@ -14,30 +15,127 @@ class Connection
 
     public static function getConnection(): mysqli
     {
+        if (function_exists('mysqli_report')) {
+            mysqli_report(MYSQLI_REPORT_OFF);
+        }
+
         if (self::$instance instanceof mysqli) {
-            if (@self::$instance->ping()) {
-                return self::$instance;
+            try {
+                $probe = @self::$instance->query('SELECT 1');
+                if ($probe instanceof mysqli_result) {
+                    $probe->free();
+                    return self::$instance;
+                }
+            } catch (\Throwable $e) {
+                // Closed or dropped connection; fall through to reconnect.
             }
+            self::$instance = null;
         }
 
         date_default_timezone_set('Asia/Manila');
 
-        $configFile = mdash_find_config_file();
-        if ($configFile === null) {
-            error_log('CRITICAL: config.ini not found for DB connection.');
+        $configFile = (function_exists('mdash_find_php_config_file') ? mdash_find_php_config_file() : null)
+            ?? mdash_find_config_file();
+        $db = mdash_db_config();
+
+        if ($db['username'] === '' || $db['name'] === '') {
+            if ($configFile === null) {
+                error_log('CRITICAL: Neither config.php nor config.ini was found, and DB environment variables are not configured.');
+            } else {
+                error_log('CRITICAL: Incomplete database credentials in ' . $configFile . ' (username or database name missing).');
+            }
             throw new RuntimeException('Server configuration error. Please contact the administrator.');
         }
 
-        $db = mdash_db_config();
-        $conn = @mysqli_connect($db['host'], $db['username'], $db['password'], $db['name']);
-        if (!$conn) {
-            error_log('DB Connection failed: ' . mysqli_connect_error());
+        [$conn, $errno, $errMsg] = self::openConnection(
+            $db['host'],
+            $db['username'],
+            $db['password'],
+            $db['name'],
+            $db['port'],
+            $db['socket']
+        );
+
+        // If local Unix socket is unavailable for 'localhost', retry TCP loopback once.
+        if (!$conn && strtolower($db['host']) === 'localhost' && $db['socket'] === '' && $errno === 2002) {
+            [$tcpConn, $tcpErrno, $tcpErrMsg] = self::openConnection(
+                '127.0.0.1',
+                $db['username'],
+                $db['password'],
+                $db['name'],
+                $db['port'],
+                ''
+            );
+            if ($tcpConn instanceof mysqli) {
+                $conn = $tcpConn;
+            } else {
+                error_log(sprintf('DB loopback fallback (127.0.0.1) failed [%d]: %s', $tcpErrno, $tcpErrMsg));
+            }
+        }
+
+        if (!$conn instanceof mysqli) {
+            error_log(sprintf(
+                'DB Connection failed [%d] (host=%s, port=%s, db=%s, user=%s): %s',
+                $errno,
+                $db['host'],
+                $db['port'] !== null ? (string)$db['port'] : 'default',
+                $db['name'],
+                $db['username'],
+                $errMsg
+            ));
             throw new RuntimeException('Database connection error. Please contact the administrator.');
         }
 
-        mysqli_set_charset($conn, 'utf8mb4');
+        $charset = $db['charset'] !== '' ? $db['charset'] : 'utf8mb4';
+        if (!@mysqli_set_charset($conn, $charset)) {
+            error_log('DB charset warning (' . $charset . '): ' . mysqli_error($conn));
+        }
+
         self::$instance = $conn;
         return $conn;
+    }
+
+    private static function openConnection(
+        string $host,
+        string $username,
+        string $password,
+        string $database,
+        ?int $port,
+        string $socket
+    ): array {
+        $conn = @mysqli_init();
+        if (!$conn instanceof mysqli) {
+            return [null, 0, 'mysqli_init failed'];
+        }
+
+        @mysqli_options($conn, MYSQLI_OPT_CONNECT_TIMEOUT, 10);
+
+        $resolvedPort = ($port !== null && $port > 0)
+            ? $port
+            : (int)(ini_get('mysqli.default_port') ?: 3306);
+        $resolvedSocket = $socket !== '' ? $socket : null;
+
+        try {
+            $ok = @mysqli_real_connect(
+                $conn,
+                $host,
+                $username,
+                $password,
+                $database,
+                $resolvedPort,
+                $resolvedSocket
+            );
+        } catch (\Throwable $e) {
+            return [null, (int)$e->getCode(), $e->getMessage()];
+        }
+
+        if (!$ok) {
+            $errno = (int)(mysqli_connect_errno() ?: $conn->connect_errno);
+            $errMsg = (string)(mysqli_connect_error() ?: $conn->connect_error);
+            return [null, $errno, $errMsg !== '' ? $errMsg : 'Unknown connection error'];
+        }
+
+        return [$conn, 0, ''];
     }
 
     public static function tableExists(mysqli $conn, string $table): bool
@@ -46,8 +144,17 @@ class Connection
         if ($clean === '') {
             return false;
         }
-        $res = @$conn->query("SHOW TABLES LIKE '" . $conn->real_escape_string($clean) . "'");
-        return ($res && $res->num_rows > 0);
+        try {
+            $res = @$conn->query("SHOW TABLES LIKE '" . $conn->real_escape_string($clean) . "'");
+            if ($res instanceof mysqli_result) {
+                $exists = $res->num_rows > 0;
+                $res->free();
+                return $exists;
+            }
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return false;
     }
 
     public static function columnExists(mysqli $conn, string $table, string $column): bool
@@ -57,8 +164,17 @@ class Connection
         if ($t === '' || $c === '') {
             return false;
         }
-        $res = @$conn->query("SHOW COLUMNS FROM `{$t}` LIKE '" . $conn->real_escape_string($c) . "'");
-        return ($res && $res->num_rows > 0);
+        try {
+            $res = @$conn->query("SHOW COLUMNS FROM `{$t}` LIKE '" . $conn->real_escape_string($c) . "'");
+            if ($res instanceof mysqli_result) {
+                $exists = $res->num_rows > 0;
+                $res->free();
+                return $exists;
+            }
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return false;
     }
 
     public static function fetchAll(mysqli $conn, string $sql, string $types = '', array $params = []): array

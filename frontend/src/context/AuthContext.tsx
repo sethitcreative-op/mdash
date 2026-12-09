@@ -26,10 +26,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.csrf_token) {
         setCsrfToken(res.csrf_token);
       }
-      setAuthenticated(Boolean(res.authenticated && res.user));
-      setUser(res.authenticated ? res.user : null);
-      setExpired(Boolean(res.expired));
-      return res.authenticated ? res.user : null;
+      const isAuthed = Boolean(res.authenticated && res.user);
+      setAuthenticated(isAuthed);
+      setUser(isAuthed ? res.user : null);
+      setExpired(Boolean(!isAuthed && res.expired));
+      return isAuthed ? res.user : null;
     } catch {
       setAuthenticated(false);
       setUser(null);
@@ -48,6 +49,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setAuthenticated(false);
       setUser(null);
+      setExpired(false);
     }
   }, []);
 

@@ -302,9 +302,11 @@ class AuthService
 
                 $role = $_SESSION['user_type'];
                 return [
-                    'status'   => 'success',
-                    'redirect' => RoleGuard::portalPrefixForRole($role) . '/index',
-                    'role'     => $role,
+                    'status'     => 'success',
+                    'redirect'   => '/dashboard',
+                    'role'       => $role,
+                    'csrf_token' => $_SESSION['csrf_token'],
+                    'user'       => AuthGuard::currentUser(),
                 ];
             }
 

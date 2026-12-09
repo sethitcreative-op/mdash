@@ -13,5 +13,10 @@ try {
     if (!headers_sent()) {
         header('Content-Type: application/json');
     }
-    die(json_encode(['success' => false, 'error' => $e->getMessage()]));
+    die(json_encode([
+        'success' => false,
+        'status'  => 'error',
+        'error'   => $e->getMessage(),
+        'message' => $e->getMessage(),
+    ]));
 }

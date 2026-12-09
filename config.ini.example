@@ -3,10 +3,14 @@
 ; NEVER commit real credentials or encryption keys to version control.
 
 [database]
+; On Hostinger shared hosting this is usually localhost (or the MySQL host shown in hPanel).
+; You may optionally include :port in host or set port explicitly below.
 host = localhost
+port = 3306
 username = root
-password =
+password = ""
 name = mgpdb
+charset = utf8mb4
 
 [security]
 ; Exactly 64 hex characters (32 bytes for AES-256-GCM)

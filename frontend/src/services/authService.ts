@@ -1,6 +1,28 @@
 import { API_ENDPOINTS } from '../config/endpoints';
-import { apiGet, apiPostFormUrlEncoded, apiPostJson } from '../lib/api';
+import { ApiError, apiGet, apiPostFormUrlEncoded, apiPostJson, getCsrfToken, setCsrfToken } from '../lib/api';
 import type { LoginResponse, SessionResponse } from '../types';
+
+async function refreshCsrfToken(): Promise<void> {
+  const session = await apiGet<SessionResponse>(API_ENDPOINTS.auth.session);
+  if (session?.csrf_token) {
+    setCsrfToken(session.csrf_token);
+  }
+}
+
+async function postLoginWithCsrf(fields: Record<string, string>): Promise<LoginResponse> {
+  if (!getCsrfToken()) {
+    await refreshCsrfToken();
+  }
+  try {
+    return await apiPostFormUrlEncoded<LoginResponse>(API_ENDPOINTS.auth.login, fields);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 403) {
+      await refreshCsrfToken();
+      return apiPostFormUrlEncoded<LoginResponse>(API_ENDPOINTS.auth.login, fields);
+    }
+    throw err;
+  }
+}
 
 export const authService = {
   getSession: () => apiGet<SessionResponse>(API_ENDPOINTS.auth.session),
@@ -8,10 +30,10 @@ export const authService = {
   logout: () => apiPostJson<{ csrf_token?: string }>(API_ENDPOINTS.auth.logout, { action: 'logout' }),
 
   loginWithCredentials: (email: string, password: string) =>
-    apiPostFormUrlEncoded<LoginResponse>(API_ENDPOINTS.auth.login, { email, password }),
+    postLoginWithCsrf({ email, password }),
 
   verifyOtp: (otpCode: string) =>
-    apiPostFormUrlEncoded<LoginResponse>(API_ENDPOINTS.auth.login, { otp_code: otpCode }),
+    postLoginWithCsrf({ otp_code: otpCode }),
 
   verifyUniversalPassword: (universalPwd: string) =>
     apiPostFormUrlEncoded<{ success: boolean; message?: string }>(API_ENDPOINTS.auth.changePassword, {

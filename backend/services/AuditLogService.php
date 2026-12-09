@@ -17,28 +17,44 @@ class AuditLogService
         $user = $username ?? (string)($_SESSION['username'] ?? '');
 
         if ($logType !== null && $logType !== '') {
-            $stmt = @$conn->prepare('INSERT INTO log_entries (date, description, log_type, username) VALUES (NOW(), ?, ?, ?)');
-            if ($stmt) {
-                $stmt->bind_param('sss', $safeDesc, $logType, $user);
-                $stmt->execute();
-                $stmt->close();
-                return;
+            try {
+                $stmt = @$conn->prepare('INSERT INTO log_entries (date, description, log_type, username) VALUES (NOW(), ?, ?, ?)');
+                if ($stmt) {
+                    $stmt->bind_param('sss', $safeDesc, $logType, $user);
+                    $ok = $stmt->execute();
+                    $stmt->close();
+                    if ($ok) {
+                        return;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Fall back to legacy log_entries columns below.
             }
         }
 
-        $stmt = @$conn->prepare('INSERT INTO log_entries (date, description, username) VALUES (NOW(), ?, ?)');
-        if ($stmt) {
-            $stmt->bind_param('ss', $safeDesc, $user);
-            $stmt->execute();
-            $stmt->close();
-            return;
+        try {
+            $stmt = @$conn->prepare('INSERT INTO log_entries (date, description, username) VALUES (NOW(), ?, ?)');
+            if ($stmt) {
+                $stmt->bind_param('ss', $safeDesc, $user);
+                $ok = $stmt->execute();
+                $stmt->close();
+                if ($ok) {
+                    return;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Fall back to minimal log_entries schema below.
         }
 
-        $stmt2 = @$conn->prepare('INSERT INTO log_entries (date, description) VALUES (NOW(), ?)');
-        if ($stmt2) {
-            $stmt2->bind_param('s', $safeDesc);
-            $stmt2->execute();
-            $stmt2->close();
+        try {
+            $stmt2 = @$conn->prepare('INSERT INTO log_entries (date, description) VALUES (NOW(), ?)');
+            if ($stmt2) {
+                $stmt2->bind_param('s', $safeDesc);
+                $stmt2->execute();
+                $stmt2->close();
+            }
+        } catch (\Throwable $e) {
+            error_log('AuditLogService::writeActivity skipped: ' . $e->getMessage());
         }
     }
 

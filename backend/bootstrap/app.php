@@ -10,7 +10,18 @@ if (!defined('MDASH_BACKEND_ROOT')) {
     define('MDASH_BACKEND_ROOT', dirname(__DIR__));
 }
 if (!defined('MDASH_PUBLIC_ROOT')) {
-    define('MDASH_PUBLIC_ROOT', MDASH_ROOT . DIRECTORY_SEPARATOR . 'public');
+    $resolvedPublicRoot = null;
+    $docRoot = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/\\');
+    if ($docRoot !== '' && @is_dir($docRoot) && (@is_file($docRoot . DIRECTORY_SEPARATOR . 'login.php') || @is_dir($docRoot . DIRECTORY_SEPARATOR . 'table_settings'))) {
+        $resolvedPublicRoot = $docRoot;
+    } elseif (@is_dir(MDASH_ROOT . DIRECTORY_SEPARATOR . 'public')) {
+        $resolvedPublicRoot = MDASH_ROOT . DIRECTORY_SEPARATOR . 'public';
+    } elseif (@is_dir(MDASH_ROOT . DIRECTORY_SEPARATOR . 'public_html')) {
+        $resolvedPublicRoot = MDASH_ROOT . DIRECTORY_SEPARATOR . 'public_html';
+    } else {
+        $resolvedPublicRoot = MDASH_ROOT . DIRECTORY_SEPARATOR . 'public';
+    }
+    define('MDASH_PUBLIC_ROOT', $resolvedPublicRoot);
 }
 if (!defined('MDASH_STORAGE_ROOT')) {
     define('MDASH_STORAGE_ROOT', MDASH_BACKEND_ROOT . DIRECTORY_SEPARATOR . 'storage');
@@ -21,8 +32,64 @@ if (!defined('MDASH_VENDOR_AUTOLOAD')) {
 
 require_once __DIR__ . '/config.php';
 
-if (is_file(MDASH_VENDOR_AUTOLOAD)) {
-    require_once MDASH_VENDOR_AUTOLOAD;
+if (!function_exists('mdash_apply_cors')) {
+    function mdash_apply_cors(): void
+    {
+        if (PHP_SAPI === 'cli' || headers_sent()) {
+            return;
+        }
+        $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
+        if ($origin === '') {
+            return;
+        }
+        $cors = mdash_cors_config();
+        $allowedList = $cors['allowed_origins'] ?? [];
+        if (empty($allowedList)) {
+            return;
+        }
+        $normOrigin = rtrim(strtolower($origin), '/');
+        $matched = false;
+        foreach ($allowedList as $allowed) {
+            if ($allowed === '*' || $normOrigin === rtrim(strtolower($allowed), '/')) {
+                $matched = true;
+                break;
+            }
+        }
+        if ($matched) {
+            header('Access-Control-Allow-Origin: ' . $origin);
+            header('Vary: Origin');
+            header('Access-Control-Allow-Credentials: true');
+            header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+            header('Access-Control-Allow-Headers: Content-Type, X-CSRF-TOKEN, X-Requested-With');
+            if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'OPTIONS') {
+                http_response_code(204);
+                exit;
+            }
+        }
+    }
+}
+
+mdash_apply_cors();
+
+if (@is_file(MDASH_VENDOR_AUTOLOAD)) {
+    $vendorFilesIndex = MDASH_BACKEND_ROOT . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
+    $vendorReady = true;
+    if (@is_file($vendorFilesIndex)) {
+        $requiredVendorFiles = @require $vendorFilesIndex;
+        if (is_array($requiredVendorFiles)) {
+            foreach ($requiredVendorFiles as $vendorFile) {
+                if (!is_string($vendorFile) || !@is_file($vendorFile)) {
+                    $vendorReady = false;
+                    break;
+                }
+            }
+        }
+    }
+    if ($vendorReady) {
+        require_once MDASH_VENDOR_AUTOLOAD;
+    } else {
+        error_log('WARNING: Composer vendor packages are incomplete in ' . MDASH_BACKEND_ROOT . '/vendor; run composer install in backend/ for PDF/SMTP features.');
+    }
 }
 
 spl_autoload_register(static function (string $class): void {

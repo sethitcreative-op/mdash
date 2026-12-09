@@ -7,6 +7,11 @@ public/app/
 
 # Sensitive configuration & runtime storage
 config.ini
+/config.php
+/backend/config.php
+/backend/config/
+.env
+.env.*
 backend/storage/*
 !backend/storage/.htaccess
 

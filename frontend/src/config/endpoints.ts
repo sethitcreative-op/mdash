@@ -1,6 +1,6 @@
 export const API_ENDPOINTS = {
   auth: {
-    login: '/login.php',
+    login: '/api/login.php',
     session: '/api/session.php',
     logout: '/api/session.php?action=logout',
     changePassword: '/table_settings/change_user_password.php',

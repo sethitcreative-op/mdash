@@ -25,4 +25,6 @@ export interface LoginResponse {
   expiry?: string;
   redirect?: string;
   role?: UserRole;
+  csrf_token?: string;
+  user?: AuthUser | null;
 }

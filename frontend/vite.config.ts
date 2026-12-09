@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  base: '/app/',
+  base: '/',
   build: {
     outDir: '../public/app',
     emptyOutDir: true,
@@ -15,7 +15,6 @@ export default defineConfig({
       '/api': { target: 'http://localhost', changeOrigin: true },
       '/table_settings': { target: 'http://localhost', changeOrigin: true },
       '/access': { target: 'http://localhost', changeOrigin: true },
-      '/login.php': { target: 'http://localhost', changeOrigin: true },
       '/img': { target: 'http://localhost', changeOrigin: true },
       '/pics': { target: 'http://localhost', changeOrigin: true },
     },

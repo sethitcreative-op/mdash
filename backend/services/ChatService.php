@@ -176,15 +176,22 @@ class ChatService
         }
 
         if (self::schemaMode($conn) === 'modern') {
-            // Try stored procedure if present, fallback to direct INSERT
-            $stmt = @$conn->prepare('CALL sp_insert_message(?, ?, ?, ?)');
-            if ($stmt) {
-                $stmt->bind_param('iiss', $senderId, $recipientId, $cleanMsg, $fileName);
-                $ok = $stmt->execute();
-                $stmt->close();
-                if ($ok) {
-                    return true;
+            // Try stored procedure if present, fallback to direct INSERT (avoids Hostinger DEFINER lock-in)
+            try {
+                $stmt = @$conn->prepare('CALL sp_insert_message(?, ?, ?, ?)');
+                if ($stmt) {
+                    $stmt->bind_param('iiss', $senderId, $recipientId, $cleanMsg, $fileName);
+                    $ok = $stmt->execute();
+                    $stmt->close();
+                    if ($ok) {
+                        while ($conn->more_results()) {
+                            $conn->next_result();
+                        }
+                        return true;
+                    }
                 }
+            } catch (\Throwable $e) {
+                // Fall back to direct INSERT below.
             }
             Connection::execute(
                 $conn,

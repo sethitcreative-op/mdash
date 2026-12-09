@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Mail, ShieldCheck, ArrowLeft, ExternalLink } from 'lucide-react';
+import { Lock, Mail, ShieldCheck, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { authService } from '../../services';
+import { setCsrfToken } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 
@@ -14,7 +15,9 @@ export const LoginPage: React.FC = () => {
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
+  const [otpStatus, setOtpStatus] = useState<'otp_sent' | 'otp_existing'>('otp_sent');
   const [otpNote, setOtpNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -37,6 +40,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await authService.loginWithCredentials(email.trim(), password);
       if (res.status === 'otp_sent' || res.status === 'otp_existing') {
+        setOtpStatus(res.status);
         setOtpNote(res.expiry ? `OTP valid until ${res.expiry}` : res.message || 'Enter the 6-digit OTP.');
         setStep('otp');
         notify(res.message || 'Verification OTP ready.', 'info');
@@ -53,19 +57,32 @@ export const LoginPage: React.FC = () => {
   const handleOtpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!otpCode.trim()) {
-      setError('Please enter the 6-digit verification code.');
+    const normalizedOtp = otpCode.replace(/\D/g, '').slice(0, 6);
+    if (normalizedOtp.length !== 6) {
+      setError('Please enter a valid 6-digit OTP code.');
       return;
     }
     setBusy(true);
     try {
-      const res = await authService.verifyOtp(otpCode.trim());
+      const res = await authService.verifyOtp(normalizedOtp);
       if (res.status === 'success') {
+        if (res.csrf_token) {
+          setCsrfToken(res.csrf_token);
+        }
         const u = await refreshSession();
-        notify(`Welcome back, ${u?.full_name || 'User'}!`, 'success');
+        if (!u) {
+          setError('Session could not be established. Please ensure cookies are enabled and try again.');
+          return;
+        }
+        notify(`Welcome back, ${u.full_name || 'User'}!`, 'success');
         navigate('/dashboard', { replace: true });
       } else {
-        setError(res.message || 'Invalid OTP code.');
+        const msg = res.message || 'Invalid OTP code.';
+        setError(msg);
+        if (msg.toLowerCase().includes('session expired')) {
+          setStep('credentials');
+          setOtpCode('');
+        }
       }
     } catch (err: any) {
       setError(err?.message || 'OTP verification failed.');
@@ -103,6 +120,7 @@ export const LoginPage: React.FC = () => {
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
                     type="email"
+                    autoComplete="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -126,13 +144,22 @@ export const LoginPage: React.FC = () => {
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:border-brand-600 focus:ring-2 focus:ring-brand-100 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-300 pl-9 pr-10 py-2.5 text-sm focus:border-brand-600 focus:ring-2 focus:ring-brand-100 focus:outline-none"
                     placeholder="Enter your password"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
               <button
@@ -148,8 +175,13 @@ export const LoginPage: React.FC = () => {
               <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs text-blue-900 flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-brand-700 mt-0.5 shrink-0" />
                 <div>
-                  <div className="font-semibold">Admin OTP Sent</div>
+                  <div className="font-semibold">
+                    {otpStatus === 'otp_existing' ? 'Existing OTP Active' : 'Admin OTP Sent'}
+                  </div>
                   <div className="text-blue-700 mt-0.5">{otpNote}</div>
+                  {email.trim() && (
+                    <div className="text-blue-600 mt-1 font-medium">Account: {email.trim()}</div>
+                  )}
                 </div>
               </div>
               <div>
@@ -157,10 +189,11 @@ export const LoginPage: React.FC = () => {
                 <input
                   type="text"
                   inputMode="numeric"
-                  maxLength={8}
+                  autoComplete="one-time-code"
+                  maxLength={6}
                   required
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   className="w-full rounded-xl border border-slate-300 px-3 py-3 text-center text-lg font-mono tracking-widest focus:border-brand-600 focus:ring-2 focus:ring-brand-100 focus:outline-none"
                   placeholder="000000"
                   autoFocus
@@ -186,15 +219,6 @@ export const LoginPage: React.FC = () => {
               </button>
             </form>
           )}
-
-          <div className="mt-6 pt-4 border-t border-slate-100 text-center">
-            <a
-              href="/index.php"
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
-            >
-              <ExternalLink className="w-3.5 h-3.5" /> Switch to Legacy Login Page
-            </a>
-          </div>
         </div>
       </div>
 

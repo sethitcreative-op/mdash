@@ -1,0 +1,38 @@
+<?php
+
+namespace BmsApi\Config;
+
+/**
+ * MDash & OneUp ERP PHP Configuration Template
+ * Copy this file to ../config.php (outside the public web root) and set your real credentials.
+ * NEVER commit real credentials or encryption keys to version control.
+ */
+return [
+    'app_env' => getenv('APP_ENV') ?: 'production',
+    'app_url' => getenv('APP_URL') ?: 'https://yourdomain.com/',
+    // 32-byte base64 key (base64:...) or 64-char hex string for AES-256-GCM
+    'app_key' => getenv('APP_KEY') ?: 'base64:0000000000000000000000000000000000000000000=',
+
+    'db' => [
+        'host'    => getenv('DB_HOST') ?: 'localhost',
+        'port'    => getenv('DB_PORT') ?: 3306,
+        'name'    => getenv('DB_NAME') ?: 'u000000000_db',
+        'user'    => getenv('DB_USER') ?: 'u000000000_user',
+        'pass'    => getenv('DB_PASS') ?: '',
+        'charset' => 'utf8mb4',
+    ],
+
+    'cors' => [
+        // Allow your frontend domain
+        'allowed_origin' => getenv('CORS_ORIGIN') ?: 'https://yourdomain.com/',
+    ],
+
+    // Optional SMTP settings (used for OTP login emails & admin ticket replies)
+    'email' => [
+        'admin_email' => getenv('ADMIN_EMAIL') ?: 'admin@example.com',
+        'username'    => getenv('SMTP_USERNAME') ?: '',
+        'password'    => getenv('SMTP_PASSWORD') ?: '',
+        'host'        => getenv('SMTP_HOST') ?: 'smtp.gmail.com',
+        'port'        => (int)(getenv('SMTP_PORT') ?: 587),
+    ],
+];

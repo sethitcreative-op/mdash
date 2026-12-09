@@ -27,7 +27,15 @@ Merged React + Pure-PHP architecture.
 
 ## Setup
 
-1. Copy `config.ini.example` to `../config.ini` (one directory above the web root) and set database, encryption key (64 hex chars), and SMTP credentials.
+1. Copy `config.php.example` to `config.php` (or `config.ini.example` to `config.ini`) one directory above the web root and set database, encryption/app key, and SMTP credentials.
 2. Run `backend/database/migrations/001_audit_and_oneup_erp.sql` against MySQL if ERP/audit tables are not yet created.
 3. Build frontend: `cd frontend && npm install && npm run build`.
 4. Point Apache/Nginx document root to `public/`.
+
+## Hostinger Deployment
+
+1. Upload the contents of `public/` into `domains/<yourdomain>/public_html/` (including `.htaccess`).
+2. Upload `backend/` into `domains/<yourdomain>/backend/` (one level above `public_html/`).
+3. Create `domains/<yourdomain>/config.php` (from `config.php.example`) or `config.ini` (from `config.ini.example`) with your Hostinger MySQL `host` (`localhost` or the MySQL host in hPanel), `port` (`3306`), `user` (`uXXXXXXXXX_...`), `pass`, `name` (`uXXXXXXXXX_...`), `app_key` (or 64-hex-char `encryption_key`), `cors.allowed_origin`, and optional `email` SMTP credentials.
+4. Import your base SQL schema and `backend/database/migrations/001_audit_and_oneup_erp.sql` in Hostinger phpMyAdmin.
+5. Ensure `backend/storage/` is writable (`755`) and install PHP Composer packages (`smalot/pdfparser` and `phpmailer/phpmailer`) inside `backend/` if PDF parsing or SMTP emails are used.
