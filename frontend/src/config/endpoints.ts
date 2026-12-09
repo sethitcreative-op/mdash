@@ -1,20 +1,20 @@
 export const API_ENDPOINTS = {
   auth: {
-    login: '/api/login.php',
-    session: '/api/session.php',
-    logout: '/api/session.php?action=logout',
+    login: '/api/login',
+    session: '/api/session',
+    logout: '/api/session?action=logout',
     changePassword: '/table_settings/change_user_password.php',
   },
   dashboard: {
-    base: '/api/dashboard.php',
-    updateGoal: '/api/dashboard.php?action=update_goal',
-    roleAccess: '/api/role_access.php',
+    base: '/api/dashboard',
+    updateGoal: '/api/dashboard?action=update_goal',
+    roleAccess: '/api/role_access',
   },
   customers: {
-    base: '/api/customers.php',
+    base: '/api/customers',
   },
   payments: {
-    list: '/api/payments.php',
+    list: '/api/payments',
     reveal: '/table_settings/check_password.php',
     notes: '/table_settings/fetch_payment_notes.php',
     addNote: '/table_settings/add_payment_note.php',
@@ -24,7 +24,7 @@ export const API_ENDPOINTS = {
     bulkPasswordReset: '/table_settings/set_all_passwords.php',
   },
   trackers: {
-    list: '/api/trackers.php',
+    list: '/api/trackers',
     updateMain: '/table_settings/update_tracker.php',
     deleteMain: '/table_settings/delete_tracker.php',
     processTracker: '/table_settings/fetch_process_tracker.php',
@@ -35,7 +35,7 @@ export const API_ENDPOINTS = {
     base: '/table_settings/fetch_aging_report.php',
   },
   creditMemos: {
-    adminOps: '/api/admin_ops.php',
+    adminOps: '/api/admin_ops',
     upload: '/table_settings/upload_credit_memo.php',
     delete: '/table_settings/delete_credit_memo_row.php',
   },
@@ -54,7 +54,7 @@ export const API_ENDPOINTS = {
     base: '/table_settings/get_log_entries.php',
   },
   adminOps: {
-    base: '/api/admin_ops.php',
+    base: '/api/admin_ops',
     addUser: '/table_settings/add_user.php',
     updateUser: '/table_settings/update_user_info.php',
   },
