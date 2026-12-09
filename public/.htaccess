@@ -19,16 +19,22 @@ DirectoryIndex index.php index.html
     RewriteCond %{REQUEST_URI} !(^|/)\.well-known(/|$)
     RewriteRule (^|/)\. - [F,L]
 
-    # Serve Vite production assets (/assets/*), falling back to /app/assets/*
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteRule ^assets/(.*)$ /app/assets/$1 [L]
+    # Serve logo as favicon (no .ico file needed)
+    RewriteRule ^favicon\.ico$ /pics/mgp-clear.png [L]
 
-    # Redirect legacy /app/* SPA URLs (except /app/assets/*) to root /*
+    # Serve Vite production assets (/assets/*), falling back to /dist/assets/* or index.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{DOCUMENT_ROOT}/dist/assets/$1 -f
+    RewriteRule ^assets/(.*)$ /dist/assets/$1 [L]
+
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^assets/(.*)$ /index.php [L]
+
+    # Redirect legacy /app/* SPA URLs to root /*
     RewriteCond %{THE_REQUEST} \s/+app/index\.html(\s|\?) [NC]
     RewriteRule ^app/index\.html$ / [R=302,L]
 
     RewriteCond %{THE_REQUEST} \s/+app(/|\s|\?) [NC]
-    RewriteCond %{REQUEST_URI} !^/app/assets/
     RewriteRule ^app/?(.*)$ /$1 [R=302,L]
 
     # Route /api/* cleanly through PHP router when no physical file matches
@@ -44,8 +50,8 @@ DirectoryIndex index.php index.html
     RewriteRule ^(.+)$ /$1.php [QSA,L]
 
     # Serve React SPA at root for all frontend routes (excluding backend & static asset prefixes)
-    RewriteCond %{REQUEST_URI} !^/(api|table_settings|access|img|pics|app)(/|$)
+    RewriteCond %{REQUEST_URI} !^/(api|table_settings|access|img|pics|dist|assets)(/|$)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteRule ^ /app/index.html [L]
+    RewriteRule ^ /index.php [L]
 </IfModule>
