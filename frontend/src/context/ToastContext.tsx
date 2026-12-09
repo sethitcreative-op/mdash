@@ -42,7 +42,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               : it.kind === 'warning'
               ? 'bg-amber-600 text-white'
               : it.kind === 'info'
-              ? 'bg-slate-800 text-white'
+              ? 'bg-slate-800 dark:bg-slate-800 dark:border dark:border-slate-700 text-white'
               : 'bg-emerald-600 text-white';
           const Icon =
             it.kind === 'error' || it.kind === 'warning'

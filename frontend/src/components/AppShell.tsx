@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -24,17 +24,20 @@ import { useAuth } from '../context/AuthContext';
 import { chatService, notificationService } from '../services';
 import type { NotificationItem } from '../types';
 import { ChangePasswordModal } from './ChangePasswordModal';
+import { ThemeSwitcher } from './ThemeSwitcher';
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwdOpen, setPwdOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotif, setUnreadNotif] = useState(0);
   const [unreadChat, setUnreadChat] = useState(0);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
 
   const role = user?.role || 'EMPLOYEE';
 
@@ -61,6 +64,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     const timer = window.setInterval(loadBadges, 25000);
     return () => window.clearInterval(timer);
   }, [loadBadges]);
+
+  useEffect(() => {
+    if (!notifOpen && !profileOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+        setProfileOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notifOpen, profileOpen]);
 
   const markNotifRead = async (notifId?: number) => {
     try {
@@ -95,18 +120,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     `flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition ${
       isActive
         ? 'bg-brand-800 text-white shadow-sm'
-        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
     }`;
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 bg-white border-r border-slate-200 sticky top-0 h-screen">
-        <div className="px-4 py-4 border-b border-slate-200 flex items-center gap-3">
-          <img src="/pics/mgp-clear.png" alt="MGP" className="w-9 h-9 rounded-lg object-contain bg-slate-100 p-1" />
+      <aside className="hidden lg:flex lg:flex-col w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-screen">
+        <div className="px-4 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
+          <img src="/pics/mgp-clear.png" alt="MGP" className="w-9 h-9 rounded-lg object-contain bg-slate-100 dark:bg-white/95 p-1" />
           <div className="min-w-0">
-            <div className="text-sm font-bold text-slate-900 truncate">MDash React</div>
-            <div className="text-[11px] font-semibold text-brand-700 uppercase tracking-wide">{role} Portal</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">MDash React</div>
+            <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400 uppercase tracking-wide">{role} Portal</div>
           </div>
         </div>
         <nav className="flex-1 overflow-y-auto p-3 space-y-1 erp-scroll-thin">
@@ -125,10 +150,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             );
           })}
         </nav>
-        <div className="p-3 border-t border-slate-200 bg-slate-50">
+        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80">
           <a
             href={`${user?.portal_prefix || '/access/operations'}/index`}
-            className="flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100"
+            className="flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
           >
             <ExternalLink className="w-3.5 h-3.5" /> Open Legacy PHP View
           </a>
@@ -138,17 +163,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10">
-            <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="fixed inset-0 bg-slate-900/50 dark:bg-slate-950/75" onClick={() => setMobileOpen(false)} />
+          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 h-full shadow-2xl flex flex-col z-10">
+            <div className="px-4 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <img src="/pics/mgp-clear.png" alt="MGP" className="w-8 h-8 rounded object-contain" />
+                <img src="/pics/mgp-clear.png" alt="MGP" className="w-8 h-8 rounded object-contain bg-slate-100 dark:bg-white/95 p-0.5" />
                 <div>
-                  <div className="text-sm font-bold">MDash React</div>
-                  <div className="text-[11px] font-semibold text-brand-700">{role}</div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">MDash React</div>
+                  <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400">{role}</div>
                 </div>
               </div>
-              <button type="button" onClick={() => setMobileOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100">
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close menu"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -173,28 +203,50 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 );
               })}
             </nav>
+            <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-0.5">
+                Appearance
+              </div>
+              <ThemeSwitcher variant="segmented" />
+            </div>
           </aside>
         </div>
       )}
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+              className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <Link to="/erp" className="text-xs sm:text-sm font-semibold text-brand-800 bg-brand-50 px-3 py-1.5 rounded-full border border-brand-100 hover:bg-brand-100 transition">
+            <Link
+              to="/erp"
+              className="text-xs sm:text-sm font-semibold text-brand-800 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 px-3 py-1.5 rounded-full border border-brand-100 dark:border-brand-800/70 hover:bg-brand-100 dark:hover:bg-brand-900/60 transition"
+            >
               + OneUp Quick Launcher
             </Link>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3">
+            {/* Theme Switcher */}
+            <ThemeSwitcher
+              variant="menu"
+              open={themeOpen}
+              onOpenChange={(next) => {
+                setThemeOpen(next);
+                if (next) {
+                  setNotifOpen(false);
+                  setProfileOpen(false);
+                }
+              }}
+            />
+
             {/* Notifications */}
             <div className="relative">
               <button
@@ -202,8 +254,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 onClick={() => {
                   setNotifOpen((v) => !v);
                   setProfileOpen(false);
+                  setThemeOpen(false);
                 }}
-                className="relative p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+                className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 aria-label="Notifications"
               >
                 <Bell className="w-4 h-4" />
@@ -214,28 +267,30 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white rounded-2xl shadow-xl border border-slate-200 z-40 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                    <span className="text-sm font-bold text-slate-900">Notifications</span>
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-40 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100">Notifications</span>
                     {unreadNotif > 0 && (
-                      <button type="button" onClick={() => markNotifRead()} className="text-xs font-semibold text-brand-600 hover:underline">
+                      <button type="button" onClick={() => markNotifRead()} className="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline">
                         Mark all read
                       </button>
                     )}
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                     {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-slate-500">No recent notifications.</div>
+                      <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">No recent notifications.</div>
                     ) : (
                       notifications.map((n) => (
                         <div
                           key={n.notif_id}
                           onClick={() => markNotifRead(n.notif_id)}
-                          className={`p-3 text-xs cursor-pointer hover:bg-slate-50 ${n.is_read ? 'opacity-70' : 'bg-blue-50/40'}`}
+                          className={`p-3 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/70 ${
+                            n.is_read ? 'opacity-70' : 'bg-blue-50/40 dark:bg-brand-950/40'
+                          }`}
                         >
-                          <div className="font-semibold text-slate-800">{n.title}</div>
-                          <div className="text-slate-600 mt-0.5">{n.message}</div>
-                          <div className="text-[11px] text-slate-400 mt-1">{n.formatted_us_time || n.date}</div>
+                          <div className="font-semibold text-slate-800 dark:text-slate-100">{n.title}</div>
+                          <div className="text-slate-600 dark:text-slate-300 mt-0.5">{n.message}</div>
+                          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">{n.formatted_us_time || n.date}</div>
                         </div>
                       ))
                     )}
@@ -251,24 +306,31 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 onClick={() => {
                   setProfileOpen((v) => !v);
                   setNotifOpen(false);
+                  setThemeOpen(false);
                 }}
-                className="flex items-center gap-2 pl-2 pr-3 py-1 rounded-xl border border-slate-200 hover:bg-slate-50 transition"
+                className="flex items-center gap-2 pl-2 pr-3 py-1 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
               >
                 <img
                   src={user?.photo_url || '/img/userspic/default.png'}
                   alt={user?.full_name || 'User'}
-                  className="w-7 h-7 rounded-full object-cover border border-slate-200"
+                  className="w-7 h-7 rounded-full object-cover border border-slate-200 dark:border-slate-700"
                 />
                 <div className="hidden sm:block text-left">
-                  <div className="text-xs font-semibold text-slate-900 leading-tight">{user?.full_name}</div>
-                  <div className="text-[10px] text-slate-500">{user?.role}</div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight">{user?.full_name}</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">{user?.role}</div>
                 </div>
               </button>
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 z-40 py-2">
-                  <div className="px-4 py-2 border-b border-slate-100">
-                    <div className="text-xs font-bold text-slate-900 truncate">{user?.full_name}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{user?.email}</div>
+                <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-40 py-2">
+                  <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800">
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{user?.full_name}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user?.email}</div>
+                  </div>
+                  <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      Theme Preference
+                    </div>
+                    <ThemeSwitcher variant="segmented" />
                   </div>
                   <button
                     type="button"
@@ -276,14 +338,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       setProfileOpen(false);
                       setPwdOpen(true);
                     }}
-                    className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                   >
-                    <KeyRound className="w-3.5 h-3.5 text-slate-400" /> Change Password
+                    <KeyRound className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" /> Change Password
                   </button>
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="w-full px-4 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                    className="w-full px-4 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2"
                   >
                     <LogOut className="w-3.5 h-3.5" /> Sign Out
                   </button>
