@@ -40,13 +40,15 @@ export const LoginPage: React.FC = () => {
     setBusy(true);
     try {
       const res = await authService.loginWithCredentials(email.trim(), password);
-      if (res.status === 'otp_sent' || res.status === 'otp_existing') {
+      if (res && (res.status === 'otp_sent' || res.status === 'otp_existing')) {
         setOtpStatus(res.status);
         setOtpNote(res.expiry ? `OTP valid until ${res.expiry}` : res.message || 'Enter the 6-digit OTP.');
         setStep('otp');
         notify(res.message || 'Verification OTP ready.', 'info');
+      } else if (res && typeof res === 'object' && res.message) {
+        setError(res.message);
       } else {
-        setError(res.message || 'Invalid email or password.');
+        setError('Unexpected response from login service.');
       }
     } catch (err: any) {
       setError(err?.message || 'Unable to sign in right now.');

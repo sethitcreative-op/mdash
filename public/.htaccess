@@ -19,7 +19,8 @@ DirectoryIndex index.php index.html
     RewriteCond %{REQUEST_URI} !(^|/)\.well-known(/|$)
     RewriteRule (^|/)\. - [F,L]
 
-    # Map Vite production assets (/assets/*) to /app/assets/*
+    # Serve Vite production assets (/assets/*), falling back to /app/assets/*
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^assets/(.*)$ /app/assets/$1 [L]
 
     # Redirect legacy /app/* SPA URLs (except /app/assets/*) to root /*

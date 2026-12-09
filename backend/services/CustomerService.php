@@ -138,14 +138,15 @@ class CustomerService
             );
         }
 
+        $expExpr = PaymentService::paymentExpSelectExpr($conn);
         $payments = Connection::fetchAll(
             $conn,
-            'SELECT pay_id, customer_id, customer_mop, payment_terms, customer_cc_last4,
-                    card_name, expiration, bank_name, routing_number, name_on_bank,
+            "SELECT pay_id, customer_id, customer_mop, payment_terms, customer_cc_last4,
+                    card_name, {$expExpr}, bank_name, routing_number, name_on_bank,
                     cc_billing_address, bank_billing_address, customer_status, payment_date
              FROM payment
              WHERE customer_id = ?
-             ORDER BY pay_id DESC',
+             ORDER BY pay_id DESC",
             'i',
             [$customerId]
         );
@@ -287,14 +288,13 @@ class CustomerService
                 $cusNo = 'CUS-' . (int)($maxRow['next_num'] ?? random_int(1000, 9999));
             }
 
-            $stmt = $conn->prepare(
+            $customerId = Connection::insert(
+                $conn,
                 "INSERT INTO customer (customer_no, customer_name, customer_phone, customer_email, shipping_address, billing_address, customer_contact, pharmacy_status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')"
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
+                'sssssss',
+                [$cusNo, $name, $phone, $email, $shipAddr, $billAddr, $primaryContact]
             );
-            $stmt->bind_param('sssssss', $cusNo, $name, $phone, $email, $shipAddr, $billAddr, $primaryContact);
-            $stmt->execute();
-            $customerId = (int)$conn->insert_id;
-            $stmt->close();
         } else {
             Connection::execute(
                 $conn,

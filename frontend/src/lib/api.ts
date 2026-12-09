@@ -51,18 +51,48 @@ async function coreRequest<T = any>(
 
     const ct = res.headers.get('content-type') || '';
     const isJson = ct.includes('application/json');
-    const data = isJson ? await res.json().catch(() => null) : await res.text();
+    let data: any = null;
+    if (isJson) {
+      const raw = await res.text();
+      if (raw.trim() !== '') {
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          throw new ApiError('Server returned an invalid JSON response.', res.status, raw);
+        }
+      }
+    } else {
+      const text = await res.text();
+      const trimmed = text.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          data = JSON.parse(trimmed);
+        } catch {
+          data = text;
+        }
+      } else {
+        data = text;
+      }
+    }
 
     if (res.status === 401) {
       if (_onUnauthorized) {
         _onUnauthorized();
       }
-      throw new ApiError((data && data.message) || 'Session expired. Please log in again.', 401, data);
+      throw new ApiError(
+        (data && typeof data === 'object' && data.message) || 'Session expired. Please log in again.',
+        401,
+        data
+      );
     }
 
     if (!res.ok) {
       const msg = (data && typeof data === 'object' && (data.message || data.error)) || `Request failed (${res.status})`;
       throw new ApiError(String(msg), res.status, data);
+    }
+
+    if (res.status !== 204 && (typeof data !== 'object' || data === null)) {
+      throw new ApiError('Unexpected non-JSON response from server.', res.status, data);
     }
 
     return data as T;

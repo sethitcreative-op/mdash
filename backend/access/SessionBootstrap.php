@@ -8,7 +8,7 @@ if (!function_exists('mdash_is_local_http')) {
     {
         $host = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
         $hostNoPort = preg_replace('/:\d+$/', '', $host);
-        $isLocalHost = in_array($hostNoPort, ['localhost', '127.0.0.1'], true);
+        $isLocalHost = in_array($hostNoPort, ['localhost', '127.0.0.1', '::1', '[::1]'], true);
         if (!$isLocalHost) {
             return false;
         }
@@ -120,7 +120,7 @@ if (!function_exists('mdash_rate_limit_check')) {
         if ($conn instanceof mysqli) {
             try {
                 $stmt = @$conn->prepare(
-                    "SELECT attempts, UNIX_TIMESTAMP(locked_until) AS locked_ts
+                    "SELECT attempts, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), locked_until) AS retry_after
                      FROM auth_rate_limits
                      WHERE rate_key = ?
                      LIMIT 1"
@@ -133,13 +133,13 @@ if (!function_exists('mdash_rate_limit_check')) {
                     $stmt->close();
 
                     if ($row) {
-                        $lockedTs = (int)($row['locked_ts'] ?? 0);
+                        $retryAfter = (int)($row['retry_after'] ?? 0);
                         $attempts = (int)($row['attempts'] ?? 0);
-                        if ($lockedTs > $now) {
+                        if ($retryAfter > 0) {
                             return [
                                 'blocked'     => true,
                                 'attempts'    => $attempts,
-                                'retry_after' => $lockedTs - $now,
+                                'retry_after' => $retryAfter,
                             ];
                         }
                         return [
@@ -179,7 +179,7 @@ if (!function_exists('mdash_rate_limit_hit')) {
         if ($conn instanceof mysqli) {
             try {
                 $stmt = @$conn->prepare(
-                    "SELECT attempts, UNIX_TIMESTAMP(last_attempt_at) AS last_ts
+                    "SELECT attempts, TIMESTAMPDIFF(SECOND, last_attempt_at, UTC_TIMESTAMP()) AS elapsed_sec
                      FROM auth_rate_limits
                      WHERE rate_key = ?
                      LIMIT 1"
@@ -192,17 +192,17 @@ if (!function_exists('mdash_rate_limit_hit')) {
                     $stmt->close();
 
                     $attempts = 1;
-                    if ($row) {
-                        $lastTs = (int)($row['last_ts'] ?? 0);
-                        if ($lastTs > 0 && ($now - $lastTs) <= $windowSeconds) {
+                    if ($row && $row['elapsed_sec'] !== null) {
+                        $elapsedSec = (int)$row['elapsed_sec'];
+                        if ($elapsedSec >= 0 && $elapsedSec <= $windowSeconds) {
                             $attempts = (int)$row['attempts'] + 1;
                         }
                     }
 
                     $lockedUntilSql = $lockoutSeconds > 0
-                        ? date('Y-m-d H:i:s', $now + $lockoutSeconds)
+                        ? gmdate('Y-m-d H:i:s', $now + $lockoutSeconds)
                         : null;
-                    $nowSql = date('Y-m-d H:i:s', $now);
+                    $nowSql = gmdate('Y-m-d H:i:s', $now);
 
                     $up = @$conn->prepare(
                         "INSERT INTO auth_rate_limits (rate_key, scope, attempts, last_attempt_at, locked_until)
@@ -248,7 +248,7 @@ if (!function_exists('mdash_rate_limit_set_lock')) {
     {
         $now = time();
         $keyHash = mdash_rate_limit_key_hash($scope, $identifier);
-        $lockedUntilSql = date('Y-m-d H:i:s', $now + $lockoutSeconds);
+        $lockedUntilSql = gmdate('Y-m-d H:i:s', $now + $lockoutSeconds);
 
         if ($conn instanceof mysqli) {
             try {

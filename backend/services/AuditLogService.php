@@ -70,29 +70,41 @@ class AuditLogService
         if (empty($roles)) {
             return;
         }
-        $placeholders = implode(',', array_fill(0, count($roles), '?'));
-        $types = str_repeat('s', count($roles));
-        $stmtUsers = @$conn->prepare("SELECT emp_id FROM user WHERE emp_type IN ({$placeholders})");
-        if (!$stmtUsers) {
-            return;
-        }
-        $stmtUsers->bind_param($types, ...$roles);
-        $stmtUsers->execute();
-        $res = $stmtUsers->get_result();
-
-        $ins = @$conn->prepare(
-            'INSERT INTO notifications (user_id, type, title, message, date, is_read, created_by, link)
-             VALUES (?, ?, ?, ?, NOW(), 0, ?, ?)'
-        );
-        if ($ins && $res) {
-            while ($row = $res->fetch_assoc()) {
-                $uid = (int)$row['emp_id'];
-                $ins->bind_param('isssss', $uid, $type, $title, $message, $createdBy, $link);
-                $ins->execute();
+        try {
+            $placeholders = implode(',', array_fill(0, count($roles), '?'));
+            $types = str_repeat('s', count($roles));
+            $stmtUsers = @$conn->prepare("SELECT emp_id FROM user WHERE emp_type IN ({$placeholders})");
+            if (!$stmtUsers) {
+                return;
             }
-            $ins->close();
+            $stmtUsers->bind_param($types, ...$roles);
+            if (!$stmtUsers->execute()) {
+                $stmtUsers->close();
+                return;
+            }
+            $res = $stmtUsers->get_result();
+
+            $ins = @$conn->prepare(
+                'INSERT INTO notifications (user_id, type, title, message, date, is_read, created_by, link)
+                 VALUES (?, ?, ?, ?, NOW(), 0, ?, ?)'
+            );
+            if ($ins && $res) {
+                while ($row = $res->fetch_assoc()) {
+                    $uid = (int)$row['emp_id'];
+                    $ins->bind_param('isssss', $uid, $type, $title, $message, $createdBy, $link);
+                    $ins->execute();
+                }
+                $ins->close();
+            } elseif ($ins) {
+                $ins->close();
+            }
+            if ($res instanceof \mysqli_result) {
+                $res->free();
+            }
+            $stmtUsers->close();
+        } catch (\Throwable $e) {
+            error_log('Notification dispatch error: ' . $e->getMessage());
         }
-        $stmtUsers->close();
     }
 
     public static function logSensitiveAccess(
@@ -110,28 +122,32 @@ class AuditLogService
         $ipAddress = mdash_get_client_ip();
         $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? null;
 
-        $stmt = @$conn->prepare(
-            'INSERT INTO sensitive_access_logs
-                (user_id, user_email, user_role, action, reference_type, reference_id, customer_id, status, details, ip_address, user_agent, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())'
-        );
-        if ($stmt) {
-            $stmt->bind_param(
-                'issssiissss',
-                $userId,
-                $userEmail,
-                $userRole,
-                $action,
-                $referenceType,
-                $referenceId,
-                $customerId,
-                $status,
-                $details,
-                $ipAddress,
-                $userAgent
+        try {
+            $stmt = @$conn->prepare(
+                'INSERT INTO sensitive_access_logs
+                    (user_id, user_email, user_role, action, reference_type, reference_id, customer_id, status, details, ip_address, user_agent, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())'
             );
-            $stmt->execute();
-            $stmt->close();
+            if ($stmt) {
+                $stmt->bind_param(
+                    'issssiissss',
+                    $userId,
+                    $userEmail,
+                    $userRole,
+                    $action,
+                    $referenceType,
+                    $referenceId,
+                    $customerId,
+                    $status,
+                    $details,
+                    $ipAddress,
+                    $userAgent
+                );
+                $stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            error_log('Sensitive access log error: ' . $e->getMessage());
         }
     }
 }

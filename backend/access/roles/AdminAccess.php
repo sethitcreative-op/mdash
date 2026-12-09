@@ -100,16 +100,22 @@ class AdminAccess
         }
         $totalCollection = (float)($row['total_collection'] ?? 0);
 
-        if ($isAllTime) {
-            $gRow = Connection::fetchOne($conn, "SELECT COALESCE(SUM(goal_amount), 0) AS total_goal FROM dashboard_goals WHERE period_type = 'month'");
-            if ($gRow && (float)($gRow['total_goal'] ?? 0) > 0) {
-                $salesGoal = (float)$gRow['total_goal'];
+        try {
+            if (Connection::tableExists($conn, 'dashboard_goals')) {
+                if ($isAllTime) {
+                    $gRow = Connection::fetchOne($conn, "SELECT COALESCE(SUM(goal_amount), 0) AS total_goal FROM dashboard_goals WHERE period_type = 'month'");
+                    if ($gRow && (float)($gRow['total_goal'] ?? 0) > 0) {
+                        $salesGoal = (float)$gRow['total_goal'];
+                    }
+                } else {
+                    $gRow = Connection::fetchOne($conn, "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'month' AND period_value = ? LIMIT 1", 's', [$selectedPeriod]);
+                    if ($gRow && isset($gRow['goal_amount'])) {
+                        $salesGoal = (float)$gRow['goal_amount'];
+                    }
+                }
             }
-        } else {
-            $gRow = Connection::fetchOne($conn, "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'month' AND period_value = ? LIMIT 1", 's', [$selectedPeriod]);
-            if ($gRow && isset($gRow['goal_amount'])) {
-                $salesGoal = (float)$gRow['goal_amount'];
-            }
+        } catch (\Throwable $e) {
+            error_log('Admin dashboard goal lookup error: ' . $e->getMessage());
         }
 
         $sqlCm = "SELECT COUNT(creditmemo_id) AS cm_count, COALESCE(SUM(balance_credit), 0) AS cm_total FROM credit_memo WHERE date IS NOT NULL AND date >= '1900-01-01'";

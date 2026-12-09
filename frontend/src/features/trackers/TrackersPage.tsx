@@ -588,7 +588,7 @@ export const TrackersPage: React.FC = () => {
           ) : (
             histModal.logs.map((l, idx) => (
               <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                <div className="font-semibold text-slate-400 dark:text-slate-500">{l.formatted_date}</div>
+                <div className="font-semibold text-slate-400 dark:text-slate-500">{l.formatted_date || l.date}</div>
                 <div className="text-slate-800 dark:text-slate-200 mt-0.5">{l.description}</div>
               </div>
             ))

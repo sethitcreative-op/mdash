@@ -21,7 +21,6 @@ include(MDASH_BACKEND_ROOT . '/database/connect.php');
 
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
-require_once MDASH_VENDOR_AUTOLOAD;
 
 function writeSystemLog(mysqli $conn, string $description): void
 {
@@ -86,26 +85,31 @@ switch ($action) {
         $_SESSION['otp_verified']       = false;
         $_SESSION['login_verified']     = false;
 
-        $config = getEmailConfig();
-        if (!$config) {
+        $emailConfig = mdash_email_config();
+        $to = $emailConfig['admin_email'] !== '' ? $emailConfig['admin_email'] : 'td.itcreative@impactproph.com';
+
+        if (!class_exists(PHPMailer::class)) {
             http_response_code(500);
-            echo json_encode(['success' => false, 'message' => 'Email configuration not found.']);
+            echo json_encode(['success' => false, 'message' => 'Email mailer dependency is not installed. Please run composer install in backend/.']);
             exit;
         }
-
-        $to = $config['email']['admin_email'] ?? 'td.itcreative@impactproph.com';
+        if ($emailConfig['username'] === '' || $emailConfig['password'] === '') {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'SMTP email credentials are not configured.']);
+            exit;
+        }
 
         try {
             $mail = new PHPMailer(true);
             $mail->isSMTP();
-            $mail->Host       = 'smtp.gmail.com';
+            $mail->Host       = $emailConfig['host'];
             $mail->SMTPAuth   = true;
-            $mail->Username   = $config['email']['username'];
-            $mail->Password   = $config['email']['password'];
+            $mail->Username   = $emailConfig['username'];
+            $mail->Password   = $emailConfig['password'];
             $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-            $mail->Port       = 587;
+            $mail->Port       = (int)$emailConfig['port'];
 
-            $mail->setFrom($config['email']['username'], 'MDash Portal Security');
+            $mail->setFrom($emailConfig['username'], 'MDash Portal Security');
             $mail->addAddress($to);
             $mail->isHTML(true);
             $mail->Subject = 'MDASH - Password Reset Code';

@@ -236,6 +236,8 @@ class ReceivableAccess
                 break;
         }
 
+        Connection::ensureDashboardGoalsTable($conn);
+
         Connection::execute(
             $conn,
             'INSERT INTO dashboard_goals (period_type, period_value, goal_amount)

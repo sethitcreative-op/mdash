@@ -67,7 +67,7 @@ class DashboardService
                         COUNT(*) AS o_cnt
                  FROM mgp_maintracker
                  WHERE (is_deleted = 0 OR is_deleted IS NULL)
-                   AND date IS NOT NULL AND date >= ? AND date <= ?
+                   AND date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?
                  GROUP BY MONTH(date)",
                 'ss',
                 [$startDate, $endDate]
@@ -84,7 +84,7 @@ class DashboardService
                 "SELECT MONTH(date) AS m, COALESCE(SUM(processed_amount), 0) AS c_val
                  FROM process_tracker
                  WHERE UPPER(COALESCE(status, '')) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE', 'SENT', 'WEBSITE PAID', 'PAYLINK PAID')
-                   AND date IS NOT NULL AND date >= ? AND date <= ?
+                   AND date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?
                  GROUP BY MONTH(date)",
                 'ss',
                 [$startDate, $endDate]
@@ -110,7 +110,7 @@ class DashboardService
                         COUNT(*) AS o_cnt
                  FROM mgp_maintracker
                  WHERE (is_deleted = 0 OR is_deleted IS NULL)
-                   AND date IS NOT NULL AND date >= ? AND date <= ?
+                   AND date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?
                  GROUP BY DATE(date)",
                 'ss',
                 [$startDate, $endDate]
@@ -124,7 +124,7 @@ class DashboardService
                 "SELECT DATE(date) AS dd, COALESCE(SUM(processed_amount), 0) AS c_val
                  FROM process_tracker
                  WHERE UPPER(COALESCE(status, '')) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE', 'SENT', 'WEBSITE PAID', 'PAYLINK PAID')
-                   AND date IS NOT NULL AND date >= ? AND date <= ?
+                   AND date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?
                  GROUP BY DATE(date)",
                 'ss',
                 [$startDate, $endDate]
@@ -178,7 +178,7 @@ class DashboardService
             $conn,
             "SELECT COUNT(creditmemo_id) AS cm_count, COALESCE(SUM(balance_credit), 0) AS cm_total
              FROM credit_memo
-             WHERE date IS NOT NULL AND date >= ? AND date <= ?",
+             WHERE date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?",
             'ss',
             [$startDate, $endDate]
         ) ?: [];
@@ -191,7 +191,7 @@ class DashboardService
             "SELECT COALESCE(NULLIF(TRIM(pharmacy_name), ''), 'Unknown') AS name,
                     COALESCE(SUM(balance_credit), 0) AS amount
              FROM credit_memo
-             WHERE date IS NOT NULL AND date >= ? AND date <= ?
+             WHERE date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?
              GROUP BY COALESCE(NULLIF(TRIM(pharmacy_name), ''), 'Unknown')
              HAVING COALESCE(SUM(balance_credit), 0) > 0
              ORDER BY amount DESC
@@ -213,7 +213,7 @@ class DashboardService
                     COALESCE(SUM(CASE WHEN UPPER(COALESCE(payment_status, '')) != 'DECLINE' THEN total_amount ELSE 0 END), 0) AS sales
              FROM mgp_maintracker
              WHERE (is_deleted = 0 OR is_deleted IS NULL)
-               AND date IS NOT NULL AND date >= ? AND date <= ?
+               AND date IS NOT NULL AND DATE(date) >= ? AND DATE(date) <= ?
              GROUP BY COALESCE(NULLIF(TRIM(account_name), ''), 'Unknown')
              ORDER BY sales DESC
              LIMIT 8",
@@ -302,6 +302,8 @@ class DashboardService
                 $periodValue = $ym;
                 break;
         }
+
+        Connection::ensureDashboardGoalsTable($conn);
 
         Connection::execute(
             $conn,

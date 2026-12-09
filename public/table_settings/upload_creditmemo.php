@@ -20,8 +20,13 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
-require_once(MDASH_VENDOR_AUTOLOAD);
 use Smalot\PdfParser\Parser;
+
+if (!class_exists(Parser::class)) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'PDF parser dependency is not installed. Please run composer install in backend/.']);
+    exit;
+}
 
 if (empty($_POST['customer_id'])) {
     echo json_encode(['success' => false, 'message' => 'Please select a pharmacy']);

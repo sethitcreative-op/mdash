@@ -59,9 +59,9 @@ class AuthService
         // Step 1: Email + Password -> OTP dispatch
         if (isset($post['email'], $post['password'])) {
             $email = strtolower(trim((string)$post['email']));
-            $password = trim((string)$post['password']);
+            $password = (string)$post['password'];
 
-            if ($email === '' || $password === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if ($email === '' || trim($password) === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 return ['status' => 'invalid', 'message' => 'Invalid email or password.'];
             }
 
@@ -78,17 +78,45 @@ class AuthService
 
             usleep(500000);
 
-            $row = Connection::fetchOne($conn, 'SELECT * FROM user WHERE LOWER(email) = ? LIMIT 1', 's', [$email]);
-            if ($row) {
-                if (isset($row['is_blocked']) && (int)$row['is_blocked'] === 1) {
-                    AuditLogService::writeActivity($conn, "{$email} blocked login attempt from {$clientIp}.", 'Login', $row['emp_user'] ?? null);
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT * FROM user
+                 WHERE LOWER(TRIM(COALESCE(email, ''))) = ?
+                    OR LOWER(TRIM(COALESCE(emp_user, ''))) = ?
+                 ORDER BY (LOWER(TRIM(COALESCE(email, ''))) = ?) DESC, emp_id ASC",
+                'sss',
+                [$email, $email, $email]
+            );
+            if (!empty($rows)) {
+                $matchedRow = null;
+                $primaryUnblockedRow = null;
+                $allBlocked = true;
+
+                foreach ($rows as $candidate) {
+                    if (isset($candidate['is_blocked']) && (int)$candidate['is_blocked'] === 1) {
+                        continue;
+                    }
+                    $allBlocked = false;
+                    if ($primaryUnblockedRow === null) {
+                        $primaryUnblockedRow = $candidate;
+                    }
+                    if (self::verifyUserPasswordAndUpgrade($conn, (int)$candidate['emp_id'], $password, (string)($candidate['emp_pass'] ?? ''))) {
+                        $matchedRow = $candidate;
+                        break;
+                    }
+                }
+
+                if ($allBlocked) {
+                    $firstRow = $rows[0];
+                    AuditLogService::writeActivity($conn, "{$email} blocked login attempt from {$clientIp}.", 'Login', $firstRow['emp_user'] ?? null);
                     return [
                         'status'  => 'error',
                         'message' => 'Account blocked. Please contact td.itcreative@impactproph.com to unblock.',
                     ];
                 }
 
-                if (password_verify($password, (string)$row['emp_pass'])) {
+                $row = $matchedRow ?? $primaryUnblockedRow;
+                if ($matchedRow !== null) {
                     mdash_rate_limit_reset($conn, 'login_email', $email);
                     mdash_rate_limit_reset($conn, 'login_ip', $clientIp);
                     mdash_rate_limit_reset($conn, 'otp_user', (string)$row['emp_id']);
@@ -96,7 +124,7 @@ class AuthService
                     AuditLogService::writeActivity($conn, "{$email} successfully authenticated and requested OTP.", 'Login', $row['emp_user'] ?? null);
 
                     $_SESSION['temp_user_id']   = (int)$row['emp_id'];
-                    $_SESSION['temp_email']     = $email;
+                    $_SESSION['temp_email']     = strtolower(trim((string)($row['email'] ?? $email))) ?: $email;
                     $_SESSION['temp_user_type'] = $row['emp_type'];
                     $_SESSION['temp_user_name'] = $row['emp_name'];
 
@@ -118,23 +146,17 @@ class AuthService
 
                     $needNewOtp = ($existingOtp === '' || !$existingExpiry || $now >= $existingExpiry);
                     if ($needNewOtp) {
-                        $otp = (string)random_int(100000, 999999);
-                        $otpExpiry = $expiry->format('Y-m-d H:i:s');
-                        Connection::execute(
-                            $conn,
-                            'UPDATE user SET otp_code = ?, otp_expiry = ? WHERE emp_id = ?',
-                            'ssi',
-                            [$otp, $otpExpiry, (int)$row['emp_id']]
-                        );
-
-                        $expiryDisplay = $expiry->format('F j, Y \a\t g:i A');
                         if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class) || $smtpUser === '' || $smtpPass === '') {
-                            error_log("OTP generated for {$email} (PHPMailer or SMTP config missing).");
+                            error_log("OTP email skipped for {$email} (PHPMailer or SMTP config missing).");
                             return [
                                 'status'  => 'error',
                                 'message' => 'Could not send OTP email. Please ensure SMTP settings and PHPMailer are configured.',
                             ];
                         }
+
+                        $otp = (string)random_int(100000, 999999);
+                        $otpExpiry = $expiry->format('Y-m-d H:i:s');
+                        $expiryDisplay = $expiry->format('F j, Y \a\t g:i A');
 
                         $safeEmpUser = htmlspecialchars((string)$row['emp_user'], ENT_QUOTES, 'UTF-8');
                         $safeEmpName = htmlspecialchars((string)$row['emp_name'], ENT_QUOTES, 'UTF-8');
@@ -165,6 +187,13 @@ class AuthService
                             error_log('Mail error: ' . ($mail->ErrorInfo ?: $e->getMessage()));
                             return ['status' => 'error', 'message' => 'Could not send OTP email. Please try again.'];
                         }
+
+                        Connection::execute(
+                            $conn,
+                            'UPDATE user SET otp_code = ?, otp_expiry = ? WHERE emp_id = ?',
+                            'ssi',
+                            [$otp, $otpExpiry, (int)$row['emp_id']]
+                        );
 
                         return [
                             'status'  => 'otp_sent',
@@ -350,7 +379,7 @@ class AuthService
 
         if (!$verified) {
             $user = Connection::fetchOne($conn, 'SELECT emp_pass FROM user WHERE emp_id = ? LIMIT 1', 'i', [$userId]);
-            if ($user && password_verify($input, (string)$user['emp_pass'])) {
+            if ($user && self::verifyUserPasswordAndUpgrade($conn, $userId, $input, (string)($user['emp_pass'] ?? ''))) {
                 $verified = true;
             }
         }
@@ -384,5 +413,79 @@ class AuthService
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         AuditLogService::writeActivity($conn, "{$actor} updated their own account password.", 'Security');
         return ['success' => true, 'message' => 'Password updated successfully.'];
+    }
+
+    /**
+     * Verify a submitted password against a stored password_hash() value, with safe
+     * fallback for legacy/trimmed hashes or unhashed entries that are upgraded on login.
+     *
+     * @return array{matched: bool, needs_upgrade: bool}
+     */
+    public static function verifyUserPasswordValue(string $password, string $storedHash): array
+    {
+        $trimmedStored = trim($storedHash);
+        if ($password === '' || $trimmedStored === '') {
+            return ['matched' => false, 'needs_upgrade' => false];
+        }
+
+        $info = password_get_info($trimmedStored);
+        if (!empty($info['algo'])) {
+            if (password_verify($password, $trimmedStored)) {
+                return [
+                    'matched'       => true,
+                    'needs_upgrade' => ($trimmedStored !== $storedHash) || password_needs_rehash($trimmedStored, PASSWORD_DEFAULT),
+                ];
+            }
+            return ['matched' => false, 'needs_upgrade' => false];
+        }
+
+        // Never treat unrecognized $-prefixed hashes (e.g. truncated bcrypt) as plaintext.
+        if ($trimmedStored[0] === '$') {
+            if (password_verify($password, $trimmedStored)) {
+                return ['matched' => true, 'needs_upgrade' => true];
+            }
+            if (strlen($trimmedStored) < 60 && strpos($trimmedStored, '$2') === 0) {
+                error_log('AuthService warning: truncated bcrypt hash detected in user.emp_pass (length ' . strlen($trimmedStored) . ').');
+            }
+            return ['matched' => false, 'needs_upgrade' => false];
+        }
+
+        $legacyAlgos = [32 => 'md5', 40 => 'sha1', 64 => 'sha256'];
+        $len = strlen($trimmedStored);
+        if (isset($legacyAlgos[$len]) && ctype_xdigit($trimmedStored)) {
+            return [
+                'matched'       => hash_equals(strtolower($trimmedStored), hash($legacyAlgos[$len], $password)),
+                'needs_upgrade' => true,
+            ];
+        }
+
+        return [
+            'matched'       => hash_equals($storedHash, $password),
+            'needs_upgrade' => true,
+        ];
+    }
+
+    private static function verifyUserPasswordAndUpgrade(mysqli $conn, int $empId, string $password, string $storedHash): bool
+    {
+        $res = self::verifyUserPasswordValue($password, $storedHash);
+        if (!$res['matched']) {
+            return false;
+        }
+        if ($res['needs_upgrade'] && $empId > 0) {
+            try {
+                $newHash = password_hash($password, PASSWORD_DEFAULT);
+                if (is_string($newHash) && $newHash !== '') {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE user SET emp_pass = ? WHERE emp_id = ?',
+                        'si',
+                        [$newHash, $empId]
+                    );
+                }
+            } catch (\Throwable $e) {
+                error_log('AuthService password hash upgrade skipped: ' . $e->getMessage());
+            }
+        }
+        return true;
     }
 }

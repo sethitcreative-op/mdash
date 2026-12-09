@@ -185,14 +185,20 @@ class OperationsAccess
 
         $salesGoal = 1350000.0;
         $periodKey = ($filter === 'month') ? $monthYm : date('Y-m');
-        $gRow = Connection::fetchOne(
-            $conn,
-            "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'month' AND period_value = ? LIMIT 1",
-            's',
-            [$periodKey]
-        );
-        if ($gRow && isset($gRow['goal_amount'])) {
-            $salesGoal = (float)$gRow['goal_amount'];
+        try {
+            if (Connection::tableExists($conn, 'dashboard_goals')) {
+                $gRow = Connection::fetchOne(
+                    $conn,
+                    "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'month' AND period_value = ? LIMIT 1",
+                    's',
+                    [$periodKey]
+                );
+                if ($gRow && isset($gRow['goal_amount'])) {
+                    $salesGoal = (float)$gRow['goal_amount'];
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Operations dashboard goal lookup error: ' . $e->getMessage());
         }
 
         return [
@@ -227,6 +233,8 @@ class OperationsAccess
             : 'month';
         $ym = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', trim($monthValue)) ? trim($monthValue) : date('Y-m');
         $periodValue = ($filter === 'month') ? $ym : date('Y-m');
+
+        Connection::ensureDashboardGoalsTable($conn);
 
         Connection::execute(
             $conn,

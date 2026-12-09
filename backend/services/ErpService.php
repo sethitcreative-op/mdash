@@ -118,14 +118,13 @@ class ErpService
         if ($id <= 0) {
             $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(vendor_id), 0) + 1001 AS n FROM erp_vendors');
             $code = 'VND-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
-            $stmt = $conn->prepare(
+            $id = Connection::insert(
+                $conn,
                 'INSERT INTO erp_vendors (vendor_code, vendor_name, contact_person, email, phone, billing_address, payment_terms_label)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)'
+                 VALUES (?, ?, ?, ?, ?, ?, ?)',
+                'sssssss',
+                [$code, $name, $contact, $email, $phone, $address, $terms]
             );
-            $stmt->bind_param('sssssss', $code, $name, $contact, $email, $phone, $address, $terms);
-            $stmt->execute();
-            $id = (int)$conn->insert_id;
-            $stmt->close();
         } else {
             Connection::execute(
                 $conn,
@@ -200,11 +199,7 @@ class ErpService
 
         $placeholders = implode(', ', array_fill(0, count($cols), '?'));
         $colSql = implode(', ', $cols);
-        $stmt = $conn->prepare("INSERT INTO products ({$colSql}) VALUES ({$placeholders})");
-        $stmt->bind_param($types, ...$vals);
-        $stmt->execute();
-        $newId = (int)$conn->insert_id;
-        $stmt->close();
+        $newId = Connection::insert($conn, "INSERT INTO products ({$colSql}) VALUES ({$placeholders})", $types, $vals);
 
         return [
             'id'               => $newId,
@@ -308,33 +303,31 @@ class ErpService
             if ($id <= 0) {
                 $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(so_header_id), 0) + 1001 AS n FROM erp_sales_orders');
                 $soCode = 'CORD-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
-                $stmt = $conn->prepare(
+                $id = Connection::insert(
+                    $conn,
                     'INSERT INTO erp_sales_orders
                         (so_code, customer_id, recipient_contact, shipping_address, po_number, order_date, delivery_date, payment_terms, status, discount_rate, subtotal, discount_amount, total_amount, document_note, attachment_file, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-                );
-                $stmt->bind_param(
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     'sisssssssddddssi',
-                    $soCode,
-                    $customerId,
-                    $recipient,
-                    $address,
-                    $poNum,
-                    $orderDate,
-                    $delivDate,
-                    $terms,
-                    $status,
-                    $discRate,
-                    $calc['subtotal'],
-                    $calc['discAmt'],
-                    $calc['total'],
-                    $docNote,
-                    $attachFile,
-                    $userId
+                    [
+                        $soCode,
+                        $customerId,
+                        $recipient,
+                        $address,
+                        $poNum,
+                        $orderDate,
+                        $delivDate,
+                        $terms,
+                        $status,
+                        $discRate,
+                        $calc['subtotal'],
+                        $calc['discAmt'],
+                        $calc['total'],
+                        $docNote,
+                        $attachFile,
+                        $userId,
+                    ]
                 );
-                $stmt->execute();
-                $id = (int)$conn->insert_id;
-                $stmt->close();
             } else {
                 $existing = Connection::fetchOne($conn, 'SELECT status FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1', 'i', [$id]);
                 if ($existing && $existing['status'] === 'Converted') {
@@ -381,13 +374,13 @@ class ErpService
                 $lineTotal = round($qty * $unitPrice * (1 - $discPct / 100), 2);
                 $loc = trim((string)($it['location'] ?? 'MAIN WAREHOUSE')) ?: 'MAIN WAREHOUSE';
 
-                $stmtItem = $conn->prepare(
+                Connection::execute(
+                    $conn,
                     'INSERT INTO erp_sales_order_items (so_header_id, product_id, sku, description, pack_qty, qty, unit_price, discount_pct, line_total, location)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'iissddddds',
+                    [$id, $prodId, $sku, $desc, $packQty, $qty, $unitPrice, $discPct, $lineTotal, $loc]
                 );
-                $stmtItem->bind_param('iissddddds', $id, $prodId, $sku, $desc, $packQty, $qty, $unitPrice, $discPct, $lineTotal, $loc);
-                $stmtItem->execute();
-                $stmtItem->close();
             }
 
             $conn->commit();
@@ -471,26 +464,24 @@ class ErpService
                 }
                 $dueDate = date('Y-m-d', strtotime($date . " +{$days} days"));
 
-                $stmtInv = $conn->prepare(
+                $invId = Connection::insert(
+                    $conn,
                     "INSERT INTO erp_invoices (invoice_no, customer_id, source_so_id, source_so_code, invoice_date, due_date, subtotal, discount_amount, total_amount, status, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?)"
-                );
-                $stmtInv->bind_param(
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?)",
                     'siisssdddi',
-                    $invNo,
-                    $so['customer_id'],
-                    $soId,
-                    $so['so_code'],
-                    $date,
-                    $dueDate,
-                    $so['subtotal'],
-                    $so['discount_amount'],
-                    $so['total_amount'],
-                    $userId
+                    [
+                        $invNo,
+                        $so['customer_id'],
+                        $soId,
+                        $so['so_code'],
+                        $date,
+                        $dueDate,
+                        $so['subtotal'],
+                        $so['discount_amount'],
+                        $so['total_amount'],
+                        $userId,
+                    ]
                 );
-                $stmtInv->execute();
-                $invId = (int)$conn->insert_id;
-                $stmtInv->close();
 
                 Connection::execute(
                     $conn,
@@ -656,31 +647,29 @@ class ErpService
             if ($id <= 0) {
                 $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(po_id), 0) + 1001 AS n FROM erp_purchase_orders');
                 $poCode = 'CPO-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
-                $stmt = $conn->prepare(
+                $id = Connection::insert(
+                    $conn,
                     "INSERT INTO erp_purchase_orders
                         (po_code, vendor_id, vendor_address, recipient_contact, ref_number, po_date, payment_terms, status, discount_rate, subtotal, discount_amount, total_amount, document_note, attachment_file, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 'Not Received', ?, ?, ?, ?, ?, ?, ?)"
-                );
-                $stmt->bind_param(
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 'Not Received', ?, ?, ?, ?, ?, ?, ?)",
                     'sisssssddddssi',
-                    $poCode,
-                    $vendorId,
-                    $vendorAddr,
-                    $recipient,
-                    $refNum,
-                    $poDate,
-                    $terms,
-                    $discRate,
-                    $calc['subtotal'],
-                    $calc['discAmt'],
-                    $calc['total'],
-                    $docNote,
-                    $attachFile,
-                    $userId
+                    [
+                        $poCode,
+                        $vendorId,
+                        $vendorAddr,
+                        $recipient,
+                        $refNum,
+                        $poDate,
+                        $terms,
+                        $discRate,
+                        $calc['subtotal'],
+                        $calc['discAmt'],
+                        $calc['total'],
+                        $docNote,
+                        $attachFile,
+                        $userId,
+                    ]
                 );
-                $stmt->execute();
-                $id = (int)$conn->insert_id;
-                $stmt->close();
             } else {
                 $existing = Connection::fetchOne($conn, 'SELECT status FROM erp_purchase_orders WHERE po_id = ? LIMIT 1', 'i', [$id]);
                 if ($existing && $existing['status'] === 'Billed') {
@@ -711,13 +700,13 @@ class ErpService
                 $discPct = min(100.0, max(0.0, (float)($it['discount_pct'] ?? 0)));
                 $lineTotal = round($qty * $unitPrice * (1 - $discPct / 100), 2);
 
-                $stmtItem = $conn->prepare(
+                Connection::execute(
+                    $conn,
                     'INSERT INTO erp_purchase_order_items (po_id, product_id, sku, description, pack_qty, qty, outstanding_qty, unit_price, discount_pct, line_total)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'iissdddddd',
+                    [$id, $prodId, $sku, $desc, $packQty, $qty, $outQty, $unitPrice, $discPct, $lineTotal]
                 );
-                $stmtItem->bind_param('iissdddddd', $id, $prodId, $sku, $desc, $packQty, $qty, $outQty, $unitPrice, $discPct, $lineTotal);
-                $stmtItem->execute();
-                $stmtItem->close();
             }
 
             $conn->commit();
@@ -750,14 +739,13 @@ class ErpService
             $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(rn_id), 0) + 1001 AS n FROM erp_receiving_notes');
             $rnCode = 'RN-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
 
-            $stmt = $conn->prepare(
+            $rnId = Connection::insert(
+                $conn,
                 "INSERT INTO erp_receiving_notes (rn_code, po_id, vendor_id, supplier_invoice_no, receive_date, total_amount, status, notes, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, 'To Bill', ?, ?)"
+                 VALUES (?, ?, ?, ?, ?, ?, 'To Bill', ?, ?)",
+                'siissdsi',
+                [$rnCode, $poId, $po['vendor_id'], $supInv, $rDate, $po['total_amount'], $notes, $userId]
             );
-            $stmt->bind_param('siissdsi', $rnCode, $poId, $po['vendor_id'], $supInv, $rDate, $po['total_amount'], $notes, $userId);
-            $stmt->execute();
-            $rnId = (int)$conn->insert_id;
-            $stmt->close();
 
             Connection::execute(
                 $conn,

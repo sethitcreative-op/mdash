@@ -334,11 +334,33 @@ if (!function_exists('mdash_config')) {
         }
 
         // Normalize PHP-style 'db' section alongside INI-style 'database'
-        if (isset($merged['db']) && is_array($merged['db'])) {
-            $merged['database'] = array_merge(
-                is_array($merged['database'] ?? null) ? $merged['database'] : [],
-                $merged['db']
-            );
+        $normalizeDbAliases = static function (array $section): array {
+            if (!array_key_exists('username', $section) && array_key_exists('user', $section)) {
+                $section['username'] = $section['user'];
+            }
+            if (!array_key_exists('password', $section) && array_key_exists('pass', $section)) {
+                $section['password'] = $section['pass'];
+            }
+            if (!array_key_exists('name', $section)) {
+                if (array_key_exists('database', $section)) {
+                    $section['name'] = $section['database'];
+                } elseif (array_key_exists('dbname', $section)) {
+                    $section['name'] = $section['dbname'];
+                }
+            }
+            return $section;
+        };
+
+        $iniDb = is_array($iniCfg['database'] ?? null) ? $normalizeDbAliases($iniCfg['database']) : [];
+        if (is_array($iniCfg['db'] ?? null)) {
+            $iniDb = array_merge($iniDb, $normalizeDbAliases($iniCfg['db']));
+        }
+        $phpDb = is_array($phpCfg['database'] ?? null) ? $normalizeDbAliases($phpCfg['database']) : [];
+        if (is_array($phpCfg['db'] ?? null)) {
+            $phpDb = array_merge($phpDb, $normalizeDbAliases($phpCfg['db']));
+        }
+        if ($iniDb !== [] || $phpDb !== []) {
+            $merged['database'] = array_merge($iniDb, $phpDb);
         }
 
         // Normalize security.encryption_key (PHP config app_key/security takes precedence over INI)

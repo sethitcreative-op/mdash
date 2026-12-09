@@ -56,8 +56,8 @@ class Connection
             $db['socket']
         );
 
-        // If local Unix socket is unavailable for 'localhost', retry TCP loopback once.
-        if (!$conn && strtolower($db['host']) === 'localhost' && $db['socket'] === '' && $errno === 2002) {
+        // If local Unix socket or loopback port resolution fails for 'localhost', retry TCP loopback once.
+        if (!$conn && strtolower($db['host']) === 'localhost' && $db['socket'] === '' && in_array($errno, [2002, 2003], true)) {
             [$tcpConn, $tcpErrno, $tcpErrMsg] = self::openConnection(
                 '127.0.0.1',
                 $db['username'],
@@ -208,7 +208,7 @@ class Connection
         return $rows[0] ?? null;
     }
 
-    public static function execute(mysqli $conn, string $sql, string $types = '', array $params = []): int
+    private static function runStatement(mysqli $conn, string $sql, string $types = '', array $params = []): array
     {
         $stmt = $conn->prepare($sql);
         if (!$stmt) {
@@ -223,7 +223,37 @@ class Connection
             throw new RuntimeException('Execute failed: ' . $err);
         }
         $affected = $stmt->affected_rows;
+        $insertId = (int)$conn->insert_id;
         $stmt->close();
-        return $affected;
+        return ['affected' => $affected, 'insert_id' => $insertId];
+    }
+
+    public static function execute(mysqli $conn, string $sql, string $types = '', array $params = []): int
+    {
+        $result = self::runStatement($conn, $sql, $types, $params);
+        return $result['affected'];
+    }
+
+    public static function insert(mysqli $conn, string $sql, string $types = '', array $params = []): int
+    {
+        $result = self::runStatement($conn, $sql, $types, $params);
+        return $result['insert_id'];
+    }
+
+    public static function ensureDashboardGoalsTable(mysqli $conn): void
+    {
+        if (self::tableExists($conn, 'dashboard_goals')) {
+            return;
+        }
+        @$conn->query(
+            "CREATE TABLE IF NOT EXISTS dashboard_goals (
+                goal_id INT AUTO_INCREMENT PRIMARY KEY,
+                period_type VARCHAR(20) NOT NULL,
+                period_value VARCHAR(20) NOT NULL,
+                goal_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_period (period_type, period_value)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        );
     }
 }

@@ -14,6 +14,28 @@ require_once MDASH_BACKEND_ROOT . '/access/SessionBootstrap.php';
  */
 class PaymentService
 {
+    /**
+     * Resolves a SELECT projection expression for payment expiration across both
+     * legacy (`customer_exp`) and normalized (`expiration`) schemas.
+     */
+    public static function paymentExpSelectExpr(mysqli $conn, string $tableAlias = ''): string
+    {
+        $prefix = $tableAlias !== '' ? rtrim($tableAlias, '.') . '.' : '';
+        $hasCustomerExp = Connection::columnExists($conn, 'payment', 'customer_exp');
+        $hasExpiration  = Connection::columnExists($conn, 'payment', 'expiration');
+
+        if ($hasCustomerExp && $hasExpiration) {
+            return "COALESCE(NULLIF({$prefix}customer_exp, ''), NULLIF({$prefix}expiration, '')) AS expiration";
+        }
+        if ($hasCustomerExp) {
+            return "{$prefix}customer_exp AS expiration";
+        }
+        if ($hasExpiration) {
+            return "{$prefix}expiration AS expiration";
+        }
+        return "'' AS expiration";
+    }
+
     public static function listPayments(mysqli $conn, string $q = '', string $status = 'All', string $mop = 'All', int $page = 1, int $limit = 25): array
     {
         $page = max(1, $page);
@@ -58,6 +80,8 @@ class PaymentService
         );
         $total = (int)($countRow['total'] ?? 0);
 
+        $expExpr = self::paymentExpSelectExpr($conn, 'p');
+
         $rows = Connection::fetchAll(
             $conn,
             "SELECT
@@ -65,7 +89,7 @@ class PaymentService
                 COALESCE(c.customer_name, 'Unknown') AS customer_name,
                 COALESCE(c.customer_no, '') AS customer_no,
                 p.customer_mop, p.payment_terms, p.customer_cc_last4,
-                p.card_name, p.expiration, p.bank_name, p.routing_number,
+                p.card_name, {$expExpr}, p.bank_name, p.routing_number,
                 p.name_on_bank, p.cc_billing_address, p.bank_billing_address,
                 p.customer_status, p.payment_date
              FROM payment p
@@ -164,16 +188,59 @@ class PaymentService
         $mop = strtoupper((string)($row['customer_mop'] ?? ''));
         $cardOrAcc = '';
         $cvv = '';
+
+        $pickNonEmpty = static function (array $record, array $keys): string {
+            foreach ($keys as $key) {
+                if (isset($record[$key]) && trim((string)$record[$key]) !== '') {
+                    return (string)$record[$key];
+                }
+            }
+            return '';
+        };
+        $safeDecrypt = static function (string $raw, ?int $flag): string {
+            if ($raw === '') {
+                return '';
+            }
+            if ($flag === 0) {
+                return $raw;
+            }
+            try {
+                return decrypt_sensitive_value($raw) ?? '';
+            } catch (\Throwable $e) {
+                error_log('Payment reveal decryption failed: ' . $e->getMessage());
+                return '';
+            }
+        };
+
+        $ccEncryptedFlag  = array_key_exists('customer_cc_encrypted', $row) && $row['customer_cc_encrypted'] !== null
+            ? (int)$row['customer_cc_encrypted']
+            : null;
+        $secEncryptedFlag = array_key_exists('security_code_encrypted', $row) && $row['security_code_encrypted'] !== null
+            ? (int)$row['security_code_encrypted']
+            : null;
+
         if ($mop === 'CREDIT CARD') {
-            $cardOrAcc = decrypt_sensitive_value($row['customer_cc_enc'] ?? $row['customer_cc'] ?? '') ?? '';
-            $cvv = decrypt_sensitive_value($row['security_code_enc'] ?? $row['security_code'] ?? '') ?? '';
+            $rawCard   = $pickNonEmpty($row, ['customer_cc_enc', 'customer_cc']);
+            $cardOrAcc = $safeDecrypt($rawCard, $ccEncryptedFlag);
+            $rawCvv    = $pickNonEmpty($row, ['security_code_enc', 'security_code']);
+            $cvv       = $safeDecrypt($rawCvv, $secEncryptedFlag);
         } else {
-            $cardOrAcc = decrypt_sensitive_value($row['account_number_enc'] ?? $row['account_number'] ?? '') ?? '';
+            $rawBankAcc = $pickNonEmpty($row, ['account_number_enc', 'account_number']);
+            if ($rawBankAcc !== '') {
+                $cardOrAcc = $safeDecrypt($rawBankAcc, null);
+            } else {
+                $rawFallback = $pickNonEmpty($row, ['customer_cc_enc', 'customer_cc']);
+                $cardOrAcc   = $safeDecrypt($rawFallback, $ccEncryptedFlag);
+            }
         }
 
-        AuditLogService::logSensitiveAccess($conn, 'REVEAL_SUCCESS', 'payment', $payId, (int)$row['customer_id'], 'SUCCESS', "Revealed {$mop} details");
-        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
-        AuditLogService::writeActivity($conn, "{$actor} revealed payment vault record #{$payId} ({$mop}).", 'Security');
+        try {
+            AuditLogService::logSensitiveAccess($conn, 'REVEAL_SUCCESS', 'payment', $payId, (int)$row['customer_id'], 'SUCCESS', "Revealed {$mop} details");
+            $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+            AuditLogService::writeActivity($conn, "{$actor} revealed payment vault record #{$payId} ({$mop}).", 'Security');
+        } catch (\Throwable $e) {
+            error_log('Reveal audit logging error: ' . $e->getMessage());
+        }
 
         return [
             'success'        => true,

@@ -20,15 +20,13 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 
-$autoloader_path = MDASH_VENDOR_AUTOLOAD;
-if (!file_exists($autoloader_path)) {
+use Smalot\PdfParser\Parser;
+
+if (!class_exists(Parser::class)) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Server configuration error.']);
+    echo json_encode(['success' => false, 'message' => 'PDF parser dependency is not installed. Please run composer install in backend/.']);
     exit;
 }
-require_once($autoloader_path);
-
-use Smalot\PdfParser\Parser;
 
 if (!isset($_FILES['credit_memo_pdf'])) {
     echo json_encode(['success' => false, 'message' => 'No PDF file was uploaded.']);

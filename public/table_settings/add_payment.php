@@ -142,6 +142,9 @@ try {
 
     // 2. Customer Lookup for Logging
     $customerStmt = $conn->prepare("SELECT customer_name FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1");
+    if (!$customerStmt) {
+        throw new Exception("Prepare failed: " . $conn->error);
+    }
     $customerStmt->bind_param("i", $customer_id);
     $customerStmt->execute();
     $customer = $customerStmt->get_result()->fetch_assoc();
@@ -208,6 +211,9 @@ try {
         // Duplicate CC Check
         if ($cc_num !== '') {
             $check_stmt = $conn->prepare("SELECT customer_cc, customer_cc_encrypted FROM payment WHERE customer_id = ? AND customer_status != 'CANCELLED'");
+            if (!$check_stmt) {
+                throw new Exception("Prepare failed: " . $conn->error);
+            }
             $check_stmt->bind_param("i", $customer_id);
             $check_stmt->execute();
             $existing_payments = $check_stmt->get_result();
@@ -291,10 +297,12 @@ try {
         $full_name = $_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User';
         $log_description = $full_name . " registered payment for " . $customer['customer_name'] . " (Inherited security password). Last 4: " . ($customer_cc_last4 ?: 'N/A');
 
-        $log_stmt = $conn->prepare("INSERT INTO log_entries (date, description) VALUES (NOW(), ?)");
-        $log_stmt->bind_param("s", $log_description);
-        $log_stmt->execute();
-        $log_stmt->close();
+        $log_stmt = @$conn->prepare("INSERT INTO log_entries (date, description) VALUES (NOW(), ?)");
+        if ($log_stmt) {
+            $log_stmt->bind_param("s", $log_description);
+            $log_stmt->execute();
+            $log_stmt->close();
+        }
 
         $success_count++;
     }
