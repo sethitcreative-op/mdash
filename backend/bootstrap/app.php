@@ -215,6 +215,13 @@ spl_autoload_register(static function (string $class): void {
     }
 });
 
+if (!function_exists('require_role')) {
+    function require_role(array $allowed_roles, bool $force_json = false): void
+    {
+        \Mdash\Access\RoleGuard::requireRole($allowed_roles, $force_json);
+    }
+}
+
 if (!function_exists('mdash_storage_path')) {
     function mdash_storage_path(string $subDir = ''): string
     {
