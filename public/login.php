@@ -5,5 +5,5 @@ if ($method === 'GET' || $method === 'HEAD') {
     exit;
 }
 
-require_once dirname(__DIR__) . '/backend/bootstrap/app.php';
+require_once (is_file(__DIR__ . '/backend/bootstrap/app.php') ? __DIR__ . '/backend/bootstrap/app.php' : dirname(__DIR__) . '/backend/bootstrap/app.php');
 \Mdash\Controllers\AuthController::handleLogin();

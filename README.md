@@ -4,7 +4,7 @@ Merged React + Pure-PHP architecture.
 
 ## Directory Structure
 
-- `backend/` — Pure PHP backend (outside the HTTP web root)
+- `backend/` — Pure PHP backend (deployed inside the web root at `public_html/backend/`, blocked from direct HTTP access by its own `.htaccess`)
   - `bootstrap/` — Configuration loader (`config.php`) and PSR-style autoloader (`app.php`)
   - `database/` — MySQLi connection (`Connection.php`, `connect.php`) and SQL migrations (`migrations/`)
   - `access/` — Session bootstrap, Auth/Role/CSRF/Upload guards, AES-256-GCM crypto, text normalizer, and role-scoped access backends (`roles/AdminAccess.php`, `ReceivableAccess.php`, `OperationsAccess.php`, `AccAccess.php`, `MemAccess.php`)
@@ -36,7 +36,7 @@ Merged React + Pure-PHP architecture.
 
 1. Upload the contents of `public/` into `domains/<yourdomain>/public_html/` (including `.htaccess`).
 2. Upload the contents of `frontend/dist/` (`index.html` and `assets/`) into `domains/<yourdomain>/public_html/` (or inside `public_html/dist/`).
-3. Upload `backend/` into `domains/<yourdomain>/backend/` (one level above `public_html/`).
+3. Upload `backend/` into `domains/<yourdomain>/public_html/backend/` (so it sits inside the web root next to `api/`, `table_settings/`, etc.). Its `.htaccess` denies all direct web access; endpoints include it via PHP filesystem paths. The endpoint `require` lines also fall back to a sibling `../backend` layout for local development.
 4. Create `domains/<yourdomain>/config.php` (from `config.php.example`) or `config.ini` (from `config.ini.example`) with your Hostinger MySQL `host` (`localhost` or the MySQL host in hPanel), `port` (`3306`), `user` (`uXXXXXXXXX_...`), `pass`, `name` (`uXXXXXXXXX_...`), `app_key` (or 64-hex-char `encryption_key`), `cors.allowed_origin`, and optional `email` SMTP credentials.
 5. Import your base SQL schema and `backend/database/migrations/001_audit_and_oneup_erp.sql` in Hostinger phpMyAdmin.
 6. Ensure `backend/storage/` is writable (`755`) and install PHP Composer packages (`smalot/pdfparser` and `phpmailer/phpmailer`) inside `backend/` if PDF parsing or SMTP emails are used.

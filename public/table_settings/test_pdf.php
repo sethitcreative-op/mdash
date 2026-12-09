@@ -1,5 +1,5 @@
 <?php
-require_once dirname(__DIR__, 2) . '/backend/bootstrap/app.php';
+require_once (is_file(dirname(__DIR__) . '/backend/bootstrap/app.php') ? dirname(__DIR__) . '/backend/bootstrap/app.php' : dirname(__DIR__, 2) . '/backend/bootstrap/app.php');
 $text = file_get_contents('last_pdf_text.txt');
     $data = [
         'customer_name' => '', 'shipping_address' => '', 'city' => '', 'state_zip' => '',
