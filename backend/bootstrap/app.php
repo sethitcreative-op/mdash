@@ -71,26 +71,40 @@ if (!function_exists('mdash_apply_cors')) {
 
 mdash_apply_cors();
 
-if (@is_file(MDASH_VENDOR_AUTOLOAD)) {
-    $vendorFilesIndex = MDASH_BACKEND_ROOT . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
-    $vendorReady = true;
-    if (@is_file($vendorFilesIndex)) {
-        $requiredVendorFiles = @require $vendorFilesIndex;
-        if (is_array($requiredVendorFiles)) {
-            foreach ($requiredVendorFiles as $vendorFile) {
-                if (!is_string($vendorFile) || !@is_file($vendorFile)) {
-                    $vendorReady = false;
-                    break;
+if (!function_exists('mdash_load_vendor_autoload')) {
+    function mdash_load_vendor_autoload(): bool
+    {
+        static $attempted = false;
+        static $loaded = false;
+        if ($attempted) {
+            return $loaded;
+        }
+        $attempted = true;
+
+        if (!@is_file(MDASH_VENDOR_AUTOLOAD)) {
+            return false;
+        }
+
+        $vendorFilesIndex = MDASH_BACKEND_ROOT . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
+        if (@is_file($vendorFilesIndex)) {
+            $requiredVendorFiles = @require $vendorFilesIndex;
+            if (is_array($requiredVendorFiles)) {
+                foreach ($requiredVendorFiles as $vendorFile) {
+                    if (!is_string($vendorFile) || !@is_file($vendorFile)) {
+                        error_log('WARNING: Composer vendor packages are incomplete in ' . MDASH_BACKEND_ROOT . '/vendor; run composer install in backend/ for PDF/SMTP features.');
+                        return false;
+                    }
                 }
             }
         }
-    }
-    if ($vendorReady) {
+
         require_once MDASH_VENDOR_AUTOLOAD;
-    } else {
-        error_log('WARNING: Composer vendor packages are incomplete in ' . MDASH_BACKEND_ROOT . '/vendor; run composer install in backend/ for PDF/SMTP features.');
+        $loaded = true;
+        return true;
     }
 }
+
+mdash_load_vendor_autoload();
 
 spl_autoload_register(static function (string $class): void {
     $prefix = 'Mdash\\';

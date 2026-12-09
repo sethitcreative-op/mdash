@@ -6,9 +6,8 @@
  * a formatted Summary Report PDF matching the on-screen Summary Report card.
  */
 
-$agingPdfAutoload = MDASH_VENDOR_AUTOLOAD;
-if (is_file($agingPdfAutoload)) {
-    require_once $agingPdfAutoload;
+if (function_exists('mdash_load_vendor_autoload')) {
+    mdash_load_vendor_autoload();
 }
 
 /**

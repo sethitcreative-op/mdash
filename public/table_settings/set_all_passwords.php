@@ -21,7 +21,7 @@ include(MDASH_BACKEND_ROOT . '/database/connect.php');
 
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
-require_once MDASH_VENDOR_AUTOLOAD;
+mdash_load_vendor_autoload();
 
 function writeSystemLog(mysqli $conn, string $description): void
 {

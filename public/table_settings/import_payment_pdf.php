@@ -18,7 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 
 // 1. Dependencies & Security
-require_once MDASH_VENDOR_AUTOLOAD; // Path to Smalot PDFParser
+mdash_load_vendor_autoload(); // Path to Smalot PDFParser
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';

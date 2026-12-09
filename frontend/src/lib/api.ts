@@ -51,18 +51,34 @@ async function coreRequest<T = any>(
 
     const ct = res.headers.get('content-type') || '';
     const isJson = ct.includes('application/json');
-    const data = isJson ? await res.json().catch(() => null) : await res.text();
+    let data: any = null;
+    if (isJson) {
+      data = await res.json().catch(() => null);
+    } else {
+      const text = await res.text();
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+    }
 
     if (res.status === 401) {
       if (_onUnauthorized) {
         _onUnauthorized();
       }
-      throw new ApiError((data && data.message) || 'Session expired. Please log in again.', 401, data);
+      throw new ApiError((data && typeof data === 'object' && data.message) || 'Session expired. Please log in again.', 401, data);
     }
 
     if (!res.ok) {
       const msg = (data && typeof data === 'object' && (data.message || data.error)) || `Request failed (${res.status})`;
       throw new ApiError(String(msg), res.status, data);
+    }
+
+    if (!data || typeof data !== 'object') {
+      throw new ApiError('Unexpected server response. Please check server logs or try again.', 502, data);
     }
 
     return data as T;

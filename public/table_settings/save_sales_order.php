@@ -15,11 +15,7 @@ header('Content-Type: application/json');
 
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 
-$autoloadPath = MDASH_VENDOR_AUTOLOAD;
-
-if (file_exists($autoloadPath)) {
-    require_once $autoloadPath;
-}
+mdash_load_vendor_autoload();
 
 $GLOBALS['mdash_stage_file'] = null;
 register_shutdown_function(function () {

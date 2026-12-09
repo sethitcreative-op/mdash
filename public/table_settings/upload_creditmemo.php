@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
-require_once(MDASH_VENDOR_AUTOLOAD);
+mdash_load_vendor_autoload();
 use Smalot\PdfParser\Parser;
 
 if (empty($_POST['customer_id'])) {

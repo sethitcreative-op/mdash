@@ -78,7 +78,7 @@ class AuthService
 
             usleep(500000);
 
-            $row = Connection::fetchOne($conn, 'SELECT * FROM user WHERE LOWER(email) = ? LIMIT 1', 's', [$email]);
+            $row = Connection::fetchOne($conn, 'SELECT * FROM user WHERE LOWER(TRIM(email)) = ? LIMIT 1', 's', [$email]);
             if ($row) {
                 if (isset($row['is_blocked']) && (int)$row['is_blocked'] === 1) {
                     AuditLogService::writeActivity($conn, "{$email} blocked login attempt from {$clientIp}.", 'Login', $row['emp_user'] ?? null);
@@ -88,7 +88,7 @@ class AuthService
                     ];
                 }
 
-                if (password_verify($password, (string)$row['emp_pass'])) {
+                if (password_verify($password, trim((string)$row['emp_pass']))) {
                     mdash_rate_limit_reset($conn, 'login_email', $email);
                     mdash_rate_limit_reset($conn, 'login_ip', $clientIp);
                     mdash_rate_limit_reset($conn, 'otp_user', (string)$row['emp_id']);

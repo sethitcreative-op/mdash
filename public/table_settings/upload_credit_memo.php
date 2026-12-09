@@ -20,13 +20,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 
-$autoloader_path = MDASH_VENDOR_AUTOLOAD;
-if (!file_exists($autoloader_path)) {
+if (!mdash_load_vendor_autoload()) {
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Server configuration error.']);
     exit;
 }
-require_once($autoloader_path);
 
 use Smalot\PdfParser\Parser;
 

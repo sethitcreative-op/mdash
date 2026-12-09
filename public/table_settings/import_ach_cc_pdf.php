@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 verify_csrf_token();
 
-require_once MDASH_VENDOR_AUTOLOAD;
+mdash_load_vendor_autoload();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
