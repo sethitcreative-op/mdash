@@ -8,14 +8,14 @@ Merged React + Pure-PHP architecture.
   - `bootstrap/` — Configuration loader (`config.php`) and PSR-style autoloader (`app.php`)
   - `database/` — MySQLi connection (`Connection.php`, `connect.php`) and SQL migrations (`migrations/`)
   - `access/` — Session bootstrap, Auth/Role/CSRF/Upload guards, AES-256-GCM crypto, text normalizer, and role-scoped access backends (`roles/AdminAccess.php`, `ReceivableAccess.php`, `OperationsAccess.php`, `AccAccess.php`, `MemAccess.php`)
-  - `services/` — Domain business & SQL services (`AuthService`, `DashboardService`, `CustomerService`, `PaymentService`, `TrackerService`, `AgingReportService`, `LogsService`, `ChatService`, `NotificationService`, `AdminOpsService`, `ErpService`, `PdfGeneratorService`)
-  - `controllers/` — Thin pure-PHP HTTP controllers (`AuthController`, `DashboardController`, `CustomerController`, `PaymentController`, `TrackerController`, `AdminOpsController`, `RoleAccessController`, `ChatController`, `NotificationController`, `ErpController`)
+  - `services/` — Domain business & SQL services (`AuthService`, `DashboardService`, `CustomerService`, `PaymentService`, `TrackerService`, `AgingReportService`, `LogsService`, `NotificationService`, `AdminOpsService`, `ErpService`, `PdfGeneratorService`)
+  - `controllers/` — Thin pure-PHP HTTP controllers (`AuthController`, `DashboardController`, `CustomerController`, `PaymentController`, `TrackerController`, `AdminOpsController`, `RoleAccessController`, `NotificationController`, `ErpController`)
   - `storage/` — Protected upload storage
   - `vendor/` — PHP Composer dependencies (`smalot/pdfparser`)
 - `frontend/` — React 18 + TypeScript + Vite + Tailwind CSS source
   - `src/config/` — Central API endpoint registry
   - `src/services/` — Compiled domain API services (`services/index.ts`)
-  - `src/features/` — Feature-organized UI modules (`auth`, `dashboard`, `erp`, `customers`, `payments`, `trackers`, `aging`, `credit-memos`, `chat`, `training`, `logs`, `users`, `junk-files`)
+  - `src/features/` — Feature-organized UI modules (`auth`, `dashboard`, `erp`, `customers`, `payments`, `trackers`, `aging`, `credit-memos`, `training`, `logs`, `users`, `junk-files`)
   - `src/components/` — Shared UI components (`AppShell`, `Modal`, `Pagination`, `StatusBadge`, `ChangePasswordModal`)
   - `src/types/` — Domain-split TypeScript types
   - `dist/` — Compiled React production bundle (`npm run build`)

@@ -39,13 +39,6 @@ export const API_ENDPOINTS = {
     upload: '/table_settings/upload_credit_memo.php',
     delete: '/table_settings/delete_credit_memo_row.php',
   },
-  chat: {
-    roster: '/table_settings/get_users_unread_chat.php',
-    unreadCount: '/table_settings/get_unread_count.php',
-    messages: '/table_settings/fetch_convo.php',
-    markRead: '/table_settings/mark_as_read.php',
-    send: '/table_settings/send_message.php',
-  },
   notifications: {
     list: '/table_settings/get_notifications.php',
     markRead: '/table_settings/mark_notification_read.php',

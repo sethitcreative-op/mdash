@@ -8,7 +8,6 @@ import {
   ClipboardList,
   BarChart3,
   FileMinus,
-  MessageSquare,
   GraduationCap,
   ScrollText,
   UserCog,
@@ -21,7 +20,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { chatService, notificationService } from '../services';
+import { notificationService } from '../services';
 import type { NotificationItem } from '../types';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -36,23 +35,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [pwdOpen, setPwdOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotif, setUnreadNotif] = useState(0);
-  const [unreadChat, setUnreadChat] = useState(0);
   const headerMenuRef = useRef<HTMLDivElement>(null);
 
   const role = user?.role || 'EMPLOYEE';
 
   const loadBadges = useCallback(async () => {
     try {
-      const [nRes, cRes] = await Promise.all([
-        notificationService.list(12),
-        chatService.getUnreadCount(),
-      ]);
+      const nRes = await notificationService.list(12);
       if (nRes?.success) {
         setUnreadNotif(nRes.unread_count || 0);
         if (nRes.notifications) setNotifications(nRes.notifications);
-      }
-      if (cRes?.success) {
-        setUnreadChat(cRes.unread_count ?? cRes.count ?? 0);
       }
     } catch {
       // ignore transient poll failures
@@ -109,7 +101,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
     { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },
-    { to: '/chat', label: 'Team Chat', icon: MessageSquare, show: true, badge: unreadChat },
     { to: '/training', label: 'Training', icon: GraduationCap, show: role === 'ADMIN' || role === 'EMPLOYEE' },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
@@ -141,11 +132,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <NavLink key={item.to} to={item.to} className={linkClass}>
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="flex-1 truncate">{item.label}</span>
-                {typeof item.badge === 'number' && item.badge > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white">
-                    {item.badge}
-                  </span>
-                )}
               </NavLink>
             );
           })}
@@ -194,11 +180,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="flex-1">{item.label}</span>
-                    {typeof item.badge === 'number' && item.badge > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white">
-                        {item.badge}
-                      </span>
-                    )}
                   </NavLink>
                 );
               })}

@@ -6,7 +6,6 @@ import { ToastProvider } from './context/ToastContext';
 import { AppShell } from './components';
 import {
   AgingReportPage,
-  ChatPage,
   CreditMemosPage,
   CustomersPage,
   DashboardPage,
@@ -55,7 +54,6 @@ export const App: React.FC = () => {
             <Route path="/trackers" element={<Guard><TrackersPage /></Guard>} />
             <Route path="/aging" element={<Guard><AgingReportPage /></Guard>} />
             <Route path="/credit-memos" element={<Guard><CreditMemosPage /></Guard>} />
-            <Route path="/chat" element={<Guard><ChatPage /></Guard>} />
             <Route path="/logs" element={<Guard><LogsPage /></Guard>} />
             <Route path="/training" element={<Guard roles={['ADMIN', 'EMPLOYEE']}><TrainingPage /></Guard>} />
             <Route path="/users" element={<Guard roles={['ADMIN']}><UsersPage /></Guard>} />

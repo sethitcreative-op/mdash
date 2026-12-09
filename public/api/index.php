@@ -36,28 +36,6 @@ switch ($path) {
     case 'erp':
         \Mdash\Controllers\ErpController::handleApi();
         break;
-    case 'chat':
-        $action = strtolower(trim((string)($_GET['action'] ?? $_POST['action'] ?? 'roster')));
-        switch ($action) {
-            case 'roster':
-                \Mdash\Controllers\ChatController::roster();
-                break;
-            case 'unread_count':
-                \Mdash\Controllers\ChatController::unreadCount();
-                break;
-            case 'messages':
-                \Mdash\Controllers\ChatController::fetchConversation();
-                break;
-            case 'mark_read':
-                \Mdash\Controllers\ChatController::markAsRead();
-                break;
-            case 'send':
-                \Mdash\Controllers\ChatController::sendMessage();
-                break;
-            default:
-                \Mdash\Controllers\BaseController::jsonError('Unsupported chat action.', 400);
-        }
-        break;
     case 'notifications':
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $action = strtolower(trim((string)($_GET['action'] ?? $_POST['action'] ?? ($method === 'POST' ? 'mark_read' : 'list'))));
@@ -70,6 +48,6 @@ switch ($path) {
     default:
         \Mdash\Controllers\BaseController::jsonSuccess([
             'service' => 'MDash Pure PHP API',
-            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'chat', 'notifications'],
+            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'notifications'],
         ]);
 }

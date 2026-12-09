@@ -46,9 +46,6 @@ class AuthGuard
             $isPolling = false;
             $uri = (string)($_SERVER['REQUEST_URI'] ?? '');
             if (
-                stripos($uri, 'get_unread_count') !== false ||
-                stripos($uri, 'fetch_convo') !== false ||
-                stripos($uri, 'get_users_unread_chat') !== false ||
                 stripos($uri, 'server_dashboard') !== false ||
                 stripos($uri, 'notification') !== false
             ) {

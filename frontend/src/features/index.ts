@@ -13,7 +13,6 @@ export { PaymentsPage } from './payments/PaymentsPage';
 export { TrackersPage } from './trackers/TrackersPage';
 export { AgingReportPage } from './aging/AgingReportPage';
 export { CreditMemosPage } from './credit-memos/CreditMemosPage';
-export { ChatPage } from './chat/ChatPage';
 export { TrainingPage } from './training/TrainingPage';
 export { LogsPage } from './logs/LogsPage';
 export { UsersPage } from './users/UsersPage';
