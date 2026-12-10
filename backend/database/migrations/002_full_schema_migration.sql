@@ -676,3 +676,82 @@ ALTER TABLE `sales_order` ADD COLUMN IF NOT EXISTS `is_deleted` tinyint(1) NOT N
 ALTER TABLE `transaction` ADD COLUMN IF NOT EXISTS `card_used` varchar(50) DEFAULT NULL;
 ALTER TABLE `transaction` ADD COLUMN IF NOT EXISTS `customer_name` varchar(50) DEFAULT NULL;
 ALTER TABLE `transaction` ADD COLUMN IF NOT EXISTS `ar_comment` varchar(255) DEFAULT NULL;
+
+-- --------------------------------------------------------
+-- Admin Sales, Lead Customers, Quotes, SO Verification & Invoice Items (003)
+-- --------------------------------------------------------
+
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `customer_stage` varchar(30) NOT NULL DEFAULT 'CUSTOMER';
+
+CREATE TABLE IF NOT EXISTS `erp_quotes` (
+    quote_id INT AUTO_INCREMENT PRIMARY KEY,
+    quote_code VARCHAR(40) NOT NULL UNIQUE,
+    customer_id INT NOT NULL,
+    recipient_contact VARCHAR(150) NULL,
+    shipping_address TEXT NULL,
+    billing_address TEXT NULL,
+    quote_date DATE NOT NULL,
+    expiry_date DATE NULL,
+    payment_terms VARCHAR(100) DEFAULT 'Due on receipt',
+    status VARCHAR(40) NOT NULL DEFAULT 'Draft',
+    discount_rate DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    subtotal DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    document_note TEXT NULL,
+    attachment_file VARCHAR(255) NULL,
+    converted_so_id INT NULL,
+    converted_so_code VARCHAR(40) NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_erp_quote_cust (customer_id),
+    INDEX idx_erp_quote_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `erp_quote_items` (
+    quote_item_id INT AUTO_INCREMENT PRIMARY KEY,
+    quote_id INT NOT NULL,
+    product_id INT NULL,
+    sku VARCHAR(80) NULL,
+    description VARCHAR(255) NOT NULL,
+    pack_qty DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+    qty DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    discount_pct DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    location VARCHAR(120) DEFAULT 'MAIN WAREHOUSE',
+    INDEX idx_erp_qi_hdr (quote_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `submitted_by` INT NULL;
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `submitted_by_name` VARCHAR(150) NULL;
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `submitted_at` DATETIME NULL;
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `verified_by` INT NULL;
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `verified_by_name` VARCHAR(150) NULL;
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `verified_at` DATETIME NULL;
+ALTER TABLE `erp_sales_orders` ADD COLUMN IF NOT EXISTS `verification_notes` TEXT NULL;
+
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `payment_terms` VARCHAR(100) NULL DEFAULT 'Due on receipt';
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `discount_rate` DECIMAL(6,2) NOT NULL DEFAULT 0.00;
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `document_note` TEXT NULL;
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `is_verified` TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `verified_by` INT NULL;
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `verified_at` DATETIME NULL;
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `updated_by` INT NULL;
+ALTER TABLE `erp_invoices` ADD COLUMN IF NOT EXISTS `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP;
+
+CREATE TABLE IF NOT EXISTS `erp_invoice_items` (
+    inv_item_id INT AUTO_INCREMENT PRIMARY KEY,
+    erp_invoice_id INT NOT NULL,
+    product_id INT NULL,
+    sku VARCHAR(80) NULL,
+    description VARCHAR(255) NOT NULL,
+    pack_qty DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+    qty DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    discount_pct DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    location VARCHAR(120) DEFAULT 'MAIN WAREHOUSE',
+    INDEX idx_erp_ii_hdr (erp_invoice_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

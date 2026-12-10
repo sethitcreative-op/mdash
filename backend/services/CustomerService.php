@@ -12,7 +12,7 @@ require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
  */
 class CustomerService
 {
-    public static function listCustomers(mysqli $conn, string $q = '', string $status = 'All', string $rep = 'All', int $page = 1, int $limit = 25): array
+    public static function listCustomers(mysqli $conn, string $q = '', string $status = 'All', string $rep = 'All', int $page = 1, int $limit = 25, string $stage = 'All'): array
     {
         $page = max(1, $page);
         $limit = max(1, min(200, $limit));
@@ -20,6 +20,7 @@ class CustomerService
 
         $hasDba = Connection::columnExists($conn, 'customer', 'dba');
         $hasTermsLabel = Connection::columnExists($conn, 'customer', 'payment_terms_label');
+        $hasStage = Connection::columnExists($conn, 'customer', 'customer_stage');
 
         $where = ['(c.is_deleted = 0 OR c.is_deleted IS NULL)'];
         $types = '';
@@ -52,12 +53,20 @@ class CustomerService
             $types .= 's';
         }
 
+        $stageNorm = strtoupper(trim($stage));
+        if ($hasStage && $stageNorm !== '' && $stageNorm !== 'ALL') {
+            $where[] = "UPPER(COALESCE(NULLIF(TRIM(c.customer_stage), ''), 'CUSTOMER')) = ?";
+            $params[] = $stageNorm;
+            $types .= 's';
+        }
+
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $countRow = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM customer c {$whereSql}", $types, $params);
         $total = (int)($countRow['total'] ?? 0);
 
         $dbaSelect = $hasDba ? 'c.dba' : "'' AS dba";
         $termsSelect = $hasTermsLabel ? 'c.payment_terms_label' : "'NET 30' AS payment_terms_label";
+        $stageSelect = $hasStage ? "UPPER(COALESCE(NULLIF(TRIM(c.customer_stage), ''), 'CUSTOMER')) AS customer_stage" : "'CUSTOMER' AS customer_stage";
 
         $rows = Connection::fetchAll(
             $conn,
@@ -65,7 +74,7 @@ class CustomerService
                 c.customer_id, c.customer_no, c.customer_name, {$dbaSelect},
                 c.sales_rep, c.direct_number, c.customer_phone, c.customer_email,
                 c.customer_fax, c.shipping_address, c.billing_address,
-                c.acct_payable, c.customer_contact, c.pharmacy_status, {$termsSelect}
+                c.acct_payable, c.customer_contact, c.pharmacy_status, {$termsSelect}, {$stageSelect}
              FROM customer c
              {$whereSql}
              ORDER BY c.customer_name ASC
@@ -304,8 +313,16 @@ class CustomerService
             );
         }
 
+        $stageRaw = strtoupper(trim((string)($input['customer_stage'] ?? 'CUSTOMER')));
+        $customerStage = ($stageRaw === 'LEAD') ? 'LEAD' : 'CUSTOMER';
+        $salesRep = normalize_upper($input['sales_rep'] ?? '');
+        if ($salesRep === '' && $customerId <= 0) {
+            $salesRep = normalize_upper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? ''));
+        }
+
         // Persist optional ERP columns if present in DB schema
         $optionalCols = [
+            'customer_stage'        => $customerStage,
             'customer_type'         => normalize_upper($input['customer_type'] ?? 'COMPANY'),
             'website'               => trim((string)($input['website'] ?? '')),
             'taxpayer_id'           => trim((string)($input['taxpayer_id'] ?? '')),
@@ -322,6 +339,9 @@ class CustomerService
             'shipping_zip'          => $sameDeliv ? trim((string)($input['billing_zip'] ?? '')) : trim((string)($input['shipping_zip'] ?? '')),
             'shipping_country'      => trim((string)($input['shipping_country'] ?? 'United States')),
         ];
+        if ($salesRep !== '') {
+            $optionalCols['sales_rep'] = $salesRep;
+        }
         foreach ($optionalCols as $col => $val) {
             if (Connection::columnExists($conn, 'customer', $col)) {
                 $t = is_int($val) ? 'ii' : 'si';

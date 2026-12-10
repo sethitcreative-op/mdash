@@ -6,7 +6,7 @@ error_reporting(0);
 require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
 require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 
-require_role(['ADMIN', 'ACCOUNTING', 'EMPLOYEE']);
+require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 header('Content-Type: application/json');
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 

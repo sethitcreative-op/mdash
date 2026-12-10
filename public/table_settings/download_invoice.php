@@ -7,7 +7,7 @@ require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
 require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
-require_role(['ADMIN', 'ACCOUNTING', 'EMPLOYEE']);
+require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
 

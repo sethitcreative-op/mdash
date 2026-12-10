@@ -5,8 +5,8 @@ import type { CustomerRow, ErpProduct, ErpVendor } from '../types';
 export const erpService = {
   getSummary: () => apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'summary' }),
 
-  listCustomers: (q = '') =>
-    apiGet<{ success: boolean; data: CustomerRow[] }>(API_ENDPOINTS.erp.api, { action: 'customers', q }),
+  listCustomers: (q = '', stage = 'All') =>
+    apiGet<{ success: boolean; data: CustomerRow[] }>(API_ENDPOINTS.erp.api, { action: 'customers', q, stage }),
 
   getCustomerDetail: (id: number) =>
     apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'customer_detail', id }),
@@ -16,6 +16,24 @@ export const erpService = {
       `${API_ENDPOINTS.erp.api}?action=save_customer`,
       { action: 'save_customer', ...payload }
     ),
+
+  listQuotes: (q = '', status = 'All') =>
+    apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'quotes', q, status }),
+
+  getQuoteDetail: (id: number) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'quote_detail', id }),
+
+  saveQuote: (payload: Record<string, any>) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=save_quote`, {
+      action: 'save_quote',
+      ...payload,
+    }),
+
+  convertQuoteToSalesOrder: (quoteId: number) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=convert_quote_to_so`, {
+      action: 'convert_quote_to_so',
+      quote_id: quoteId,
+    }),
 
   listVendors: (q = '') =>
     apiGet<{ success: boolean; data: ErpVendor[] }>(API_ENDPOINTS.erp.api, { action: 'vendors', q }),
@@ -47,6 +65,20 @@ export const erpService = {
       ...payload,
     }),
 
+  submitSalesOrder: (soHeaderId: number) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=submit_sales_order`, {
+      action: 'submit_sales_order',
+      so_header_id: soHeaderId,
+    }),
+
+  verifySalesOrder: (soHeaderId: number, decision: 'verify' | 'request_changes', verificationNotes = '') =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=verify_sales_order`, {
+      action: 'verify_sales_order',
+      so_header_id: soHeaderId,
+      decision,
+      verification_notes: verificationNotes,
+    }),
+
   listConvertibleSalesOrders: (params: { after: string; before: string; customer_id: string }) =>
     apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'convertible_so', ...params }),
 
@@ -62,6 +94,15 @@ export const erpService = {
       action: 'invoices',
       bucket,
       q,
+    }),
+
+  getInvoiceDetail: (id: number) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'invoice_detail', id }),
+
+  saveInvoice: (payload: Record<string, any>) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=save_invoice`, {
+      action: 'save_invoice',
+      ...payload,
     }),
 
   listPurchaseOrders: (q = '', status = 'All') =>
@@ -107,6 +148,6 @@ export const erpService = {
   attachmentDownloadUrl: (file: string) =>
     `${API_ENDPOINTS.erp.api}?action=download_attachment&file=${encodeURIComponent(file)}`,
 
-  documentPdfUrl: (type: 'so' | 'po' | 'inv', id: number) =>
+  documentPdfUrl: (type: 'so' | 'po' | 'inv' | 'quote', id: number) =>
     `${API_ENDPOINTS.erp.pdf}?type=${type}&id=${id}`,
 };

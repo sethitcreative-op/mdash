@@ -7,7 +7,7 @@ require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
 require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 
-require_role(['ACCOUNTING', 'EMPLOYEE', 'ADMIN']);
+require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

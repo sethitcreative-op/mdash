@@ -15,7 +15,7 @@ class TrackerController extends BaseController
     public static function handle(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         $action = strtolower(trim((string)($_GET['action'] ?? 'main_tracker')));
         $q = (string)($_GET['q'] ?? '');

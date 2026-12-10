@@ -9,7 +9,7 @@ require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
 // H5 Fix: Include ADMIN alongside ACCOUNTING & EMPLOYEE
-require_role(['ACCOUNTING', 'EMPLOYEE', 'ADMIN']);
+require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {

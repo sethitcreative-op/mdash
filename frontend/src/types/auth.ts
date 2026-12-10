@@ -1,4 +1,36 @@
-export type UserRole = 'ADMIN' | 'ACCOUNTING' | 'EMPLOYEE';
+export type UserRole = 'ADMIN' | 'ACCOUNTING' | 'ADMIN_SALES' | 'EMPLOYEE';
+
+export function formatRoleLabel(role?: string | null): string {
+  const r = String(role || '').toUpperCase().trim();
+  if (r === 'ADMIN_SALES') return 'ADMIN SALES';
+  if (r === 'EMPLOYEE') return 'AGENT';
+  return r || 'USER';
+}
+
+export function canVerifySalesOrder(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ADMIN_SALES';
+}
+
+export function canManageQuotes(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';
+}
+
+export function canManageInvoices(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';
+}
+
+export function canManagePurchasing(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';
+}
+
+export function canDeleteCreditMemo(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';
+}
 
 export interface AuthUser {
   id: number;

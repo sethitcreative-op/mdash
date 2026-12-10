@@ -28,7 +28,7 @@ $emp_type     = strtoupper(trim((string)($_POST['emp_type'] ?? '')));
 $password     = (string)($_POST['password'] ?? '');
 $unblock_user = (string)($_POST['unblock_user'] ?? '');
 
-$allowedRoles = ['ADMIN', 'ACCOUNTING', 'EMPLOYEE'];
+$allowedRoles = \Mdash\Access\RoleGuard::ALL_ROLES;
 
 if ($emp_id <= 0) {
     echo json_encode(['success' => false, 'message' => 'Missing or invalid employee ID']);

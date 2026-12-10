@@ -48,6 +48,8 @@ export const ErpCustomerModal: React.FC<{
   const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [custType, setCustType] = useState<'COMPANY' | 'INDIVIDUAL'>('COMPANY');
+  const [customerStage, setCustomerStage] = useState<'CUSTOMER' | 'LEAD'>('CUSTOMER');
+  const [salesRep, setSalesRep] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -78,6 +80,8 @@ export const ErpCustomerModal: React.FC<{
           const d = res?.data;
           if (!d) return;
           setCustType(d.customer_type === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'COMPANY');
+          setCustomerStage(String(d.customer_stage || '').toUpperCase() === 'LEAD' ? 'LEAD' : 'CUSTOMER');
+          setSalesRep(d.sales_rep || '');
           setName(d.customer_name || '');
           setEmail(d.customer_email || '');
           setPhone(d.customer_phone || '');
@@ -106,6 +110,8 @@ export const ErpCustomerModal: React.FC<{
         .catch((err) => notify(err?.message || 'Unable to load customer.', 'error'));
     } else {
       setCustType('COMPANY');
+      setCustomerStage('CUSTOMER');
+      setSalesRep('');
       setName('');
       setEmail('');
       setPhone('');
@@ -138,6 +144,8 @@ export const ErpCustomerModal: React.FC<{
       const res = await erpService.saveCustomer({
         customer_id: customerId,
         customer_type: custType,
+        customer_stage: customerStage,
+        sales_rep: salesRep.trim(),
         customer_name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
@@ -198,20 +206,40 @@ export const ErpCustomerModal: React.FC<{
     >
       <div>
         <p className="cust-modal-section-label">Overview</p>
-        <div className="mb-4">
-          <span className="cust-label">Account Type</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
           <div>
-            <div className="cust-tabs">
-              {(['COMPANY', 'INDIVIDUAL'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setCustType(t)}
-                  className={`cust-tab ${custType === t ? 'cust-tab--active' : ''}`}
-                >
-                  {t === 'COMPANY' ? 'Company' : 'Individual'}
-                </button>
-              ))}
+            <span className="cust-label">Account Type</span>
+            <div>
+              <div className="cust-tabs">
+                {(['COMPANY', 'INDIVIDUAL'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setCustType(t)}
+                    className={`cust-tab ${custType === t ? 'cust-tab--active' : ''}`}
+                  >
+                    {t === 'COMPANY' ? 'Company' : 'Individual'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <span className="cust-label">Customer Stage</span>
+            <div>
+              <div className="cust-tabs">
+                {(['CUSTOMER', 'LEAD'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setCustomerStage(st)}
+                    className={`cust-tab ${customerStage === st ? 'cust-tab--active' : ''}`}
+                  >
+                    {st === 'LEAD' ? 'Lead Customer' : 'Active Customer'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -233,7 +261,21 @@ export const ErpCustomerModal: React.FC<{
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
+            <label className="cust-label">
+              <User className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              <span>Sales Rep / Owner</span>
+            </label>
+            <input
+              type="text"
+              placeholder="Assigned agent / rep"
+              value={salesRep}
+              onChange={(e) => setSalesRep(e.target.value)}
+              className="cust-input"
+            />
+          </div>
+
+          <div>
             <label className="cust-label">
               <Mail className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
               <span>Email</span>
@@ -951,10 +993,11 @@ export const ErpProductModal: React.FC<{
 // ---------------- Product Picker Modal ----------------
 export const ErpProductPickerModal: React.FC<{
   open: boolean;
+  canCreateProduct?: boolean;
   onClose: () => void;
   onSelect: (p: ErpProduct) => void;
   onOpenNewProduct: () => void;
-}> = ({ open, onClose, onSelect, onOpenNewProduct }) => {
+}> = ({ open, canCreateProduct = true, onClose, onSelect, onOpenNewProduct }) => {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<ErpProduct[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1000,14 +1043,16 @@ export const ErpProductPickerModal: React.FC<{
                 autoFocus
               />
             </div>
-            <button
-              type="button"
-              onClick={onOpenNewProduct}
-              className="cust-btn cust-btn--primary cust-btn--sm"
-            >
-              <Plus />
-              <span>New Product</span>
-            </button>
+            {canCreateProduct && (
+              <button
+                type="button"
+                onClick={onOpenNewProduct}
+                className="cust-btn cust-btn--primary cust-btn--sm"
+              >
+                <Plus />
+                <span>New Product</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1147,8 +1192,8 @@ export const ErpConvertSoModal: React.FC<{
     <Modal
       open={open}
       onClose={onClose}
-      title="Convert Sales Orders to Invoices"
-      subtitle="Filter open sales orders and batch-convert selected records into invoices"
+      title="Convert Verified Sales Orders to Invoices"
+      subtitle="Only Admin-verified sales orders can be batch-converted into invoices"
       icon={<FileText />}
       tone="amber"
       size="xl"
@@ -1166,7 +1211,7 @@ export const ErpConvertSoModal: React.FC<{
     >
       <div className="space-y-4">
         <div className="cust-modal-panel !mt-0">
-          <p className="cust-modal-section-label">Filter open sales orders</p>
+          <p className="cust-modal-section-label">Filter verified sales orders</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             <div>
               <label className="cust-label">
@@ -1234,20 +1279,21 @@ export const ErpConvertSoModal: React.FC<{
                 <th>Date</th>
                 <th>Customer</th>
                 <th>Code</th>
+                <th>Verified By</th>
                 <th className="cust-right">Total</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="cust-empty-cell">
-                    <div className="cust-empty-box">Loading open Sales Orders...</div>
+                  <td colSpan={6} className="cust-empty-cell">
+                    <div className="cust-empty-box">Loading verified Sales Orders...</div>
                   </td>
                 </tr>
               ) : !rows.length ? (
                 <tr>
-                  <td colSpan={5} className="cust-empty-cell">
-                    <div className="cust-empty-box">No convertible Sales Orders match filters.</div>
+                  <td colSpan={6} className="cust-empty-cell">
+                    <div className="cust-empty-box">No verified Sales Orders match filters.</div>
                   </td>
                 </tr>
               ) : (
@@ -1274,6 +1320,7 @@ export const ErpConvertSoModal: React.FC<{
                       <td>
                         <span className="cust-no-chip cust-mono">{r.so_code}</span>
                       </td>
+                      <td className="cust-plain">{r.verified_by_name || 'Verified'}</td>
                       <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
                     </tr>
                   );

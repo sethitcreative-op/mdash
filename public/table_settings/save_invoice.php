@@ -8,7 +8,7 @@ require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
-require_role(['ACCOUNTING', 'ADMIN', 'EMPLOYEE']);
+require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 
 ob_start(); // Start output buffering to catch any stray characters
 header('Content-Type: application/json');

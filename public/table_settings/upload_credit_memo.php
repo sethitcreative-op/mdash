@@ -8,7 +8,7 @@ require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
-require_role(['ACCOUNTING', 'EMPLOYEE', 'ADMIN']);
+require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -215,7 +215,7 @@ try {
         $notif_link = '/access/receivable/credit_memo.php';
         $notif_type = 'credit_memo';
 
-        $users_stmt = @$conn->prepare("SELECT emp_id FROM user WHERE emp_type = 'ACCOUNTING' AND emp_id != ?");
+        $users_stmt = @$conn->prepare("SELECT emp_id FROM user WHERE emp_type IN ('ACCOUNTING', 'ADMIN_SALES') AND emp_id != ?");
         if ($users_stmt) {
             $users_stmt->bind_param('i', $current_user_id);
             $users_stmt->execute();

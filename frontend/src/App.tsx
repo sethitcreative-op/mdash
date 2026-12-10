@@ -55,7 +55,7 @@ export const App: React.FC = () => {
             <Route path="/aging" element={<Guard><AgingReportPage /></Guard>} />
             <Route path="/credit-memos" element={<Guard><CreditMemosPage /></Guard>} />
             <Route path="/logs" element={<Guard><LogsPage /></Guard>} />
-            <Route path="/training" element={<Guard roles={['ADMIN', 'EMPLOYEE']}><TrainingPage /></Guard>} />
+            <Route path="/training" element={<Guard roles={['ADMIN', 'ADMIN_SALES', 'EMPLOYEE']}><TrainingPage /></Guard>} />
             <Route path="/users" element={<Guard roles={['ADMIN']}><UsersPage /></Guard>} />
             <Route path="/junk-files" element={<Guard roles={['ADMIN']}><JunkFilesPage /></Guard>} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />

@@ -17,7 +17,7 @@ class CustomerController extends BaseController
     public static function handle(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
@@ -39,9 +39,10 @@ class CustomerController extends BaseController
                 $q = (string)($_GET['q'] ?? '');
                 $status = (string)($_GET['status'] ?? 'All');
                 $rep = (string)($_GET['rep'] ?? 'All');
+                $stage = (string)($_GET['stage'] ?? 'All');
                 $page = (int)($_GET['page'] ?? 1);
                 $limit = (int)($_GET['limit'] ?? 25);
-                $data = CustomerService::listCustomers($conn, $q, $status, $rep, $page, $limit);
+                $data = CustomerService::listCustomers($conn, $q, $status, $rep, $page, $limit, $stage);
                 self::jsonSuccess($data);
             }
 

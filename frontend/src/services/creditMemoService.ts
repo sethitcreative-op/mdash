@@ -15,6 +15,21 @@ export const creditMemoService = {
     return apiPostFormData<any>(API_ENDPOINTS.creditMemos.upload, fd);
   },
 
+  updateRow: (payload: {
+    creditmemo_id: number;
+    pharmacy_name?: string;
+    date: string;
+    credit_no: string;
+    balance_credit: number;
+  }) => apiPostFormUrlEncoded<any>(API_ENDPOINTS.creditMemos.update, payload),
+
+  uploadIr: (creditmemoId: number, file: File) => {
+    const fd = new FormData();
+    fd.append('creditmemo_id', String(creditmemoId));
+    fd.append('incident_report_pdf', file);
+    return apiPostFormData<any>(API_ENDPOINTS.creditMemos.uploadIr, fd);
+  },
+
   deleteRow: (id: number) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.creditMemos.delete, { creditmemo_id: id }),
 };

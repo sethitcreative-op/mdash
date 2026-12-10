@@ -6,6 +6,28 @@ namespace Mdash\Access {
      */
     class RoleGuard
     {
+        public const ALL_ROLES = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES', 'EMPLOYEE'];
+        public const SALES_VERIFIERS = ['ADMIN', 'ADMIN_SALES'];
+        public const QUOTE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+        public const INVOICE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+        public const PURCHASING_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+        public const CREDIT_MEMO_DELETERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+
+        public static function currentRole(): string
+        {
+            return strtoupper(trim((string)($_SESSION['user_type'] ?? '')));
+        }
+
+        public static function hasRole(array $roles): bool
+        {
+            $userType = self::currentRole();
+            if ($userType === '') {
+                return false;
+            }
+            $normalized = array_map(static fn($r) => strtoupper(trim((string)$r)), $roles);
+            return in_array($userType, $normalized, true);
+        }
+
         public static function portalPrefixForRole(string $role): string
         {
             switch (strtoupper(trim($role))) {
@@ -13,6 +35,7 @@ namespace Mdash\Access {
                     return '/access/admin';
                 case 'ACCOUNTING':
                     return '/access/receivable';
+                case 'ADMIN_SALES':
                 case 'EMPLOYEE':
                 default:
                     return '/access/operations';

@@ -3,7 +3,7 @@ import { apiGet, apiPostJson } from '../lib/api';
 import type { CustomerRow } from '../types';
 
 export const customerService = {
-  list: (params: { q: string; status: string; rep: string; page: number; limit: number }) =>
+  list: (params: { q: string; status: string; rep: string; stage?: string; page: number; limit: number }) =>
     apiGet<{ success: boolean; data: { rows: CustomerRow[]; total: number; reps: string[] } }>(
       API_ENDPOINTS.customers.base,
       params

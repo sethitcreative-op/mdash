@@ -17,7 +17,7 @@ class NotificationController extends BaseController
     public static function list(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         try {
             $conn = Connection::getConnection();
@@ -34,7 +34,7 @@ class NotificationController extends BaseController
     public static function markRead(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
         self::requirePost();
         verify_csrf_token();
 

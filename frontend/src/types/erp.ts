@@ -1,9 +1,12 @@
 export type ErpView =
   | 'hub'
   | 'customers'
+  | 'quotes'
+  | 'new_quote'
   | 'sales_orders'
   | 'new_sales_order'
   | 'invoices'
+  | 'edit_invoice'
   | 'purchase_orders'
   | 'new_purchase_order'
   | 'receiving_notes'

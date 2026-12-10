@@ -17,7 +17,7 @@ class DashboardController extends BaseController
     public static function handle(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;

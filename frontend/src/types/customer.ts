@@ -13,6 +13,7 @@ export interface CustomerRow {
   acct_payable?: string;
   customer_contact?: string;
   pharmacy_status?: string;
+  customer_stage?: 'LEAD' | 'CUSTOMER' | string;
   payment_terms_label?: string;
   display_label?: string;
 }

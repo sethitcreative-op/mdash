@@ -26,7 +26,7 @@ $email    = strtolower(trim((string)($_POST['email'] ?? '')));
 $emp_type = strtoupper(trim((string)($_POST['emp_type'] ?? '')));
 $password = (string)($_POST['password'] ?? '');
 
-$allowedRoles = ['ADMIN', 'ACCOUNTING', 'EMPLOYEE'];
+$allowedRoles = \Mdash\Access\RoleGuard::ALL_ROLES;
 
 if ($emp_name === '' || $emp_user === '' || $email === '' || $emp_type === '' || $password === '') {
     echo json_encode(['success' => false, 'message' => 'All fields are required']);

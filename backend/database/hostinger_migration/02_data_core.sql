@@ -8,9 +8,9 @@ SET NAMES utf8mb4;
 INSERT IGNORE INTO `user` (`emp_id`, `emp_name`, `emp_user`, `emp_pass`, `emp_type`, `email`, `otp_code`, `otp_expiry`, `photo`, `is_blocked`) VALUES
 (1, 'ALY JAVIER', 'ALY JAVIER', '$2y$10$aG.5mN60svTc0k0RA.wwAeJEDcs2LqwqBn92zEPDgLfdEOKYNFuIa', 'ACCOUNTING', 'aly.mgpaccg@gmail.com', '123456', '2026-08-18 23:19:00', '', 0),
 (2, 'MERY MUSICA', 'MERY MUSICA', '$2y$10$MuKiC3nsmXUWJS6/Fpl.7OqUAz5SrdEGU.tv9i9AgeaCWFgaCzXPS', 'EMPLOYEE', 'mery.mgpsales@gmail.com', '290720', '2026-06-10 07:00:00', NULL, 0),
-(57, 'ANN RAMOS', 'ANN RAMOS', '$2y$10$daLA9.wCZSaWYKUW6M3swOTR82yd0Kl8FiBMqVyw0USwlol6uMJo2', 'EMPLOYEE', 'ann.mgpsales@gmail.com', '721462', '2026-07-28 07:00:00', NULL, 0),
-(58, 'JESSICA RAMOS', 'JESSICA RAMOS', '$2y$10$RcsSVDCdJiOiAfXlnhWN0egzTqR9vB19fW/Mc06JOv6o2V7qVCKe.', 'EMPLOYEE', 'jessica.mgpsales@gmail.com', '210639', '2026-12-05 07:00:00', NULL, 0),
-(59, 'DANIEL PEREZ', 'DANIEL PEREZ', '$2y$10$T/j6ts8iSXuCXiJ7CZ9xdemRhJIJDyrS.PC4p.jLyC3UrVqQNwQGy', 'EMPLOYEE', 'daniel.mgpsales@gmail.com', '148699', '2026-11-19 07:00:00', NULL, 0),
+(57, 'ANN RAMOS', 'ANN RAMOS', '$2y$10$daLA9.wCZSaWYKUW6M3swOTR82yd0Kl8FiBMqVyw0USwlol6uMJo2', 'ADMIN_SALES', 'ann.mgpsales@gmail.com', '721462', '2026-07-28 07:00:00', NULL, 0),
+(58, 'JESSICA RAMOS', 'JESSICA RAMOS', '$2y$10$RcsSVDCdJiOiAfXlnhWN0egzTqR9vB19fW/Mc06JOv6o2V7qVCKe.', 'ADMIN_SALES', 'jessica.mgpsales@gmail.com', '210639', '2026-12-05 07:00:00', NULL, 0),
+(59, 'DANIEL PEREZ', 'DANIEL PEREZ', '$2y$10$T/j6ts8iSXuCXiJ7CZ9xdemRhJIJDyrS.PC4p.jLyC3UrVqQNwQGy', 'ADMIN_SALES', 'daniel.mgpsales@gmail.com', '148699', '2026-11-19 07:00:00', NULL, 0),
 (60, 'JENNA DE CASTRO', 'JENNA DE CASTRO', '$2y$10$iBM782Bwc6yBm.uoxQbq8ua8yqppiUYQfCfgI3hvtez7cVQ5QdwU.', 'EMPLOYEE', 'jenna.mgpsales@gmail.com', '867850', '2026-07-28 07:00:00', NULL, 0),
 (61, 'CHEERY VERGARA', 'CHEERY VERGARA', '$2y$10$AEiP299iMVdyoSGmKsrEZ.WGiJ/wWy43JODb.8uulKS3JQCCF8y22', 'EMPLOYEE', 'cheery.mgpsales@gmail.com', '858584', '2026-12-05 07:00:00', NULL, 0),
 (62, 'JANE CANARIAS', 'JANE CANARIAS', '$2y$10$yQ3esF8nRy96V/a9wpO49.UFf3FFH6JsMXlzJskukNoJpE.dP/DES', 'EMPLOYEE', 'jane01.mgpsales@gmail.com', '993340', '2026-07-28 07:00:00', NULL, 0),

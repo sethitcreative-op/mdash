@@ -37,6 +37,8 @@ export const API_ENDPOINTS = {
   creditMemos: {
     adminOps: '/api/admin_ops',
     upload: '/table_settings/upload_credit_memo.php',
+    update: '/table_settings/update_credit_memo_row.php',
+    uploadIr: '/table_settings/upload_incident_report.php',
     delete: '/table_settings/delete_credit_memo_row.php',
   },
   notifications: {

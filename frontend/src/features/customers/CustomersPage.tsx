@@ -56,6 +56,7 @@ export const CustomersPage: React.FC = () => {
 
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('All');
+  const [stage, setStage] = useState('All');
   const [rep, setRep] = useState('All');
   const [page, setPage] = useState(1);
   const [colFilters, setColFilters] = useState(EMPTY_COL_FILTERS);
@@ -76,7 +77,7 @@ export const CustomersPage: React.FC = () => {
   const loadList = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await customerService.list({ q, status, rep, page, limit });
+      const res = await customerService.list({ q, status, rep, stage, page, limit });
       if (res?.success && res.data) {
         setRows(res.data.rows || []);
         setTotal(res.data.total || 0);
@@ -87,7 +88,7 @@ export const CustomersPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [q, status, rep, page, notify]);
+  }, [q, status, rep, stage, page, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadList, 180);
@@ -144,11 +145,12 @@ export const CustomersPage: React.FC = () => {
     () => Object.values(colFilters).some((v) => v.trim() !== ''),
     [colFilters],
   );
-  const hasFilters = Boolean(q || status !== 'All' || rep !== 'All' || hasColFilters);
+  const hasFilters = Boolean(q || status !== 'All' || stage !== 'All' || rep !== 'All' || hasColFilters);
 
   const handleClearFilters = () => {
     setQ('');
     setStatus('All');
+    setStage('All');
     setRep('All');
     setPage(1);
     setColFilters(EMPTY_COL_FILTERS);
@@ -214,6 +216,20 @@ export const CustomersPage: React.FC = () => {
             </div>
 
             <div className="cust-card-head__right cu-head-filters">
+              <select
+                value={stage}
+                onChange={(e) => {
+                  setPage(1);
+                  setStage(e.target.value);
+                }}
+                className="cust-select cu-filter-select"
+                aria-label="Filter by customer stage"
+              >
+                <option value="All">All Stages</option>
+                <option value="CUSTOMER">Customers</option>
+                <option value="LEAD">Lead Customers</option>
+              </select>
+
               <select
                 value={status}
                 onChange={(e) => {
@@ -415,7 +431,12 @@ export const CustomersPage: React.FC = () => {
                             {getInitials(c.customer_name)}
                           </span>
                           <span className="cu-pharm-text">
-                            <span className="cust-pharm-name">{c.customer_name}</span>
+                            <span className="cust-pharm-name">
+                              {c.customer_name}
+                              {String(c.customer_stage || '').toUpperCase() === 'LEAD' && (
+                                <span className="cust-status-pill cust-status-pill--pending ml-2">LEAD</span>
+                              )}
+                            </span>
                             {c.dba && <span className="cust-sub">DBA: {c.dba}</span>}
                           </span>
                         </button>

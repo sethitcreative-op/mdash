@@ -20,7 +20,7 @@ class OperationsAccess
     public static function guard(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['EMPLOYEE', 'ADMIN'], true);
+        RoleGuard::requireRole(['EMPLOYEE', 'ADMIN_SALES', 'ADMIN'], true);
     }
 
     public static function getDashboardData(mysqli $conn, string $filterType = 'month', string $monthValue = ''): array
@@ -250,7 +250,7 @@ class OperationsAccess
     public static function listTraining(mysqli $conn): array
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['EMPLOYEE', 'ADMIN', 'ACCOUNTING'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         if (!Connection::tableExists($conn, 'training_uploads')) {
             return [];
@@ -284,7 +284,7 @@ class OperationsAccess
     public static function uploadTraining(mysqli $conn, string $title, string $description, array $file): array
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['EMPLOYEE', 'ADMIN', 'ACCOUNTING'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         $imgCheck = mdash_validate_image_upload($file, 5 * 1024 * 1024);
         if (!$imgCheck['ok']) {
@@ -320,7 +320,7 @@ class OperationsAccess
     public static function deleteTraining(mysqli $conn, int $id): bool
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['EMPLOYEE', 'ADMIN', 'ACCOUNTING'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         if ($id <= 0) {
             throw new \InvalidArgumentException('Invalid training material ID.');

@@ -64,7 +64,7 @@ class AuthController extends BaseController
     public static function handleChangeOwnPassword(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
         self::requirePost();
         verify_csrf_token();
 

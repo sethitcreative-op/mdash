@@ -20,7 +20,7 @@ import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import './users.css';
 
-type RoleType = 'ADMIN' | 'ACCOUNTING' | 'EMPLOYEE';
+type RoleType = 'ADMIN' | 'ACCOUNTING' | 'ADMIN_SALES' | 'EMPLOYEE';
 type RoleFilter = 'ALL' | RoleType;
 
 function getInitials(name?: string | null): string {
@@ -72,11 +72,14 @@ function renderRolePill(role?: string | null) {
   if (r === 'ADMIN') {
     return <span className="cust-status-pill cust-status-pill--violet">ADMIN</span>;
   }
+  if (r === 'ADMIN_SALES') {
+    return <span className="cust-status-pill cust-status-pill--pending">ADMIN SALES</span>;
+  }
   if (r === 'ACCOUNTING') {
     return <span className="cust-status-pill cust-status-pill--info">ACCOUNTING</span>;
   }
   if (r === 'EMPLOYEE') {
-    return <span className="cust-status-pill cust-status-pill--active">EMPLOYEE</span>;
+    return <span className="cust-status-pill cust-status-pill--active">AGENT (EMPLOYEE)</span>;
   }
   return <span className="cust-status-pill cust-status-pill--unset">{r || 'N/A'}</span>;
 }
@@ -257,17 +260,19 @@ export const UsersPage: React.FC = () => {
 
   const roleCounts = useMemo(() => {
     let admin = 0;
+    let adminSales = 0;
     let accounting = 0;
     let employee = 0;
     let blocked = 0;
     for (const u of users) {
       const r = String(u.emp_type || '').toUpperCase();
       if (r === 'ADMIN') admin += 1;
+      else if (r === 'ADMIN_SALES') adminSales += 1;
       else if (r === 'ACCOUNTING') accounting += 1;
       else if (r === 'EMPLOYEE') employee += 1;
       if (Number(u.is_blocked) === 1) blocked += 1;
     }
-    return { admin, accounting, employee, blocked, active: users.length - blocked };
+    return { admin, adminSales, accounting, employee, blocked, active: users.length - blocked };
   }, [users]);
 
   const filteredUsers = useMemo(() => {
@@ -386,9 +391,11 @@ export const UsersPage: React.FC = () => {
               <UserCheck />
             </span>
             <div className="min-w-0">
-              <div className="cust-stat__label">Employees</div>
-              <div className="cust-stat__value">{roleCounts.employee}</div>
-              <div className="cust-stat__hint">Operations portal users</div>
+              <div className="cust-stat__label">Admin Sales &amp; Agents</div>
+              <div className="cust-stat__value">{roleCounts.adminSales + roleCounts.employee}</div>
+              <div className="cust-stat__hint">
+                {roleCounts.adminSales} Admin Sales • {roleCounts.employee} Agents
+              </div>
             </div>
           </div>
         </section>
@@ -447,8 +454,9 @@ export const UsersPage: React.FC = () => {
                   [
                     { key: 'ALL', label: 'All', count: users.length },
                     { key: 'ADMIN', label: 'Admin', count: roleCounts.admin },
+                    { key: 'ADMIN_SALES', label: 'Admin Sales', count: roleCounts.adminSales },
                     { key: 'ACCOUNTING', label: 'Accounting', count: roleCounts.accounting },
-                    { key: 'EMPLOYEE', label: 'Employee', count: roleCounts.employee },
+                    { key: 'EMPLOYEE', label: 'Agents', count: roleCounts.employee },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -524,8 +532,9 @@ export const UsersPage: React.FC = () => {
                     >
                       <option value="ALL">All Roles</option>
                       <option value="ADMIN">ADMIN</option>
+                      <option value="ADMIN_SALES">ADMIN SALES</option>
                       <option value="ACCOUNTING">ACCOUNTING</option>
-                      <option value="EMPLOYEE">EMPLOYEE</option>
+                      <option value="EMPLOYEE">AGENT (EMPLOYEE)</option>
                     </select>
                   </th>
                   <th />
@@ -766,7 +775,8 @@ export const UsersPage: React.FC = () => {
                     onChange={(e) => setEmpType(e.target.value as RoleType)}
                     className="cust-select w-full"
                   >
-                    <option value="EMPLOYEE">EMPLOYEE (Operations)</option>
+                    <option value="EMPLOYEE">AGENT / EMPLOYEE (Sales Agent)</option>
+                    <option value="ADMIN_SALES">ADMIN SALES (Sales Verifier)</option>
                     <option value="ACCOUNTING">ACCOUNTING (Receivable)</option>
                     <option value="ADMIN">ADMIN</option>
                   </select>

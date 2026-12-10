@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { notificationService } from '../services';
+import { formatRoleLabel } from '../types';
 import type { NotificationItem } from '../types';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -101,7 +102,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
     { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },
-    { to: '/training', label: 'Training', icon: GraduationCap, show: role === 'ADMIN' || role === 'EMPLOYEE' },
+    { to: '/training', label: 'Training', icon: GraduationCap, show: role === 'ADMIN' || role === 'ADMIN_SALES' || role === 'EMPLOYEE' },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
     { to: '/junk-files', label: 'Junk Files', icon: Trash2, show: role === 'ADMIN' },
@@ -121,7 +122,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <img src="/pics/mgp-clear.png" alt="MGP" className="w-9 h-9 rounded-lg object-contain bg-slate-100 dark:bg-white/95 p-1" />
           <div className="min-w-0">
             <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">MDash React</div>
-            <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400 uppercase tracking-wide">{role} Portal</div>
+            <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400 uppercase tracking-wide">{formatRoleLabel(role)} Portal</div>
           </div>
         </div>
         <nav className="flex-1 overflow-y-auto p-3 space-y-1 erp-scroll-thin">
@@ -155,7 +156,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <img src="/pics/mgp-clear.png" alt="MGP" className="w-8 h-8 rounded object-contain bg-slate-100 dark:bg-white/95 p-0.5" />
                 <div>
                   <div className="text-sm font-bold text-slate-900 dark:text-slate-100">MDash React</div>
-                  <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400">{role}</div>
+                  <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400">{formatRoleLabel(role)}</div>
                 </div>
               </div>
               <button
@@ -296,7 +297,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 />
                 <div className="hidden sm:block text-left">
                   <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight">{user?.full_name}</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">{user?.role}</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">{formatRoleLabel(user?.role)}</div>
                 </div>
               </button>
               {profileOpen && (

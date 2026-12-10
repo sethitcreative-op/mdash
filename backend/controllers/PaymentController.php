@@ -17,7 +17,7 @@ class PaymentController extends BaseController
     public static function handle(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         $q = (string)($_GET['q'] ?? '');
         $status = (string)($_GET['status'] ?? 'All');

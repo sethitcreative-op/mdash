@@ -27,7 +27,7 @@ class AdminOpsController extends BaseController
 
             switch ($action) {
                 case 'credit_memos':
-                    RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'EMPLOYEE'], true);
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     $q = (string)($_GET['q'] ?? '');
                     $page = (int)($_GET['page'] ?? 1);
                     $limit = (int)($_GET['limit'] ?? 25);
@@ -38,11 +38,11 @@ class AdminOpsController extends BaseController
                     self::jsonSuccess(AdminOpsService::listJunkFiles());
 
                 case 'training_list':
-                    RoleGuard::requireRole(['ADMIN', 'EMPLOYEE', 'ACCOUNTING'], true);
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     self::jsonSuccess(AdminOpsService::listTraining($conn));
 
                 case 'training_upload':
-                    RoleGuard::requireRole(['ADMIN', 'EMPLOYEE', 'ACCOUNTING'], true);
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     self::requirePost();
                     verify_csrf_token();
                     if (!isset($_FILES['file'])) {
@@ -57,7 +57,7 @@ class AdminOpsController extends BaseController
                     self::jsonSuccess($res, 'Training material uploaded.');
 
                 case 'training_delete':
-                    RoleGuard::requireRole(['ADMIN', 'EMPLOYEE', 'ACCOUNTING'], true);
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     self::requirePost();
                     verify_csrf_token();
                     $id = (int)($input['id'] ?? 0);

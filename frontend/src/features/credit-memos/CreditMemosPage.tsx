@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   FileText,
   Paperclip,
+  Pencil,
   ReceiptText,
   RefreshCw,
   RotateCcw,
@@ -16,10 +17,12 @@ import {
 } from 'lucide-react';
 import { creditMemoService, erpService } from '../../services';
 import { fmtDate, fmtMoney } from '../../lib/format';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Pagination } from '../../components/Pagination';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
+import { canDeleteCreditMemo } from '../../types';
 import type { CustomerRow } from '../../types';
 import './credit-memos.css';
 
@@ -29,6 +32,14 @@ interface DeleteTarget {
   pharmacy_name: string;
   date?: string;
   balance_credit?: string | number;
+}
+
+interface EditTarget {
+  creditmemo_id: number;
+  pharmacy_name: string;
+  date: string;
+  credit_no: string;
+  balance_credit: string;
 }
 
 function getInitials(name?: string | null): string {
@@ -48,7 +59,9 @@ function parseBalance(val: unknown): number {
 }
 
 export const CreditMemosPage: React.FC = () => {
+  const { user } = useAuth();
   const { notify } = useToast();
+  const canDelete = canDeleteCreditMemo(user?.role);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const limit = 25;
@@ -61,6 +74,10 @@ export const CreditMemosPage: React.FC = () => {
   const [custName, setCustName] = useState('');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
+  const [editIrFile, setEditIrFile] = useState<File | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -133,6 +150,60 @@ export const CreditMemosPage: React.FC = () => {
       erpService.listCustomers('').then((r) => setCustomers(r?.data || []));
     }
     setUploadOpen(true);
+  };
+
+  const openEditModal = (r: any) => {
+    if (!customers.length) {
+      erpService.listCustomers('').then((res) => setCustomers(res?.data || []));
+    }
+    setEditTarget({
+      creditmemo_id: Number(r.creditmemo_id),
+      pharmacy_name: String(r.pharmacy_name || ''),
+      date: String(r.date || '').slice(0, 10),
+      credit_no: String(r.credit_no || ''),
+      balance_credit: String(parseBalance(r.balance_credit)),
+    });
+    setEditIrFile(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    if (!editTarget.date || !editTarget.credit_no.trim()) {
+      notify('Valid Date and Credit # are required.', 'warning');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const res = await creditMemoService.updateRow({
+        creditmemo_id: editTarget.creditmemo_id,
+        pharmacy_name: editTarget.pharmacy_name.trim(),
+        date: editTarget.date,
+        credit_no: editTarget.credit_no.trim(),
+        balance_credit: parseFloat(editTarget.balance_credit) || 0,
+      });
+      if (!res?.success) {
+        notify(res?.message || 'Failed to update credit memo.', 'error');
+        return;
+      }
+      if (editIrFile) {
+        const irRes = await creditMemoService.uploadIr(editTarget.creditmemo_id, editIrFile);
+        if (!irRes?.success) {
+          notify(irRes?.message || 'Credit memo updated, but Incident Report upload failed.', 'warning');
+          setEditTarget(null);
+          loadRows();
+          return;
+        }
+      }
+      notify(res.message || 'Credit memo updated.', 'success');
+      setEditTarget(null);
+      setEditIrFile(null);
+      loadRows();
+    } catch (err: any) {
+      notify(err?.message || 'Failed to update credit memo.', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const clearFilters = () => {
@@ -440,21 +511,32 @@ export const CreditMemosPage: React.FC = () => {
                             )}
                             <button
                               type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  creditmemo_id: r.creditmemo_id,
-                                  credit_no: r.credit_no || '',
-                                  pharmacy_name: r.pharmacy_name || '',
-                                  date: r.date,
-                                  balance_credit: r.balance_credit,
-                                })
-                              }
-                              className="cust-icon-btn cust-icon-btn--danger"
-                              title="Delete Credit Memo"
-                              aria-label={`Delete credit memo ${r.credit_no || r.creditmemo_id}`}
+                              onClick={() => openEditModal(r)}
+                              className="cust-icon-btn cust-icon-btn--warning"
+                              title="Edit Credit Memo"
+                              aria-label={`Edit credit memo ${r.credit_no || r.creditmemo_id}`}
                             >
-                              <Trash2 />
+                              <Pencil />
                             </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteTarget({
+                                    creditmemo_id: r.creditmemo_id,
+                                    credit_no: r.credit_no || '',
+                                    pharmacy_name: r.pharmacy_name || '',
+                                    date: r.date,
+                                    balance_credit: r.balance_credit,
+                                  })
+                                }
+                                className="cust-icon-btn cust-icon-btn--danger"
+                                title="Delete Credit Memo"
+                                aria-label={`Delete credit memo ${r.credit_no || r.creditmemo_id}`}
+                              >
+                                <Trash2 />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -548,6 +630,123 @@ export const CreditMemosPage: React.FC = () => {
               )}
             </div>
           </form>
+        </Modal>
+
+        <Modal
+          open={Boolean(editTarget)}
+          onClose={() => {
+            if (!savingEdit) setEditTarget(null);
+          }}
+          title="Edit Credit Memo"
+          subtitle="Update pharmacy name, date, credit #, balance credit, or incident report"
+          size="md"
+          icon={<Pencil />}
+          tone="amber"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditTarget(null)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="cmEditForm"
+                disabled={savingEdit}
+                className="cust-btn cust-btn--primary"
+              >
+                <Pencil />
+                <span>{savingEdit ? 'Saving...' : 'Save Changes'}</span>
+              </button>
+            </>
+          }
+        >
+          {editTarget && (
+            <form id="cmEditForm" onSubmit={handleSaveEdit} className="space-y-4">
+              <div>
+                <div className="cust-modal-section-label">Credit Memo Details</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="cmEditPharmacy" className="cust-label">
+                      Pharmacy Name <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="cmEditPharmacy"
+                      type="text"
+                      required
+                      list="cmCustList"
+                      value={editTarget.pharmacy_name}
+                      onChange={(e) =>
+                        setEditTarget((prev) => (prev ? { ...prev, pharmacy_name: e.target.value } : prev))
+                      }
+                      className="cust-input"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cmEditDate" className="cust-label">
+                      Date <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="cmEditDate"
+                      type="date"
+                      required
+                      value={editTarget.date}
+                      onChange={(e) =>
+                        setEditTarget((prev) => (prev ? { ...prev, date: e.target.value } : prev))
+                      }
+                      className="cust-input"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cmEditNo" className="cust-label">
+                      Credit # <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="cmEditNo"
+                      type="text"
+                      required
+                      value={editTarget.credit_no}
+                      onChange={(e) =>
+                        setEditTarget((prev) => (prev ? { ...prev, credit_no: e.target.value } : prev))
+                      }
+                      className="cust-input"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="cmEditBalance" className="cust-label">
+                      Balance Credit ($) <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="cmEditBalance"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={editTarget.balance_credit}
+                      onChange={(e) =>
+                        setEditTarget((prev) => (prev ? { ...prev, balance_credit: e.target.value } : prev))
+                      }
+                      className="cust-input"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="cust-modal-panel">
+                <div className="cust-modal-section-label">Incident Report PDF (Optional)</div>
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  onChange={(e) => setEditIrFile(e.target.files?.[0] || null)}
+                  className="cm-file-input"
+                />
+                <div className="cm-helper-text">Attach or replace supporting Incident Report PDF (max 20MB)</div>
+              </div>
+            </form>
+          )}
         </Modal>
 
         <Modal

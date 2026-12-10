@@ -2,6 +2,7 @@
 
 namespace Mdash\Services;
 
+use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
 use mysqli;
 
@@ -34,40 +35,96 @@ class ErpService
         return true;
     }
 
-    public static function getSummary(mysqli $conn): array
+    public static function isV2SchemaReady(mysqli $conn): bool
+    {
+        $requiredTables = ['erp_quotes', 'erp_quote_items', 'erp_invoice_items'];
+        foreach ($requiredTables as $tbl) {
+            if (!Connection::tableExists($conn, $tbl)) {
+                return false;
+            }
+        }
+        return Connection::columnExists($conn, 'customer', 'customer_stage')
+            && Connection::columnExists($conn, 'erp_sales_orders', 'verified_at')
+            && Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+    }
+
+    public static function getSummary(mysqli $conn, string $role = ''): array
     {
         $schemaReady = self::isSchemaReady($conn);
+        $v2Ready = self::isV2SchemaReady($conn);
+        $normRole = strtoupper(trim($role));
+        $isAgent = ($normRole === 'EMPLOYEE');
+
         $custRow = Connection::fetchOne($conn, 'SELECT COUNT(*) AS cnt FROM customer WHERE (is_deleted = 0 OR is_deleted IS NULL)');
+        $leadsCount = 0;
+        if (Connection::columnExists($conn, 'customer', 'customer_stage')) {
+            $leadRow = Connection::fetchOne(
+                $conn,
+                "SELECT COUNT(*) AS cnt FROM customer WHERE (is_deleted = 0 OR is_deleted IS NULL) AND UPPER(COALESCE(customer_stage, 'CUSTOMER')) = 'LEAD'"
+            );
+            $leadsCount = (int)($leadRow['cnt'] ?? 0);
+        }
 
         if (!$schemaReady) {
             return [
-                'schema_ready'     => false,
-                'customers_count'  => (int)($custRow['cnt'] ?? 0),
-                'open_so_count'    => 0,
-                'open_po_count'    => 0,
-                'pending_rn_count' => 0,
-                'unpaid_inv_count' => 0,
+                'schema_ready'            => false,
+                'v2_schema_ready'         => false,
+                'customers_count'         => (int)($custRow['cnt'] ?? 0),
+                'leads_count'             => $leadsCount,
+                'open_quotes_count'       => 0,
+                'open_so_count'           => 0,
+                'pending_verify_so_count' => 0,
+                'open_po_count'           => 0,
+                'pending_rn_count'        => 0,
+                'unpaid_inv_count'        => 0,
             ];
         }
 
-        $openSo = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_sales_orders WHERE status IN ('Open', 'Confirmed')");
-        $openPo = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_purchase_orders WHERE status IN ('Not Received', 'Partially Received')");
-        $pendRn = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_receiving_notes WHERE status = 'To Bill'");
-        $unpaidInv = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_invoices WHERE status IN ('Unpaid', 'Draft')");
+        $openQuotesCount = 0;
+        if (Connection::tableExists($conn, 'erp_quotes')) {
+            $qtRow = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_quotes WHERE status IN ('Draft', 'Sent', 'Accepted')");
+            $openQuotesCount = (int)($qtRow['cnt'] ?? 0);
+        }
+
+        $openSo = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_sales_orders WHERE status IN ('Open', 'Pending Verification', 'Changes Requested', 'Verified', 'Confirmed')");
+        $pendVerifySo = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_sales_orders WHERE status = 'Pending Verification'");
+
+        $openPoCount = 0;
+        $pendRnCount = 0;
+        if (!$isAgent) {
+            $openPo = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_purchase_orders WHERE status IN ('Not Received', 'Partially Received')");
+            $pendRn = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_receiving_notes WHERE status = 'To Bill'");
+            $openPoCount = (int)($openPo['cnt'] ?? 0);
+            $pendRnCount = (int)($pendRn['cnt'] ?? 0);
+        }
+
+        $hasInvVerified = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        if ($isAgent) {
+            $invWhere = $hasInvVerified
+                ? "is_verified = 1 AND LOWER(status) = 'unpaid'"
+                : "LOWER(status) = 'unpaid'";
+        } else {
+            $invWhere = "status IN ('Unpaid', 'Draft')";
+        }
+        $unpaidInv = Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_invoices WHERE {$invWhere}");
 
         return [
-            'schema_ready'     => true,
-            'customers_count'  => (int)($custRow['cnt'] ?? 0),
-            'open_so_count'    => (int)($openSo['cnt'] ?? 0),
-            'open_po_count'    => (int)($openPo['cnt'] ?? 0),
-            'pending_rn_count' => (int)($pendRn['cnt'] ?? 0),
-            'unpaid_inv_count' => (int)($unpaidInv['cnt'] ?? 0),
+            'schema_ready'            => true,
+            'v2_schema_ready'         => $v2Ready,
+            'customers_count'         => (int)($custRow['cnt'] ?? 0),
+            'leads_count'             => $leadsCount,
+            'open_quotes_count'       => $openQuotesCount,
+            'open_so_count'           => (int)($openSo['cnt'] ?? 0),
+            'pending_verify_so_count' => (int)($pendVerifySo['cnt'] ?? 0),
+            'open_po_count'           => $openPoCount,
+            'pending_rn_count'        => $pendRnCount,
+            'unpaid_inv_count'        => (int)($unpaidInv['cnt'] ?? 0),
         ];
     }
 
-    public static function listCustomers(mysqli $conn, string $q = ''): array
+    public static function listCustomers(mysqli $conn, string $q = '', string $stage = 'All'): array
     {
-        $res = CustomerService::listCustomers($conn, $q, 'All', 'All', 1, 200);
+        $res = CustomerService::listCustomers($conn, $q, 'All', 'All', 1, 200, $stage);
         return $res['rows'];
     }
 
@@ -213,6 +270,241 @@ class ErpService
         ];
     }
 
+    public static function listQuotes(mysqli $conn, string $q = '', string $status = 'All'): array
+    {
+        if (!Connection::tableExists($conn, 'erp_quotes')) {
+            return [];
+        }
+        $where = ['1=1'];
+        $types = '';
+        $params = [];
+
+        if (trim($q) !== '') {
+            $like = '%' . trim($q) . '%';
+            $where[] = '(qt.quote_code LIKE ? OR c.customer_name LIKE ? OR qt.recipient_contact LIKE ?)';
+            array_push($params, $like, $like, $like);
+            $types .= 'sss';
+        }
+        if ($status !== '' && strcasecmp($status, 'All') !== 0) {
+            $where[] = 'qt.status = ?';
+            $params[] = $status;
+            $types .= 's';
+        }
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+
+        return Connection::fetchAll(
+            $conn,
+            "SELECT qt.*, COALESCE(c.customer_name, 'Unknown') AS customer_name,
+                    (SELECT COUNT(*) FROM erp_quote_items it WHERE it.quote_id = qt.quote_id) AS item_count
+             FROM erp_quotes qt
+             LEFT JOIN customer c ON qt.customer_id = c.customer_id
+             {$whereSql}
+             ORDER BY qt.quote_id DESC LIMIT 200",
+            $types,
+            $params
+        );
+    }
+
+    public static function getQuoteDetail(mysqli $conn, int $id): ?array
+    {
+        if (!Connection::tableExists($conn, 'erp_quotes')) {
+            return null;
+        }
+        $hdr = Connection::fetchOne(
+            $conn,
+            'SELECT qt.*, COALESCE(c.customer_name, "") AS customer_name
+             FROM erp_quotes qt
+             LEFT JOIN customer c ON qt.customer_id = c.customer_id
+             WHERE qt.quote_id = ? LIMIT 1',
+            'i',
+            [$id]
+        );
+        if (!$hdr) {
+            return null;
+        }
+        $hdr['items'] = Connection::tableExists($conn, 'erp_quote_items')
+            ? Connection::fetchAll($conn, 'SELECT * FROM erp_quote_items WHERE quote_id = ? ORDER BY quote_item_id ASC', 'i', [$id])
+            : [];
+        return $hdr;
+    }
+
+    public static function saveQuote(mysqli $conn, array $input): array
+    {
+        if (!Connection::tableExists($conn, 'erp_quotes') || !Connection::tableExists($conn, 'erp_quote_items')) {
+            throw new \RuntimeException('Quotes schema has not been migrated yet. Run 003_admin_sales_quotes_verification.sql.');
+        }
+
+        $id = (int)($input['quote_id'] ?? 0);
+        $customerId = (int)($input['customer_id'] ?? 0);
+        if ($customerId <= 0) {
+            throw new \InvalidArgumentException('Please select a Customer / Lead.');
+        }
+        $items = is_array($input['items'] ?? null) ? $input['items'] : [];
+        if (empty($items)) {
+            throw new \InvalidArgumentException('At least one line item is required.');
+        }
+
+        $discRate = min(100.0, max(0.0, (float)($input['discount_rate'] ?? 0)));
+        $calc = self::computeTotals($items, $discRate);
+        $recipient = trim((string)($input['recipient_contact'] ?? ''));
+        $address = trim((string)($input['address'] ?? $input['shipping_address'] ?? ''));
+        $billingAddr = trim((string)($input['billing_address'] ?? $address));
+        $quoteDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['quote_date'] ?? '')) ? (string)$input['quote_date'] : date('Y-m-d');
+        $expiryDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['expiry_date'] ?? '')) ? (string)$input['expiry_date'] : null;
+        $terms = trim((string)($input['payment_terms'] ?? 'Due on receipt')) ?: 'Due on receipt';
+        $allowedStatuses = ['Draft', 'Sent', 'Accepted', 'Declined'];
+        $status = in_array((string)($input['status'] ?? 'Draft'), $allowedStatuses, true) ? (string)$input['status'] : 'Draft';
+        $docNote = trim((string)($input['document_note'] ?? ''));
+        $attachFile = basename(trim((string)($input['attachment_file'] ?? '')));
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+
+        $conn->begin_transaction();
+        try {
+            $quoteCode = '';
+            if ($id <= 0) {
+                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(quote_id), 0) + 1001 AS n FROM erp_quotes');
+                $quoteCode = 'QUO-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+                $id = Connection::insert(
+                    $conn,
+                    'INSERT INTO erp_quotes
+                        (quote_code, customer_id, recipient_contact, shipping_address, billing_address, quote_date, expiry_date, payment_terms, status, discount_rate, subtotal, discount_amount, total_amount, document_note, attachment_file, created_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'sisssssssddddssi',
+                    [
+                        $quoteCode,
+                        $customerId,
+                        $recipient,
+                        $address,
+                        $billingAddr,
+                        $quoteDate,
+                        $expiryDate,
+                        $terms,
+                        $status,
+                        $discRate,
+                        $calc['subtotal'],
+                        $calc['discAmt'],
+                        $calc['total'],
+                        $docNote,
+                        $attachFile,
+                        $userId,
+                    ]
+                );
+            } else {
+                $existing = Connection::fetchOne($conn, 'SELECT quote_code, status FROM erp_quotes WHERE quote_id = ? LIMIT 1', 'i', [$id]);
+                if (!$existing) {
+                    throw new \RuntimeException('Quote not found.', 404);
+                }
+                if ($existing['status'] === 'Converted') {
+                    throw new \RuntimeException('Converted quotes are locked and cannot be edited.', 409);
+                }
+                $quoteCode = (string)$existing['quote_code'];
+                Connection::execute(
+                    $conn,
+                    'UPDATE erp_quotes
+                     SET customer_id = ?, recipient_contact = ?, shipping_address = ?, billing_address = ?, quote_date = ?, expiry_date = ?, payment_terms = ?, status = ?, discount_rate = ?, subtotal = ?, discount_amount = ?, total_amount = ?, document_note = ?, attachment_file = ?
+                     WHERE quote_id = ?',
+                    'isssssssddddssi',
+                    [
+                        $customerId,
+                        $recipient,
+                        $address,
+                        $billingAddr,
+                        $quoteDate,
+                        $expiryDate,
+                        $terms,
+                        $status,
+                        $discRate,
+                        $calc['subtotal'],
+                        $calc['discAmt'],
+                        $calc['total'],
+                        $docNote,
+                        $attachFile,
+                        $id,
+                    ]
+                );
+                Connection::execute($conn, 'DELETE FROM erp_quote_items WHERE quote_id = ?', 'i', [$id]);
+            }
+
+            self::insertDocumentItems($conn, 'erp_quote_items', 'quote_id', $id, $items);
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        AuditLogService::writeActivity($conn, "{$actor} saved Quote {$quoteCode} ({$status}, Total: $" . number_format($calc['total'], 2) . ').', 'ERP Quote');
+        return self::getQuoteDetail($conn, $id) ?: [];
+    }
+
+    public static function convertQuoteToSalesOrder(mysqli $conn, int $quoteId): array
+    {
+        if (!Connection::tableExists($conn, 'erp_quotes') || !Connection::tableExists($conn, 'erp_sales_orders')) {
+            throw new \RuntimeException('ERP Quotes schema is not initialized.');
+        }
+        $quote = self::getQuoteDetail($conn, $quoteId);
+        if (!$quote) {
+            throw new \RuntimeException('Quote not found.', 404);
+        }
+        if ($quote['status'] === 'Converted') {
+            throw new \RuntimeException('Quote has already been converted to a Sales Order.', 409);
+        }
+        if ($quote['status'] === 'Declined') {
+            throw new \RuntimeException('Declined quotes cannot be converted to a Sales Order.', 400);
+        }
+
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        $today = date('Y-m-d');
+
+        $conn->begin_transaction();
+        try {
+            $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(so_header_id), 0) + 1001 AS n FROM erp_sales_orders');
+            $soCode = 'CORD-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+
+            $soId = Connection::insert(
+                $conn,
+                "INSERT INTO erp_sales_orders
+                    (so_code, customer_id, recipient_contact, shipping_address, billing_address, po_number, order_date, delivery_date, payment_terms, status, discount_rate, subtotal, discount_amount, total_amount, document_note, attachment_file, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'Open', ?, ?, ?, ?, ?, ?, ?)",
+                'sissssssddddssi',
+                [
+                    $soCode,
+                    (int)$quote['customer_id'],
+                    (string)($quote['recipient_contact'] ?? ''),
+                    (string)($quote['shipping_address'] ?? ''),
+                    (string)($quote['billing_address'] ?? ''),
+                    (string)$quote['quote_code'],
+                    $today,
+                    (string)($quote['payment_terms'] ?? 'Due on receipt'),
+                    (float)($quote['discount_rate'] ?? 0),
+                    (float)($quote['subtotal'] ?? 0),
+                    (float)($quote['discount_amount'] ?? 0),
+                    (float)($quote['total_amount'] ?? 0),
+                    (string)($quote['document_note'] ?? ''),
+                    (string)($quote['attachment_file'] ?? ''),
+                    $userId,
+                ]
+            );
+
+            self::insertDocumentItems($conn, 'erp_sales_order_items', 'so_header_id', $soId, $quote['items'] ?? []);
+
+            Connection::execute(
+                $conn,
+                "UPDATE erp_quotes SET status = 'Converted', converted_so_id = ?, converted_so_code = ? WHERE quote_id = ?",
+                'isi',
+                [$soId, $soCode, $quoteId]
+            );
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        AuditLogService::writeActivity($conn, "{$actor} converted Quote {$quote['quote_code']} to Sales Order {$soCode}.", 'ERP Quote');
+        return self::getSalesOrderDetail($conn, $soId) ?: [];
+    }
+
     public static function listSalesOrders(mysqli $conn, string $q = '', string $status = 'All'): array
     {
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
@@ -269,11 +561,15 @@ class ErpService
         return $hdr;
     }
 
-    public static function saveSalesOrder(mysqli $conn, array $input): array
+    public static function saveSalesOrder(mysqli $conn, array $input, string $actorRole = 'ADMIN'): array
     {
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
             throw new \RuntimeException('ERP schema is not initialized.');
         }
+
+        $role = strtoupper(trim($actorRole));
+        $isAgent = ($role === 'EMPLOYEE');
+        $canVerify = in_array($role, RoleGuard::SALES_VERIFIERS, true);
 
         $id = (int)($input['so_header_id'] ?? 0);
         $customerId = (int)($input['customer_id'] ?? 0);
@@ -285,18 +581,51 @@ class ErpService
             throw new \InvalidArgumentException('At least one line item is required.');
         }
 
-        $calc = self::computeTotals($items, (float)($input['discount_rate'] ?? 0));
+        $discRate = min(100.0, max(0.0, (float)($input['discount_rate'] ?? 0)));
+        $calc = self::computeTotals($items, $discRate);
         $recipient = trim((string)($input['recipient_contact'] ?? ''));
         $address = trim((string)($input['address'] ?? ''));
         $poNum = trim((string)($input['po_number'] ?? ''));
         $orderDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['order_date'] ?? '')) ? (string)$input['order_date'] : date('Y-m-d');
         $delivDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['delivery_date'] ?? '')) ? (string)$input['delivery_date'] : null;
         $terms = trim((string)($input['payment_terms'] ?? 'Due on receipt')) ?: 'Due on receipt';
-        $status = in_array((string)($input['status'] ?? 'Open'), ['Open', 'Confirmed', 'Cancelled'], true) ? (string)$input['status'] : 'Open';
-        $discRate = min(100.0, max(0.0, (float)($input['discount_rate'] ?? 0)));
+        $requestedStatus = trim((string)($input['status'] ?? 'Open'));
         $docNote = trim((string)($input['document_note'] ?? ''));
         $attachFile = basename(trim((string)($input['attachment_file'] ?? '')));
         $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+
+        $existing = null;
+        if ($id > 0) {
+            $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1', 'i', [$id]);
+            if (!$existing) {
+                throw new \RuntimeException('Sales order not found.', 404);
+            }
+            if ($existing['status'] === 'Converted') {
+                throw new \RuntimeException('Converted sales orders are locked and cannot be edited.', 409);
+            }
+            if ($isAgent && !in_array($existing['status'], ['Open', 'Changes Requested'], true)) {
+                throw new \RuntimeException('Submitted or verified sales orders can only be edited by Admin Sales or Admin.', 403);
+            }
+        }
+
+        if ($isAgent) {
+            if (in_array($requestedStatus, ['Verified', 'Confirmed', 'Changes Requested', 'Converted'], true)) {
+                throw new \RuntimeException('Only Admin Sales or Admin can verify sales orders.', 403);
+            }
+            $status = in_array($requestedStatus, ['Open', 'Pending Verification', 'Cancelled'], true) ? $requestedStatus : 'Open';
+        } else {
+            $allowedStatuses = ['Open', 'Pending Verification', 'Changes Requested', 'Verified', 'Confirmed', 'Cancelled'];
+            $status = in_array($requestedStatus, $allowedStatuses, true) ? $requestedStatus : 'Open';
+            if (!$canVerify && in_array($status, ['Verified', 'Changes Requested'], true) && ($existing === null || $existing['status'] !== $status)) {
+                throw new \RuntimeException('Only Admin Sales or Admin can verify or return sales orders.', 403);
+            }
+        }
+
+        $hasAuditCols = Connection::columnExists($conn, 'erp_sales_orders', 'submitted_by');
+        $becameSubmitted = ($status === 'Pending Verification') && ($existing === null || $existing['status'] !== 'Pending Verification');
+        $becameVerified = ($status === 'Verified') && ($existing === null || $existing['status'] !== 'Verified');
+        $soCode = $existing ? (string)$existing['so_code'] : '';
 
         $conn->begin_transaction();
         try {
@@ -329,16 +658,12 @@ class ErpService
                     ]
                 );
             } else {
-                $existing = Connection::fetchOne($conn, 'SELECT status FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1', 'i', [$id]);
-                if ($existing && $existing['status'] === 'Converted') {
-                    throw new \RuntimeException('Converted sales orders are locked and cannot be edited.');
-                }
                 Connection::execute(
                     $conn,
                     'UPDATE erp_sales_orders
                      SET customer_id = ?, recipient_contact = ?, shipping_address = ?, po_number = ?, order_date = ?, delivery_date = ?, payment_terms = ?, status = ?, discount_rate = ?, subtotal = ?, discount_amount = ?, total_amount = ?, document_note = ?, attachment_file = ?
                      WHERE so_header_id = ?',
-                    'issssssssddddsi',
+                    'isssssssddddssi',
                     [
                         $customerId,
                         $recipient,
@@ -360,36 +685,195 @@ class ErpService
                 Connection::execute($conn, 'DELETE FROM erp_sales_order_items WHERE so_header_id = ?', 'i', [$id]);
             }
 
-            foreach ($items as $it) {
-                $desc = trim((string)($it['description'] ?? ''));
-                if ($desc === '') {
-                    continue;
+            if ($hasAuditCols) {
+                if ($becameSubmitted) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_sales_orders SET submitted_by = ?, submitted_by_name = ?, submitted_at = NOW() WHERE so_header_id = ?',
+                        'isi',
+                        [$userId, $actorName, $id]
+                    );
                 }
-                $prodId = !empty($it['product_id']) ? (int)$it['product_id'] : null;
-                $sku = trim((string)($it['sku'] ?? ''));
-                $packQty = max(0.01, (float)($it['pack_qty'] ?? 1));
-                $qty = max(0.0, (float)($it['qty'] ?? 0));
-                $unitPrice = max(0.0, (float)($it['unit_price'] ?? 0));
-                $discPct = min(100.0, max(0.0, (float)($it['discount_pct'] ?? 0)));
-                $lineTotal = round($qty * $unitPrice * (1 - $discPct / 100), 2);
-                $loc = trim((string)($it['location'] ?? 'MAIN WAREHOUSE')) ?: 'MAIN WAREHOUSE';
-
-                Connection::execute(
-                    $conn,
-                    'INSERT INTO erp_sales_order_items (so_header_id, product_id, sku, description, pack_qty, qty, unit_price, discount_pct, line_total, location)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    'iissddddds',
-                    [$id, $prodId, $sku, $desc, $packQty, $qty, $unitPrice, $discPct, $lineTotal, $loc]
-                );
+                if ($becameVerified) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_sales_orders SET verified_by = ?, verified_by_name = ?, verified_at = NOW() WHERE so_header_id = ?',
+                        'isi',
+                        [$userId, $actorName, $id]
+                    );
+                }
             }
 
+            self::insertDocumentItems($conn, 'erp_sales_order_items', 'so_header_id', $id, $items);
             $conn->commit();
         } catch (\Throwable $e) {
             $conn->rollback();
             throw $e;
         }
 
+        AuditLogService::writeActivity($conn, "{$actorName} saved Sales Order {$soCode} ({$status}).", 'Sales Order');
+
+        if ($becameSubmitted) {
+            AuditLogService::notifyRoles(
+                $conn,
+                RoleGuard::SALES_VERIFIERS,
+                'sales_order_submit',
+                'Sales Order Submitted for Verification',
+                "{$actorName} submitted Sales Order {$soCode} ($" . number_format($calc['total'], 2) . ') for verification.',
+                '/erp?view=sales_orders',
+                $actorName
+            );
+        } elseif ($becameVerified && $existing) {
+            $targetUid = (int)($existing['submitted_by'] ?? $existing['created_by'] ?? 0);
+            self::notifyUser($conn, $targetUid, 'sales_order_verified', 'Sales Order Verified', "{$actorName} verified Sales Order {$soCode}.", '/erp?view=sales_orders', $actorName);
+            AuditLogService::notifyRoles(
+                $conn,
+                ['ACCOUNTING'],
+                'sales_order_verified',
+                'Verified Sales Order Ready for Invoice',
+                "Sales Order {$soCode} was verified by {$actorName}.",
+                '/erp?view=sales_orders',
+                $actorName
+            );
+        }
+
         return self::getSalesOrderDetail($conn, $id) ?: [];
+    }
+
+    public static function submitSalesOrder(mysqli $conn, int $soId): array
+    {
+        if ($soId <= 0 || !Connection::tableExists($conn, 'erp_sales_orders')) {
+            throw new \InvalidArgumentException('Invalid Sales Order ID.');
+        }
+        $so = self::getSalesOrderDetail($conn, $soId);
+        if (!$so) {
+            throw new \RuntimeException('Sales Order not found.', 404);
+        }
+        if (empty($so['items'])) {
+            throw new \InvalidArgumentException('Sales Order must have at least one line item before submission.');
+        }
+        if (!in_array($so['status'], ['Open', 'Changes Requested'], true)) {
+            throw new \RuntimeException("Sales Order {$so['so_code']} cannot be submitted from status '{$so['status']}'.", 409);
+        }
+
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+
+        if (Connection::columnExists($conn, 'erp_sales_orders', 'submitted_by')) {
+            Connection::execute(
+                $conn,
+                "UPDATE erp_sales_orders SET status = 'Pending Verification', submitted_by = ?, submitted_by_name = ?, submitted_at = NOW() WHERE so_header_id = ?",
+                'isi',
+                [$userId, $actorName, $soId]
+            );
+        } else {
+            Connection::execute(
+                $conn,
+                "UPDATE erp_sales_orders SET status = 'Pending Verification' WHERE so_header_id = ?",
+                'i',
+                [$soId]
+            );
+        }
+
+        AuditLogService::writeActivity($conn, "{$actorName} submitted Sales Order {$so['so_code']} for verification.", 'Sales Order');
+        AuditLogService::notifyRoles(
+            $conn,
+            RoleGuard::SALES_VERIFIERS,
+            'sales_order_submit',
+            'Sales Order Pending Verification',
+            "{$actorName} submitted Sales Order {$so['so_code']} for {$so['customer_name']} ($" . number_format((float)$so['total_amount'], 2) . ').',
+            '/erp?view=sales_orders',
+            $actorName
+        );
+
+        return self::getSalesOrderDetail($conn, $soId) ?: [];
+    }
+
+    public static function verifySalesOrder(mysqli $conn, int $soId, string $decision = 'verify', string $notes = ''): array
+    {
+        if ($soId <= 0 || !Connection::tableExists($conn, 'erp_sales_orders')) {
+            throw new \InvalidArgumentException('Invalid Sales Order ID.');
+        }
+        $so = Connection::fetchOne($conn, 'SELECT * FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1', 'i', [$soId]);
+        if (!$so) {
+            throw new \RuntimeException('Sales Order not found.', 404);
+        }
+        if (in_array($so['status'], ['Converted', 'Cancelled'], true)) {
+            throw new \RuntimeException("Cannot verify a {$so['status']} sales order.", 409);
+        }
+
+        $decisionNorm = strtolower(trim($decision));
+        if (!in_array($decisionNorm, ['verify', 'request_changes'], true)) {
+            throw new \InvalidArgumentException('Unsupported verification decision.');
+        }
+
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin Sales');
+        $cleanNotes = trim($notes);
+        $hasVerifyCols = Connection::columnExists($conn, 'erp_sales_orders', 'verified_by');
+
+        if ($decisionNorm === 'verify') {
+            if ($hasVerifyCols) {
+                Connection::execute(
+                    $conn,
+                    "UPDATE erp_sales_orders
+                     SET status = 'Verified', verified_by = ?, verified_by_name = ?, verified_at = NOW(), verification_notes = ?
+                     WHERE so_header_id = ?",
+                    'issi',
+                    [$userId, $actorName, $cleanNotes, $soId]
+                );
+            } else {
+                Connection::execute($conn, "UPDATE erp_sales_orders SET status = 'Verified' WHERE so_header_id = ?", 'i', [$soId]);
+            }
+
+            AuditLogService::writeActivity($conn, "{$actorName} verified Sales Order {$so['so_code']}.", 'Sales Order');
+            $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
+            self::notifyUser(
+                $conn,
+                $targetUid,
+                'sales_order_verified',
+                'Sales Order Verified',
+                "{$actorName} verified Sales Order {$so['so_code']}. Ready to proceed to Invoice.",
+                '/erp?view=sales_orders',
+                $actorName
+            );
+            AuditLogService::notifyRoles(
+                $conn,
+                ['ACCOUNTING'],
+                'sales_order_verified',
+                'Sales Order Verified for Invoicing',
+                "Sales Order {$so['so_code']} was verified by {$actorName}.",
+                '/erp?view=sales_orders',
+                $actorName
+            );
+        } else {
+            if ($hasVerifyCols) {
+                Connection::execute(
+                    $conn,
+                    "UPDATE erp_sales_orders
+                     SET status = 'Changes Requested', verification_notes = ?
+                     WHERE so_header_id = ?",
+                    'si',
+                    [$cleanNotes, $soId]
+                );
+            } else {
+                Connection::execute($conn, "UPDATE erp_sales_orders SET status = 'Changes Requested' WHERE so_header_id = ?", 'i', [$soId]);
+            }
+
+            AuditLogService::writeActivity($conn, "{$actorName} requested changes on Sales Order {$so['so_code']}.", 'Sales Order');
+            $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
+            self::notifyUser(
+                $conn,
+                $targetUid,
+                'sales_order_changes',
+                'Sales Order Changes Requested',
+                "{$actorName} requested changes on Sales Order {$so['so_code']}" . ($cleanNotes !== '' ? ": {$cleanNotes}" : '.'),
+                '/erp?view=sales_orders',
+                $actorName
+            );
+        }
+
+        return self::getSalesOrderDetail($conn, $soId) ?: [];
     }
 
     public static function listConvertibleSalesOrders(mysqli $conn, string $after = '', string $before = '', int $customerId = 0): array
@@ -397,7 +881,7 @@ class ErpService
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
             return [];
         }
-        $where = ["so.status IN ('Open', 'Confirmed')"];
+        $where = ["so.status = 'Verified'"];
         $types = '';
         $params = [];
 
@@ -420,7 +904,7 @@ class ErpService
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         return Connection::fetchAll(
             $conn,
-            "SELECT so.so_header_id, so.so_code, so.order_date, so.total_amount, COALESCE(c.customer_name, 'Unknown') AS customer_name
+            "SELECT so.so_header_id, so.so_code, so.order_date, so.total_amount, so.verified_by_name, so.verified_at, COALESCE(c.customer_name, 'Unknown') AS customer_name
              FROM erp_sales_orders so
              LEFT JOIN customer c ON so.customer_id = c.customer_id
              {$whereSql}
@@ -437,11 +921,15 @@ class ErpService
         }
         $ids = array_values(array_filter(array_map('intval', $soIds), static fn($v) => $v > 0));
         if (empty($ids)) {
-            throw new \InvalidArgumentException('Select at least one Sales Order to convert.');
+            throw new \InvalidArgumentException('Select at least one verified Sales Order to convert.');
         }
         $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $convDate) ? $convDate : date('Y-m-d');
         $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasInvItems = Connection::tableExists($conn, 'erp_invoice_items');
         $createdInvoices = [];
+        $notifyQueue = [];
 
         $conn->begin_transaction();
         try {
@@ -450,6 +938,10 @@ class ErpService
                 if (!$so || $so['status'] === 'Converted') {
                     continue;
                 }
+                if ($so['status'] !== 'Verified') {
+                    throw new \RuntimeException("Sales Order {$so['so_code']} must be verified by Admin Sales before converting to an Invoice.", 400);
+                }
+
                 $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(erp_invoice_id), 0) + 1001 AS n FROM erp_invoices');
                 $invNo = 'CINV-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
 
@@ -464,24 +956,60 @@ class ErpService
                 }
                 $dueDate = date('Y-m-d', strtotime($date . " +{$days} days"));
 
-                $invId = Connection::insert(
-                    $conn,
-                    "INSERT INTO erp_invoices (invoice_no, customer_id, source_so_id, source_so_code, invoice_date, due_date, subtotal, discount_amount, total_amount, status, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?)",
-                    'siisssdddi',
-                    [
-                        $invNo,
-                        $so['customer_id'],
-                        $soId,
-                        $so['so_code'],
-                        $date,
-                        $dueDate,
-                        $so['subtotal'],
-                        $so['discount_amount'],
-                        $so['total_amount'],
-                        $userId,
-                    ]
-                );
+                if ($hasInvExt) {
+                    $verifiedBy = !empty($so['verified_by']) ? (int)$so['verified_by'] : $userId;
+                    $verifiedAt = !empty($so['verified_at']) ? (string)$so['verified_at'] : date('Y-m-d H:i:s');
+                    $invId = Connection::insert(
+                        $conn,
+                        "INSERT INTO erp_invoices
+                            (invoice_no, customer_id, source_so_id, source_so_code, invoice_date, due_date, payment_terms, subtotal, discount_rate, discount_amount, total_amount, status, document_note, is_verified, verified_by, verified_at, created_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?, 1, ?, ?, ?)",
+                        'siissssddddsisi',
+                        [
+                            $invNo,
+                            (int)$so['customer_id'],
+                            $soId,
+                            (string)$so['so_code'],
+                            $date,
+                            $dueDate,
+                            (string)($so['payment_terms'] ?? 'Due on receipt'),
+                            (float)$so['subtotal'],
+                            (float)($so['discount_rate'] ?? 0),
+                            (float)$so['discount_amount'],
+                            (float)$so['total_amount'],
+                            (string)($so['document_note'] ?? ''),
+                            $verifiedBy,
+                            $verifiedAt,
+                            $userId,
+                        ]
+                    );
+                } else {
+                    $invId = Connection::insert(
+                        $conn,
+                        "INSERT INTO erp_invoices (invoice_no, customer_id, source_so_id, source_so_code, invoice_date, due_date, subtotal, discount_amount, total_amount, status, created_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?)",
+                        'siisssdddi',
+                        [
+                            $invNo,
+                            (int)$so['customer_id'],
+                            $soId,
+                            (string)$so['so_code'],
+                            $date,
+                            $dueDate,
+                            (float)$so['subtotal'],
+                            (float)$so['discount_amount'],
+                            (float)$so['total_amount'],
+                            $userId,
+                        ]
+                    );
+                }
+
+                if ($hasInvItems) {
+                    $soItems = Connection::fetchAll($conn, 'SELECT * FROM erp_sales_order_items WHERE so_header_id = ? ORDER BY so_item_id ASC', 'i', [$soId]);
+                    if (!empty($soItems)) {
+                        self::insertDocumentItems($conn, 'erp_invoice_items', 'erp_invoice_id', $invId, $soItems);
+                    }
+                }
 
                 Connection::execute(
                     $conn,
@@ -490,6 +1018,11 @@ class ErpService
                     [$invId, $invNo, $soId]
                 );
                 $createdInvoices[] = $invNo;
+
+                $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
+                if ($targetUid > 0) {
+                    $notifyQueue[] = ['user_id' => $targetUid, 'inv_no' => $invNo, 'so_code' => (string)$so['so_code']];
+                }
             }
             $conn->commit();
         } catch (\Throwable $e) {
@@ -497,10 +1030,25 @@ class ErpService
             throw $e;
         }
 
+        if (!empty($createdInvoices)) {
+            AuditLogService::writeActivity($conn, "{$actorName} converted verified Sales Order(s) to Invoice(s): " . implode(', ', $createdInvoices) . '.', 'Invoice');
+            foreach ($notifyQueue as $nq) {
+                self::notifyUser(
+                    $conn,
+                    $nq['user_id'],
+                    'invoice_ready',
+                    'Invoice Ready to View',
+                    "Invoice {$nq['inv_no']} from verified Sales Order {$nq['so_code']} is now available.",
+                    '/erp?view=invoices',
+                    $actorName
+                );
+            }
+        }
+
         return $createdInvoices;
     }
 
-    public static function listInvoices(mysqli $conn, string $bucket = 'all', string $q = ''): array
+    public static function listInvoices(mysqli $conn, string $bucket = 'all', string $q = '', bool $verifiedOnly = false): array
     {
         $buckets = [
             'all'       => ['count' => 0, 'total' => 0.0],
@@ -513,7 +1061,28 @@ class ErpService
             return ['buckets' => $buckets, 'rows' => []];
         }
 
-        foreach (Connection::fetchAll($conn, 'SELECT LOWER(status) AS st, COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS tot FROM erp_invoices GROUP BY LOWER(status)') as $b) {
+        $hasIsVerified = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasTerms = Connection::columnExists($conn, 'erp_invoices', 'payment_terms');
+        $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
+        $hasDiscRate = Connection::columnExists($conn, 'erp_invoices', 'discount_rate');
+
+        $baseWhere = ['1=1'];
+        if ($verifiedOnly) {
+            if ($hasIsVerified) {
+                $baseWhere[] = "i.is_verified = 1 AND LOWER(COALESCE(i.status, '')) != 'draft'";
+            } else {
+                $baseWhere[] = "LOWER(COALESCE(i.status, '')) != 'draft'";
+            }
+        }
+        $baseWhereSql = implode(' AND ', $baseWhere);
+
+        foreach (Connection::fetchAll(
+            $conn,
+            "SELECT LOWER(i.status) AS st, COUNT(*) AS cnt, COALESCE(SUM(i.total_amount), 0) AS tot
+             FROM erp_invoices i
+             WHERE {$baseWhereSql}
+             GROUP BY LOWER(i.status)"
+        ) as $b) {
             $st = (string)$b['st'];
             $buckets['all']['count'] += (int)$b['cnt'];
             $buckets['all']['total'] += (float)$b['tot'];
@@ -523,7 +1092,7 @@ class ErpService
             }
         }
 
-        $where = ['1=1'];
+        $where = $baseWhere;
         $types = '';
         $params = [];
         $bNorm = strtolower(trim($bucket));
@@ -539,14 +1108,24 @@ class ErpService
             $types .= 'sss';
         }
 
+        $extraCols = [];
+        $extraCols[] = $hasIsVerified ? 'i.is_verified' : '1 AS is_verified';
+        $extraCols[] = $hasTerms ? 'i.payment_terms' : "'Due on receipt' AS payment_terms";
+        $extraCols[] = $hasDocNote ? 'i.document_note' : "'' AS document_note";
+        $extraCols[] = $hasDiscRate ? 'i.discount_rate' : '0 AS discount_rate';
+        $extraSelect = implode(', ', $extraCols);
+
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $rows = Connection::fetchAll(
             $conn,
             "SELECT i.erp_invoice_id AS invoice_id, i.invoice_no, i.customer_id,
                     COALESCE(c.customer_name, 'Unknown') AS customer_name,
-                    i.source_so_id, i.source_so_code, i.invoice_date, i.due_date, i.total_amount, i.status
+                    i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
+                    i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
+                    so.verified_by_name, so.verified_at
              FROM erp_invoices i
              LEFT JOIN customer c ON i.customer_id = c.customer_id
+             LEFT JOIN erp_sales_orders so ON i.source_so_id = so.so_header_id
              {$whereSql}
              ORDER BY i.erp_invoice_id DESC LIMIT 250",
             $types,
@@ -558,6 +1137,188 @@ class ErpService
         unset($r);
 
         return ['buckets' => $buckets, 'rows' => $rows];
+    }
+
+    public static function getInvoiceDetail(mysqli $conn, int $id, bool $verifiedOnly = false): ?array
+    {
+        if (!Connection::tableExists($conn, 'erp_invoices')) {
+            return null;
+        }
+        $hasIsVerified = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasTerms = Connection::columnExists($conn, 'erp_invoices', 'payment_terms');
+        $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
+        $hasDiscRate = Connection::columnExists($conn, 'erp_invoices', 'discount_rate');
+
+        $extraSelect = implode(', ', [
+            $hasIsVerified ? 'i.is_verified' : '1 AS is_verified',
+            $hasTerms ? 'i.payment_terms' : "'Due on receipt' AS payment_terms",
+            $hasDocNote ? 'i.document_note' : "'' AS document_note",
+            $hasDiscRate ? 'i.discount_rate' : '0 AS discount_rate',
+        ]);
+
+        $inv = Connection::fetchOne(
+            $conn,
+            "SELECT i.erp_invoice_id AS invoice_id, i.erp_invoice_id, i.invoice_no, i.customer_id,
+                    COALESCE(c.customer_name, 'Unknown') AS customer_name, c.billing_address, c.shipping_address,
+                    i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
+                    i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
+                    so.verified_by_name, so.verified_at
+             FROM erp_invoices i
+             LEFT JOIN customer c ON i.customer_id = c.customer_id
+             LEFT JOIN erp_sales_orders so ON i.source_so_id = so.so_header_id
+             WHERE i.erp_invoice_id = ? LIMIT 1",
+            'i',
+            [$id]
+        );
+        if (!$inv) {
+            return null;
+        }
+        if ($verifiedOnly && ((int)($inv['is_verified'] ?? 1) !== 1 || strtolower((string)$inv['status']) === 'draft')) {
+            throw new \RuntimeException('This invoice has not been verified yet.', 403);
+        }
+
+        $items = [];
+        if (Connection::tableExists($conn, 'erp_invoice_items')) {
+            $items = Connection::fetchAll($conn, 'SELECT * FROM erp_invoice_items WHERE erp_invoice_id = ? ORDER BY inv_item_id ASC', 'i', [$id]);
+        }
+        if (empty($items) && !empty($inv['source_so_id']) && Connection::tableExists($conn, 'erp_sales_order_items')) {
+            $items = Connection::fetchAll($conn, 'SELECT * FROM erp_sales_order_items WHERE so_header_id = ? ORDER BY so_item_id ASC', 'i', [(int)$inv['source_so_id']]);
+        }
+        $inv['items'] = $items;
+        return $inv;
+    }
+
+    public static function saveInvoice(mysqli $conn, array $input): array
+    {
+        if (!Connection::tableExists($conn, 'erp_invoices')) {
+            throw new \RuntimeException('ERP tables are not initialized.');
+        }
+
+        $id = (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0);
+        $customerId = (int)($input['customer_id'] ?? 0);
+        if ($customerId <= 0) {
+            throw new \InvalidArgumentException('Please select a Customer.');
+        }
+
+        $items = is_array($input['items'] ?? null) ? $input['items'] : [];
+        $discRate = min(100.0, max(0.0, (float)($input['discount_rate'] ?? 0)));
+        $calc = !empty($items)
+            ? self::computeTotals($items, $discRate)
+            : [
+                'subtotal' => max(0.0, (float)($input['subtotal'] ?? 0)),
+                'discAmt'  => max(0.0, (float)($input['discount_amount'] ?? 0)),
+                'total'    => max(0.0, (float)($input['total_amount'] ?? 0)),
+            ];
+
+        $invoiceDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['invoice_date'] ?? '')) ? (string)$input['invoice_date'] : date('Y-m-d');
+        $dueDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['due_date'] ?? '')) ? (string)$input['due_date'] : null;
+        $terms = trim((string)($input['payment_terms'] ?? 'Due on receipt')) ?: 'Due on receipt';
+        $allowedStatuses = ['Draft', 'Unpaid', 'Paid', 'Cancelled'];
+        $status = in_array((string)($input['status'] ?? 'Unpaid'), $allowedStatuses, true) ? (string)$input['status'] : 'Unpaid';
+        $docNote = trim((string)($input['document_note'] ?? ''));
+        $isVerified = ($status === 'Draft') ? 0 : (isset($input['is_verified']) ? ((int)$input['is_verified'] ? 1 : 0) : 1);
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+
+        $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasInvItems = Connection::tableExists($conn, 'erp_invoice_items');
+        $invNo = '';
+
+        $conn->begin_transaction();
+        try {
+            if ($id <= 0) {
+                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(erp_invoice_id), 0) + 1001 AS n FROM erp_invoices');
+                $invNo = 'CINV-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+                if ($hasInvExt) {
+                    $verifiedAt = $isVerified ? date('Y-m-d H:i:s') : null;
+                    $verifiedBy = $isVerified ? $userId : null;
+                    $id = Connection::insert(
+                        $conn,
+                        'INSERT INTO erp_invoices
+                            (invoice_no, customer_id, invoice_date, due_date, payment_terms, subtotal, discount_rate, discount_amount, total_amount, status, document_note, is_verified, verified_by, verified_at, created_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'sisssddddssiisi',
+                        [
+                            $invNo,
+                            $customerId,
+                            $invoiceDate,
+                            $dueDate,
+                            $terms,
+                            $calc['subtotal'],
+                            $discRate,
+                            $calc['discAmt'],
+                            $calc['total'],
+                            $status,
+                            $docNote,
+                            $isVerified,
+                            $verifiedBy,
+                            $verifiedAt,
+                            $userId,
+                        ]
+                    );
+                } else {
+                    $id = Connection::insert(
+                        $conn,
+                        'INSERT INTO erp_invoices (invoice_no, customer_id, invoice_date, due_date, subtotal, discount_amount, total_amount, status, created_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'sissdddsi',
+                        [$invNo, $customerId, $invoiceDate, $dueDate, $calc['subtotal'], $calc['discAmt'], $calc['total'], $status, $userId]
+                    );
+                }
+            } else {
+                $existing = Connection::fetchOne($conn, 'SELECT invoice_no, is_verified FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$id]);
+                if (!$existing) {
+                    throw new \RuntimeException('Invoice not found.', 404);
+                }
+                $invNo = (string)$existing['invoice_no'];
+                if ($hasInvExt) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_invoices
+                         SET customer_id = ?, invoice_date = ?, due_date = ?, payment_terms = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, total_amount = ?, status = ?, document_note = ?, is_verified = ?, updated_by = ?
+                         WHERE erp_invoice_id = ?',
+                        'isssddddssiii',
+                        [
+                            $customerId,
+                            $invoiceDate,
+                            $dueDate,
+                            $terms,
+                            $calc['subtotal'],
+                            $discRate,
+                            $calc['discAmt'],
+                            $calc['total'],
+                            $status,
+                            $docNote,
+                            $isVerified,
+                            $userId,
+                            $id,
+                        ]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_invoices SET customer_id = ?, invoice_date = ?, due_date = ?, subtotal = ?, discount_amount = ?, total_amount = ?, status = ? WHERE erp_invoice_id = ?',
+                        'issdddsi',
+                        [$customerId, $invoiceDate, $dueDate, $calc['subtotal'], $calc['discAmt'], $calc['total'], $status, $id]
+                    );
+                }
+                if ($hasInvItems && !empty($items)) {
+                    Connection::execute($conn, 'DELETE FROM erp_invoice_items WHERE erp_invoice_id = ?', 'i', [$id]);
+                }
+            }
+
+            if ($hasInvItems && !empty($items)) {
+                self::insertDocumentItems($conn, 'erp_invoice_items', 'erp_invoice_id', $id, $items);
+            }
+
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        AuditLogService::writeActivity($conn, "{$actorName} saved Invoice {$invNo} ({$status}, Total: $" . number_format($calc['total'], 2) . ').', 'Invoice');
+        return self::getInvoiceDetail($conn, $id, false) ?: [];
     }
 
     public static function listPurchaseOrders(mysqli $conn, string $q = '', string $status = 'All'): array
@@ -821,30 +1582,45 @@ class ErpService
         return $fname;
     }
 
-    public static function commandSearch(mysqli $conn, string $q = ''): array
+    public static function commandSearch(mysqli $conn, string $q = '', string $role = ''): array
     {
+        $normRole = strtoupper(trim($role));
+        $isAgent = ($normRole === 'EMPLOYEE');
+
         $allActions = [
             ['id' => 'act_new_so', 'label' => 'New Sales Order', 'category' => 'Sales', 'type' => 'view', 'target' => 'new_sales_order'],
-            ['id' => 'act_new_po', 'label' => 'New Purchase Order', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'new_purchase_order'],
-            ['id' => 'act_new_cust', 'label' => 'New Customer', 'category' => 'Customers', 'type' => 'modal', 'target' => 'new_customer_modal'],
-            ['id' => 'act_new_vnd', 'label' => 'New Vendor', 'category' => 'Purchasing', 'type' => 'modal', 'target' => 'new_vendor_modal'],
-            ['id' => 'act_new_prod', 'label' => 'New Product', 'category' => 'Inventory', 'type' => 'modal', 'target' => 'new_product_modal'],
-            ['id' => 'act_convert_so', 'label' => 'Convert Sales Orders to Invoices', 'category' => 'Accounting', 'type' => 'modal', 'target' => 'convert_so_modal'],
+            ['id' => 'act_new_quote', 'label' => 'New Quote', 'category' => 'Sales', 'type' => 'view', 'target' => 'new_quote', 'hideForAgent' => true],
+            ['id' => 'act_view_quotes', 'label' => 'View Quotes', 'category' => 'Sales', 'type' => 'view', 'target' => 'quotes'],
+            ['id' => 'act_new_po', 'label' => 'New Purchase Order', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'new_purchase_order', 'hideForAgent' => true],
+            ['id' => 'act_new_cust', 'label' => 'New Customer / Lead', 'category' => 'Customers', 'type' => 'modal', 'target' => 'new_customer_modal'],
+            ['id' => 'act_new_vnd', 'label' => 'New Vendor', 'category' => 'Purchasing', 'type' => 'modal', 'target' => 'new_vendor_modal', 'hideForAgent' => true],
+            ['id' => 'act_new_prod', 'label' => 'New Product', 'category' => 'Inventory', 'type' => 'modal', 'target' => 'new_product_modal', 'hideForAgent' => true],
+            ['id' => 'act_convert_so', 'label' => 'Convert Sales Orders to Invoices', 'category' => 'Accounting', 'type' => 'modal', 'target' => 'convert_so_modal', 'hideForAgent' => true],
             ['id' => 'act_view_inv', 'label' => 'View Invoices Hub', 'category' => 'Accounting', 'type' => 'view', 'target' => 'invoices'],
-            ['id' => 'act_view_rn', 'label' => 'View Receiving Notes', 'category' => 'Inventory', 'type' => 'view', 'target' => 'receiving_notes'],
+            ['id' => 'act_view_rn', 'label' => 'View Receiving Notes', 'category' => 'Inventory', 'type' => 'view', 'target' => 'receiving_notes', 'hideForAgent' => true],
             ['id' => 'act_trackers', 'label' => 'Open Trackers & Order Logs', 'category' => 'Reports', 'type' => 'link', 'target' => 'trackers'],
             ['id' => 'act_aging', 'label' => 'Open Aging Report', 'category' => 'Reports', 'type' => 'link', 'target' => 'aging'],
             ['id' => 'act_credit', 'label' => 'Open Credit Memos', 'category' => 'Reports', 'type' => 'link', 'target' => 'credit'],
-            ['id' => 'act_users', 'label' => 'Manage Staff Users', 'category' => 'Admin', 'type' => 'link', 'target' => 'users'],
+            ['id' => 'act_users', 'label' => 'Manage Staff Users', 'category' => 'Admin', 'type' => 'link', 'target' => 'users', 'adminOnly' => true],
         ];
 
         $qTrim = trim($q);
-        $actions = array_values(array_filter($allActions, static function (array $a) use ($qTrim): bool {
+        $actions = array_values(array_filter($allActions, static function (array $a) use ($qTrim, $isAgent, $normRole): bool {
+            if ($isAgent && !empty($a['hideForAgent'])) {
+                return false;
+            }
+            if (!empty($a['adminOnly']) && $normRole !== 'ADMIN') {
+                return false;
+            }
             if ($qTrim === '') {
                 return true;
             }
             return stripos($a['label'], $qTrim) !== false || stripos($a['category'], $qTrim) !== false;
         }));
+        $actions = array_map(static function (array $a): array {
+            unset($a['hideForAgent'], $a['adminOnly']);
+            return $a;
+        }, $actions);
 
         $records = [];
         if ($qTrim !== '') {
@@ -863,6 +1639,22 @@ class ErpService
                 ];
             }
 
+            if (Connection::tableExists($conn, 'erp_quotes')) {
+                foreach (Connection::fetchAll(
+                    $conn,
+                    'SELECT quote_id, quote_code, status FROM erp_quotes WHERE quote_code LIKE ? LIMIT 5',
+                    's',
+                    [$like]
+                ) as $qt) {
+                    $records[] = [
+                        'type'  => 'quote',
+                        'id'    => (int)$qt['quote_id'],
+                        'label' => (string)$qt['quote_code'],
+                        'sub'   => 'Quote • ' . $qt['status'],
+                    ];
+                }
+            }
+
             if (Connection::tableExists($conn, 'erp_sales_orders')) {
                 foreach (Connection::fetchAll(
                     $conn,
@@ -879,7 +1671,7 @@ class ErpService
                 }
             }
 
-            if (Connection::tableExists($conn, 'erp_purchase_orders')) {
+            if (!$isAgent && Connection::tableExists($conn, 'erp_purchase_orders')) {
                 foreach (Connection::fetchAll(
                     $conn,
                     'SELECT po_id, po_code, status FROM erp_purchase_orders WHERE po_code LIKE ? OR ref_number LIKE ? LIMIT 5',
@@ -899,13 +1691,44 @@ class ErpService
         return ['actions' => array_slice($actions, 0, 8), 'records' => $records];
     }
 
-    public static function generateDocumentPdf(mysqli $conn, string $type, int $id): array
+    public static function generateDocumentPdf(mysqli $conn, string $type, int $id, bool $verifiedOnly = false): array
     {
         $cleanType = strtolower(trim($type));
+        if ($cleanType === 'quote') {
+            $doc = self::getQuoteDetail($conn, $id);
+            if (!$doc) {
+                throw new \RuntimeException('Quote not found.', 404);
+            }
+            $meta = [
+                'Customer: ' . ($doc['customer_name'] ?? ''),
+                'Quote Date: ' . ($doc['quote_date'] ?? ''),
+                'Expiry Date: ' . ($doc['expiry_date'] ?: '--'),
+                'Status: ' . ($doc['status'] ?? ''),
+                'Payment Terms: ' . ($doc['payment_terms'] ?? ''),
+                'Address: ' . ($doc['shipping_address'] ?? ''),
+            ];
+            $rows = [];
+            foreach ($doc['items'] ?? [] as $it) {
+                $rows[] = [
+                    mb_substr((string)$it['description'], 0, 36),
+                    (string)$it['qty'],
+                    '$' . number_format((float)$it['unit_price'], 2),
+                    '$' . number_format((float)$it['line_total'], 2),
+                ];
+            }
+            $totals = [
+                'Subtotal: $' . number_format((float)$doc['subtotal'], 2),
+                'Discount: -$' . number_format((float)$doc['discount_amount'], 2),
+                'Total: $' . number_format((float)$doc['total_amount'], 2),
+            ];
+            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('QUOTE - ' . $doc['quote_code'], $meta, ['Description', 'Qty', 'Price', 'Total'], $rows, $totals);
+            return ['filename' => $doc['quote_code'] . '.pdf', 'binary' => $pdf];
+        }
+
         if ($cleanType === 'so') {
             $doc = self::getSalesOrderDetail($conn, $id);
             if (!$doc) {
-                throw new \RuntimeException('Sales Order not found.');
+                throw new \RuntimeException('Sales Order not found.', 404);
             }
             $meta = [
                 'Customer: ' . ($doc['customer_name'] ?? ''),
@@ -915,6 +1738,9 @@ class ErpService
                 'Payment Terms: ' . ($doc['payment_terms'] ?? ''),
                 'Address: ' . ($doc['shipping_address'] ?? ''),
             ];
+            if (!empty($doc['verified_by_name'])) {
+                $meta[] = 'Verified By: ' . $doc['verified_by_name'] . (!empty($doc['verified_at']) ? ' (' . $doc['verified_at'] . ')' : '');
+            }
             $rows = [];
             foreach ($doc['items'] ?? [] as $it) {
                 $rows[] = [
@@ -936,7 +1762,7 @@ class ErpService
         if ($cleanType === 'po') {
             $doc = self::getPurchaseOrderDetail($conn, $id);
             if (!$doc) {
-                throw new \RuntimeException('Purchase Order not found.');
+                throw new \RuntimeException('Purchase Order not found.', 404);
             }
             $meta = [
                 'Vendor: ' . ($doc['vendor_name'] ?? ''),
@@ -965,17 +1791,9 @@ class ErpService
         }
 
         if ($cleanType === 'inv') {
-            $inv = Connection::fetchOne(
-                $conn,
-                "SELECT i.*, COALESCE(c.customer_name, 'Unknown') AS customer_name, c.billing_address
-                 FROM erp_invoices i
-                 LEFT JOIN customer c ON i.customer_id = c.customer_id
-                 WHERE i.erp_invoice_id = ? LIMIT 1",
-                'i',
-                [$id]
-            );
+            $inv = self::getInvoiceDetail($conn, $id, $verifiedOnly);
             if (!$inv) {
-                throw new \RuntimeException('Invoice not found.');
+                throw new \RuntimeException('Invoice not found.', 404);
             }
             $meta = [
                 'Customer: ' . $inv['customer_name'],
@@ -986,15 +1804,13 @@ class ErpService
                 'Billing Address: ' . ($inv['billing_address'] ?: '--'),
             ];
             $rows = [];
-            if (!empty($inv['source_so_id'])) {
-                foreach (Connection::fetchAll($conn, 'SELECT * FROM erp_sales_order_items WHERE so_header_id = ?', 'i', [(int)$inv['source_so_id']]) as $it) {
-                    $rows[] = [
-                        mb_substr((string)$it['description'], 0, 36),
-                        (string)$it['qty'],
-                        '$' . number_format((float)$it['unit_price'], 2),
-                        '$' . number_format((float)$it['line_total'], 2),
-                    ];
-                }
+            foreach ($inv['items'] ?? [] as $it) {
+                $rows[] = [
+                    mb_substr((string)$it['description'], 0, 36),
+                    (string)$it['qty'],
+                    '$' . number_format((float)$it['unit_price'], 2),
+                    '$' . number_format((float)$it['line_total'], 2),
+                ];
             }
             $totals = [
                 'Subtotal: $' . number_format((float)$inv['subtotal'], 2),
@@ -1006,6 +1822,59 @@ class ErpService
         }
 
         throw new \InvalidArgumentException('Unsupported document type.');
+    }
+
+    private static function insertDocumentItems(mysqli $conn, string $table, string $fkCol, int $parentId, array $items): void
+    {
+        foreach ($items as $it) {
+            $desc = trim((string)($it['description'] ?? ''));
+            if ($desc === '') {
+                continue;
+            }
+            $prodId = !empty($it['product_id']) ? (int)$it['product_id'] : null;
+            $sku = trim((string)($it['sku'] ?? ''));
+            $packQty = max(0.01, (float)($it['pack_qty'] ?? 1));
+            $qty = max(0.0, (float)($it['qty'] ?? 0));
+            $unitPrice = max(0.0, (float)($it['unit_price'] ?? 0));
+            $discPct = min(100.0, max(0.0, (float)($it['discount_pct'] ?? 0)));
+            $lineTotal = round($qty * $unitPrice * (1 - $discPct / 100), 2);
+            $loc = trim((string)($it['location'] ?? 'MAIN WAREHOUSE')) ?: 'MAIN WAREHOUSE';
+
+            Connection::execute(
+                $conn,
+                "INSERT INTO `{$table}` (`{$fkCol}`, product_id, sku, description, pack_qty, qty, unit_price, discount_pct, line_total, location)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                'iissddddds',
+                [$parentId, $prodId, $sku, $desc, $packQty, $qty, $unitPrice, $discPct, $lineTotal, $loc]
+            );
+        }
+    }
+
+    private static function notifyUser(
+        mysqli $conn,
+        int $userId,
+        string $type,
+        string $title,
+        string $message,
+        string $link = '',
+        string $createdBy = 'System'
+    ): void {
+        if ($userId <= 0) {
+            return;
+        }
+        try {
+            $stmt = @$conn->prepare(
+                'INSERT INTO notifications (user_id, type, title, message, date, is_read, created_by, link)
+                 VALUES (?, ?, ?, ?, NOW(), 0, ?, ?)'
+            );
+            if ($stmt) {
+                $stmt->bind_param('isssss', $userId, $type, $title, $message, $createdBy, $link);
+                $stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            error_log('ErpService::notifyUser skipped: ' . $e->getMessage());
+        }
     }
 
     private static function computeTotals(array $items, float $discRate): array
