@@ -21,7 +21,6 @@ import {
   Table2,
   Unlock,
   Wallet,
-  XCircle,
 } from 'lucide-react';
 import { agingService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
@@ -91,7 +90,7 @@ export const AgingReportPage: React.FC = () => {
   const [month, setMonth] = useState(currentMonthYm());
   const [search, setSearch] = useState('');
   const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('nonzero_balance');
   const [sortCol, setSortCol] = useState<string>('pharmacy_name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
@@ -257,14 +256,6 @@ export const AgingReportPage: React.FC = () => {
     sortCol !== 'pharmacy_name' ||
     sortDir !== 'asc';
 
-  const handleClearFilters = () => {
-    setSearch('');
-    setOnlyNeedsReview(false);
-    setQuickFilter('all');
-    setSortCol('pharmacy_name');
-    setSortDir('asc');
-  };
-
   const toggleSort = (col: string) => {
     if (sortCol === col) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -389,17 +380,6 @@ export const AgingReportPage: React.FC = () => {
           <span>Needs Review</span>
           <span className="ar-pill-badge">{reviewCount.toLocaleString()}</span>
         </button>
-
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={handleClearFilters}
-            className={`cust-btn cust-btn--ghost ${smClass}`}
-          >
-            <XCircle />
-            <span>Clear Filters</span>
-          </button>
-        )}
 
         <a
           href={agingService.exportCsvUrl(month)}
