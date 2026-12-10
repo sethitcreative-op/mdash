@@ -261,33 +261,228 @@ class CustomerService
         return true;
     }
 
-    public static function saveCustomer(mysqli $conn, array $input): array
+    private static function ensureStructuredCustomerSchema(mysqli $conn): void
     {
-        $customerId = (int)($input['customer_id'] ?? 0);
-        $name = normalize_upper($input['customer_name'] ?? '');
-        if ($name === '') {
-            throw new \InvalidArgumentException('Customer / Company Name is required.');
+        static $checked = false;
+        if ($checked) {
+            return;
         }
+        $checked = true;
 
-        $email = normalize_email($input['email'] ?? $input['customer_email'] ?? '');
-        $phone = trim((string)($input['phone'] ?? $input['customer_phone'] ?? ''));
-        $billAddr = normalize_upper($input['billing_address'] ?? '');
-        $sameDeliv = !isset($input['same_delivery_address']) || (int)$input['same_delivery_address'] === 1;
-        $shipAddr = $sameDeliv ? $billAddr : normalize_upper($input['shipping_address'] ?? '');
-        $termsLabel = normalize_upper($input['payment_terms_label'] ?? 'NET 30');
+        $colDefs = [
+            'customer_type'         => "VARCHAR(30) NOT NULL DEFAULT 'COMPANY'",
+            'billing_street'        => 'VARCHAR(255) NULL',
+            'billing_line2'         => 'VARCHAR(150) NULL',
+            'billing_city'          => 'VARCHAR(120) NULL',
+            'billing_state'         => 'VARCHAR(80) NULL',
+            'billing_zip'           => 'VARCHAR(30) NULL',
+            'billing_country'       => "VARCHAR(100) NULL DEFAULT 'United States'",
+            'same_delivery_address' => 'TINYINT(1) NOT NULL DEFAULT 1',
+            'shipping_street'       => 'VARCHAR(255) NULL',
+            'shipping_line2'        => 'VARCHAR(150) NULL',
+            'shipping_city'         => 'VARCHAR(120) NULL',
+            'shipping_state'        => 'VARCHAR(80) NULL',
+            'shipping_zip'          => 'VARCHAR(30) NULL',
+            'shipping_country'      => "VARCHAR(100) NULL DEFAULT 'United States'",
+        ];
 
-        $contacts = is_array($input['contacts'] ?? null) ? $input['contacts'] : [];
-        $primaryContact = '';
-        foreach ($contacts as $c) {
-            if (!empty($c['contact_name'])) {
-                if ((int)($c['is_primary'] ?? 0) === 1 || $primaryContact === '') {
-                    $primaryContact = normalize_upper((string)$c['contact_name']);
+        foreach ($colDefs as $col => $def) {
+            if (!Connection::columnExists($conn, 'customer', $col)) {
+                try {
+                    @$conn->query("ALTER TABLE `customer` ADD COLUMN `{$col}` {$def}");
+                } catch (\Throwable $e) {
+                    // Gracefully skip if DB user lacks ALTER privilege
                 }
             }
         }
-        if ($primaryContact === '' && !empty($input['customer_contact'])) {
-            $primaryContact = normalize_upper((string)$input['customer_contact']);
+
+        if (!Connection::tableExists($conn, 'erp_customer_contacts')) {
+            try {
+                @$conn->query(
+                    "CREATE TABLE IF NOT EXISTS erp_customer_contacts (
+                        contact_id INT AUTO_INCREMENT PRIMARY KEY,
+                        customer_id INT NOT NULL,
+                        contact_name VARCHAR(150) NOT NULL,
+                        role_title VARCHAR(100) NULL,
+                        email VARCHAR(150) NULL,
+                        phone VARCHAR(50) NULL,
+                        is_primary TINYINT(1) NOT NULL DEFAULT 0,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        INDEX idx_erp_cc_cust (customer_id)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+                );
+            } catch (\Throwable $e) {
+                // Gracefully skip if CREATE privilege is unavailable
+            }
         }
+    }
+
+    private static function formatFullAddress(
+        string $street,
+        string $line2,
+        string $city,
+        string $state,
+        string $zip,
+        string $country
+    ): string {
+        $segments = [];
+        $linePart = trim($street);
+        if ($line2 !== '') {
+            $linePart = $linePart !== '' ? "{$linePart}, {$line2}" : $line2;
+        }
+        if ($linePart !== '') {
+            $segments[] = $linePart;
+        }
+        if ($city !== '') {
+            $segments[] = $city;
+        }
+        $stateZip = trim($state . ($zip !== '' ? " {$zip}" : ''));
+        if ($stateZip !== '') {
+            $segments[] = $stateZip;
+        }
+        if ($country !== '') {
+            $segments[] = normalize_upper($country);
+        }
+        $full = implode(', ', $segments);
+        return function_exists('mb_substr') ? mb_substr($full, 0, 255, 'UTF-8') : substr($full, 0, 255);
+    }
+
+    private static function resolveAddressBlock(array $input, string $prefix, string $legacyKey, bool $requireStructured): array
+    {
+        $hasStreetKey = array_key_exists("{$prefix}_street", $input);
+        $street = normalize_upper($input["{$prefix}_street"] ?? $input[$legacyKey] ?? '');
+        $line2 = normalize_upper($input["{$prefix}_line2"] ?? '');
+        $city = normalize_upper($input["{$prefix}_city"] ?? '');
+        $state = normalize_upper($input["{$prefix}_state"] ?? '');
+        $zip = trim((string)($input["{$prefix}_zip"] ?? ''));
+        $country = trim((string)($input["{$prefix}_country"] ?? 'United States')) ?: 'United States';
+
+        $label = $prefix === 'billing' ? 'Billing' : 'Delivery';
+        if ($street === '') {
+            throw new \InvalidArgumentException("{$label} address is required.");
+        }
+        if ($requireStructured && $hasStreetKey) {
+            if ($city === '') {
+                throw new \InvalidArgumentException("{$label} city is required.");
+            }
+            if ($state === '') {
+                throw new \InvalidArgumentException("{$label} state is required.");
+            }
+        }
+
+        $hasParts = $city !== '' || $state !== '' || $zip !== '' || $line2 !== '';
+        $full = $hasParts
+            ? self::formatFullAddress($street, $line2, $city, $state, $zip, $country)
+            : (function_exists('mb_substr') ? mb_substr($street, 0, 255, 'UTF-8') : substr($street, 0, 255));
+
+        return [
+            'full'    => $full,
+            'street'  => $street,
+            'line2'   => $line2,
+            'city'    => $city,
+            'state'   => $state,
+            'zip'     => $zip,
+            'country' => $country,
+        ];
+    }
+
+    private static function validateAndNormalizeContacts(array $input): array
+    {
+        $hasContactsKey = array_key_exists('contacts', $input);
+        $rawContacts = is_array($input['contacts'] ?? null) ? $input['contacts'] : [];
+        $valid = [];
+
+        foreach ($rawContacts as $c) {
+            if (!is_array($c)) {
+                continue;
+            }
+            $cName = normalize_upper($c['contact_name'] ?? '');
+            $cRole = normalize_upper($c['role_title'] ?? '');
+            $cEmail = normalize_email($c['email'] ?? '');
+            $cPhone = trim((string)($c['phone'] ?? ''));
+            $isPrim = (int)($c['is_primary'] ?? 0) === 1 ? 1 : 0;
+
+            if ($cName === '') {
+                if ($cRole !== '' || $cEmail !== '' || $cPhone !== '') {
+                    throw new \InvalidArgumentException('Contact name is required for each contact entry.');
+                }
+                continue;
+            }
+            if ($cEmail !== '' && !filter_var($cEmail, FILTER_VALIDATE_EMAIL)) {
+                throw new \InvalidArgumentException("Invalid email address for contact {$cName}.");
+            }
+
+            $valid[] = [
+                'contact_name' => $cName,
+                'role_title'   => $cRole,
+                'email'        => $cEmail,
+                'phone'        => $cPhone,
+                'is_primary'   => $isPrim,
+            ];
+        }
+
+        if (empty($valid) && !$hasContactsKey) {
+            $fallback = normalize_upper($input['customer_contact'] ?? '');
+            if ($fallback !== '') {
+                $valid[] = [
+                    'contact_name' => $fallback,
+                    'role_title'   => '',
+                    'email'        => '',
+                    'phone'        => '',
+                    'is_primary'   => 1,
+                ];
+            }
+        }
+
+        if (empty($valid)) {
+            throw new \InvalidArgumentException('At least one contact is required.');
+        }
+
+        $primaryIdx = -1;
+        foreach ($valid as $idx => $item) {
+            if ($item['is_primary'] === 1) {
+                $primaryIdx = $idx;
+                break;
+            }
+        }
+        if ($primaryIdx < 0) {
+            $primaryIdx = 0;
+        }
+        foreach ($valid as $idx => &$item) {
+            $item['is_primary'] = ($idx === $primaryIdx) ? 1 : 0;
+        }
+        unset($item);
+
+        return [$valid, $valid[$primaryIdx]['contact_name']];
+    }
+
+    public static function saveCustomer(mysqli $conn, array $input): array
+    {
+        self::ensureStructuredCustomerSchema($conn);
+
+        $customerId = (int)($input['customer_id'] ?? 0);
+        $name = normalize_upper($input['customer_name'] ?? '');
+        if ($name === '') {
+            throw new \InvalidArgumentException('Company Name is required.');
+        }
+
+        $email = normalize_email($input['email'] ?? $input['customer_email'] ?? '');
+        if ($email === '') {
+            throw new \InvalidArgumentException('Email is required.');
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Please enter a valid email address.');
+        }
+
+        $phone = trim((string)($input['phone'] ?? $input['customer_phone'] ?? ''));
+        $billing = self::resolveAddressBlock($input, 'billing', 'billing_address', true);
+        $sameDeliv = !isset($input['same_delivery_address']) || (int)$input['same_delivery_address'] === 1;
+        $shipping = $sameDeliv
+            ? $billing
+            : self::resolveAddressBlock($input, 'shipping', 'shipping_address', true);
+
+        $termsLabel = normalize_upper($input['payment_terms_label'] ?? 'NET 30');
+        [$contacts, $primaryContact] = self::validateAndNormalizeContacts($input);
 
         if ($customerId <= 0) {
             // Auto-generate CUS-xxxx customer number if empty
@@ -302,42 +497,39 @@ class CustomerService
                 "INSERT INTO customer (customer_no, customer_name, customer_phone, customer_email, shipping_address, billing_address, customer_contact, pharmacy_status)
                  VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
                 'sssssss',
-                [$cusNo, $name, $phone, $email, $shipAddr, $billAddr, $primaryContact]
+                [$cusNo, $name, $phone, $email, $shipping['full'], $billing['full'], $primaryContact]
             );
         } else {
             Connection::execute(
                 $conn,
                 'UPDATE customer SET customer_name = ?, customer_phone = ?, customer_email = ?, shipping_address = ?, billing_address = ?, customer_contact = ? WHERE customer_id = ?',
                 'ssssssi',
-                [$name, $phone, $email, $shipAddr, $billAddr, $primaryContact, $customerId]
+                [$name, $phone, $email, $shipping['full'], $billing['full'], $primaryContact, $customerId]
             );
         }
 
         $stageRaw = strtoupper(trim((string)($input['customer_stage'] ?? 'CUSTOMER')));
         $customerStage = ($stageRaw === 'LEAD') ? 'LEAD' : 'CUSTOMER';
         $salesRep = normalize_upper($input['sales_rep'] ?? '');
-        if ($salesRep === '' && $customerId <= 0) {
-            $salesRep = normalize_upper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? ''));
-        }
 
-        // Persist optional ERP columns if present in DB schema
+        // Customers are always pharmacy companies
         $optionalCols = [
             'customer_stage'        => $customerStage,
-            'customer_type'         => normalize_upper($input['customer_type'] ?? 'COMPANY'),
-            'website'               => trim((string)($input['website'] ?? '')),
-            'taxpayer_id'           => trim((string)($input['taxpayer_id'] ?? '')),
+            'customer_type'         => 'COMPANY',
             'payment_terms_label'   => $termsLabel,
-            'billing_line2'         => normalize_upper($input['billing_line2'] ?? ''),
-            'billing_city'          => normalize_upper($input['billing_city'] ?? ''),
-            'billing_state'         => normalize_upper($input['billing_state'] ?? ''),
-            'billing_zip'           => trim((string)($input['billing_zip'] ?? '')),
-            'billing_country'       => trim((string)($input['billing_country'] ?? 'United States')),
+            'billing_street'        => $billing['street'],
+            'billing_line2'         => $billing['line2'],
+            'billing_city'          => $billing['city'],
+            'billing_state'         => $billing['state'],
+            'billing_zip'           => $billing['zip'],
+            'billing_country'       => $billing['country'],
             'same_delivery_address' => $sameDeliv ? 1 : 0,
-            'shipping_line2'        => $sameDeliv ? normalize_upper($input['billing_line2'] ?? '') : normalize_upper($input['shipping_line2'] ?? ''),
-            'shipping_city'         => $sameDeliv ? normalize_upper($input['billing_city'] ?? '') : normalize_upper($input['shipping_city'] ?? ''),
-            'shipping_state'        => $sameDeliv ? normalize_upper($input['billing_state'] ?? '') : normalize_upper($input['shipping_state'] ?? ''),
-            'shipping_zip'          => $sameDeliv ? trim((string)($input['billing_zip'] ?? '')) : trim((string)($input['shipping_zip'] ?? '')),
-            'shipping_country'      => trim((string)($input['shipping_country'] ?? 'United States')),
+            'shipping_street'       => $shipping['street'],
+            'shipping_line2'        => $shipping['line2'],
+            'shipping_city'         => $shipping['city'],
+            'shipping_state'        => $shipping['state'],
+            'shipping_zip'          => $shipping['zip'],
+            'shipping_country'      => $shipping['country'],
         ];
         if ($salesRep !== '') {
             $optionalCols['sales_rep'] = $salesRep;
@@ -350,24 +542,20 @@ class CustomerService
         }
 
         // Persist structured contacts if table exists
-        if (Connection::tableExists($conn, 'erp_customer_contacts') && !empty($contacts)) {
+        if (Connection::tableExists($conn, 'erp_customer_contacts')) {
             Connection::execute($conn, 'DELETE FROM erp_customer_contacts WHERE customer_id = ?', 'i', [$customerId]);
             foreach ($contacts as $c) {
-                $cName = normalize_upper($c['contact_name'] ?? '');
-                if ($cName === '') {
-                    continue;
-                }
                 Connection::execute(
                     $conn,
                     'INSERT INTO erp_customer_contacts (customer_id, contact_name, role_title, email, phone, is_primary) VALUES (?, ?, ?, ?, ?, ?)',
                     'issssi',
                     [
                         $customerId,
-                        $cName,
-                        normalize_upper($c['role_title'] ?? ''),
-                        normalize_email($c['email'] ?? ''),
-                        trim((string)($c['phone'] ?? '')),
-                        (int)($c['is_primary'] ?? 0) === 1 ? 1 : 0,
+                        $c['contact_name'],
+                        $c['role_title'],
+                        $c['email'],
+                        $c['phone'],
+                        $c['is_primary'],
                     ]
                 );
             }

@@ -5,6 +5,17 @@ import type { CustomerRow, ErpProduct, ErpVendor } from '../types';
 export const erpService = {
   getSummary: () => apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'summary' }),
 
+  getMapsConfig: () =>
+    apiGet<{ success: boolean; data: { api_key: string; configured: boolean } }>(API_ENDPOINTS.erp.api, {
+      action: 'maps_config',
+    }),
+
+  saveMapsConfig: (apiKey: string) =>
+    apiPostJson<{ success: boolean; message?: string; data: { api_key: string; configured: boolean } }>(
+      `${API_ENDPOINTS.erp.api}?action=save_maps_config`,
+      { action: 'save_maps_config', api_key: apiKey }
+    ),
+
   listCustomers: (q = '', stage = 'All') =>
     apiGet<{ success: boolean; data: CustomerRow[] }>(API_ENDPOINTS.erp.api, { action: 'customers', q, stage }),
 

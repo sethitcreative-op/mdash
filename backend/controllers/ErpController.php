@@ -52,6 +52,8 @@ class ErpController extends BaseController
                 switch ($action) {
                     case 'summary':
                         self::jsonSuccess(ErpService::getSummary($conn, $role));
+                    case 'maps_config':
+                        self::jsonSuccess(ErpService::getMapsConfig($conn));
                     case 'customers':
                         self::jsonSuccess(ErpService::listCustomers($conn, (string)($_GET['q'] ?? ''), (string)($_GET['stage'] ?? 'All')));
                     case 'customer_detail':
@@ -118,6 +120,9 @@ class ErpController extends BaseController
             verify_csrf_token();
 
             switch ($action) {
+                case 'save_maps_config':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::jsonSuccess(ErpService::saveMapsConfig($conn, (string)($input['api_key'] ?? '')), 'Google Maps configuration saved.');
                 case 'save_customer':
                     self::jsonSuccess(CustomerService::saveCustomer($conn, $input), 'Customer saved.');
                 case 'save_quote':

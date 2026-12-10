@@ -22,3 +22,6 @@ username = smtp-user@example.com
 password = smtp-app-password
 host = smtp.gmail.com
 port = 587
+
+[google_maps]
+api_key = ""

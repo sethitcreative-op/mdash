@@ -35,4 +35,9 @@ return [
         'host'        => getenv('SMTP_HOST') ?: 'smtp.gmail.com',
         'port'        => (int)(getenv('SMTP_PORT') ?: 587),
     ],
+
+    // Optional Google Maps Places API key for customer address autocomplete
+    'google_maps' => [
+        'api_key' => getenv('GOOGLE_MAPS_API_KEY') ?: '',
+    ],
 ];

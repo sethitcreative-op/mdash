@@ -1892,4 +1892,54 @@ class ErpService
         $total = max(0.0, round($cleanSub - $discAmt, 2));
         return ['subtotal' => $cleanSub, 'discAmt' => $discAmt, 'total' => $total];
     }
+
+    public static function getMapsConfig(mysqli $conn): array
+    {
+        $apiKey = '';
+        if (Connection::tableExists($conn, 'system_settings')) {
+            $row = Connection::fetchOne(
+                $conn,
+                "SELECT setting_value FROM system_settings WHERE setting_key = 'google_maps_api_key' LIMIT 1"
+            );
+            $apiKey = trim((string)($row['setting_value'] ?? ''));
+        }
+        if ($apiKey === '' && function_exists('mdash_google_maps_config')) {
+            $cfg = mdash_google_maps_config();
+            $apiKey = trim((string)($cfg['api_key'] ?? ''));
+        }
+        return [
+            'api_key'    => $apiKey,
+            'configured' => $apiKey !== '',
+        ];
+    }
+
+    public static function saveMapsConfig(mysqli $conn, string $apiKey): array
+    {
+        $cleanKey = trim($apiKey);
+        if (!Connection::tableExists($conn, 'system_settings')) {
+            Connection::execute(
+                $conn,
+                "CREATE TABLE IF NOT EXISTS system_settings (
+                    setting_key VARCHAR(100) NOT NULL PRIMARY KEY,
+                    setting_value TEXT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            );
+        }
+
+        Connection::execute(
+            $conn,
+            "INSERT INTO system_settings (setting_key, setting_value)
+             VALUES ('google_maps_api_key', ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+            's',
+            [$cleanKey]
+        );
+
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
+        $actionNote = $cleanKey !== '' ? 'updated Google Maps Places API key.' : 'cleared Google Maps Places API key.';
+        AuditLogService::writeActivity($conn, "{$actor} {$actionNote}", 'ERP Settings');
+
+        return self::getMapsConfig($conn);
+    }
 }

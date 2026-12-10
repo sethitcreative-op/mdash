@@ -3,12 +3,14 @@ import {
   Building2,
   Calendar,
   Check,
+  CheckCircle2,
   CheckSquare,
   CreditCard,
   DollarSign,
+  ExternalLink,
   FileText,
-  Globe,
   Hash,
+  KeyRound,
   Layers,
   Mail,
   MapPin,
@@ -25,8 +27,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
+import { GoogleAddressInput } from '../../components/GoogleAddressInput';
 import { erpService } from '../../services';
 import { fmtMoney, todayYmd } from '../../lib/format';
+import type { ParsedGoogleAddress } from '../../lib/googleMaps';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { CustomerRow, ErpProduct, ErpVendor } from '../../types';
 
@@ -39,22 +44,62 @@ interface CustContact {
   is_primary: number;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseLegacyAddress(raw?: string | null): {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  country: string;
+} {
+  const clean = String(raw || '').trim();
+  if (!clean) {
+    return { street: '', city: '', state: '', zip: '', country: 'United States' };
+  }
+  const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 3) {
+    const tail = parts[parts.length - 1];
+    const m = tail.match(/^([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
+    if (m) {
+      return {
+        street: parts.slice(0, parts.length - 2).join(', '),
+        city: parts[parts.length - 2],
+        state: m[1].toUpperCase(),
+        zip: m[2],
+        country: 'United States',
+      };
+    }
+    if (/^[A-Za-z]{2}$/.test(tail)) {
+      return {
+        street: parts.slice(0, parts.length - 2).join(', '),
+        city: parts[parts.length - 2],
+        state: tail.toUpperCase(),
+        zip: '',
+        country: 'United States',
+      };
+    }
+  }
+  return { street: clean, city: '', state: '', zip: '', country: 'United States' };
+}
+
 export const ErpCustomerModal: React.FC<{
   open: boolean;
   customerId: number;
   onClose: () => void;
   onSaved: (saved: CustomerRow) => void;
 }> = ({ open, customerId, onClose, onSaved }) => {
+  const { user } = useAuth();
   const { notify } = useToast();
+  const isAdmin = user?.role === 'ADMIN';
+  const envMapsKey = String((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+
   const [busy, setBusy] = useState(false);
-  const [custType, setCustType] = useState<'COMPANY' | 'INDIVIDUAL'>('COMPANY');
   const [customerStage, setCustomerStage] = useState<'CUSTOMER' | 'LEAD'>('CUSTOMER');
   const [salesRep, setSalesRep] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [website, setWebsite] = useState('');
-  const [taxpayerId, setTaxpayerId] = useState('');
   const [terms, setTerms] = useState('NET 30');
   const [billStreet, setBillStreet] = useState('');
   const [billLine2, setBillLine2] = useState('');
@@ -62,61 +107,119 @@ export const ErpCustomerModal: React.FC<{
   const [billState, setBillState] = useState('');
   const [billZip, setBillZip] = useState('');
   const [billCountry, setBillCountry] = useState('United States');
+  const [billMapFilled, setBillMapFilled] = useState(false);
   const [sameDeliv, setSameDeliv] = useState(true);
   const [shipStreet, setShipStreet] = useState('');
   const [shipLine2, setShipLine2] = useState('');
   const [shipCity, setShipCity] = useState('');
   const [shipState, setShipState] = useState('');
   const [shipZip, setShipZip] = useState('');
+  const [shipCountry, setShipCountry] = useState('United States');
+  const [shipMapFilled, setShipMapFilled] = useState(false);
   const [contacts, setContacts] = useState<CustContact[]>([
     { contact_name: '', role_title: '', email: '', phone: '', is_primary: 1 },
   ]);
 
+  const [mapsKey, setMapsKey] = useState(envMapsKey);
+  const [mapsConfigLoaded, setMapsConfigLoaded] = useState(Boolean(envMapsKey));
+  const [mapsKeyEditorOpen, setMapsKeyEditorOpen] = useState(false);
+  const [mapsKeyDraft, setMapsKeyDraft] = useState('');
+  const [savingMapsKey, setSavingMapsKey] = useState(false);
+
   useEffect(() => {
     if (!open) return;
+    erpService.getMapsConfig()
+      .then((res) => {
+        const keyFromServer = String(res?.data?.api_key || '').trim();
+        setMapsKey(keyFromServer || envMapsKey);
+        setMapsKeyDraft(keyFromServer || envMapsKey);
+      })
+      .catch(() => {
+        setMapsKey(envMapsKey);
+      })
+      .finally(() => {
+        setMapsConfigLoaded(true);
+      });
+  }, [open, envMapsKey]);
+
+  useEffect(() => {
+    if (!open) return;
+    setBillMapFilled(false);
+    setShipMapFilled(false);
+    setMapsKeyEditorOpen(false);
     if (customerId > 0) {
       erpService.getCustomerDetail(customerId)
         .then((res) => {
           const d = res?.data;
           if (!d) return;
-          setCustType(d.customer_type === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'COMPANY');
           setCustomerStage(String(d.customer_stage || '').toUpperCase() === 'LEAD' ? 'LEAD' : 'CUSTOMER');
           setSalesRep(d.sales_rep || '');
           setName(d.customer_name || '');
           setEmail(d.customer_email || '');
           setPhone(d.customer_phone || '');
-          setWebsite(d.website || '');
-          setTaxpayerId(d.taxpayer_id || '');
           setTerms(d.payment_terms_label || 'NET 30');
-          setBillStreet(d.billing_address || '');
-          setBillLine2(d.billing_line2 || '');
-          setBillCity(d.billing_city || '');
-          setBillState(d.billing_state || '');
-          setBillZip(d.billing_zip || '');
-          setBillCountry(d.billing_country || 'United States');
-          const same = d.same_delivery_address === undefined || d.same_delivery_address === null ? true : Number(d.same_delivery_address) === 1;
+
+          if (d.billing_street || d.billing_city || d.billing_state) {
+            setBillStreet(d.billing_street || d.billing_address || '');
+            setBillLine2(d.billing_line2 || '');
+            setBillCity(d.billing_city || '');
+            setBillState(d.billing_state || '');
+            setBillZip(d.billing_zip || '');
+            setBillCountry(d.billing_country || 'United States');
+          } else {
+            const parsedBill = parseLegacyAddress(d.billing_address);
+            setBillStreet(parsedBill.street);
+            setBillLine2('');
+            setBillCity(parsedBill.city);
+            setBillState(parsedBill.state);
+            setBillZip(parsedBill.zip);
+            setBillCountry(parsedBill.country);
+          }
+
+          const same =
+            d.same_delivery_address === undefined || d.same_delivery_address === null
+              ? !d.shipping_address || d.shipping_address === d.billing_address
+              : Number(d.same_delivery_address) === 1;
           setSameDeliv(same);
-          setShipStreet(d.shipping_address || '');
-          setShipLine2(d.shipping_line2 || '');
-          setShipCity(d.shipping_city || '');
-          setShipState(d.shipping_state || '');
-          setShipZip(d.shipping_zip || '');
+
+          if (d.shipping_street || d.shipping_city || d.shipping_state) {
+            setShipStreet(d.shipping_street || d.shipping_address || '');
+            setShipLine2(d.shipping_line2 || '');
+            setShipCity(d.shipping_city || '');
+            setShipState(d.shipping_state || '');
+            setShipZip(d.shipping_zip || '');
+            setShipCountry(d.shipping_country || d.billing_country || 'United States');
+          } else {
+            const parsedShip = parseLegacyAddress(d.shipping_address);
+            setShipStreet(parsedShip.street);
+            setShipLine2('');
+            setShipCity(parsedShip.city);
+            setShipState(parsedShip.state);
+            setShipZip(parsedShip.zip);
+            setShipCountry(parsedShip.country);
+          }
+
           if (Array.isArray(d.contacts) && d.contacts.length) {
             setContacts(d.contacts);
           } else {
-            setContacts([{ contact_name: d.customer_contact || '', role_title: '', email: '', phone: d.direct_number || '', is_primary: 1 }]);
+            setContacts([
+              {
+                contact_name: d.customer_contact || '',
+                role_title: '',
+                email: '',
+                phone: d.direct_number || '',
+                is_primary: 1,
+              },
+            ]);
           }
         })
         .catch((err) => notify(err?.message || 'Unable to load customer.', 'error'));
     } else {
-      setCustType('COMPANY');
       setCustomerStage('CUSTOMER');
       setSalesRep('');
       setName('');
       setEmail('');
       setPhone('');
-      setWebsite('');
-      setTaxpayerId('');
       setTerms('NET 30');
       setBillStreet('');
       setBillLine2('');
@@ -130,42 +233,158 @@ export const ErpCustomerModal: React.FC<{
       setShipCity('');
       setShipState('');
       setShipZip('');
+      setShipCountry('United States');
       setContacts([{ contact_name: '', role_title: '', email: '', phone: '', is_primary: 1 }]);
     }
   }, [open, customerId, notify]);
 
+  const handleBillPlaceSelected = (parsed: ParsedGoogleAddress) => {
+    setBillStreet(parsed.street);
+    setBillLine2(parsed.line2);
+    setBillCity(parsed.city);
+    setBillState(parsed.state);
+    setBillZip(parsed.postalCode);
+    setBillCountry(parsed.country || 'United States');
+    setBillMapFilled(true);
+  };
+
+  const handleShipPlaceSelected = (parsed: ParsedGoogleAddress) => {
+    setShipStreet(parsed.street);
+    setShipLine2(parsed.line2);
+    setShipCity(parsed.city);
+    setShipState(parsed.state);
+    setShipZip(parsed.postalCode);
+    setShipCountry(parsed.country || 'United States');
+    setShipMapFilled(true);
+  };
+
+  const handleSaveMapsKey = async () => {
+    setSavingMapsKey(true);
+    try {
+      const res = await erpService.saveMapsConfig(mapsKeyDraft.trim());
+      if (res?.success) {
+        const nextKey = String(res.data?.api_key || '').trim();
+        setMapsKey(nextKey);
+        setMapsKeyEditorOpen(false);
+        notify(nextKey ? 'Google Maps API key saved.' : 'Google Maps API key cleared.', 'success');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to save Google Maps API key.', 'error');
+    } finally {
+      setSavingMapsKey(false);
+    }
+  };
+
+  const handleRemoveContact = (idx: number) => {
+    if (contacts.length <= 1) return;
+    const removedWasPrimary = Number(contacts[idx]?.is_primary) === 1;
+    const next = contacts.filter((_, j) => j !== idx);
+    if (removedWasPrimary && next.length > 0 && !next.some((c) => Number(c.is_primary) === 1)) {
+      next[0] = { ...next[0], is_primary: 1 };
+    }
+    setContacts(next);
+  };
+
   const handleSave = async () => {
     if (!name.trim()) {
-      notify('Customer / Company Name is required.', 'warning');
+      notify('Company Name is required.', 'warning');
       return;
     }
+    if (!email.trim()) {
+      notify('Email is required.', 'warning');
+      return;
+    }
+    if (!EMAIL_RE.test(email.trim())) {
+      notify('Please enter a valid email address.', 'warning');
+      return;
+    }
+    if (!billStreet.trim()) {
+      notify('Billing address is required.', 'warning');
+      return;
+    }
+    if (!billCity.trim()) {
+      notify('Billing city is required.', 'warning');
+      return;
+    }
+    if (!billState.trim()) {
+      notify('Billing state is required.', 'warning');
+      return;
+    }
+    if (!sameDeliv) {
+      if (!shipStreet.trim()) {
+        notify('Delivery street address is required.', 'warning');
+        return;
+      }
+      if (!shipCity.trim()) {
+        notify('Delivery city is required.', 'warning');
+        return;
+      }
+      if (!shipState.trim()) {
+        notify('Delivery state is required.', 'warning');
+        return;
+      }
+    }
+
+    for (const c of contacts) {
+      const hasName = c.contact_name.trim() !== '';
+      const hasOther =
+        c.role_title.trim() !== '' || c.email.trim() !== '' || c.phone.trim() !== '';
+      if (!hasName && hasOther) {
+        notify('Contact Name is required for each contact row.', 'warning');
+        return;
+      }
+      if (c.email.trim() && !EMAIL_RE.test(c.email.trim())) {
+        notify(`Please enter a valid email for contact ${c.contact_name.trim() || 'entry'}.`, 'warning');
+        return;
+      }
+    }
+
+    const validContacts = contacts.filter((c) => c.contact_name.trim() !== '');
+    if (validContacts.length === 0) {
+      notify('At least one contact is required.', 'warning');
+      return;
+    }
+
+    const billFullQuery = [billStreet, billLine2, billCity, billState, billZip, billCountry]
+      .map((v) => v.trim())
+      .filter(Boolean)
+      .join(', ');
+    const shipFullQuery = sameDeliv
+      ? billFullQuery
+      : [shipStreet, shipLine2, shipCity, shipState, shipZip, shipCountry]
+          .map((v) => v.trim())
+          .filter(Boolean)
+          .join(', ');
+
     setBusy(true);
     try {
       const res = await erpService.saveCustomer({
         customer_id: customerId,
-        customer_type: custType,
+        customer_type: 'COMPANY',
         customer_stage: customerStage,
         sales_rep: salesRep.trim(),
         customer_name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
-        website: website.trim(),
-        taxpayer_id: taxpayerId.trim(),
         payment_terms_label: terms,
-        billing_address: billStreet.trim(),
+        billing_address: billFullQuery,
+        billing_street: billStreet.trim(),
         billing_line2: billLine2.trim(),
         billing_city: billCity.trim(),
         billing_state: billState.trim(),
         billing_zip: billZip.trim(),
-        billing_country: billCountry,
+        billing_country: billCountry.trim() || 'United States',
         same_delivery_address: sameDeliv ? 1 : 0,
-        shipping_address: shipStreet.trim(),
-        shipping_line2: shipLine2.trim(),
-        shipping_city: shipCity.trim(),
-        shipping_state: shipState.trim(),
-        shipping_zip: shipZip.trim(),
-        shipping_country: billCountry,
-        contacts: contacts.filter((c) => c.contact_name.trim() !== ''),
+        shipping_address: shipFullQuery,
+        shipping_street: sameDeliv ? billStreet.trim() : shipStreet.trim(),
+        shipping_line2: sameDeliv ? billLine2.trim() : shipLine2.trim(),
+        shipping_city: sameDeliv ? billCity.trim() : shipCity.trim(),
+        shipping_state: sameDeliv ? billState.trim() : shipState.trim(),
+        shipping_zip: sameDeliv ? billZip.trim() : shipZip.trim(),
+        shipping_country: sameDeliv
+          ? (billCountry.trim() || 'United States')
+          : (shipCountry.trim() || billCountry.trim() || 'United States'),
+        contacts: validContacts,
       });
       if (res?.success && res.data) {
         notify(res.message || 'Customer saved.', 'success');
@@ -179,6 +398,12 @@ export const ErpCustomerModal: React.FC<{
     }
   };
 
+  const billMapsPreviewUrl = billStreet.trim()
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        [billStreet, billCity, billState, billZip, billCountry].map((s) => s.trim()).filter(Boolean).join(', ')
+      )}`
+    : '';
+
   return (
     <Modal
       open={open}
@@ -186,8 +411,8 @@ export const ErpCustomerModal: React.FC<{
       title={customerId > 0 ? 'Edit Customer' : 'New Customer'}
       subtitle={
         customerId > 0
-          ? 'Update account overview, billing and delivery addresses, and contacts'
-          : 'Add a new customer account with billing, delivery, and contacts'
+          ? 'Update pharmacy company overview, Google Maps-verified address, and contacts'
+          : 'Add a new pharmacy customer with billing, delivery, and contacts'
       }
       icon={<Users />}
       tone="indigo"
@@ -210,17 +435,9 @@ export const ErpCustomerModal: React.FC<{
           <div>
             <span className="cust-label">Account Type</span>
             <div>
-              <div className="cust-tabs">
-                {(['COMPANY', 'INDIVIDUAL'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setCustType(t)}
-                    className={`cust-tab ${custType === t ? 'cust-tab--active' : ''}`}
-                  >
-                    {t === 'COMPANY' ? 'Company' : 'Individual'}
-                  </button>
-                ))}
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-200 dark:border-indigo-800/70">
+                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Company (Pharmacy)</span>
               </div>
             </div>
           </div>
@@ -249,14 +466,46 @@ export const ErpCustomerModal: React.FC<{
             <label className="cust-label">
               <Building2 className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
               <span>
-                Company / Pharmacy Name <span className="cust-req">*</span>
+                Company Name <span className="cust-req">*</span>
               </span>
             </label>
             <input
               type="text"
-              placeholder="Company / Pharmacy Name *"
+              placeholder="Pharmacy / Company Name *"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              className="cust-input"
+            />
+          </div>
+
+          <div>
+            <label className="cust-label">
+              <Mail className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              <span>
+                Email <span className="cust-req">*</span>
+              </span>
+            </label>
+            <input
+              type="email"
+              placeholder="Email *"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="cust-input"
+            />
+          </div>
+
+          <div>
+            <label className="cust-label">
+              <Phone className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              <span>
+                Phone Number <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+              </span>
+            </label>
+            <input
+              type="text"
+              placeholder="Phone Number"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
               className="cust-input"
             />
           </div>
@@ -277,62 +526,6 @@ export const ErpCustomerModal: React.FC<{
 
           <div>
             <label className="cust-label">
-              <Mail className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-              <span>Email</span>
-            </label>
-            <input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="cust-input"
-            />
-          </div>
-
-          <div>
-            <label className="cust-label">
-              <Phone className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-              <span>Phone Number</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Phone Number"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="cust-input"
-            />
-          </div>
-
-          <div>
-            <label className="cust-label">
-              <Globe className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-              <span>Website</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Website"
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              className="cust-input"
-            />
-          </div>
-
-          <div>
-            <label className="cust-label">
-              <Hash className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-              <span>Taxpayer ID Number</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Taxpayer ID Number"
-              value={taxpayerId}
-              onChange={(e) => setTaxpayerId(e.target.value)}
-              className="cust-input"
-            />
-          </div>
-
-          <div>
-            <label className="cust-label">
               <CreditCard className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
               <span>Payment Terms</span>
             </label>
@@ -346,29 +539,109 @@ export const ErpCustomerModal: React.FC<{
         </div>
 
         <div className="cust-modal-panel">
-          <p className="cust-modal-section-label">Address</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <p className="cust-modal-section-label !mb-0">Address</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              {mapsKey ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>{billMapFilled ? 'Auto-filled via Google Maps' : 'Google Maps Linked'}</span>
+                </span>
+              ) : mapsConfigLoaded ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
+                  <span>Google Maps key not set</span>
+                </span>
+              ) : null}
+
+              {isAdmin && mapsConfigLoaded && (
+                <button
+                  type="button"
+                  onClick={() => setMapsKeyEditorOpen((prev) => !prev)}
+                  className="cust-btn cust-btn--ghost cust-btn--sm"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  <span>{mapsKey ? 'Maps Key' : 'Configure Key'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {mapsKeyEditorOpen && isAdmin && (
+            <div className="cust-note mb-3 space-y-2">
+              <label className="cust-label !mb-0">
+                <KeyRound className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                <span>Google Maps Places API Key</span>
+              </label>
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <input
+                  type="password"
+                  placeholder="Paste AIza... Google Maps API key"
+                  value={mapsKeyDraft}
+                  onChange={(e) => setMapsKeyDraft(e.target.value)}
+                  className="cust-input cust-input--sm flex-1 min-w-[200px]"
+                />
+                <button
+                  type="button"
+                  disabled={savingMapsKey}
+                  onClick={handleSaveMapsKey}
+                  className="cust-btn cust-btn--primary cust-btn--sm"
+                >
+                  {savingMapsKey ? 'Saving...' : 'Save Key'}
+                </button>
+              </div>
+              <p className="m-0 text-[11px] text-slate-500 dark:text-slate-400">
+                Enable Maps JavaScript API and Places API (New) on your Google Cloud project.
+              </p>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
-              <label className="cust-label">
-                <MapPin className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-                <span>Billing Address</span>
-              </label>
-              <input
-                type="text"
-                placeholder="Billing address"
+              <div className="flex items-center justify-between gap-2">
+                <label className="cust-label">
+                  <MapPin className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    Billing Address <span className="cust-req">*</span>
+                  </span>
+                </label>
+                {billMapsPreviewUrl && (
+                  <a
+                    href={billMapsPreviewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline mb-1"
+                  >
+                    <span>Open in Google Maps</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+              <GoogleAddressInput
                 value={billStreet}
-                onChange={(e) => setBillStreet(e.target.value)}
-                className="cust-input"
+                onChange={(val) => {
+                  setBillStreet(val);
+                  setBillMapFilled(false);
+                }}
+                onPlaceSelected={handleBillPlaceSelected}
+                apiKey={mapsKey}
+                placeholder={
+                  mapsKey
+                    ? 'Search Google Maps or enter street address *'
+                    : 'Billing street address *'
+                }
+                ariaLabel="Billing Address"
               />
             </div>
 
             <div className="sm:col-span-2">
               <label className="cust-label">
-                <span>Line 2</span>
+                <span>
+                  Line 2 <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                </span>
               </label>
               <input
                 type="text"
-                placeholder="Line 2"
+                placeholder="Suite, Unit, Floor, Building (optional)"
                 value={billLine2}
                 onChange={(e) => setBillLine2(e.target.value)}
                 className="cust-input"
@@ -378,11 +651,13 @@ export const ErpCustomerModal: React.FC<{
             <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="cust-label">
-                  <span>City</span>
+                  <span>
+                    City <span className="cust-req">*</span>
+                  </span>
                 </label>
                 <input
                   type="text"
-                  placeholder="City"
+                  placeholder="City *"
                   value={billCity}
                   onChange={(e) => setBillCity(e.target.value)}
                   className="cust-input"
@@ -390,11 +665,13 @@ export const ErpCustomerModal: React.FC<{
               </div>
               <div>
                 <label className="cust-label">
-                  <span>State</span>
+                  <span>
+                    State <span className="cust-req">*</span>
+                  </span>
                 </label>
                 <input
                   type="text"
-                  placeholder="State"
+                  placeholder="State *"
                   value={billState}
                   onChange={(e) => setBillState(e.target.value)}
                   className="cust-input"
@@ -402,7 +679,9 @@ export const ErpCustomerModal: React.FC<{
               </div>
               <div>
                 <label className="cust-label">
-                  <span>Postal / Zip Code</span>
+                  <span>
+                    Postal / Zip Code <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                  </span>
                 </label>
                 <input
                   type="text"
@@ -412,6 +691,19 @@ export const ErpCustomerModal: React.FC<{
                   className="cust-input"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="cust-label">
+                <span>Country</span>
+              </label>
+              <input
+                type="text"
+                placeholder="United States"
+                value={billCountry}
+                onChange={(e) => setBillCountry(e.target.value)}
+                className="cust-input"
+              />
             </div>
           </div>
 
@@ -442,25 +734,44 @@ export const ErpCustomerModal: React.FC<{
             <div className="cust-note mt-3 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="cust-label">
-                    <Truck className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-                    <span>Delivery Street Address</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Delivery street address"
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="cust-label">
+                      <Truck className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                      <span>
+                        Delivery Street Address <span className="cust-req">*</span>
+                      </span>
+                    </label>
+                    {shipMapFilled && (
+                      <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mb-1">
+                        Auto-filled via Google Maps
+                      </span>
+                    )}
+                  </div>
+                  <GoogleAddressInput
                     value={shipStreet}
-                    onChange={(e) => setShipStreet(e.target.value)}
-                    className="cust-input"
+                    onChange={(val) => {
+                      setShipStreet(val);
+                      setShipMapFilled(false);
+                    }}
+                    onPlaceSelected={handleShipPlaceSelected}
+                    apiKey={mapsKey}
+                    placeholder={
+                      mapsKey
+                        ? 'Search Google Maps or enter delivery street *'
+                        : 'Delivery street address *'
+                    }
+                    ariaLabel="Delivery Street Address"
                   />
                 </div>
                 <div className="sm:col-span-2">
                   <label className="cust-label">
-                    <span>Delivery Line 2</span>
+                    <span>
+                      Delivery Line 2 <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                    </span>
                   </label>
                   <input
                     type="text"
-                    placeholder="Delivery Line 2"
+                    placeholder="Delivery Line 2 (optional)"
                     value={shipLine2}
                     onChange={(e) => setShipLine2(e.target.value)}
                     className="cust-input"
@@ -469,11 +780,13 @@ export const ErpCustomerModal: React.FC<{
                 <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="cust-label">
-                      <span>City</span>
+                      <span>
+                        City <span className="cust-req">*</span>
+                      </span>
                     </label>
                     <input
                       type="text"
-                      placeholder="City"
+                      placeholder="City *"
                       value={shipCity}
                       onChange={(e) => setShipCity(e.target.value)}
                       className="cust-input"
@@ -481,11 +794,13 @@ export const ErpCustomerModal: React.FC<{
                   </div>
                   <div>
                     <label className="cust-label">
-                      <span>State</span>
+                      <span>
+                        State <span className="cust-req">*</span>
+                      </span>
                     </label>
                     <input
                       type="text"
-                      placeholder="State"
+                      placeholder="State *"
                       value={shipState}
                       onChange={(e) => setShipState(e.target.value)}
                       className="cust-input"
@@ -493,16 +808,30 @@ export const ErpCustomerModal: React.FC<{
                   </div>
                   <div>
                     <label className="cust-label">
-                      <span>Zip</span>
+                      <span>
+                        Postal / Zip Code <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                      </span>
                     </label>
                     <input
                       type="text"
-                      placeholder="Zip"
+                      placeholder="Postal / Zip Code"
                       value={shipZip}
                       onChange={(e) => setShipZip(e.target.value)}
                       className="cust-input"
                     />
                   </div>
+                </div>
+                <div>
+                  <label className="cust-label">
+                    <span>Delivery Country</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="United States"
+                    value={shipCountry}
+                    onChange={(e) => setShipCountry(e.target.value)}
+                    className="cust-input"
+                  />
                 </div>
               </div>
             </div>
@@ -511,16 +840,26 @@ export const ErpCustomerModal: React.FC<{
 
         <div className="cust-modal-panel">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <p className="cust-modal-section-label !mb-0">Contacts</p>
+            <div>
+              <p className="cust-modal-section-label !mb-0">
+                Contacts <span className="cust-req">*</span>
+              </p>
+              <p className="m-0 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                At least one contact person is required. Add more contacts if needed.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() =>
-                setContacts([...contacts, { contact_name: '', role_title: '', email: '', phone: '', is_primary: 0 }])
+                setContacts([
+                  ...contacts,
+                  { contact_name: '', role_title: '', email: '', phone: '', is_primary: 0 },
+                ])
               }
               className="cust-btn cust-btn--ghost cust-btn--sm"
             >
               <Plus />
-              <span>New Customer Contact</span>
+              <span>Add Another Contact</span>
             </button>
           </div>
 
@@ -528,7 +867,9 @@ export const ErpCustomerModal: React.FC<{
             <table className="cust-table">
               <thead>
                 <tr className="cust-col-row">
-                  <th>Contact Name</th>
+                  <th>
+                    Contact Name <span className="cust-req">*</span>
+                  </th>
                   <th>Role</th>
                   <th>Email</th>
                   <th>Phone</th>
@@ -537,95 +878,87 @@ export const ErpCustomerModal: React.FC<{
                 </tr>
               </thead>
               <tbody>
-                {contacts.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="cust-empty-cell">
-                      <div className="cust-empty-box">
-                        No contacts added yet. Click &ldquo;New Customer Contact&rdquo; to add one.
-                      </div>
+                {contacts.map((c, idx) => (
+                  <tr key={idx}>
+                    <td className="!px-2 !py-2">
+                      <input
+                        type="text"
+                        placeholder="Contact Name *"
+                        value={c.contact_name}
+                        onChange={(e) => {
+                          const copy = [...contacts];
+                          copy[idx] = { ...copy[idx], contact_name: e.target.value };
+                          setContacts(copy);
+                        }}
+                        className="cust-input cust-input--sm min-w-[125px]"
+                      />
+                    </td>
+                    <td className="!px-2 !py-2">
+                      <input
+                        type="text"
+                        placeholder="Role"
+                        value={c.role_title}
+                        onChange={(e) => {
+                          const copy = [...contacts];
+                          copy[idx] = { ...copy[idx], role_title: e.target.value };
+                          setContacts(copy);
+                        }}
+                        className="cust-input cust-input--sm min-w-[95px]"
+                      />
+                    </td>
+                    <td className="!px-2 !py-2">
+                      <input
+                        type="email"
+                        placeholder="Email"
+                        value={c.email}
+                        onChange={(e) => {
+                          const copy = [...contacts];
+                          copy[idx] = { ...copy[idx], email: e.target.value };
+                          setContacts(copy);
+                        }}
+                        className="cust-input cust-input--sm min-w-[140px]"
+                      />
+                    </td>
+                    <td className="!px-2 !py-2">
+                      <input
+                        type="text"
+                        placeholder="Phone"
+                        value={c.phone}
+                        onChange={(e) => {
+                          const copy = [...contacts];
+                          copy[idx] = { ...copy[idx], phone: e.target.value };
+                          setContacts(copy);
+                        }}
+                        className="cust-input cust-input--sm min-w-[110px]"
+                      />
+                    </td>
+                    <td className="cust-center !px-2 !py-2">
+                      <label className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer !mb-0">
+                        <input
+                          type="radio"
+                          name="erp_cust_primary_contact"
+                          checked={Number(c.is_primary) === 1}
+                          onChange={() =>
+                            setContacts(contacts.map((x, j) => ({ ...x, is_primary: j === idx ? 1 : 0 })))
+                          }
+                        />
+                        <span>Prim</span>
+                      </label>
+                    </td>
+                    <td className="cust-center !px-2 !py-2">
+                      <button
+                        type="button"
+                        disabled={contacts.length <= 1}
+                        onClick={() => handleRemoveContact(idx)}
+                        className="cust-icon-btn cust-icon-btn--danger disabled:opacity-35 disabled:cursor-not-allowed"
+                        title={contacts.length <= 1 ? 'At least one contact is required' : 'Remove contact'}
+                        aria-label="Remove contact"
+                      >
+                        <Trash2 />
+                      </button>
                     </td>
                   </tr>
-                ) : (
-                  contacts.map((c, idx) => (
-                    <tr key={idx}>
-                      <td className="!px-2 !py-2">
-                        <input
-                          type="text"
-                          placeholder="Contact Name"
-                          value={c.contact_name}
-                          onChange={(e) => {
-                            const copy = [...contacts];
-                            copy[idx] = { ...copy[idx], contact_name: e.target.value };
-                            setContacts(copy);
-                          }}
-                          className="cust-input cust-input--sm min-w-[125px]"
-                        />
-                      </td>
-                      <td className="!px-2 !py-2">
-                        <input
-                          type="text"
-                          placeholder="Role"
-                          value={c.role_title}
-                          onChange={(e) => {
-                            const copy = [...contacts];
-                            copy[idx] = { ...copy[idx], role_title: e.target.value };
-                            setContacts(copy);
-                          }}
-                          className="cust-input cust-input--sm min-w-[95px]"
-                        />
-                      </td>
-                      <td className="!px-2 !py-2">
-                        <input
-                          type="email"
-                          placeholder="Email"
-                          value={c.email}
-                          onChange={(e) => {
-                            const copy = [...contacts];
-                            copy[idx] = { ...copy[idx], email: e.target.value };
-                            setContacts(copy);
-                          }}
-                          className="cust-input cust-input--sm min-w-[140px]"
-                        />
-                      </td>
-                      <td className="!px-2 !py-2">
-                        <input
-                          type="text"
-                          placeholder="Phone"
-                          value={c.phone}
-                          onChange={(e) => {
-                            const copy = [...contacts];
-                            copy[idx] = { ...copy[idx], phone: e.target.value };
-                            setContacts(copy);
-                          }}
-                          className="cust-input cust-input--sm min-w-[110px]"
-                        />
-                      </td>
-                      <td className="cust-center !px-2 !py-2">
-                        <label className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer !mb-0">
-                          <input
-                            type="radio"
-                            checked={Number(c.is_primary) === 1}
-                            onChange={() =>
-                              setContacts(contacts.map((x, j) => ({ ...x, is_primary: j === idx ? 1 : 0 })))
-                            }
-                          />
-                          <span>Prim</span>
-                        </label>
-                      </td>
-                      <td className="cust-center !px-2 !py-2">
-                        <button
-                          type="button"
-                          onClick={() => setContacts(contacts.filter((_, j) => j !== idx))}
-                          className="cust-icon-btn cust-icon-btn--danger"
-                          title="Remove contact"
-                          aria-label="Remove contact"
-                        >
-                          <Trash2 />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>

@@ -551,3 +551,20 @@ if (!function_exists('mdash_email_config')) {
         ];
     }
 }
+
+if (!function_exists('mdash_google_maps_config')) {
+    function mdash_google_maps_config(): array
+    {
+        $cfg = mdash_config();
+        $gm = is_array($cfg['google_maps'] ?? null) ? $cfg['google_maps'] : [];
+        $apiKey = trim((string)(
+            $gm['api_key']
+            ?? $cfg['google_maps_api_key']
+            ?? mdash_env_value(['MDASH_GOOGLE_MAPS_API_KEY', 'GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY'], '')
+        ));
+
+        return [
+            'api_key' => $apiKey,
+        ];
+    }
+}
