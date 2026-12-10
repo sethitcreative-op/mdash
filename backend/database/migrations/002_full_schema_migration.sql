@@ -1,0 +1,678 @@
+-- MDash & OneUp ERP Complete Schema Migration (Paste-ready for phpMyAdmin SQL tab)
+-- Safe / Idempotent: uses CREATE TABLE IF NOT EXISTS and ADD COLUMN IF NOT EXISTS (MariaDB).
+-- No DEFINER, no DELIMITER, no CREATE PROCEDURE.
+
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+SET time_zone = "+00:00";
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `aging_report_audit_log` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `action_type` varchar(50) NOT NULL,
+  `target_type` varchar(50) NOT NULL,
+  `target_id` int(11) DEFAULT NULL,
+  `period_month` char(7) DEFAULT NULL,
+  `actor_id` int(11) DEFAULT NULL,
+  `actor_name` varchar(150) NOT NULL,
+  `actor_role` varchar(50) NOT NULL,
+  `reason` varchar(255) DEFAULT NULL,
+  `old_value` text DEFAULT NULL,
+  `new_value` text DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `idx_aging_audit_action` (`action_type`,`created_at`),
+  KEY `idx_aging_audit_period` (`period_month`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `aging_report_period` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `month` char(7) NOT NULL,
+  `as_of_date` date NOT NULL,
+  `status` enum('open','closed') NOT NULL DEFAULT 'open',
+  `closed_at` datetime DEFAULT NULL,
+  `closed_by` varchar(150) DEFAULT NULL,
+  `reopened_at` datetime DEFAULT NULL,
+  `reopened_by` varchar(150) DEFAULT NULL,
+  `reopen_reason` varchar(255) DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_aging_period_month` (`month`),
+  KEY `idx_aging_period_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `aging_report_snapshot` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `period_id` int(11) NOT NULL,
+  `customerID` int(11) NOT NULL DEFAULT 0,
+  `pharmacy_key` varchar(255) NOT NULL,
+  `pharmacy_name` varchar(255) NOT NULL,
+  `terms_label` varchar(50) DEFAULT NULL,
+  `terms_days` int(11) DEFAULT NULL,
+  `terms_is_set` tinyint(1) NOT NULL DEFAULT 0,
+  `current_amt` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `bucket_1_10` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `bucket_11_30` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `bucket_31_60` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `bucket_61_90` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `bucket_90_plus` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `total_due` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `collected` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `balance` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `invoice_count` int(11) NOT NULL DEFAULT 0,
+  `payment_count` int(11) NOT NULL DEFAULT 0,
+  `has_multi_buckets` tinyint(1) NOT NULL DEFAULT 0,
+  `row_notes` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_snapshot_period` (`period_id`),
+  KEY `idx_snapshot_period_pharmacy` (`period_id`,`pharmacy_key`),
+  KEY `idx_snapshot_period_customer` (`period_id`,`customerID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `aging_report_snapshot_line` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `period_id` int(11) NOT NULL,
+  `snapshot_id` int(11) NOT NULL,
+  `line_type` enum('invoice','payment','future_invoice') NOT NULL DEFAULT 'invoice',
+  `mgptracker_id` int(11) DEFAULT NULL,
+  `proc_trackerid` int(11) DEFAULT NULL,
+  `inv_no` varchar(255) NOT NULL,
+  `normalized_inv_no` varchar(100) DEFAULT NULL,
+  `invoice_date` date DEFAULT NULL,
+  `terms_label` varchar(50) DEFAULT NULL,
+  `terms_days` int(11) DEFAULT NULL,
+  `due_date` date DEFAULT NULL,
+  `due_date_override` date DEFAULT NULL,
+  `orig_month` char(7) DEFAULT NULL,
+  `amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `open_amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `paid_amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `age_days` int(11) DEFAULT NULL,
+  `bucket` varchar(20) DEFAULT NULL,
+  `bucket_label` varchar(30) DEFAULT NULL,
+  `paid_status` varchar(30) DEFAULT NULL,
+  `payment_date` date DEFAULT NULL,
+  `tags_json` text DEFAULT NULL,
+  `invoice_file` varchar(255) DEFAULT NULL,
+  `ccdigit` varchar(255) DEFAULT NULL,
+  `trans_number` varchar(100) DEFAULT NULL,
+  `raw_status` varchar(100) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_snapshot_line_period` (`period_id`),
+  KEY `idx_snapshot_line_snap` (`snapshot_id`),
+  KEY `idx_snapshot_line_type` (`period_id`,`line_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `auth_rate_limits` (
+  `rate_key` char(64) NOT NULL,
+  `scope` varchar(50) NOT NULL,
+  `attempts` int(11) NOT NULL DEFAULT 0,
+  `last_attempt_at` datetime DEFAULT NULL,
+  `locked_until` datetime DEFAULT NULL,
+  PRIMARY KEY (`rate_key`),
+  KEY `idx_auth_rl_scope` (`scope`),
+  KEY `idx_auth_rl_locked` (`locked_until`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `chat` (
+  `chat_id` int(11) NOT NULL AUTO_INCREMENT,
+  `sender_id` int(11) NOT NULL,
+  `recipient_id` int(11) NOT NULL,
+  `message` text DEFAULT NULL,
+  `file` varchar(255) DEFAULT NULL,
+  `date` timestamp NOT NULL DEFAULT current_timestamp(),
+  `is_read` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`chat_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `credit_memo` (
+  `creditmemo_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customer_id` int(11) NOT NULL,
+  `date` date DEFAULT NULL,
+  `pharmacy_name` varchar(255) NOT NULL,
+  `credit_no` varchar(100) NOT NULL,
+  `balance_credit` decimal(10,2) NOT NULL,
+  `creditfile` varchar(255) NOT NULL,
+  `uploaded_by` varchar(100) DEFAULT NULL,
+  `uploaded_at` datetime DEFAULT current_timestamp(),
+  `IRfile` varchar(255) NOT NULL DEFAULT '',
+  PRIMARY KEY (`creditmemo_id`),
+  KEY `customer_id` (`customer_id`),
+  KEY `credit_no` (`credit_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `customer` (
+  `customer_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customer_no` varchar(50) NOT NULL,
+  `customer_name` varchar(255) NOT NULL,
+  `dba` varchar(255) DEFAULT NULL,
+  `customer_phone` varchar(50) DEFAULT NULL,
+  `customer_email` varchar(150) DEFAULT NULL,
+  `customer_fax` varchar(50) DEFAULT NULL,
+  `shipping_address` varchar(255) DEFAULT NULL,
+  `billing_address` varchar(255) DEFAULT NULL,
+  `customer_contact` varchar(150) DEFAULT NULL,
+  `pharmacy_status` enum('ACTIVE','INACTIVE','') DEFAULT '',
+  `acct_payable` varchar(255) NOT NULL,
+  `direct_number` varchar(255) NOT NULL,
+  `ar_comment` text DEFAULT NULL,
+  `csr_comment` text DEFAULT NULL,
+  `datestamp` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  `delete_reason` varchar(500) DEFAULT NULL,
+  `deleted_by` varchar(150) DEFAULT NULL,
+  `deleted_at` datetime DEFAULT NULL,
+  `sales_rep` varchar(255) DEFAULT NULL,
+  `payment_terms_days` int(11) DEFAULT NULL,
+  `payment_terms_label` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `customer_notes` (
+  `notes_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customer_id` int(11) NOT NULL,
+  `user_id` int(11) NOT NULL,
+  `notes` varchar(255) NOT NULL,
+  `date` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`notes_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `customer_payment` (
+  `customer_id` int(50) NOT NULL AUTO_INCREMENT,
+  `customer_name` varchar(250) NOT NULL,
+  `customer_mop` varchar(50) NOT NULL,
+  `customer_cc` varchar(50) DEFAULT NULL,
+  `customer_exp` varchar(50) DEFAULT NULL,
+  `customer_phone` varchar(50) DEFAULT NULL,
+  `customer_email` varchar(50) DEFAULT NULL,
+  `customer_fax` varchar(50) DEFAULT NULL,
+  `customer_street` varchar(60) DEFAULT NULL,
+  `customer_city` varchar(50) DEFAULT NULL,
+  `customer_state` varchar(50) DEFAULT NULL,
+  `customer_zip` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `dashboard_goals` (
+  `goal_id` int(11) NOT NULL AUTO_INCREMENT,
+  `period_type` varchar(20) NOT NULL,
+  `period_value` varchar(50) NOT NULL,
+  `goal_amount` decimal(15,2) NOT NULL,
+  `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`goal_id`),
+  UNIQUE KEY `unique_goal` (`period_type`,`period_value`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `invoice` (
+  `invoice_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customerID` int(11) NOT NULL,
+  `invoice_no` varchar(255) NOT NULL,
+  `status` varchar(255) DEFAULT NULL,
+  `assigned_to` varchar(255) NOT NULL,
+  `Notes` varchar(255) DEFAULT NULL,
+  `invoice_file` varchar(255) NOT NULL,
+  `date_uploaded` date NOT NULL DEFAULT current_timestamp(),
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`invoice_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `log_entries` (
+  `log_id` int(11) NOT NULL AUTO_INCREMENT,
+  `date` datetime NOT NULL DEFAULT current_timestamp(),
+  `description` text NOT NULL,
+  `log_type` text DEFAULT NULL,
+  `username` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`log_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `mgptracker_logs` (
+  `log_id` int(11) NOT NULL AUTO_INCREMENT,
+  `mgptracker_id` int(11) NOT NULL,
+  `description` text NOT NULL,
+  `date` timestamp NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`log_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `mgp_maintracker` (
+  `mgptracker_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customerID` int(11) NOT NULL,
+  `date` date DEFAULT NULL,
+  `account_name` varchar(255) NOT NULL,
+  `inv_no` varchar(255) NOT NULL,
+  `total_amount` decimal(20,2) DEFAULT NULL,
+  `payment_status` varchar(255) DEFAULT NULL,
+  `delivery_status` varchar(255) DEFAULT NULL,
+  `notes` varchar(255) DEFAULT NULL,
+  `uploaded_by` varchar(255) DEFAULT NULL,
+  `tracking_number` varchar(255) DEFAULT NULL,
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  `needs_review` tinyint(1) NOT NULL DEFAULT 0,
+  `review_reason` varchar(255) DEFAULT NULL,
+  `terms_days_applied` int(11) DEFAULT NULL,
+  `terms_label_applied` varchar(50) DEFAULT NULL,
+  `due_date` date DEFAULT NULL,
+  `due_date_override` date DEFAULT NULL,
+  `due_date_override_by` varchar(150) DEFAULT NULL,
+  `due_date_override_at` datetime DEFAULT NULL,
+  `due_date_override_reason` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`mgptracker_id`),
+  KEY `idx_date` (`date`),
+  KEY `idx_account` (`account_name`),
+  KEY `idx_inv` (`inv_no`),
+  KEY `idx_payment` (`payment_status`),
+  KEY `idx_delivery` (`delivery_status`),
+  KEY `idx_account_name` (`account_name`),
+  KEY `idx_inv_no` (`inv_no`),
+  KEY `idx_payment_status` (`payment_status`),
+  KEY `idx_delivery_status` (`delivery_status`),
+  KEY `idx_mgp_maintracker_aging_review` (`is_deleted`,`needs_review`),
+  KEY `idx_mgp_maintracker_due_date` (`is_deleted`,`due_date`,`due_date_override`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `notifications` (
+  `notif_id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` int(11) NOT NULL,
+  `type` varchar(255) NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `message` varchar(255) NOT NULL,
+  `link` varchar(255) DEFAULT NULL,
+  `created_by` varchar(255) NOT NULL,
+  `date` datetime NOT NULL DEFAULT current_timestamp(),
+  `is_read` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`notif_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `payment` (
+  `pay_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customer_id` int(255) DEFAULT NULL,
+  `bank_name` varchar(255) DEFAULT NULL,
+  `name_on_bank` varchar(255) DEFAULT NULL,
+  `bank_billing_address` varchar(255) DEFAULT NULL,
+  `routing_number` varchar(50) DEFAULT NULL,
+  `customer_mop` varchar(255) DEFAULT '',
+  `payment_terms` varchar(255) DEFAULT '',
+  `pharmacy_name` varchar(255) DEFAULT '',
+  `customer_cc` text DEFAULT NULL,
+  `customer_cc_last4` varchar(4) DEFAULT NULL,
+  `customer_cc_encrypted` tinyint(1) NOT NULL DEFAULT 0,
+  `card_name` varchar(255) DEFAULT '',
+  `cc_billing_address` varchar(255) DEFAULT NULL,
+  `customer_exp` date DEFAULT NULL,
+  `customer_status` varchar(255) DEFAULT '',
+  `security_code` text DEFAULT NULL,
+  `security_code_encrypted` tinyint(1) NOT NULL DEFAULT 0,
+  `datestamp` timestamp NOT NULL DEFAULT current_timestamp(),
+  `cc_password` varchar(255) NOT NULL DEFAULT '',
+  `date_password_change` datetime DEFAULT NULL,
+  `payment_date` date DEFAULT NULL,
+  PRIMARY KEY (`pay_id`),
+  KEY `customer_id` (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `payment_application` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `proc_trackerid` int(11) NOT NULL,
+  `mgptracker_id` int(11) DEFAULT NULL,
+  `customer_id` int(11) NOT NULL DEFAULT 0,
+  `pharmacy_key` varchar(255) NOT NULL,
+  `normalized_inv_no` varchar(100) NOT NULL,
+  `payment_date` date NOT NULL,
+  `payment_month` char(7) NOT NULL,
+  `applied_month` char(7) DEFAULT NULL,
+  `amount_applied` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `unapplied_amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `status` enum('applied','unapplied','overpayment') NOT NULL DEFAULT 'applied',
+  `applied_date` datetime NOT NULL DEFAULT current_timestamp(),
+  `notes` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_payment_app_proc_inv` (`proc_trackerid`,`mgptracker_id`),
+  KEY `idx_payment_app_proc` (`proc_trackerid`),
+  KEY `idx_payment_app_inv` (`mgptracker_id`),
+  KEY `idx_payment_app_status` (`status`,`pharmacy_key`,`normalized_inv_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `payment_notes` (
+  `notes_id` int(11) NOT NULL AUTO_INCREMENT,
+  `pay_id` int(11) NOT NULL,
+  `user_id` int(11) NOT NULL,
+  `notes` varchar(255) NOT NULL,
+  `date` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`notes_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `process_tracker` (
+  `proc_trackerid` int(11) NOT NULL AUTO_INCREMENT,
+  `customer_id` int(11) DEFAULT NULL,
+  `date` date DEFAULT NULL,
+  `ccdigit` varchar(255) DEFAULT NULL,
+  `pharmacy_name` varchar(255) DEFAULT NULL,
+  `inv_number` varchar(255) NOT NULL,
+  `processed_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `authorization_form` varchar(255) NOT NULL,
+  `trans_number` bigint(20) NOT NULL DEFAULT 0,
+  `status` varchar(255) NOT NULL,
+  `email` varchar(255) NOT NULL,
+  `notes` text DEFAULT NULL,
+  PRIMARY KEY (`proc_trackerid`),
+  KEY `customer_id` (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `process_tracker_logs` (
+  `log_id` int(11) NOT NULL AUTO_INCREMENT,
+  `proc_trackerid` int(11) NOT NULL,
+  `description` text NOT NULL,
+  `log_date` timestamp NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`log_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `products` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `name` varchar(255) NOT NULL,
+  `description` varchar(500) DEFAULT NULL,
+  `collection` varchar(100) DEFAULT NULL,
+  `sku` varchar(50) NOT NULL,
+  `final_price` varchar(100) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `sku` (`sku`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `sales_order` (
+  `sales_order` int(11) NOT NULL AUTO_INCREMENT,
+  `customerID` int(11) NOT NULL,
+  `sales_date` date DEFAULT NULL,
+  `account_name` varchar(255) NOT NULL,
+  `order_no` varchar(255) NOT NULL,
+  `order_file` varchar(255) NOT NULL,
+  `total_amount` decimal(20,2) DEFAULT NULL,
+  `payment_status` varchar(255) DEFAULT NULL,
+  `delivery_status` varchar(255) DEFAULT NULL,
+  `notes` varchar(255) DEFAULT NULL,
+  `assigned_to` varchar(255) NOT NULL,
+  `uploaded_by` varchar(255) DEFAULT NULL,
+  `tracking_number` varchar(255) DEFAULT NULL,
+  `date_uploaded` datetime NOT NULL DEFAULT current_timestamp(),
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`sales_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `sensitive_access_logs` (
+  `log_id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` int(11) DEFAULT NULL,
+  `user_email` varchar(255) DEFAULT NULL,
+  `user_role` varchar(50) DEFAULT NULL,
+  `action` varchar(100) NOT NULL,
+  `reference_type` varchar(100) NOT NULL,
+  `reference_id` int(11) DEFAULT NULL,
+  `customer_id` int(11) DEFAULT NULL,
+  `ip_address` varchar(45) DEFAULT NULL,
+  `user_agent` text DEFAULT NULL,
+  `status` varchar(50) NOT NULL,
+  `details` text DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`log_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `system_settings` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `setting_key` varchar(50) NOT NULL,
+  `setting_value` varchar(255) DEFAULT NULL,
+  `updated_at` datetime DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `setting_key` (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `training_uploads` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `title` varchar(150) DEFAULT NULL,
+  `description` text DEFAULT NULL,
+  `file_name` varchar(255) NOT NULL,
+  `uploaded_by` int(11) NOT NULL,
+  `uploaded_at` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `transaction` (
+  `trans_id` int(11) NOT NULL AUTO_INCREMENT,
+  `customer_id` int(11) DEFAULT NULL,
+  `trans_date` date DEFAULT NULL,
+  `trans_invoice` varchar(255) NOT NULL,
+  `trans_sales` varchar(255) NOT NULL,
+  `trans_no` varchar(255) DEFAULT NULL,
+  `trans_status` varchar(50) NOT NULL,
+  `trans_cc` varchar(255) NOT NULL,
+  `trans_user` varchar(255) NOT NULL,
+  `card_used` varchar(50) DEFAULT NULL,
+  `customer_name` varchar(50) DEFAULT NULL,
+  `ar_comment` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`trans_id`),
+  KEY `customer_id` (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `user` (
+  `emp_id` int(50) NOT NULL AUTO_INCREMENT,
+  `emp_name` varchar(250) NOT NULL,
+  `emp_user` varchar(250) NOT NULL,
+  `emp_pass` varchar(250) NOT NULL,
+  `emp_type` varchar(50) NOT NULL,
+  `email` varchar(255) NOT NULL,
+  `otp_code` varchar(10) DEFAULT NULL,
+  `otp_expiry` datetime DEFAULT NULL,
+  `photo` varchar(255) DEFAULT NULL,
+  `is_blocked` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`emp_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+-- Extension & OneUp ERP tables (from 001_audit_and_oneup_erp.sql)
+-- --------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `ticket` (
+    ticket_id INT AUTO_INCREMENT PRIMARY KEY,
+    ticket_note TEXT NOT NULL,
+    ticket_status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+    ticket_stamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_customer_contacts (
+    contact_id INT AUTO_INCREMENT PRIMARY KEY,
+    customer_id INT NOT NULL,
+    contact_name VARCHAR(150) NOT NULL,
+    role_title VARCHAR(100) NULL,
+    email VARCHAR(150) NULL,
+    phone VARCHAR(50) NULL,
+    is_primary TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_erp_cc_cust (customer_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_vendors (
+    vendor_id INT AUTO_INCREMENT PRIMARY KEY,
+    vendor_code VARCHAR(40) NOT NULL UNIQUE,
+    vendor_name VARCHAR(255) NOT NULL,
+    contact_person VARCHAR(150) NULL,
+    email VARCHAR(150) NULL,
+    phone VARCHAR(50) NULL,
+    billing_address TEXT NULL,
+    payment_terms_label VARCHAR(100) DEFAULT 'Due on receipt',
+    is_deleted TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_sales_orders (
+    so_header_id INT AUTO_INCREMENT PRIMARY KEY,
+    so_code VARCHAR(40) NOT NULL UNIQUE,
+    customer_id INT NOT NULL,
+    recipient_contact VARCHAR(150) NULL,
+    shipping_address TEXT NULL,
+    billing_address TEXT NULL,
+    po_number VARCHAR(100) NULL,
+    order_date DATE NOT NULL,
+    delivery_date DATE NULL,
+    payment_terms VARCHAR(100) DEFAULT 'Due on receipt',
+    status VARCHAR(40) NOT NULL DEFAULT 'Open',
+    discount_rate DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    subtotal DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    document_note TEXT NULL,
+    attachment_file VARCHAR(255) NULL,
+    converted_invoice_id INT NULL,
+    converted_invoice_no VARCHAR(60) NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_erp_so_cust (customer_id),
+    INDEX idx_erp_so_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_sales_order_items (
+    so_item_id INT AUTO_INCREMENT PRIMARY KEY,
+    so_header_id INT NOT NULL,
+    product_id INT NULL,
+    sku VARCHAR(80) NULL,
+    description VARCHAR(255) NOT NULL,
+    pack_qty DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+    qty DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    discount_pct DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    location VARCHAR(120) DEFAULT 'MAIN WAREHOUSE',
+    INDEX idx_erp_soi_hdr (so_header_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_purchase_orders (
+    po_id INT AUTO_INCREMENT PRIMARY KEY,
+    po_code VARCHAR(40) NOT NULL UNIQUE,
+    vendor_id INT NOT NULL,
+    vendor_address TEXT NULL,
+    recipient_contact VARCHAR(150) NULL,
+    ref_number VARCHAR(150) NULL,
+    po_date DATE NOT NULL,
+    payment_terms VARCHAR(100) DEFAULT 'Due on receipt',
+    status VARCHAR(40) NOT NULL DEFAULT 'Not Received',
+    discount_rate DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    subtotal DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    document_note TEXT NULL,
+    attachment_file VARCHAR(255) NULL,
+    supplier_invoice_no VARCHAR(100) NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_erp_po_vnd (vendor_id),
+    INDEX idx_erp_po_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_purchase_order_items (
+    po_item_id INT AUTO_INCREMENT PRIMARY KEY,
+    po_id INT NOT NULL,
+    product_id INT NULL,
+    sku VARCHAR(80) NULL,
+    description VARCHAR(255) NOT NULL,
+    pack_qty DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+    qty DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    outstanding_qty DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    discount_pct DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    INDEX idx_erp_poi_hdr (po_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_receiving_notes (
+    rn_id INT AUTO_INCREMENT PRIMARY KEY,
+    rn_code VARCHAR(40) NOT NULL UNIQUE,
+    po_id INT NOT NULL,
+    vendor_id INT NOT NULL,
+    supplier_invoice_no VARCHAR(100) NOT NULL,
+    receive_date DATE NOT NULL,
+    total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    status VARCHAR(40) NOT NULL DEFAULT 'To Bill',
+    notes TEXT NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_erp_rn_po (po_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS erp_invoices (
+    erp_invoice_id INT AUTO_INCREMENT PRIMARY KEY,
+    invoice_no VARCHAR(60) NOT NULL UNIQUE,
+    customer_id INT NOT NULL,
+    source_so_id INT NULL,
+    source_so_code VARCHAR(40) NULL,
+    invoice_date DATE NOT NULL,
+    due_date DATE NULL,
+    subtotal DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    status VARCHAR(40) NOT NULL DEFAULT 'Unpaid',
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_erp_inv_cust (customer_id),
+    INDEX idx_erp_inv_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+-- Column upgrades for existing older MDash tables (MariaDB)
+-- --------------------------------------------------------
+
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `dba` varchar(255) DEFAULT NULL AFTER `customer_name`;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `shipping_address` varchar(255) DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `billing_address` varchar(255) DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `acct_payable` varchar(255) NOT NULL DEFAULT '';
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `direct_number` varchar(255) NOT NULL DEFAULT '';
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `ar_comment` text DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `csr_comment` text DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `is_deleted` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `delete_reason` varchar(500) DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `deleted_by` varchar(150) DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `deleted_at` datetime DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `sales_rep` varchar(255) DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `payment_terms_days` int(11) DEFAULT NULL;
+ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `payment_terms_label` varchar(50) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `uploaded_by` varchar(255) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `tracking_number` varchar(255) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `is_deleted` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `needs_review` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `review_reason` varchar(255) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `terms_days_applied` int(11) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `terms_label_applied` varchar(50) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `due_date` date DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `due_date_override` date DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `due_date_override_by` varchar(150) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `due_date_override_at` datetime DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `due_date_override_reason` varchar(255) DEFAULT NULL;
+ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `is_blocked` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `bank_name` varchar(255) DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `name_on_bank` varchar(255) DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `bank_billing_address` varchar(255) DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `routing_number` varchar(50) DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `pharmacy_name` varchar(255) DEFAULT '';
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `customer_cc_last4` varchar(4) DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `customer_cc_encrypted` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `cc_billing_address` varchar(255) DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `security_code_encrypted` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `date_password_change` datetime DEFAULT NULL;
+ALTER TABLE `payment` ADD COLUMN IF NOT EXISTS `payment_date` date DEFAULT NULL;
+ALTER TABLE `chat` ADD COLUMN IF NOT EXISTS `sender_id` int(11) NOT NULL DEFAULT 0;
+ALTER TABLE `chat` ADD COLUMN IF NOT EXISTS `recipient_id` int(11) NOT NULL DEFAULT 0;
+ALTER TABLE `chat` ADD COLUMN IF NOT EXISTS `is_read` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `credit_memo` ADD COLUMN IF NOT EXISTS `uploaded_by` varchar(100) DEFAULT NULL;
+ALTER TABLE `credit_memo` ADD COLUMN IF NOT EXISTS `uploaded_at` datetime DEFAULT current_timestamp();
+ALTER TABLE `credit_memo` ADD COLUMN IF NOT EXISTS `IRfile` varchar(255) NOT NULL DEFAULT '';
+ALTER TABLE `invoice` ADD COLUMN IF NOT EXISTS `Notes` varchar(255) DEFAULT NULL;
+ALTER TABLE `invoice` ADD COLUMN IF NOT EXISTS `date_uploaded` date NOT NULL DEFAULT current_timestamp();
+ALTER TABLE `invoice` ADD COLUMN IF NOT EXISTS `is_deleted` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `log_entries` ADD COLUMN IF NOT EXISTS `log_type` text DEFAULT NULL;
+ALTER TABLE `log_entries` ADD COLUMN IF NOT EXISTS `username` varchar(255) DEFAULT NULL;
+ALTER TABLE `notifications` ADD COLUMN IF NOT EXISTS `link` varchar(255) DEFAULT NULL;
+ALTER TABLE `notifications` ADD COLUMN IF NOT EXISTS `created_by` varchar(255) NOT NULL DEFAULT '0';
+ALTER TABLE `process_tracker` ADD COLUMN IF NOT EXISTS `email` varchar(255) NOT NULL DEFAULT '';
+ALTER TABLE `process_tracker` ADD COLUMN IF NOT EXISTS `notes` text DEFAULT NULL;
+ALTER TABLE `sales_order` ADD COLUMN IF NOT EXISTS `uploaded_by` varchar(255) DEFAULT NULL;
+ALTER TABLE `sales_order` ADD COLUMN IF NOT EXISTS `tracking_number` varchar(255) DEFAULT NULL;
+ALTER TABLE `sales_order` ADD COLUMN IF NOT EXISTS `date_uploaded` datetime NOT NULL DEFAULT current_timestamp();
+ALTER TABLE `sales_order` ADD COLUMN IF NOT EXISTS `is_deleted` tinyint(1) NOT NULL DEFAULT 0;
+ALTER TABLE `transaction` ADD COLUMN IF NOT EXISTS `card_used` varchar(50) DEFAULT NULL;
+ALTER TABLE `transaction` ADD COLUMN IF NOT EXISTS `customer_name` varchar(50) DEFAULT NULL;
+ALTER TABLE `transaction` ADD COLUMN IF NOT EXISTS `ar_comment` varchar(255) DEFAULT NULL;
