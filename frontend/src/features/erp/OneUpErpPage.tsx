@@ -924,7 +924,7 @@ export const OneUpErpPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setView('hub')}
-                    className={`erp-quick-nav-tab ${view === 'hub' ? 'erp-quick-nav-tab--active' : ''}`}
+                    className="erp-quick-nav-tab erp-quick-nav-tab--active"
                   >
                     <LayoutGrid />
                     <span>Dashboard</span>
@@ -932,7 +932,7 @@ export const OneUpErpPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setView('customers')}
-                    className={`erp-quick-nav-tab ${view === 'customers' ? 'erp-quick-nav-tab--active' : ''}`}
+                    className="erp-quick-nav-tab"
                   >
                     <Users />
                     <span>Customers</span>
@@ -940,7 +940,7 @@ export const OneUpErpPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setView('sales_orders')}
-                    className={`erp-quick-nav-tab ${view === 'sales_orders' ? 'erp-quick-nav-tab--active' : ''}`}
+                    className="erp-quick-nav-tab"
                   >
                     <FileSpreadsheet />
                     <span>Sales Orders</span>
@@ -948,7 +948,7 @@ export const OneUpErpPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setView('purchase_orders')}
-                    className={`erp-quick-nav-tab ${view === 'purchase_orders' ? 'erp-quick-nav-tab--active' : ''}`}
+                    className="erp-quick-nav-tab"
                   >
                     <Receipt />
                     <span>Purchase Orders</span>
