@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X, Sparkles } from 'lucide-react';
 
 interface ModalProps {
   open: boolean;
@@ -9,6 +9,10 @@ interface ModalProps {
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /** Optional header icon (rendered inside the gradient icon chip). */
+  icon?: React.ReactNode;
+  /** Gradient family of the header icon chip. */
+  tone?: 'indigo' | 'teal' | 'amber' | 'pink' | 'rose';
 }
 
 const SIZE_MAP: Record<string, string> = {
@@ -19,6 +23,14 @@ const SIZE_MAP: Record<string, string> = {
   '2xl': 'max-w-6xl',
 };
 
+const TONE_CLASS: Record<string, string> = {
+  indigo: '',
+  teal: 'cust-modal__icon--teal',
+  amber: 'cust-modal__icon--amber',
+  pink: 'cust-modal__icon--pink',
+  rose: 'cust-modal__icon--rose',
+};
+
 export const Modal: React.FC<ModalProps> = ({
   open,
   onClose,
@@ -27,6 +39,8 @@ export const Modal: React.FC<ModalProps> = ({
   size = 'lg',
   children,
   footer,
+  icon,
+  tone = 'indigo',
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -40,28 +54,22 @@ export const Modal: React.FC<ModalProps> = ({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/55 dark:bg-slate-950/75 backdrop-blur-sm">
-      <div className={`bg-white dark:bg-slate-900 w-full ${SIZE_MAP[size] || SIZE_MAP.lg} rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh]`}>
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">{title}</h3>
-            {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+    <div className="cust-modal cust-modal-backdrop">
+      <div className={`cust-modal__panel ${SIZE_MAP[size] || SIZE_MAP.lg}`} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="cust-modal__header">
+          <div className="cust-modal__heading">
+            <span className={`cust-modal__icon ${TONE_CLASS[tone] || ''}`}>{icon || <Sparkles />}</span>
+            <div className="min-w-0">
+              <h3 className="cust-modal__title">{title}</h3>
+              {subtitle && <p className="cust-modal__sub">{subtitle}</p>}
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-            aria-label="Close modal"
-          >
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} className="cust-modal__close" aria-label="Close modal">
+            <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto flex-1 erp-scroll-thin text-slate-800 dark:text-slate-200">{children}</div>
-        {footer && (
-          <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 rounded-b-2xl flex items-center justify-end gap-2">
-            {footer}
-          </div>
-        )}
+        <div className="cust-modal__body erp-scroll-thin">{children}</div>
+        {footer && <div className="cust-modal__footer">{footer}</div>}
       </div>
     </div>
   );

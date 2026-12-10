@@ -1,21 +1,105 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Download, FileText, Lock, Unlock, AlertTriangle, Eye } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Banknote,
+  Building2,
+  Calendar,
+  CalendarClock,
+  CalendarRange,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  ChevronsUpDown,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Lock,
+  Receipt,
+  Search,
+  Table2,
+  Unlock,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
 import { agingService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
+import { StatusBadge } from '../../components/StatusBadge';
+import './aging.css';
+
+type QuickFilter = 'all' | 'nonzero_due' | 'nonzero_balance' | 'multi_bucket' | 'with_cm';
+type DetailTab = 'invoices' | 'future' | 'payments' | 'credit_memos';
+
+const MONTH_OPTIONS = [
+  { value: '01', label: 'January', short: 'JAN' },
+  { value: '02', label: 'February', short: 'FEB' },
+  { value: '03', label: 'March', short: 'MAR' },
+  { value: '04', label: 'April', short: 'APR' },
+  { value: '05', label: 'May', short: 'MAY' },
+  { value: '06', label: 'June', short: 'JUN' },
+  { value: '07', label: 'July', short: 'JUL' },
+  { value: '08', label: 'August', short: 'AUG' },
+  { value: '09', label: 'September', short: 'SEP' },
+  { value: '10', label: 'October', short: 'OCT' },
+  { value: '11', label: 'November', short: 'NOV' },
+  { value: '12', label: 'December', short: 'DEC' },
+];
+
+const BUCKET_KEYS = ['current', '1_10', '11_30', '31_60', '61_90', '90_plus'] as const;
+
+function shiftMonth(ym: string, delta: number): string {
+  const parts = String(ym || currentMonthYm()).split('-');
+  let y = parseInt(parts[0], 10) || new Date().getFullYear();
+  let m = (parseInt(parts[1], 10) || 1) + delta;
+  while (m > 12) {
+    m -= 12;
+    y += 1;
+  }
+  while (m < 1) {
+    m += 12;
+    y -= 1;
+  }
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
+
+function isMultiBucketRow(r: any): boolean {
+  if (typeof r?.has_multi_buckets === 'boolean') return r.has_multi_buckets;
+  let nonZero = 0;
+  for (const key of BUCKET_KEYS) {
+    if (Math.abs(Number(r?.[key] || 0)) >= 0.005) nonZero += 1;
+  }
+  return nonZero > 1;
+}
+
+function getRowStatus(r: any): string {
+  const bal = Number(r?.balance || 0);
+  const due = Number(r?.total_due || 0);
+  const overdue = Number(r?.['31_60'] || 0) + Number(r?.['61_90'] || 0) + Number(r?.['90_plus'] || 0);
+  if (bal < -0.004) return 'CREDIT';
+  if (due > 0.004 && bal <= 0.004) return 'PAID';
+  if (bal > 0.004 && overdue > 0.004) return 'PAST DUE';
+  if (bal > 0.004) return 'OPEN';
+  return 'N/A';
+}
 
 export const AgingReportPage: React.FC = () => {
   const { notify } = useToast();
   const [month, setMonth] = useState(currentMonthYm());
   const [search, setSearch] = useState('');
   const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [sortCol, setSortCol] = useState<string>('pharmacy_name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const [report, setReport] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   const [detailPharmacy, setDetailPharmacy] = useState<any>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<DetailTab>('invoices');
 
   const [reopenOpen, setReopenOpen] = useState(false);
   const [universalPwd, setUniversalPwd] = useState('');
@@ -50,6 +134,7 @@ export const AgingReportPage: React.FC = () => {
   const openPharmacy = async (pharmacyKey: string) => {
     setDetailLoading(true);
     setDetailPharmacy(null);
+    setDetailTab('invoices');
     try {
       const res = await agingService.fetchPharmacyDetails(month, pharmacyKey);
       if (res?.success && res.pharmacy) {
@@ -117,168 +202,738 @@ export const AgingReportPage: React.FC = () => {
   const isClosed = report?.period?.status === 'closed';
   const perms = report?.permissions || {};
   const reviewCount = report?.needs_review?.count || 0;
-  const rows: any[] = (report?.rows || []).filter((r: any) => {
-    if (onlyNeedsReview && !r.needs_review_count) return false;
-    if (search.trim() && !String(r.pharmacy_name || '').toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  });
-  const totals = report?.grand_totals || {};
+  const allRows: any[] = report?.rows || [];
+
+  const quickCounts = useMemo(() => {
+    let nonzeroDue = 0;
+    let nonzeroBalance = 0;
+    let multiBucket = 0;
+    let withCm = 0;
+    for (const r of allRows) {
+      if (Number(r.total_due || 0) > 0) nonzeroDue += 1;
+      if (Number(r.balance || 0) > 0.004) nonzeroBalance += 1;
+      if (isMultiBucketRow(r)) multiBucket += 1;
+      if (Number(r.credit_memo_count || 0) > 0) withCm += 1;
+    }
+    return {
+      all: allRows.length,
+      nonzero_due: nonzeroDue,
+      nonzero_balance: nonzeroBalance,
+      multi_bucket: multiBucket,
+      with_cm: withCm,
+    };
+  }, [allRows]);
+
+  const rows: any[] = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = allRows.filter((r: any) => {
+      if (onlyNeedsReview && !r.needs_review_count) return false;
+      if (q && !String(r.pharmacy_name || '').toLowerCase().includes(q)) return false;
+      if (quickFilter === 'nonzero_due' && Number(r.total_due || 0) <= 0) return false;
+      if (quickFilter === 'nonzero_balance' && Number(r.balance || 0) <= 0.004) return false;
+      if (quickFilter === 'multi_bucket' && !isMultiBucketRow(r)) return false;
+      if (quickFilter === 'with_cm' && Number(r.credit_memo_count || 0) <= 0) return false;
+      return true;
+    });
+
+    const dir = sortDir === 'desc' ? -1 : 1;
+    return [...filtered].sort((a, b) => {
+      if (sortCol === 'pharmacy_name') {
+        return dir * String(a.pharmacy_name || '').localeCompare(String(b.pharmacy_name || ''));
+      }
+      const va = Number(a[sortCol] || 0);
+      const vb = Number(b[sortCol] || 0);
+      if (va !== vb) return dir * (va - vb);
+      return String(a.pharmacy_name || '').localeCompare(String(b.pharmacy_name || ''));
+    });
+  }, [allRows, onlyNeedsReview, search, quickFilter, sortCol, sortDir]);
+
+  const hasActiveFilters =
+    search.trim() !== '' ||
+    onlyNeedsReview ||
+    quickFilter !== 'all' ||
+    sortCol !== 'pharmacy_name' ||
+    sortDir !== 'asc';
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setOnlyNeedsReview(false);
+    setQuickFilter('all');
+    setSortCol('pharmacy_name');
+    setSortDir('asc');
+  };
+
+  const toggleSort = (col: string) => {
+    if (sortCol === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortCol(col);
+      setSortDir(col === 'pharmacy_name' ? 'asc' : 'desc');
+    }
+  };
+
+  const renderSortIcon = (col: string) => {
+    if (sortCol !== col) return <ChevronsUpDown aria-hidden="true" />;
+    return sortDir === 'asc' ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />;
+  };
+
+  const visibleTotals = useMemo(() => {
+    if (!hasActiveFilters && report?.grand_totals && (!allRows.length || rows.length === allRows.length)) {
+      const gt = report.grand_totals;
+      const cur = Number(gt.current || 0);
+      const d110 = Number(gt['1_10'] || 0);
+      const d1130 = Number(gt['11_30'] || 0);
+      const d3160 = Number(gt['31_60'] || 0);
+      const d6190 = Number(gt['61_90'] || 0);
+      const d90p = Number(gt['90_plus'] || 0);
+      const due = Number(gt.total_due ?? cur + d110 + d1130 + d3160 + d6190 + d90p);
+      const col = Number(gt.collected || 0);
+      return {
+        current: cur,
+        '1_10': d110,
+        '11_30': d1130,
+        '31_60': d3160,
+        '61_90': d6190,
+        '90_plus': d90p,
+        total_due: due,
+        collected: col,
+        balance: Number(gt.balance ?? due - col),
+      };
+    }
+
+    const acc = {
+      current: 0,
+      '1_10': 0,
+      '11_30': 0,
+      '31_60': 0,
+      '61_90': 0,
+      '90_plus': 0,
+      total_due: 0,
+      collected: 0,
+      balance: 0,
+    };
+    for (const r of rows) {
+      acc.current += Number(r.current || 0);
+      acc['1_10'] += Number(r['1_10'] || 0);
+      acc['11_30'] += Number(r['11_30'] || 0);
+      acc['31_60'] += Number(r['31_60'] || 0);
+      acc['61_90'] += Number(r['61_90'] || 0);
+      acc['90_plus'] += Number(r['90_plus'] || 0);
+      acc.total_due += Number(r.total_due || 0);
+      acc.collected += Number(r.collected || 0);
+    }
+    acc.balance = acc.total_due - acc.collected;
+    return acc;
+  }, [hasActiveFilters, report?.grand_totals, allRows.length, rows]);
+
+  const [selYearStr, selMonthStr] = (month || currentMonthYm()).split('-');
+  const selYear = parseInt(selYearStr, 10) || new Date().getFullYear();
+  const selMonth = selMonthStr || '01';
+  const monthShort = MONTH_OPTIONS.find((m) => m.value === selMonth)?.short || '--';
+
+  const yearOptions = useMemo(() => {
+    const minYear = Math.min(2023, selYear - 1);
+    const maxYear = Math.max(2028, selYear + 2);
+    const list: number[] = [];
+    for (let y = maxYear; y >= minYear; y -= 1) list.push(y);
+    return list;
+  }, [selYear]);
+
+  // Summary Report breakdown derived from visible totals
+  const sumCurrent = visibleTotals.current;
+  const sum1To30 = visibleTotals['1_10'] + visibleTotals['11_30'];
+  const sum30Plus = visibleTotals['31_60'] + visibleTotals['61_90'] + visibleTotals['90_plus'];
+  const sumTotalAr = sumCurrent + sum1To30 + sum30Plus;
+  const sumCollections = visibleTotals.collected;
+  const sumCollectionPct = sumTotalAr > 0.004 ? (sumCollections / sumTotalAr) * 100 : 0;
+  const sumArBalance = sumTotalAr - sumCollections;
+
+  const countPillText =
+    rows.length < allRows.length
+      ? `${rows.length.toLocaleString()} of ${allRows.length.toLocaleString()} pharmacies`
+      : `${allRows.length.toLocaleString()} ${allRows.length === 1 ? 'pharmacy' : 'pharmacies'}`;
+
+  const closedTitleInfo = [
+    report?.period?.closed_at ? String(report.period.closed_at).slice(0, 10) : '',
+    report?.period?.closed_by ? `by ${report.period.closed_by}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const detailCmCount = Number(detailPharmacy?.credit_memo_count || 0);
+  const detailCmTotal = Number(detailPharmacy?.credit_memo_total || 0);
+  const detailNetAfterCm =
+    detailPharmacy?.net_balance_after_cm != null
+      ? Number(detailPharmacy.net_balance_after_cm)
+      : Number(detailPharmacy?.balance || 0) - detailCmTotal;
+  const hasExtraDetailTabs = Boolean(
+    detailPharmacy &&
+    (Array.isArray(detailPharmacy.future_invoices) ||
+      Array.isArray(detailPharmacy.payments) ||
+      Array.isArray(detailPharmacy.credit_memos))
+  );
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">MGP — Accounts Receivable / Aging</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {report?.month_label || month} • As of {report?.as_of_date || '--'} (America/New_York)
-          </p>
-        </div>
+    <div className="cust-page ar-page">
+      <div className="cust-inner">
+        {/* Header */}
+        <header className="ar-header">
+          <div className="ar-header__titles">
+            <div className="ar-kicker cust-allow-upper">AGING REPORT</div>
+            <h1 className="ar-title">MGP — Accounts Receivable / Aging</h1>
+            <div className="ar-month-heading">
+              <span className="cust-count-pill">{report?.month_label || month}</span>
+            </div>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-xs font-semibold"
-          />
-          <span className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold ${isClosed ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70' : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'}`}>
-            {isClosed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-            {isClosed ? 'Closed & Frozen' : 'Open Period'}
-          </span>
-          {!isClosed && perms.can_close_month && (
-            <button type="button" disabled={busyPeriod} onClick={handleCloseMonth} className="px-3 py-1.5 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold hover:bg-slate-700 dark:hover:bg-slate-600">
-              Close Month
+          <div className="ar-header__actions">
+            <button
+              type="button"
+              onClick={() => setOnlyNeedsReview((v) => !v)}
+              className={`cust-btn cust-btn--review ${onlyNeedsReview ? 'ar-btn--review-active' : ''}`}
+              title={onlyNeedsReview ? 'Show all pharmacies' : 'Filter to pharmacies needing review'}
+            >
+              <AlertTriangle />
+              <span>Needs Review</span>
+              <span className="ar-pill-badge">{reviewCount.toLocaleString()}</span>
             </button>
-          )}
-          {isClosed && perms.can_reopen_month && (
-            <button type="button" onClick={() => setReopenOpen(true)} className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700">
-              Reopen Month
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="cust-btn cust-btn--ghost"
+              >
+                <XCircle />
+                <span>Clear Filters</span>
+              </button>
+            )}
+
+            <a
+              href={agingService.exportCsvUrl(month)}
+              className="cust-btn cust-btn--export"
+            >
+              <FileSpreadsheet />
+              <span>Export Excel / CSV</span>
+            </a>
+          </div>
+        </header>
+
+        {/* Monthly Period Bar */}
+        <section className="ar-period-bar" aria-label="Monthly Period Controls">
+          <div className="ar-period-controls">
+            <span className="ar-period-label">Report Period:</span>
+            <button
+              type="button"
+              onClick={() => setMonth((prev) => shiftMonth(prev, -1))}
+              className="cust-btn cust-btn--secondary cust-btn--sm"
+              title="Previous Month"
+              aria-label="Previous Month"
+            >
+              <ChevronLeft />
             </button>
-          )}
-          <a
-            href={agingService.exportCsvUrl(month)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
-          >
-            <Download className="w-3.5 h-3.5" /> CSV
-          </a>
-          <a
-            href={agingService.summaryPdfUrl(month)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800"
-          >
-            <FileText className="w-3.5 h-3.5" /> Summary PDF
-          </a>
-        </div>
-      </div>
 
-      {/* Summary KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase">Current</div>
-          <div className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">{fmtMoney(totals.current)}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase">1–10 Days</div>
-          <div className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">{fmtMoney(totals['1_10'])}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase">11–30 Days</div>
-          <div className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">{fmtMoney(totals['11_30'])}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase">31–60 Days</div>
-          <div className="text-base font-bold text-amber-700 dark:text-amber-400 mt-0.5">{fmtMoney(totals['31_60'])}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase">61–90 / 90+</div>
-          <div className="text-base font-bold text-rose-700 dark:text-rose-400 mt-0.5">{fmtMoney((totals['61_90'] || 0) + (totals['90_plus'] || 0))}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase">Collected</div>
-          <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">{fmtMoney(totals.collected)}</div>
-        </div>
-        <div className="bg-brand-800 text-white rounded-xl p-3">
-          <div className="text-[11px] font-semibold text-blue-100 uppercase">AR Balance</div>
-          <div className="text-base font-bold mt-0.5">{fmtMoney(totals.balance)}</div>
-        </div>
-      </div>
+            <select
+              value={selMonth}
+              onChange={(e) => setMonth(`${selYear}-${e.target.value}`)}
+              className="ar-select"
+              aria-label="Select Month"
+            >
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
 
-      {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 shadow-sm flex flex-wrap gap-3 items-center justify-between">
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter pharmacy name..."
-          className="flex-1 min-w-[220px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
-        />
-        <button
-          type="button"
-          onClick={() => setOnlyNeedsReview((v) => !v)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
-            onlyNeedsReview
-              ? 'bg-amber-600 border-amber-600 text-white'
-              : 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300'
-          }`}
-        >
-          <AlertTriangle className="w-3.5 h-3.5" /> Needs Review ({reviewCount})
-        </button>
-      </div>
+            <select
+              value={String(selYear)}
+              onChange={(e) => setMonth(`${e.target.value}-${selMonth}`)}
+              className="ar-select"
+              aria-label="Select Year"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={String(y)}>
+                  {y}
+                </option>
+              ))}
+            </select>
 
-      {/* Matrix Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-x-auto">
-        <table className="w-full text-xs text-left">
-          <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-600 dark:text-slate-400 uppercase">
-            <tr>
-              <th className="px-4 py-3">Pharmacy</th>
-              <th className="px-3 py-3 text-right">Current</th>
-              <th className="px-3 py-3 text-right">1–10</th>
-              <th className="px-3 py-3 text-right">11–30</th>
-              <th className="px-3 py-3 text-right">31–60</th>
-              <th className="px-3 py-3 text-right">61–90</th>
-              <th className="px-3 py-3 text-right">90+</th>
-              <th className="px-3 py-3 text-right">Total Due</th>
-              <th className="px-3 py-3 text-right">Collected</th>
-              <th className="px-4 py-3 text-right">Balance</th>
-              <th className="px-3 py-3 text-right"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {loading ? (
-              <tr><td colSpan={11} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">Computing monthly aging matrix...</td></tr>
-            ) : !rows.length ? (
-              <tr><td colSpan={11} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">No matching pharmacies for this period.</td></tr>
-            ) : (
-              rows.map((r) => (
-                <tr key={r.pharmacy_key} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                  <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-slate-100">
-                    {r.pharmacy_name}
-                    {r.terms_display && <span className="ml-2 text-[10px] font-normal text-slate-500 dark:text-slate-400">({r.terms_display})</span>}
-                  </td>
-                  <td className="px-3 py-2.5 text-right">{r.current ? fmtMoney(r.current) : '—'}</td>
-                  <td className="px-3 py-2.5 text-right">{r['1_10'] ? fmtMoney(r['1_10']) : '—'}</td>
-                  <td className="px-3 py-2.5 text-right">{r['11_30'] ? fmtMoney(r['11_30']) : '—'}</td>
-                  <td className="px-3 py-2.5 text-right">{r['31_60'] ? fmtMoney(r['31_60']) : '—'}</td>
-                  <td className="px-3 py-2.5 text-right">{r['61_90'] ? fmtMoney(r['61_90']) : '—'}</td>
-                  <td className="px-3 py-2.5 text-right text-rose-700 dark:text-rose-400">{r['90_plus'] ? fmtMoney(r['90_plus']) : '—'}</td>
-                  <td className="px-3 py-2.5 text-right font-semibold">{fmtMoney(r.total_due)}</td>
-                  <td className="px-3 py-2.5 text-right text-emerald-700 dark:text-emerald-400">{fmtMoney(r.collected)}</td>
-                  <td className="px-4 py-2.5 text-right font-bold text-slate-900 dark:text-slate-100">{fmtMoney(r.balance)}</td>
-                  <td className="px-3 py-2.5 text-right">
+            <button
+              type="button"
+              onClick={() => setMonth((prev) => shiftMonth(prev, 1))}
+              className="cust-btn cust-btn--secondary cust-btn--sm"
+              title="Next Month"
+              aria-label="Next Month"
+            >
+              <ChevronRight />
+            </button>
+          </div>
+
+          <div className="ar-period-meta">
+            <span
+              className={`ar-status-pill ${isClosed ? 'ar-status-pill--closed' : 'ar-status-pill--open'}`}
+              title={isClosed && closedTitleInfo ? `Closed (${closedTitleInfo})` : undefined}
+            >
+              {isClosed ? <Lock /> : <Unlock />}
+              <span>{isClosed ? 'Closed & Frozen' : 'Open Period'}</span>
+            </span>
+
+            <span className="ar-asof-pill">
+              <Calendar />
+              <span>
+                As of {report?.as_of_date || '--'} ({report?.timezone || 'America/New_York'})
+              </span>
+            </span>
+
+            {!isClosed && perms.can_close_month && (
+              <button
+                type="button"
+                disabled={busyPeriod}
+                onClick={handleCloseMonth}
+                className="cust-btn cust-btn--sm ar-btn--dark"
+              >
+                <Lock />
+                <span>Close Month</span>
+              </button>
+            )}
+
+            {isClosed && perms.can_reopen_month && (
+              <button
+                type="button"
+                onClick={() => setReopenOpen(true)}
+                className="cust-btn cust-btn--danger cust-btn--sm"
+              >
+                <Unlock />
+                <span>Reopen Month</span>
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* Needs Review Exclusion Banner */}
+        {reviewCount > 0 && (
+          <div className="ar-review-banner" role="status">
+            <div className="ar-review-banner__left">
+              <span className="ar-review-banner__icon" aria-hidden="true">
+                <AlertTriangle />
+              </span>
+              <div>
+                <div className="ar-review-banner__title">
+                  {reviewCount.toLocaleString()} unreadable/flagged {reviewCount === 1 ? 'invoice' : 'invoices'}
+                  {report?.needs_review?.total_amount
+                    ? ` totaling ${fmtMoney(report.needs_review.total_amount)}`
+                    : ''}{' '}
+                  (excluded from aging)
+                </div>
+                <div className="ar-review-banner__sub">
+                  These items are excluded from the aging buckets until reviewed.
+                  {typeof report?.needs_review?.terms_not_set_count === 'number' &&
+                    report.needs_review.terms_not_set_count > 0
+                    ? ` Also ${report.needs_review.terms_not_set_count.toLocaleString()} active customer(s) currently without payment terms.`
+                    : ''}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyNeedsReview((v) => !v)}
+              className="cust-btn cust-btn--review cust-btn--sm"
+            >
+              <Eye />
+              <span>{onlyNeedsReview ? 'Show All Pharmacies' : 'Filter Needs Review'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Overview Row: Summary Report + 2x2 KPI Grid */}
+        <section className="ar-overview-row" aria-label="Aging Summary Report and Totals">
+          <div className="ar-summary-card">
+            <div className="ar-summary-card__head">
+              <span className="ar-summary-card__title">
+                <span className="ar-summary-icon" aria-hidden="true">
+                  <Table2 />
+                </span>
+                <span>Summary Report</span>
+                {hasActiveFilters && <span className="ar-summary-filtered-pill">Filtered</span>}
+              </span>
+
+              <a
+                href={agingService.summaryPdfUrl(month)}
+                target="_blank"
+                rel="noreferrer"
+                className="cust-btn cust-btn--secondary cust-btn--sm"
+                title="Export Summary Report PDF"
+              >
+                <FileText className="ar-pdf-icon" />
+                <span>Summary PDF</span>
+              </a>
+            </div>
+
+            <div className="ar-summary-table-wrap">
+              <table className="ar-summary-table" aria-label="Medical General Products AR Summary">
+                <thead>
+                  <tr className="ar-sum-header">
+                    <th colSpan={3} className="cust-allow-upper">
+                      MEDICAL GENERAL PRODUCTS
+                    </th>
+                  </tr>
+                  <tr className="ar-sum-subhead">
+                    <th />
+                    <th colSpan={2}>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="ar-sum-bucket">
+                    <td>Current</td>
+                    <td colSpan={2}>{fmtMoney(sumCurrent)}</td>
+                  </tr>
+                  <tr className="ar-sum-bucket">
+                    <td>1-30</td>
+                    <td colSpan={2}>{fmtMoney(sum1To30)}</td>
+                  </tr>
+                  <tr className="ar-sum-bucket">
+                    <td>30 +</td>
+                    <td colSpan={2}>{fmtMoney(sum30Plus)}</td>
+                  </tr>
+                  <tr className="ar-sum-total-ar">
+                    <td>Total AR ({monthShort})</td>
+                    <td colSpan={2}>{fmtMoney(sumTotalAr)}</td>
+                  </tr>
+                  <tr className="ar-sum-collections">
+                    <td>Collections</td>
+                    <td>{fmtMoney(sumCollections)}</td>
+                    <td>{sumCollectionPct.toFixed(2)}%</td>
+                  </tr>
+                  <tr className="ar-sum-balance">
+                    <td>AR Balance</td>
+                    <td colSpan={2}>{fmtMoney(sumArBalance)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="ar-kpi-grid" aria-label="Aging summary totals">
+            <div className="ar-kpi-card ar-kpi-card--pharmacies">
+              <div className="ar-kpi-head">
+                <span className="ar-kpi-label">Pharmacies Shown</span>
+                <span className="ar-kpi-icon ar-kpi-icon--indigo" aria-hidden="true">
+                  <Building2 />
+                </span>
+              </div>
+              <span className="ar-kpi-val ar-kpi-val--blue">{rows.length.toLocaleString()}</span>
+            </div>
+
+            <div className="ar-kpi-card ar-kpi-card--due">
+              <div className="ar-kpi-head">
+                <span className="ar-kpi-label">Total Due</span>
+                <span className="ar-kpi-icon ar-kpi-icon--blue" aria-hidden="true">
+                  <Receipt />
+                </span>
+              </div>
+              <span className="ar-kpi-val">{fmtMoney(visibleTotals.total_due)}</span>
+            </div>
+
+            <div className="ar-kpi-card ar-kpi-card--collected">
+              <div className="ar-kpi-head">
+                <span className="ar-kpi-label">Collected</span>
+                <span className="ar-kpi-icon ar-kpi-icon--emerald" aria-hidden="true">
+                  <CheckCircle2 />
+                </span>
+              </div>
+              <span className="ar-kpi-val ar-kpi-val--green">{fmtMoney(visibleTotals.collected)}</span>
+            </div>
+
+            <div className="ar-kpi-card ar-kpi-card--balance">
+              <div className="ar-kpi-head">
+                <span className="ar-kpi-label">Balance</span>
+                <span className="ar-kpi-icon ar-kpi-icon--rose" aria-hidden="true">
+                  <Wallet />
+                </span>
+              </div>
+              <span className="ar-kpi-val ar-kpi-val--red">{fmtMoney(visibleTotals.balance)}</span>
+            </div>
+          </div>
+        </section>
+
+        {/* Main Aging Schedule Card */}
+        <section className="cust-card ar-card" aria-labelledby="arScheduleTitle">
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon" aria-hidden="true">
+                <CalendarRange />
+              </span>
+              <div>
+                <h2 id="arScheduleTitle" className="cust-card-title">
+                  Monthly Pharmacy Aging Schedule (Terms-Based)
+                </h2>
+              </div>
+              <span className="cust-count-pill">{loading ? 'Loading...' : countPillText}</span>
+            </div>
+
+            <div className="cust-card-head__right">
+              <div className="ar-legend" aria-label="Row Highlight Legend">
+                <span className="ar-legend-item">
+                  <span className="ar-legend-swatch ar-legend-swatch--green" /> Balance &gt; $0
+                </span>
+                <span className="ar-legend-item">
+                  <span className="ar-legend-swatch ar-legend-swatch--yellow" /> Multiple Buckets
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search pharmacy name..."
+                aria-label="Search pharmacy name"
+                className="cust-input"
+              />
+            </div>
+
+            <div className="ar-quick-pills" role="group" aria-label="Quick filters">
+              <button
+                type="button"
+                onClick={() => setQuickFilter('all')}
+                className={`cust-chip ${quickFilter === 'all' ? 'cust-chip--active' : ''}`}
+              >
+                <span>All Pharmacies</span>
+                <span className="cust-chip__count">{quickCounts.all}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickFilter('nonzero_balance')}
+                className={`cust-chip ${quickFilter === 'nonzero_balance' ? 'cust-chip--active' : ''}`}
+              >
+                <span className="cust-chip__dot" style={{ background: '#22c55e' }} />
+                <span>Balance &gt; $0</span>
+                <span className="cust-chip__count">{quickCounts.nonzero_balance}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickFilter('multi_bucket')}
+                className={`cust-chip ${quickFilter === 'multi_bucket' ? 'cust-chip--active' : ''}`}
+              >
+                <span className="cust-chip__dot" style={{ background: '#eab308' }} />
+                <span>Multiple Buckets</span>
+                <span className="cust-chip__count">{quickCounts.multi_bucket}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickFilter('nonzero_due')}
+                className={`cust-chip ${quickFilter === 'nonzero_due' ? 'cust-chip--active' : ''}`}
+              >
+                <span>With Invoices (&gt; $0)</span>
+                <span className="cust-chip__count">{quickCounts.nonzero_due}</span>
+              </button>
+              {quickCounts.with_cm > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setQuickFilter('with_cm')}
+                  className={`cust-chip ${quickFilter === 'with_cm' ? 'cust-chip--active' : ''}`}
+                >
+                  <span>With Credit Memo</span>
+                  <span className="cust-chip__count">{quickCounts.with_cm}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="cust-table-scroll ar-table-scroll">
+            <table className="cust-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th>
                     <button
                       type="button"
-                      onClick={() => openPharmacy(r.pharmacy_key)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 font-semibold hover:bg-blue-100 dark:hover:bg-brand-900/60"
+                      onClick={() => toggleSort('pharmacy_name')}
+                      className={`ar-sort-btn ${sortCol === 'pharmacy_name' ? 'ar-sort-btn--active' : ''}`}
                     >
-                      <Eye className="w-3.5 h-3.5" /> Invoices
+                      <span>Pharmacy</span>
+                      {renderSortIcon('pharmacy_name')}
                     </button>
-                  </td>
+                  </th>
+                  {[
+                    { key: 'current', label: 'Current' },
+                    { key: '1_10', label: '1–10' },
+                    { key: '11_30', label: '11–30' },
+                    { key: '31_60', label: '31–60' },
+                    { key: '61_90', label: '61–90' },
+                    { key: '90_plus', label: '90+' },
+                    { key: 'total_due', label: 'Total Due' },
+                    { key: 'collected', label: 'Collected' },
+                    { key: 'balance', label: 'Balance' },
+                  ].map((col) => (
+                    <th key={col.key} className="cust-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(col.key)}
+                        className={`ar-sort-btn ${sortCol === col.key ? 'ar-sort-btn--active' : ''}`}
+                      >
+                        <span>{col.label}</span>
+                        {renderSortIcon(col.key)}
+                      </button>
+                    </th>
+                  ))}
+                  <th className="cust-center">Status</th>
+                  <th className="cust-right">Actions</th>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              </thead>
+
+              <tbody>
+                {loading ? (
+                  <>
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <tr key={`skel-${idx}`}>
+                        <td><span className="cust-skel-bar" style={{ width: '72%' }} /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" /></td>
+                        <td><span className="cust-skel-bar" style={{ width: 32, marginLeft: 'auto' }} /></td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td colSpan={12} className="cust-empty-cell">
+                        <div className="cust-empty-box">Computing monthly aging matrix...</div>
+                      </td>
+                    </tr>
+                  </>
+                ) : !rows.length ? (
+                  <tr>
+                    <td colSpan={12} className="cust-empty-cell">
+                      <div className="cust-empty-box">No matching pharmacies for this period.</div>
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((r) => {
+                    const bal = Number(r.balance || 0);
+                    const hasPositiveBal = bal > 0.004;
+                    const multiBucket = isMultiBucketRow(r);
+                    const cmCount = Number(r.credit_memo_count || 0);
+                    const cmTotal = Number(r.credit_memo_total || 0);
+                    const netAfterCm =
+                      r.net_balance_after_cm != null ? Number(r.net_balance_after_cm) : bal - cmTotal;
+
+                    const rowClasses = ['ar-row-clickable'];
+                    if (hasPositiveBal) rowClasses.push('cust-row--green');
+                    if (multiBucket) rowClasses.push('cust-row--yellow');
+
+                    const balClass =
+                      bal > 0.004
+                        ? 'ar-cell-balance ar-cell-balance--owed'
+                        : bal < -0.004
+                          ? 'ar-cell-balance ar-cell-balance--credit'
+                          : 'ar-cell-balance';
+
+                    return (
+                      <tr
+                        key={r.pharmacy_key}
+                        className={rowClasses.join(' ')}
+                        onClick={() => openPharmacy(r.pharmacy_key)}
+                        title={`Click to view monthly invoice drilldown for ${r.pharmacy_name}`}
+                      >
+                        <td>
+                          <div className="cust-pharm-name">{r.pharmacy_name}</div>
+                          {(r.terms_display || cmCount > 0) && (
+                            <div className="ar-pharm-meta">
+                              {r.terms_display && (
+                                <span className="cust-no-chip ar-terms-chip">{r.terms_display}</span>
+                              )}
+                              {cmCount > 0 && (
+                                <span
+                                  className="ar-cm-pill"
+                                  title={`${cmCount} credit memo(s) on file as of report date`}
+                                >
+                                  CM ({cmCount}): -{fmtMoney(cmTotal)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {r.row_notes_text && <span className="ar-row-note">{r.row_notes_text}</span>}
+                        </td>
+
+                        <td className="cust-right cust-num">
+                          {r.current ? fmtMoney(r.current) : <span className="cust-empty-dash">—</span>}
+                        </td>
+                        <td className="cust-right cust-num">
+                          {r['1_10'] ? fmtMoney(r['1_10']) : <span className="cust-empty-dash">—</span>}
+                        </td>
+                        <td className="cust-right cust-num">
+                          {r['11_30'] ? fmtMoney(r['11_30']) : <span className="cust-empty-dash">—</span>}
+                        </td>
+                        <td className="cust-right cust-num">
+                          {r['31_60'] ? fmtMoney(r['31_60']) : <span className="cust-empty-dash">—</span>}
+                        </td>
+                        <td className="cust-right cust-num">
+                          {r['61_90'] ? fmtMoney(r['61_90']) : <span className="cust-empty-dash">—</span>}
+                        </td>
+                        <td className="cust-right cust-num ar-cell-overdue">
+                          {r['90_plus'] ? fmtMoney(r['90_plus']) : <span className="cust-empty-dash">—</span>}
+                        </td>
+                        <td className="cust-right cust-num ar-cell-due">{fmtMoney(r.total_due)}</td>
+                        <td className="cust-right cust-num ar-cell-collected">{fmtMoney(r.collected)}</td>
+                        <td className={`cust-right cust-num ${balClass}`}>
+                          {fmtMoney(r.balance)}
+                          {cmTotal > 0.004 && (
+                            <span className="ar-cm-net">Net after CM: {fmtMoney(netAfterCm)}</span>
+                          )}
+                        </td>
+                        <td className="cust-center">
+                          <StatusBadge status={getRowStatus(r)} />
+                        </td>
+                        <td className="cust-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="cust-row-actions">
+                            <button
+                              type="button"
+                              onClick={() => openPharmacy(r.pharmacy_key)}
+                              className="cust-icon-btn"
+                              title={`View invoices for ${r.pharmacy_name}`}
+                              aria-label={`View invoices for ${r.pharmacy_name}`}
+                            >
+                              <Eye />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+
+              {!loading && rows.length > 0 && (
+                <tfoot>
+                  <tr>
+                    <td>GRAND TOTAL</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals.current)}</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals['1_10'])}</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals['11_30'])}</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals['31_60'])}</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals['61_90'])}</td>
+                    <td className="cust-right cust-num ar-cell-overdue">{fmtMoney(visibleTotals['90_plus'])}</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals.total_due)}</td>
+                    <td className="cust-right cust-num ar-cell-collected">{fmtMoney(visibleTotals.collected)}</td>
+                    <td className="cust-right cust-num">{fmtMoney(visibleTotals.balance)}</td>
+                    <td />
+                    <td />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </section>
       </div>
 
       {/* Pharmacy Invoice Breakdown Modal */}
@@ -289,89 +944,490 @@ export const AgingReportPage: React.FC = () => {
           setDetailLoading(false);
         }}
         title={detailPharmacy?.pharmacy_name || 'Pharmacy Breakdown'}
+        subtitle={
+          detailPharmacy
+            ? `${report?.month_label || month} • As of ${report?.as_of_date || '--'} (${report?.timezone || 'America/New_York'})`
+            : 'Loading invoice allocations...'
+        }
         size="xl"
+        icon={<Building2 />}
+        tone="indigo"
+        footer={
+          <button
+            type="button"
+            onClick={() => {
+              setDetailPharmacy(null);
+              setDetailLoading(false);
+            }}
+            className="cust-btn cust-btn--secondary"
+          >
+            Close
+          </button>
+        }
       >
         {detailLoading ? (
-          <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">Loading invoice allocations...</div>
+          <div className="space-y-3 py-4">
+            <span className="cust-skel-bar" style={{ width: '48%' }} />
+            <span className="cust-skel-bar" />
+            <span className="cust-skel-bar" />
+            <div className="cust-empty-box">Loading invoice allocations...</div>
+          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="px-3 py-2">Invoice #</th>
-                  <th className="px-3 py-2">Date</th>
-                  <th className="px-3 py-2">Due Date</th>
-                  <th className="px-3 py-2 text-right">Age (d)</th>
-                  <th className="px-3 py-2 text-right">Invoice Amt</th>
-                  <th className="px-3 py-2 text-right">Paid</th>
-                  <th className="px-3 py-2 text-right">Balance</th>
-                  <th className="px-3 py-2 text-right"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {(detailPharmacy?.invoices || []).map((inv: any) => (
-                  <tr key={inv.mgptracker_id || inv.inv_no}>
-                    <td className="px-3 py-2 font-mono font-semibold">{inv.inv_no}</td>
-                    <td className="px-3 py-2">{inv.invoice_date}</td>
-                    <td className="px-3 py-2">{inv.due_date}</td>
-                    <td className="px-3 py-2 text-right">{inv.age_days ?? '—'}</td>
-                    <td className="px-3 py-2 text-right">{fmtMoney(inv.total_amount)}</td>
-                    <td className="px-3 py-2 text-right text-emerald-700 dark:text-emerald-400">{fmtMoney(inv.collected_amount)}</td>
-                    <td className="px-3 py-2 text-right font-bold">{fmtMoney(inv.balance)}</td>
-                    <td className="px-3 py-2 text-right">
-                      {perms.can_override_due_date && inv.mgptracker_id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOverrideReason('');
-                            setOverrideModal({
-                              open: true,
-                              trackerId: inv.mgptracker_id,
-                              invNo: inv.inv_no,
-                              due: inv.due_date || '',
-                            });
-                          }}
-                          className="text-brand-600 dark:text-brand-400 hover:underline font-semibold"
-                        >
-                          Override Due
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div>
+            {detailPharmacy && detailPharmacy.total_due != null && (
+              <div className="ar-mini-grid">
+                <div className="ar-mini-stat">
+                  <span>Current</span>
+                  <strong>{fmtMoney(detailPharmacy.current)}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>1–10 Days</span>
+                  <strong>{fmtMoney(detailPharmacy['1_10'])}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>11–30 Days</span>
+                  <strong>{fmtMoney(detailPharmacy['11_30'])}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>31–60 Days</span>
+                  <strong>{fmtMoney(detailPharmacy['31_60'])}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>61–90 Days</span>
+                  <strong>{fmtMoney(detailPharmacy['61_90'])}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>90+ Days</span>
+                  <strong>{fmtMoney(detailPharmacy['90_plus'])}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>Total Due</span>
+                  <strong>{fmtMoney(detailPharmacy.total_due)}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>Collected</span>
+                  <strong>{fmtMoney(detailPharmacy.collected)}</strong>
+                </div>
+                <div className="ar-mini-stat">
+                  <span>Balance</span>
+                  <strong>{fmtMoney(detailPharmacy.balance)}</strong>
+                </div>
+                {detailCmCount > 0 && (
+                  <>
+                    <div className="ar-mini-stat ar-mini-stat--cm">
+                      <span>Credit Memos</span>
+                      <strong>-{fmtMoney(detailCmTotal)}</strong>
+                    </div>
+                    <div className="ar-mini-stat ar-mini-stat--net">
+                      <span>Net After CM</span>
+                      <strong>{fmtMoney(detailNetAfterCm)}</strong>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {detailCmCount > 0 && (
+              <div className="ar-cm-banner">
+                <div className="ar-cm-banner__left">
+                  <span className="ar-cm-banner__icon" aria-hidden="true">
+                    <Banknote />
+                  </span>
+                  <div>
+                    <div className="ar-cm-banner__title">
+                      {detailCmCount} Credit {detailCmCount === 1 ? 'Memo' : 'Memos'} on file totaling -
+                      {fmtMoney(detailCmTotal)}
+                    </div>
+                    <div className="ar-cm-banner__sub">
+                      AR Balance ({fmtMoney(detailPharmacy?.balance)}) minus Credit Memos (-
+                      {fmtMoney(detailCmTotal)}) = Net Balance {fmtMoney(detailNetAfterCm)}
+                    </div>
+                  </div>
+                </div>
+                {hasExtraDetailTabs && (
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('credit_memos')}
+                    className="cust-btn cust-btn--review cust-btn--sm"
+                  >
+                    <span>View Credit Memos</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {hasExtraDetailTabs && (
+              <div className="cust-tabs ar-modal-tabs-bar" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'invoices'}
+                  onClick={() => setDetailTab('invoices')}
+                  className={`cust-tab ${detailTab === 'invoices' ? 'cust-tab--active' : ''}`}
+                >
+                  <span>Invoices in Report</span>
+                  <span className="cust-tab__count">{(detailPharmacy?.invoices || []).length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'future'}
+                  onClick={() => setDetailTab('future')}
+                  className={`cust-tab ${detailTab === 'future' ? 'cust-tab--active' : ''}`}
+                >
+                  <span>Not Yet Due</span>
+                  <span className="cust-tab__count">{(detailPharmacy?.future_invoices || []).length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'payments'}
+                  onClick={() => setDetailTab('payments')}
+                  className={`cust-tab ${detailTab === 'payments' ? 'cust-tab--active' : ''}`}
+                >
+                  <span>Collected Payments</span>
+                  <span className="cust-tab__count">{(detailPharmacy?.payments || []).length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'credit_memos'}
+                  onClick={() => setDetailTab('credit_memos')}
+                  className={`cust-tab ${detailTab === 'credit_memos' ? 'cust-tab--active' : ''}`}
+                >
+                  <span>Credit Memos</span>
+                  <span className="cust-tab__count">{(detailPharmacy?.credit_memos || []).length}</span>
+                </button>
+              </div>
+            )}
+
+            {detailTab === 'invoices' && (
+              <div className="cust-table-scroll">
+                <table className="cust-table">
+                  <thead>
+                    <tr className="cust-col-row">
+                      <th>Invoice #</th>
+                      <th>Date</th>
+                      <th>Due Date</th>
+                      <th className="cust-right">Age (d)</th>
+                      <th className="cust-right">Invoice Amt</th>
+                      <th className="cust-right">Paid</th>
+                      <th className="cust-right">Balance</th>
+                      <th className="cust-center">Status</th>
+                      <th className="cust-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!(detailPharmacy?.invoices || []).length ? (
+                      <tr>
+                        <td colSpan={9} className="cust-empty-cell">
+                          <div className="cust-empty-box">No invoices active in this month&apos;s report.</div>
+                        </td>
+                      </tr>
+                    ) : (
+                      (detailPharmacy?.invoices || []).map((inv: any) => {
+                        const invAmt = inv.total_amount ?? inv.open_amount ?? inv.amount ?? 0;
+                        const invPaid = inv.collected_amount ?? inv.paid_in_month ?? 0;
+                        const invBal = inv.balance ?? inv.remaining_balance ?? 0;
+                        const invStatus =
+                          inv.paid_status ||
+                          (Number(invBal) <= 0.004 && Number(invAmt) > 0 ? 'PAID' : 'UNPAID');
+
+                        return (
+                          <tr key={inv.mgptracker_id || inv.inv_no}>
+                            <td>
+                              <span className="cust-no-chip cust-mono">{inv.inv_no || '—'}</span>
+                            </td>
+                            <td>{inv.invoice_date ?? inv.date ?? '—'}</td>
+                            <td>
+                              {inv.due_date || '—'}
+                              {inv.is_due_overridden && inv.base_due_date && (
+                                <span className="ar-override-note">Orig: {inv.base_due_date}</span>
+                              )}
+                            </td>
+                            <td className="cust-right cust-num">{inv.age_days ?? '—'}</td>
+                            <td className="cust-right cust-num">{fmtMoney(invAmt)}</td>
+                            <td className="cust-right cust-num ar-cell-collected">{fmtMoney(invPaid)}</td>
+                            <td className="cust-right cust-num ar-cell-balance">{fmtMoney(invBal)}</td>
+                            <td className="cust-center">
+                              <StatusBadge status={invStatus} />
+                            </td>
+                            <td className="cust-right">
+                              {perms.can_override_due_date && inv.mgptracker_id ? (
+                                <div className="cust-row-actions">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOverrideReason('');
+                                      setOverrideModal({
+                                        open: true,
+                                        trackerId: inv.mgptracker_id,
+                                        invNo: inv.inv_no,
+                                        due: inv.due_date || '',
+                                      });
+                                    }}
+                                    className="cust-icon-btn cust-icon-btn--warning"
+                                    title="Override Due Date"
+                                    aria-label={`Override due date for ${inv.inv_no}`}
+                                  >
+                                    <CalendarClock />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="cust-empty-dash">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {detailTab === 'future' && (
+              <div className="cust-table-scroll">
+                <table className="cust-table">
+                  <thead>
+                    <tr className="cust-col-row">
+                      <th>Invoice #</th>
+                      <th>Date</th>
+                      <th>Terms</th>
+                      <th>Due Date</th>
+                      <th className="cust-right">Amount</th>
+                      <th>Appears In</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!(detailPharmacy?.future_invoices || []).length ? (
+                      <tr>
+                        <td colSpan={6} className="cust-empty-cell">
+                          <div className="cust-empty-box">No future-dated invoices pending entry.</div>
+                        </td>
+                      </tr>
+                    ) : (
+                      (detailPharmacy?.future_invoices || []).map((finv: any) => (
+                        <tr key={finv.mgptracker_id || finv.inv_no}>
+                          <td>
+                            <span className="cust-no-chip cust-mono">{finv.inv_no || '—'}</span>
+                          </td>
+                          <td>{finv.date ?? finv.invoice_date ?? '—'}</td>
+                          <td>{finv.terms_display || finv.terms_label || 'NET30'}</td>
+                          <td>{finv.due_date || '—'}</td>
+                          <td className="cust-right cust-num">{fmtMoney(finv.amount ?? finv.total_amount ?? 0)}</td>
+                          <td>
+                            <StatusBadge status="OPEN" />
+                            <span className="cust-sub">
+                              {(finv.tags && finv.tags[0]) ||
+                                (finv.orig_month_label || finv.orig_month
+                                  ? `Appears in ${finv.orig_month_label || finv.orig_month}`
+                                  : '')}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {detailTab === 'payments' && (
+              <div className="cust-table-scroll">
+                <table className="cust-table">
+                  <thead>
+                    <tr className="cust-col-row">
+                      <th>Payment Date</th>
+                      <th>Invoice #</th>
+                      <th className="cust-right">Amount</th>
+                      <th>Card / Digits</th>
+                      <th>Transaction #</th>
+                      <th className="cust-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!(detailPharmacy?.payments || []).length ? (
+                      <tr>
+                        <td colSpan={6} className="cust-empty-cell">
+                          <div className="cust-empty-box">No collected payments applied in this month.</div>
+                        </td>
+                      </tr>
+                    ) : (
+                      (detailPharmacy?.payments || []).map((pay: any, idx: number) => (
+                        <tr key={pay.proc_trackerid || `${pay.trans_number}-${idx}`}>
+                          <td>{pay.date || '—'}</td>
+                          <td>
+                            <span className="cust-no-chip cust-mono">{pay.inv_number || '—'}</span>
+                          </td>
+                          <td className="cust-right cust-num ar-cell-collected">{fmtMoney(pay.amount)}</td>
+                          <td>{pay.ccdigit || '—'}</td>
+                          <td className="cust-mono">{pay.trans_number || '—'}</td>
+                          <td className="cust-center">
+                            <StatusBadge status={pay.status || 'PAID'} />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {detailTab === 'credit_memos' && (
+              <div className="cust-table-scroll">
+                <table className="cust-table">
+                  <thead>
+                    <tr className="cust-col-row">
+                      <th>Credit No.</th>
+                      <th>Date</th>
+                      <th>Recorded Pharmacy</th>
+                      <th className="cust-right">Credit Amount</th>
+                      <th>Uploaded By</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!(detailPharmacy?.credit_memos || []).length ? (
+                      <tr>
+                        <td colSpan={5} className="cust-empty-cell">
+                          <div className="cust-empty-box">No credit memos recorded for this period.</div>
+                        </td>
+                      </tr>
+                    ) : (
+                      (detailPharmacy?.credit_memos || []).map((cm: any) => (
+                        <tr key={cm.creditmemo_id || cm.credit_no}>
+                          <td>
+                            <span className="cust-no-chip cust-mono">
+                              {cm.credit_no || `CM-${cm.creditmemo_id}`}
+                            </span>
+                          </td>
+                          <td>{cm.date || '—'}</td>
+                          <td>{cm.pharmacy_name || detailPharmacy?.pharmacy_name || '—'}</td>
+                          <td className="cust-right cust-num">-{fmtMoney(cm.balance_credit)}</td>
+                          <td>{cm.uploaded_by || '—'}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </Modal>
 
       {/* Reopen Month Universal Password Modal */}
-      <Modal open={reopenOpen} onClose={() => setReopenOpen(false)} title={`Reopen ${report?.month_label || month}`} size="sm">
-        <form onSubmit={handleReopenMonth} className="space-y-4">
-          <input
-            type="password"
-            required
-            placeholder="Universal Password"
-            value={universalPwd}
-            onChange={(e) => setUniversalPwd(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setReopenOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={busyPeriod} className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">Reopen Month</button>
+      <Modal
+        open={reopenOpen}
+        onClose={() => setReopenOpen(false)}
+        title={`Reopen ${report?.month_label || month}`}
+        subtitle="Enter Universal Password to unlock this closed accounting period"
+        size="sm"
+        icon={<Unlock />}
+        tone="amber"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setReopenOpen(false)}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reopen-month-form"
+              disabled={busyPeriod}
+              className="cust-btn cust-btn--amber"
+            >
+              Reopen Month
+            </button>
+          </>
+        }
+      >
+        <form id="reopen-month-form" onSubmit={handleReopenMonth} className="space-y-4">
+          <div className="cust-warning-banner">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Reopening unlocks the frozen snapshot for <strong>{report?.month_label || month}</strong> and
+              allows live recalculations.
+            </span>
+          </div>
+
+          <div>
+            <label htmlFor="ar-universal-pwd" className="cust-label">
+              Universal Password <span className="cust-req">*</span>
+            </label>
+            <input
+              id="ar-universal-pwd"
+              type="password"
+              required
+              placeholder="Universal Password"
+              value={universalPwd}
+              onChange={(e) => setUniversalPwd(e.target.value)}
+              className="cust-input"
+              autoFocus
+            />
           </div>
         </form>
       </Modal>
 
       {/* Override Due Date Modal */}
-      <Modal open={overrideModal.open} onClose={() => setOverrideModal({ open: false, trackerId: 0, invNo: '', due: '' })} title={`Override Due Date (${overrideModal.invNo})`} size="sm">
-        <form onSubmit={handleOverrideDue} className="space-y-3 text-sm">
-          <input type="date" value={overrideModal.due} onChange={(e) => setOverrideModal((p) => ({ ...p, due: e.target.value }))} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-          <input type="text" required placeholder="Reason for audit log *" value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setOverrideModal({ open: false, trackerId: 0, invNo: '', due: '' })} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={busyPeriod} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800">Save Override</button>
+      <Modal
+        open={overrideModal.open}
+        onClose={() => setOverrideModal({ open: false, trackerId: 0, invNo: '', due: '' })}
+        title={`Override Due Date (${overrideModal.invNo})`}
+        subtitle="Adjust invoice due date with a mandatory audit log reason"
+        size="sm"
+        icon={<CalendarClock />}
+        tone="indigo"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setOverrideModal({ open: false, trackerId: 0, invNo: '', due: '' })}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="override-due-form"
+              disabled={busyPeriod}
+              className="cust-btn cust-btn--primary"
+            >
+              Save Override
+            </button>
+          </>
+        }
+      >
+        <form id="override-due-form" onSubmit={handleOverrideDue} className="space-y-4">
+          <div>
+            <label htmlFor="ar-override-due" className="cust-label">
+              New Due Date
+            </label>
+            <input
+              id="ar-override-due"
+              type="date"
+              value={overrideModal.due}
+              onChange={(e) => setOverrideModal((p) => ({ ...p, due: e.target.value }))}
+              className="cust-input"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="ar-override-reason" className="cust-label">
+              Reason for Audit Log <span className="cust-req">*</span>
+            </label>
+            <input
+              id="ar-override-reason"
+              type="text"
+              required
+              placeholder="Reason for audit log *"
+              value={overrideReason}
+              onChange={(e) => setOverrideReason(e.target.value)}
+              className="cust-input"
+            />
           </div>
         </form>
       </Modal>

@@ -108,10 +108,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   ].filter((item) => item.show);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition ${
-      isActive
-        ? 'bg-brand-800 text-white shadow-sm'
-        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+    `flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition ${isActive
+      ? 'bg-brand-800 text-white shadow-sm'
+      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
     }`;
 
   return (
@@ -265,9 +264,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                         <div
                           key={n.notif_id}
                           onClick={() => markNotifRead(n.notif_id)}
-                          className={`p-3 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/70 ${
-                            n.is_read ? 'opacity-70' : 'bg-blue-50/40 dark:bg-brand-950/40'
-                          }`}
+                          className={`p-3 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/70 ${n.is_read ? 'opacity-70' : 'bg-blue-50/40 dark:bg-brand-950/40'
+                            }`}
                         >
                           <div className="font-semibold text-slate-800 dark:text-slate-100">{n.title}</div>
                           <div className="text-slate-600 dark:text-slate-300 mt-0.5">{n.message}</div>
@@ -336,7 +334,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">{children}</main>
+        <main className="flex-1 w-full min-w-0 mdash-canvas">{children}</main>
       </div>
 
       <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />

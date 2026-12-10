@@ -1,11 +1,51 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Upload, FileDown, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  DollarSign,
+  FileCheck2,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
+  Paperclip,
+  ReceiptText,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { creditMemoService, erpService } from '../../services';
 import { fmtDate, fmtMoney } from '../../lib/format';
 import { useToast } from '../../context/ToastContext';
 import { Pagination } from '../../components/Pagination';
 import { Modal } from '../../components/Modal';
+import { StatusBadge } from '../../components/StatusBadge';
 import type { CustomerRow } from '../../types';
+import './credit-memos.css';
+
+interface DeleteTarget {
+  creditmemo_id: number;
+  credit_no: string;
+  pharmacy_name: string;
+  date?: string;
+  balance_credit?: string | number;
+}
+
+function getInitials(name?: string | null): string {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!parts.length) return 'CM';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function parseBalance(val: unknown): number {
+  const cleaned = String(val ?? '0').replace(/,/g, '').trim();
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
 
 export const CreditMemosPage: React.FC = () => {
   const { notify } = useToast();
@@ -21,6 +61,9 @@ export const CreditMemosPage: React.FC = () => {
   const [custName, setCustName] = useState('');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadRows = useCallback(async () => {
     setLoading(true);
@@ -67,124 +110,514 @@ export const CreditMemosPage: React.FC = () => {
   };
 
   const handleDelete = async (id: number, creditNo: string) => {
-    if (!window.confirm(`Delete Credit Memo ${creditNo}?`)) return;
+    if (!id) return;
+    setDeleting(true);
     try {
       const res = await creditMemoService.deleteRow(id);
       if (res?.success) {
-        notify('Credit memo deleted.', 'success');
+        notify(`Credit memo ${creditNo || `#${id}`} deleted.`, 'success');
+        setDeleteTarget(null);
         loadRows();
       } else {
         notify(res?.message || 'Delete failed.', 'error');
       }
     } catch (err: any) {
       notify(err?.message || 'Delete failed.', 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
+  const openUploadModal = () => {
+    if (!customers.length) {
+      erpService.listCustomers('').then((r) => setCustomers(r?.data || []));
+    }
+    setUploadOpen(true);
+  };
+
+  const clearFilters = () => {
+    setQ('');
+    setPage(1);
+  };
+
+  const stats = useMemo(() => {
+    const pageBalance = rows.reduce((acc, r) => acc + parseBalance(r.balance_credit), 0);
+    const cmCount = rows.filter((r) => Boolean(r.cm_download_url)).length;
+    const irCount = rows.filter((r) => Boolean(r.ir_download_url)).length;
+    return { pageBalance, cmCount, irCount };
+  }, [rows]);
+
+  const hasActiveFilter = q.trim().length > 0;
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Credit Memos &amp; Incident Reports</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Authenticated credit memo downloads &amp; PDF import</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (!customers.length) {
-              erpService.listCustomers('').then((r) => setCustomers(r?.data || []));
-            }
-            setUploadOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800"
-        >
-          <Upload className="w-4 h-4" /> Upload Credit Memo PDF
-        </button>
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <input
-          type="text"
-          value={q}
-          onChange={(e) => {
-            setPage(1);
-            setQ(e.target.value);
-          }}
-          placeholder="Search pharmacy name, credit #, or date..."
-          className="w-full sm:w-96 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
-        />
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-              <tr>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Pharmacy Name</th>
-                <th className="px-4 py-3">Credit #</th>
-                <th className="px-4 py-3 text-right">Balance Credit</th>
-                <th className="px-4 py-3">Files</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {loading ? (
-                <tr><td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
-              ) : !rows.length ? (
-                <tr><td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No credit memos found.</td></tr>
-              ) : (
-                rows.map((r) => (
-                  <tr key={r.creditmemo_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                    <td className="px-4 py-3 text-xs">{fmtDate(r.date)}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.pharmacy_name}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{r.credit_no || '—'}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-amber-700 dark:text-amber-400">{fmtMoney(String(r.balance_credit || '0').replace(/,/g, ''))}</td>
-                    <td className="px-4 py-3 space-x-2 text-xs">
-                      {r.cm_download_url && (
-                        <a href={r.cm_download_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-600 dark:text-brand-400 font-semibold hover:underline">
-                          <FileDown className="w-3.5 h-3.5" /> CM PDF
-                        </a>
-                      )}
-                      {r.ir_download_url && (
-                        <a href={r.ir_download_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline">
-                          <FileDown className="w-3.5 h-3.5" /> IR PDF
-                        </a>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button type="button" onClick={() => handleDelete(r.creditmemo_id, r.credit_no)} className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
-      </div>
-
-      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Credit Memo PDF" size="sm">
-        <form onSubmit={handleUpload} className="space-y-4 text-sm">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Pharmacy *</label>
-            <input type="text" required list="cmCustList" value={custName} onChange={(e) => setCustName(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" placeholder="Start typing pharmacy..." />
-            <datalist id="cmCustList">{customers.map((c) => <option key={c.customer_id} value={c.customer_name} />)}</datalist>
+    <div className="cust-page">
+      <div className="cust-inner">
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <span className="cust-kicker">Receivables &amp; Credits</span>
+            <h1 className="cust-title">Credit Memos &amp; Incident Reports</h1>
+            <p className="cust-subtitle">
+              Authenticated credit memo downloads, balances, and supporting PDF imports
+            </p>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Credit Memo PDF *</label>
-            <input type="file" required accept="application/pdf" onChange={(e) => setPdfFile(e.target.files?.[0] || null)} className="w-full text-xs text-slate-700 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-700 file:bg-slate-50 dark:file:bg-slate-800 file:text-slate-700 dark:file:text-slate-200" />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={uploading} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 disabled:opacity-50">
-              {uploading ? 'Uploading...' : 'Upload'}
+          <div className="cust-actions">
+            <button
+              type="button"
+              onClick={loadRows}
+              disabled={loading}
+              className="cust-btn cust-btn--secondary"
+            >
+              <RefreshCw className={loading ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={openUploadModal}
+              className="cust-btn cust-btn--primary"
+            >
+              <Upload />
+              <span>Upload Credit Memo PDF</span>
             </button>
           </div>
-        </form>
-      </Modal>
+        </header>
+
+        <section className="cust-stat-grid" aria-label="Credit memo summary">
+          <div className="cust-stat">
+            <span className="cust-stat__icon">
+              <ReceiptText />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Total Records</div>
+              <div className="cust-stat__value">{total.toLocaleString()}</div>
+              <div className="cust-stat__hint">
+                {hasActiveFilter ? 'Matching current search' : 'Across credit memo archive'}
+              </div>
+            </div>
+          </div>
+
+          <div className="cust-stat cust-stat--amber">
+            <span className="cust-stat__icon">
+              <DollarSign />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Page Balance Total</div>
+              <div className="cust-stat__value">{fmtMoney(stats.pageBalance)}</div>
+              <div className="cust-stat__hint">
+                Across {rows.length} {rows.length === 1 ? 'row' : 'rows'} on page {page}
+              </div>
+            </div>
+          </div>
+
+          <div className="cust-stat cust-stat--teal">
+            <span className="cust-stat__icon">
+              <FileCheck2 />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">CM PDFs Ready</div>
+              <div className="cust-stat__value">
+                {stats.cmCount} / {rows.length}
+              </div>
+              <div className="cust-stat__hint">Credit memo files on current page</div>
+            </div>
+          </div>
+
+          <div className="cust-stat cust-stat--violet">
+            <span className="cust-stat__icon">
+              <Paperclip />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Incident Reports</div>
+              <div className="cust-stat__value">
+                {stats.irCount} / {rows.length}
+              </div>
+              <div className="cust-stat__hint">Supporting IR PDFs on page</div>
+            </div>
+          </div>
+        </section>
+
+        <section className="cust-card" aria-labelledby="cmRecordsTitle">
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon cust-card-icon--amber">
+                <FileSpreadsheet />
+              </span>
+              <div>
+                <h2 id="cmRecordsTitle" className="cust-card-title">
+                  Credit Memo Records
+                </h2>
+                <p className="cust-card-sub">
+                  Search pharmacy name, credit #, or issue date to inspect and download PDFs
+                </p>
+              </div>
+              <span className="cust-count-pill cust-count-pill--amber">
+                {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
+              </span>
+            </div>
+
+            <div className="cust-card-head__right">
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="cust-btn cust-btn--ghost"
+                >
+                  <RotateCcw />
+                  <span>Clear filters</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => {
+                  setPage(1);
+                  setQ(e.target.value);
+                }}
+                placeholder="Search pharmacy name, credit #, or date..."
+                className="cust-input"
+                aria-label="Search credit memos"
+              />
+            </div>
+          </div>
+
+          <div className="cust-table-scroll erp-scroll-thin">
+            <table className="cust-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th>Date</th>
+                  <th>Pharmacy Name</th>
+                  <th>Credit #</th>
+                  <th className="cust-right">Balance Credit</th>
+                  <th>Status</th>
+                  <th>Files</th>
+                  <th className="cust-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, idx) => (
+                    <tr key={`cm-skel-${idx}`}>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '82px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '190px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '96px' }} />
+                      </td>
+                      <td className="cust-right">
+                        <span
+                          className="cust-skel-bar"
+                          style={{ width: '78px', marginLeft: 'auto' }}
+                        />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '84px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '120px' }} />
+                      </td>
+                      <td className="cust-right">
+                        <span
+                          className="cust-skel-bar"
+                          style={{ width: '68px', marginLeft: 'auto' }}
+                        />
+                      </td>
+                    </tr>
+                  ))
+                ) : !rows.length ? (
+                  <tr>
+                    <td colSpan={7} className="cust-empty-cell">
+                      <div className="cust-empty-box">
+                        <div className="cm-empty-icon">
+                          <FileText />
+                        </div>
+                        <div>No credit memos found.</div>
+                        <p className="cm-empty-sub">
+                          {hasActiveFilter
+                            ? 'Try adjusting or clearing your search filter.'
+                            : 'Upload a credit memo PDF to create the first record.'}
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((r, idx) => {
+                    const hasCm = Boolean(r.cm_download_url);
+                    const hasIr = Boolean(r.ir_download_url);
+                    return (
+                      <tr key={r.creditmemo_id}>
+                        <td>
+                          <span className="cust-plain cust-mono">{fmtDate(r.date)}</span>
+                        </td>
+                        <td>
+                          <div className="cust-pharm-cell">
+                            <span
+                              className={`cust-avatar cust-avatar--${idx % 7}`}
+                              aria-hidden="true"
+                            >
+                              {getInitials(r.pharmacy_name)}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="cust-pharm-name">
+                                {r.pharmacy_name || 'Unknown Pharmacy'}
+                              </div>
+                              <span className="cust-sub">Record #{r.creditmemo_id}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          {r.credit_no ? (
+                            <span className="cust-no-chip cust-mono">{r.credit_no}</span>
+                          ) : (
+                            <span className="cust-empty-dash">—</span>
+                          )}
+                        </td>
+                        <td className="cust-right">
+                          <span className="cust-num cm-amount">
+                            {fmtMoney(parseBalance(r.balance_credit))}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="cm-status-stack">
+                            <StatusBadge status={hasCm ? 'AVAILABLE' : 'PENDING'} />
+                            {hasIr && (
+                              <span className="cust-status-pill cust-status-pill--info">
+                                IR Attached
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          {hasCm || hasIr ? (
+                            <div className="cm-file-pills">
+                              {hasCm && (
+                                <a
+                                  href={r.cm_download_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="cm-pdf-pill cm-pdf-pill--cm"
+                                >
+                                  <FileDown />
+                                  <span>CM PDF</span>
+                                </a>
+                              )}
+                              {hasIr && (
+                                <a
+                                  href={r.ir_download_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="cm-pdf-pill cm-pdf-pill--ir"
+                                >
+                                  <FileDown />
+                                  <span>IR PDF</span>
+                                </a>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="cust-empty-dash">—</span>
+                          )}
+                        </td>
+                        <td className="cust-right">
+                          <div className="cust-row-actions">
+                            {hasCm && (
+                              <a
+                                href={r.cm_download_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title="Download Credit Memo PDF"
+                                aria-label={`Download CM PDF for ${r.credit_no || r.pharmacy_name}`}
+                              >
+                                <FileDown />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  creditmemo_id: r.creditmemo_id,
+                                  credit_no: r.credit_no || '',
+                                  pharmacy_name: r.pharmacy_name || '',
+                                  date: r.date,
+                                  balance_credit: r.balance_credit,
+                                })
+                              }
+                              className="cust-icon-btn cust-icon-btn--danger"
+                              title="Delete Credit Memo"
+                              aria-label={`Delete credit memo ${r.credit_no || r.creditmemo_id}`}
+                            >
+                              <Trash2 />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+        </section>
+
+        <Modal
+          open={uploadOpen}
+          onClose={() => setUploadOpen(false)}
+          title="Upload Credit Memo PDF"
+          subtitle="Import a pharmacy credit memo PDF record"
+          size="sm"
+          icon={<Upload />}
+          tone="indigo"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setUploadOpen(false)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="cmUploadForm"
+                disabled={uploading}
+                className="cust-btn cust-btn--primary"
+              >
+                <Upload />
+                <span>{uploading ? 'Uploading...' : 'Upload & Process'}</span>
+              </button>
+            </>
+          }
+        >
+          <form id="cmUploadForm" onSubmit={handleUpload} className="space-y-4">
+            <div>
+              <div className="cust-modal-section-label">Pharmacy Assignment</div>
+              <label htmlFor="cmPharmacyInput" className="cust-label">
+                Pharmacy <span className="cust-req">*</span>
+              </label>
+              <input
+                id="cmPharmacyInput"
+                type="text"
+                required
+                list="cmCustList"
+                value={custName}
+                onChange={(e) => setCustName(e.target.value)}
+                className="cust-input"
+                placeholder="Start typing pharmacy..."
+              />
+              <datalist id="cmCustList">
+                {customers.map((c) => (
+                  <option key={c.customer_id} value={c.customer_name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="cust-modal-panel">
+              <div className="cust-modal-section-label">PDF Document</div>
+              <label htmlFor="cmPdfInput" className="cust-label">
+                Credit Memo PDF <span className="cust-req">*</span>
+              </label>
+              <input
+                id="cmPdfInput"
+                type="file"
+                required
+                accept="application/pdf"
+                onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
+                className="cm-file-input"
+              />
+              <div className="cm-helper-text">Maximum file size: 10MB • PDF format only</div>
+
+              {pdfFile && (
+                <div className="cm-selected-file">
+                  <FileText />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{pdfFile.name}</div>
+                    <div className="cm-selected-file__meta">
+                      {(pdfFile.size / 1024).toFixed(1)} KB
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </Modal>
+
+        <Modal
+          open={Boolean(deleteTarget)}
+          onClose={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          title="Delete Credit Memo"
+          subtitle="Permanent record and file removal"
+          size="sm"
+          icon={<Trash2 />}
+          tone="rose"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() =>
+                  deleteTarget && handleDelete(deleteTarget.creditmemo_id, deleteTarget.credit_no)
+                }
+                className="cust-btn cust-btn--danger"
+              >
+                <Trash2 />
+                <span>{deleting ? 'Deleting...' : 'Delete Credit Memo'}</span>
+              </button>
+            </>
+          }
+        >
+          {deleteTarget && (
+            <div className="space-y-4">
+              <div className="cust-warning-banner">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  Are you sure you want to delete Credit Memo{' '}
+                  <strong>{deleteTarget.credit_no || `#${deleteTarget.creditmemo_id}`}</strong>?
+                  This will remove the record and associated files and cannot be undone.
+                </div>
+              </div>
+
+              <div className="cust-modal-panel">
+                <div className="cust-modal-section-label">Record Summary</div>
+                <div className="cust-kv">
+                  <span>Pharmacy</span>
+                  <span>{deleteTarget.pharmacy_name || '—'}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Credit #</span>
+                  <span className="cust-mono">{deleteTarget.credit_no || '—'}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Date</span>
+                  <span className="cust-mono">{fmtDate(deleteTarget.date)}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Balance</span>
+                  <span>{fmtMoney(parseBalance(deleteTarget.balance_credit))}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </Modal>
+      </div>
     </div>
   );
 };

@@ -1,10 +1,177 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  Calendar,
+  CalendarCheck,
+  Check,
+  Copy,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Globe,
+  Kanban,
+  List,
+  MessageSquareText,
+  Receipt,
+  RefreshCw,
+  Repeat,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  SquarePen,
+  User,
+  XCircle,
+} from 'lucide-react';
 import { logsService } from '../../services';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { Modal } from '../../components/Modal';
 import { Pagination } from '../../components/Pagination';
-import { StatusBadge } from '../../components/StatusBadge';
+import './logs.css';
+
+interface SourceMeta {
+  title: string;
+  pill: string;
+  securityLabel: string;
+  securitySub: string;
+  failedSub: string;
+  chips: Record<string, string>;
+}
+
+const SOURCE_META: Record<string, SourceMeta> = {
+  activity: {
+    title: 'Activity records',
+    pill: 'Activity Trail',
+    securityLabel: 'Security & logins',
+    securitySub: 'Login, OTP & card checks',
+    failedSub: 'Failed logins, OTP & errors',
+    chips: {
+      '': 'All',
+      security: 'Login / Security',
+      create: 'Added',
+      update: 'Updated',
+      delete: 'Deleted',
+      failed: 'Failed / Alerts',
+    },
+  },
+  sensitive: {
+    title: 'Card access audit',
+    pill: 'Card Access',
+    securityLabel: 'Authorized reveals',
+    securitySub: 'Verified full-card views',
+    failedSub: 'Failed & error attempts',
+    chips: {
+      '': 'All',
+      security: 'Authorized',
+      failed: 'Failed / Error',
+    },
+  },
+  aging: {
+    title: 'Aging report audit trail',
+    pill: 'Aging Audits',
+    securityLabel: 'Month closures',
+    securitySub: 'Closed billing periods',
+    failedSub: 'Not applicable',
+    chips: {
+      '': 'All',
+      security: 'Month Closed',
+      create: 'Review Resolved',
+      update: 'Terms / Overrides',
+      delete: 'Month Reopened',
+    },
+  },
+  main_tracker: {
+    title: 'MGP Main Tracker history',
+    pill: 'Main Tracker',
+    securityLabel: 'Security & logins',
+    securitySub: 'Not applicable',
+    failedSub: 'Not applicable',
+    chips: {
+      '': 'All',
+      create: 'Added',
+      update: 'Updated',
+      delete: 'Deleted',
+    },
+  },
+  process_tracker: {
+    title: 'Process Tracker history',
+    pill: 'Process Tracker',
+    securityLabel: 'Security & logins',
+    securitySub: 'Not applicable',
+    failedSub: 'Not applicable',
+    chips: {
+      '': 'All',
+      create: 'Added',
+      update: 'Updated',
+      delete: 'Deleted',
+    },
+  },
+};
+
+const CATEGORY_ORDER = ['', 'security', 'create', 'update', 'delete', 'failed'] as const;
+const CLAMP_AT = 180;
+
+function decodeHtmlText(val: string): string {
+  if (!val || (!val.includes('&') && !val.includes('<'))) return val;
+  return val
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function classifyFallback(text: string): [string, string] {
+  const t = String(text || '').toLowerCase();
+  if (/\b(failed|incorrect|locked out|lockout|otp blocked|denied|invalid|expired)\b/.test(t)) return ['failed', 'Failed'];
+  if (/\b(delete[ds]?|soft-deleted|removed?)\b/.test(t)) return ['delete', 'Deleted'];
+  if (/\b(added|created?|registered|uploaded?|inserted)\b/.test(t)) return ['create', 'Added'];
+  if (/\b(updated?|edited?|changed?|modified|override|resolved?)\b/.test(t)) return ['update', 'Updated'];
+  if (/\b(otp|logged|login|logout|authenticated|password|cc information)\b/.test(t)) return ['security', 'Login / Security'];
+  return ['other', 'Activity'];
+}
+
+function getEasternTodayYmd(): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const map: Record<string, string> = {};
+    parts.forEach((p) => {
+      map[p.type] = p.value;
+    });
+    if (map.year && map.month && map.day) {
+      return `${map.year}-${map.month}-${map.day}`;
+    }
+  } catch {
+    // fallback below
+  }
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function shiftYmd(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function splitDateCell(row: any): { day: string; time: string } {
+  if (row?.date_day && row?.date_time) {
+    return { day: String(row.date_day), time: String(row.date_time) };
+  }
+  const raw = String(row?.date || '');
+  const m = raw.match(/^(.*\d{4})\s+(\d{1,2}:\d{2}\s?[AP]M)$/i);
+  if (m) return { day: m[1], time: m[2] };
+  return { day: raw || '—', time: '' };
+}
 
 export const LogsPage: React.FC = () => {
   const { user } = useAuth();
@@ -21,11 +188,17 @@ export const LogsPage: React.FC = () => {
 
   const [rows, setRows] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
+  const [recordsTotal, setRecordsTotal] = useState(0);
   const [summary, setSummary] = useState<any>({});
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [detailRow, setDetailRow] = useState<any | null>(null);
+  const [copiedDetail, setCopiedDetail] = useState(false);
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
+    setErrorMsg('');
     try {
       const start = (page - 1) * limit;
       const res = await logsService.list({
@@ -37,11 +210,18 @@ export const LogsPage: React.FC = () => {
         start,
         length: limit,
       });
+      if (res?.error) {
+        setErrorMsg(String(res.error));
+      }
+      const filtered = Number(res?.recordsFiltered ?? 0);
       setRows(res?.data || []);
-      setTotal(res?.recordsFiltered || 0);
+      setTotal(filtered);
+      setRecordsTotal(Number(res?.recordsTotal ?? filtered));
       setSummary(res?.summary || {});
     } catch (err: any) {
-      notify(err?.message || 'Unable to load system logs.', 'error');
+      const msg = err?.message || 'Unable to load system logs.';
+      setErrorMsg(msg);
+      notify(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -53,103 +233,559 @@ export const LogsPage: React.FC = () => {
   }, [loadLogs]);
 
   const sources = [
-    { key: 'activity', label: 'Activity Logs', show: true },
-    { key: 'sensitive', label: 'Sensitive Card Vault', show: canViewSensitive },
-    { key: 'aging', label: 'Aging Report Audit', show: true },
-    { key: 'main_tracker', label: 'Main Tracker History', show: true },
-    { key: 'process_tracker', label: 'Process Tracker History', show: true },
+    { key: 'activity', label: 'Activity Trail', icon: Activity, show: true },
+    { key: 'sensitive', label: 'Card Access', icon: ShieldAlert, show: canViewSensitive },
+    { key: 'aging', label: 'Aging Audits', icon: CalendarCheck, show: true },
+    { key: 'main_tracker', label: 'Main Tracker', icon: Kanban, show: true },
+    { key: 'process_tracker', label: 'Process Tracker', icon: Repeat, show: true },
   ].filter((s) => s.show);
 
+  const meta = SOURCE_META[source] || SOURCE_META.activity;
+  const securitySupported = Object.prototype.hasOwnProperty.call(meta.chips, 'security');
+  const failedSupported = Object.prototype.hasOwnProperty.call(meta.chips, 'failed');
+  const hasActiveFilter = Boolean(q.trim() || category !== '' || startDate !== '' || endDate !== '');
+
+  const today = getEasternTodayYmd();
+  const weekStart = shiftYmd(today, -6);
+  const monthStart = `${today.slice(0, 8)}01`;
+  let activePreset = '';
+  if (startDate === '' && endDate === '') activePreset = 'all';
+  else if (startDate === today && endDate === today) activePreset = 'today';
+  else if (startDate === weekStart && endDate === today) activePreset = '7d';
+  else if (startDate === monthStart && endDate === today) activePreset = 'month';
+
+  const applyPreset = (preset: 'all' | 'today' | '7d' | 'month') => {
+    setPage(1);
+    if (preset === 'all') {
+      setStartDate('');
+      setEndDate('');
+    } else if (preset === 'today') {
+      setStartDate(today);
+      setEndDate(today);
+    } else if (preset === '7d') {
+      setStartDate(weekStart);
+      setEndDate(today);
+    } else if (preset === 'month') {
+      setStartDate(monthStart);
+      setEndDate(today);
+    }
+  };
+
+  const handleSourceChange = (nextSource: string) => {
+    const nextMeta = SOURCE_META[nextSource] || SOURCE_META.activity;
+    setPage(1);
+    setSource(nextSource);
+    setExpandedRows({});
+    if (category !== '' && !Object.prototype.hasOwnProperty.call(nextMeta.chips, category)) {
+      setCategory('');
+    }
+  };
+
+  const handleClearFilters = () => {
+    setPage(1);
+    setQ('');
+    setCategory('');
+    setStartDate('');
+    setEndDate('');
+  };
+
+  const handleCopyDetail = async () => {
+    if (!detailRow) return;
+    const rowMeta = SOURCE_META[detailRow.source || source] || SOURCE_META.activity;
+    const fullDesc = detailRow.raw_description || decodeHtmlText(detailRow.description || '');
+    const [, fallbackLabel] = classifyFallback(fullDesc);
+    const catLabel = detailRow.category_label || detailRow.log_type || fallbackLabel;
+    const detailText = [
+      `[${detailRow.date || ''} ET]`,
+      `Source: ${rowMeta.pill}`,
+      `Type: ${catLabel}`,
+      detailRow.actor ? `Actor: ${detailRow.actor}` : '',
+      `Description: ${fullDesc}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      await navigator.clipboard.writeText(detailText);
+      setCopiedDetail(true);
+      window.setTimeout(() => setCopiedDetail(false), 1500);
+    } catch {
+      notify('Unable to copy to clipboard.', 'error');
+    }
+  };
+
+  const countPillText = loading && !rows.length
+    ? 'Loading...'
+    : total < recordsTotal
+      ? `${total.toLocaleString()} of ${recordsTotal.toLocaleString()} logs`
+      : `${recordsTotal.toLocaleString()} ${recordsTotal === 1 ? 'log' : 'logs'}`;
+
+  const chipCounts = summary?.counts || {};
+
+  const detailMeta = detailRow?.meta || {};
+  const detailSourceMeta = detailRow ? SOURCE_META[detailRow.source || source] || SOURCE_META.activity : meta;
+  const detailFullDesc = detailRow ? detailRow.raw_description || decodeHtmlText(detailRow.description || '') : '';
+  const [detailFallbackKey, detailFallbackLabel] = classifyFallback(detailFullDesc);
+  const detailCatKey = detailRow?.category || detailFallbackKey;
+  const detailCatLabel = detailRow?.category_label || detailRow?.log_type || detailFallbackLabel;
+
+  const detailGridItems = detailRow
+    ? [
+      { label: 'Entry ID', value: detailRow.id ? `#${detailRow.id}` : '' },
+      { label: 'Actor / User', value: detailMeta.actor || detailMeta.user_email || detailRow.actor || '' },
+      { label: 'Role', value: detailMeta.actor_role || detailMeta.user_role || '' },
+      { label: 'Action', value: detailMeta.action || detailRow.log_type || '' },
+      { label: 'Pharmacy / Customer', value: detailMeta.pharmacy || detailMeta.customer || '' },
+      { label: 'Invoice #', value: detailMeta.invoice || '' },
+      { label: 'Record', value: detailMeta.record_id || detailMeta.target || detailMeta.reference || '' },
+      { label: 'Period', value: detailMeta.period || '' },
+      { label: 'IP Address', value: detailMeta.ip_address || '' },
+      { label: 'Device', value: detailMeta.device || '' },
+      { label: 'Reason / Status', value: detailMeta.reason || detailMeta.status || '' },
+    ].filter((item) => String(item.value || '').trim() !== '')
+    : [];
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">System &amp; Security Audit Logs</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">US Eastern time • Role-filtered audit trails across MDash</p>
-        </div>
-        <a
-          href={logsService.exportCsvUrl({ source, category, q, startDate, endDate })}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
-        >
-          <Download className="w-4 h-4" /> Export CSV
-        </a>
-      </div>
+    <div className="cust-page log-page">
+      <div className="cust-inner">
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <h1 className="cust-title">System &amp; Security Audit Logs</h1>
+            <p className="cust-subtitle">
+              Audit trail of user activity, security events, and tracker changes
+              <span className="log-tz-pill">US Eastern Time (ET)</span>
+            </p>
+          </div>
 
-      {/* Source Tabs */}
-      <div className="flex flex-wrap gap-1.5">
-        {sources.map((s) => (
+          <div className="cust-header__actions">
+            <button
+              type="button"
+              onClick={loadLogs}
+              disabled={loading}
+              className="cust-btn cust-btn--secondary"
+              title="Reload current logs"
+            >
+              <RefreshCw className={loading ? 'animate-spin' : undefined} />
+              <span>Refresh</span>
+            </button>
+            <a
+              href={logsService.exportCsvUrl({ source, category, q, startDate, endDate })}
+              className="cust-btn cust-btn--export"
+              title="Export matching logs to CSV"
+            >
+              <FileSpreadsheet />
+              <span>Export CSV</span>
+            </a>
+          </div>
+        </header>
+
+        {/* Summary KPI Strip */}
+        <section className="log-kpi-grid" aria-label="Log activity summary">
+          <article className="log-kpi-card log-kpi-card--total">
+            <div className="log-kpi-top">
+              <span className="log-kpi-label">Matching entries</span>
+              <span className="log-kpi-icon log-kpi-icon--indigo" aria-hidden="true">
+                <List />
+              </span>
+            </div>
+            <p className="log-kpi-val">{Number(summary?.total ?? total ?? 0).toLocaleString()}</p>
+            <p className="log-kpi-sub">Within active search &amp; dates</p>
+          </article>
+
           <button
-            key={s.key}
             type="button"
+            disabled={!securitySupported}
             onClick={() => {
+              if (!securitySupported) return;
               setPage(1);
-              setSource(s.key);
+              setCategory(category === 'security' ? '' : 'security');
             }}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
-              source === s.key
-                ? 'bg-brand-800 border-brand-800 text-white'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-600 dark:hover:border-brand-500'
-            }`}
+            className={`log-kpi-card log-kpi-card--security log-kpi-card--btn${securitySupported && category === 'security' ? ' is-active' : ''}`}
+            title="Filter by Security / Auth events"
           >
-            {s.label}
+            <div className="log-kpi-top">
+              <span className="log-kpi-label">{meta.securityLabel}</span>
+              <span className="log-kpi-icon log-kpi-icon--violet" aria-hidden="true">
+                <ShieldCheck />
+              </span>
+            </div>
+            <p className="log-kpi-val">{Number(summary?.security ?? 0).toLocaleString()}</p>
+            <p className="log-kpi-sub">{meta.securitySub}</p>
           </button>
-        ))}
-      </div>
 
-      {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap gap-3 items-center">
-        <input
-          type="text"
-          value={q}
-          onChange={(e) => {
-            setPage(1);
-            setQ(e.target.value);
-          }}
-          placeholder="Search log descriptions..."
-          className="flex-1 min-w-[220px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
-        />
-        <select value={category} onChange={(e) => { setPage(1); setCategory(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-          <option value="">All Categories ({summary?.counts?.all ?? 0})</option>
-          <option value="security">Security ({summary?.counts?.security ?? 0})</option>
-          <option value="create">Created ({summary?.counts?.create ?? 0})</option>
-          <option value="update">Updated ({summary?.counts?.update ?? 0})</option>
-          <option value="delete">Deleted ({summary?.counts?.delete ?? 0})</option>
-          <option value="failed">Failed ({summary?.counts?.failed ?? 0})</option>
-        </select>
-        <input type="date" value={startDate} onChange={(e) => { setPage(1); setStartDate(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" />
-        <input type="date" value={endDate} onChange={(e) => { setPage(1); setEndDate(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" />
-      </div>
+          <article className="log-kpi-card log-kpi-card--changes">
+            <div className="log-kpi-top">
+              <span className="log-kpi-label">Record changes</span>
+              <span className="log-kpi-icon log-kpi-icon--teal" aria-hidden="true">
+                <SquarePen />
+              </span>
+            </div>
+            <p className="log-kpi-val">{Number(summary?.changes ?? 0).toLocaleString()}</p>
+            <p className="log-kpi-sub">Added, updated &amp; deleted</p>
+          </article>
 
-      {/* Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-              <tr>
-                <th className="px-4 py-3 whitespace-nowrap">Timestamp (ET)</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">Description</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {loading ? (
-                <tr><td colSpan={3} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading audit logs...</td></tr>
-              ) : !rows.length ? (
-                <tr><td colSpan={3} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No log entries found.</td></tr>
-              ) : (
-                rows.map((r, i) => (
-                  <tr key={`${r.id}-${i}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{r.date}</td>
-                    <td className="px-4 py-3"><StatusBadge status={r.category_label || r.log_type || 'LOG'} /></td>
-                    <td className="px-4 py-3 text-xs text-slate-800 dark:text-slate-200">{r.raw_description || r.description}</td>
-                  </tr>
-                ))
+          <button
+            type="button"
+            disabled={!failedSupported}
+            onClick={() => {
+              if (!failedSupported) return;
+              setPage(1);
+              setCategory(category === 'failed' ? '' : 'failed');
+            }}
+            className={`log-kpi-card log-kpi-card--failed log-kpi-card--btn${failedSupported && category === 'failed' ? ' is-active' : ''}`}
+            title="Filter by failed attempts and alerts"
+          >
+            <div className="log-kpi-top">
+              <span className="log-kpi-label">Alerts &amp; failures</span>
+              <span className="log-kpi-icon log-kpi-icon--rose" aria-hidden="true">
+                <AlertTriangle />
+              </span>
+            </div>
+            <p className="log-kpi-val">{Number(summary?.failed ?? 0).toLocaleString()}</p>
+            <p className="log-kpi-sub">{meta.failedSub}</p>
+          </button>
+        </section>
+
+        <section className="cust-card" aria-labelledby="logDirectoryTitle">
+          {/* Audit Source Tabs */}
+          <div className="log-sources" role="tablist" aria-label="Audit log sources">
+            {sources.map((s) => {
+              const Icon = s.icon;
+              const isActive = source === s.key;
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => handleSourceChange(s.key)}
+                  className={`log-source-tab${isActive ? ' is-active' : ''}`}
+                >
+                  <Icon aria-hidden="true" />
+                  <span>{s.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon" aria-hidden="true">
+                <Activity />
+              </span>
+              <h2 id="logDirectoryTitle" className="cust-card-title">{meta.title}</h2>
+              <span className="cust-count-pill">{countPillText}</span>
+            </div>
+
+            <div className="cust-card-head__right">
+              {hasActiveFilter && (
+                <button type="button" onClick={handleClearFilters} className="cust-btn cust-btn--ghost">
+                  <XCircle aria-hidden="true" />
+                  <span>Clear filters</span>
+                </button>
               )}
-            </tbody>
-          </table>
-        </div>
-        <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+              <label className="cust-search log-search-field">
+                <Search aria-hidden="true" />
+                <input
+                  type="search"
+                  value={q}
+                  onChange={(e) => {
+                    setPage(1);
+                    setQ(e.target.value);
+                  }}
+                  placeholder="Search logs, user, invoice..."
+                  aria-label="Search logs"
+                  className="cust-input"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Category Chips & Date Range Bar */}
+          <div className="log-toolbar">
+            <div className="log-chips" role="group" aria-label="Filter by activity type">
+              {CATEGORY_ORDER.filter((catKey) => Object.prototype.hasOwnProperty.call(meta.chips, catKey)).map((catKey) => {
+                const countVal = Number(chipCounts[catKey === '' ? 'all' : catKey] ?? 0).toLocaleString();
+                const isActive = category === catKey;
+                return (
+                  <button
+                    key={catKey || 'all'}
+                    type="button"
+                    data-category={catKey}
+                    onClick={() => {
+                      setPage(1);
+                      setCategory(catKey);
+                    }}
+                    className={`log-chip${isActive ? ' is-active' : ''}`}
+                  >
+                    <span className="log-chip__label">{meta.chips[catKey]}</span>
+                    <span className="log-chip__count">{countVal}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="log-date-controls" aria-label="Filter logs by Eastern Time date range">
+              <div className="log-presets" role="group" aria-label="Quick date presets">
+                <button
+                  type="button"
+                  onClick={() => applyPreset('all')}
+                  className={`log-preset-btn${activePreset === 'all' ? ' is-active' : ''}`}
+                >
+                  All dates
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('today')}
+                  className={`log-preset-btn${activePreset === 'today' ? ' is-active' : ''}`}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('7d')}
+                  className={`log-preset-btn${activePreset === '7d' ? ' is-active' : ''}`}
+                >
+                  7D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('month')}
+                  className={`log-preset-btn${activePreset === 'month' ? ' is-active' : ''}`}
+                >
+                  Month
+                </button>
+              </div>
+
+              <div className="cust-date-range">
+                <span className="cust-date-range__label">From</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setPage(1);
+                    setStartDate(e.target.value);
+                  }}
+                  aria-label="Start date (Eastern Time)"
+                />
+                <span className="cust-date-range__arrow" aria-hidden="true">→</span>
+                <span className="cust-date-range__label">To</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setPage(1);
+                    setEndDate(e.target.value);
+                  }}
+                  aria-label="End date (Eastern Time)"
+                />
+              </div>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="cust-error-banner" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Table */}
+          <div className="cust-table-scroll">
+            <table className="cust-table log-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th scope="col">Date &amp; time</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Description &amp; context</th>
+                  <th scope="col" className="cust-center">Inspect</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, idx) => (
+                    <tr key={`skel-${idx}`}>
+                      <td><span className="cust-skel-bar" style={{ width: '110px' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '90px' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '85%' }} /></td>
+                      <td className="cust-center"><span className="cust-skel-bar" style={{ width: '32px', margin: '0 auto' }} /></td>
+                    </tr>
+                  ))
+                ) : !rows.length ? (
+                  <tr>
+                    <td colSpan={4} className="cust-empty-cell">
+                      <div className="cust-empty-box">No matching log entries found.</div>
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((r, i) => {
+                    const rowKey = `${r.id ?? 'row'}-${i}`;
+                    const { day, time } = splitDateCell(r);
+                    const fullDesc = r.raw_description || decodeHtmlText(r.description || '');
+                    const [fallbackKey, fallbackLabel] = classifyFallback(fullDesc);
+                    const catKey = r.category || fallbackKey;
+                    const catLabel = r.category_label || r.log_type || fallbackLabel;
+                    const isLong = fullDesc.length > CLAMP_AT;
+                    const isExpanded = Boolean(expandedRows[rowKey]);
+                    const rowMeta = r.meta || {};
+                    const pharm = rowMeta.pharmacy || rowMeta.customer;
+
+                    return (
+                      <tr key={rowKey}>
+                        <td>
+                          <div className="log-date">
+                            <span className="log-date__day">{day}</span>
+                            {time && <span className="log-date__time">{time}</span>}
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`log-type-pill log-type-pill--${catKey}`}>{catLabel}</span>
+                        </td>
+                        <td>
+                          <div className={`log-desc${isLong && !isExpanded ? ' is-clamped' : ''}`}>
+                            {fullDesc || <span className="cust-empty-dash">—</span>}
+                          </div>
+                          {isLong && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedRows((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }))}
+                              className="log-more"
+                            >
+                              {isExpanded ? 'Show less' : 'Show more'}
+                            </button>
+                          )}
+                          {(r.actor || pharm || rowMeta.invoice || rowMeta.period || rowMeta.ip_address || rowMeta.reason) && (
+                            <div className="log-meta-row">
+                              {r.actor && (
+                                <span className="log-meta-chip">
+                                  <User aria-hidden="true" />
+                                  {r.actor}
+                                </span>
+                              )}
+                              {pharm && (
+                                <span className="log-meta-chip">
+                                  <Building2 aria-hidden="true" />
+                                  {pharm}
+                                </span>
+                              )}
+                              {rowMeta.invoice && (
+                                <span className="log-meta-chip log-meta-chip--muted">
+                                  <Receipt aria-hidden="true" />
+                                  {rowMeta.invoice}
+                                </span>
+                              )}
+                              {rowMeta.period && (
+                                <span className="log-meta-chip log-meta-chip--muted">
+                                  <Calendar aria-hidden="true" />
+                                  {rowMeta.period}
+                                </span>
+                              )}
+                              {rowMeta.ip_address && (
+                                <span className="log-meta-chip log-meta-chip--muted">
+                                  <Globe aria-hidden="true" />
+                                  {rowMeta.ip_address}
+                                </span>
+                              )}
+                              {rowMeta.reason && (
+                                <span className="log-meta-chip log-meta-chip--muted">
+                                  <MessageSquareText aria-hidden="true" />
+                                  Reason: {rowMeta.reason}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="cust-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCopiedDetail(false);
+                              setDetailRow(r);
+                            }}
+                            className="cust-icon-btn"
+                            title="View full details"
+                            aria-label="View log details"
+                          >
+                            <Eye />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+        </section>
       </div>
+
+      {/* Log Entry Detail Modal */}
+      <Modal
+        open={Boolean(detailRow)}
+        onClose={() => setDetailRow(null)}
+        title="Log Entry Details"
+        subtitle="Audit record metadata"
+        size="lg"
+        icon={<FileText />}
+        tone="indigo"
+        footer={
+          <>
+            <button type="button" onClick={handleCopyDetail} className="cust-btn cust-btn--secondary">
+              {copiedDetail ? <Check /> : <Copy />}
+              <span>{copiedDetail ? 'Copied!' : 'Copy Entry'}</span>
+            </button>
+            <button type="button" onClick={() => setDetailRow(null)} className="cust-btn cust-btn--primary">
+              Close
+            </button>
+          </>
+        }
+      >
+        {detailRow && (
+          <div>
+            <div className="log-detail-top">
+              <span className={`log-type-pill log-type-pill--${detailCatKey}`}>{detailCatLabel}</span>
+              <span className="log-source-pill">{detailSourceMeta.pill}</span>
+              <span className="log-detail-time">
+                {detailRow.date || ''}
+                {detailRow.date_iso ? ` (${detailRow.date_iso} ET)` : ''}
+              </span>
+            </div>
+
+            {detailGridItems.length > 0 && (
+              <div className="log-detail-grid">
+                {detailGridItems.map((item) => (
+                  <div key={item.label} className="log-detail-item">
+                    <span className="log-detail-item__label">{item.label}</span>
+                    <span className="log-detail-item__val">{item.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(detailMeta.old_value || detailMeta.new_value) && (
+              <div className="log-detail-diff">
+                <div>
+                  <span className="log-detail-diff__label">Previous Value</span>
+                  <pre className="log-detail-diff__val">{detailMeta.old_value || '—'}</pre>
+                </div>
+                <div className="log-detail-diff__arrow" aria-hidden="true">
+                  <ArrowRight className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="log-detail-diff__label">New Value</span>
+                  <pre className="log-detail-diff__val">{detailMeta.new_value || '—'}</pre>
+                </div>
+              </div>
+            )}
+
+            <div className="log-detail-message-wrap">
+              <span className="log-detail-message-label">Full Description</span>
+              <div className="log-detail-message">{detailFullDesc || '—'}</div>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

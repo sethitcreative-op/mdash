@@ -1,13 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Search,
-  Eye,
-  Plus,
-  KeyRound,
-  MessageSquare,
-  ShieldAlert,
-  Trash2,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Clock,
   CreditCard,
+  DollarSign,
+  Eye,
+  Info,
+  KeyRound,
+  Landmark,
+  MessageSquare,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Wallet,
+  XCircle,
 } from 'lucide-react';
 import { erpService, paymentService } from '../../services';
 import { fmtMoney, todayYmd } from '../../lib/format';
@@ -17,6 +29,54 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import type { CustomerRow, PaymentRow } from '../../types';
+import './payments.css';
+
+interface ColumnFilters {
+  customer: string;
+  mop: string;
+  bank: string;
+  account: string;
+  status: string;
+}
+
+const EMPTY_COL_FILTERS: ColumnFilters = {
+  customer: '',
+  mop: '',
+  bank: '',
+  account: '',
+  status: '',
+};
+
+const BULK_STEPS: ReadonlyArray<{ step: 1 | 2 | 3 | 4; label: string }> = [
+  { step: 1, label: 'Send OTP' },
+  { step: 2, label: 'Verify OTP' },
+  { step: 3, label: 'Account' },
+  { step: 4, label: 'Reset' },
+];
+
+function getInitials(name?: string): string {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!parts.length) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function getMopMeta(mopRaw?: string): { variant: 'ach' | 'cc' | 'neutral'; icon: React.ReactNode } {
+  const upper = String(mopRaw || '').trim().toUpperCase();
+  if (upper === 'ACH') {
+    return { variant: 'ach', icon: <Landmark aria-hidden="true" /> };
+  }
+  if (upper === 'CREDIT CARD') {
+    return { variant: 'cc', icon: <CreditCard aria-hidden="true" /> };
+  }
+  if (upper.includes('ACH')) {
+    return { variant: 'ach', icon: <Landmark aria-hidden="true" /> };
+  }
+  return { variant: 'neutral', icon: <Wallet aria-hidden="true" /> };
+}
 
 export const PaymentsPage: React.FC = () => {
   const { user } = useAuth();
@@ -28,6 +88,8 @@ export const PaymentsPage: React.FC = () => {
   const [mop, setMop] = useState('All');
   const [page, setPage] = useState(1);
   const limit = 25;
+
+  const [colFilters, setColFilters] = useState<ColumnFilters>(EMPTY_COL_FILTERS);
 
   const [summary, setSummary] = useState<any>({});
   const [rows, setRows] = useState<PaymentRow[]>([]);
@@ -280,186 +342,504 @@ export const PaymentsPage: React.FC = () => {
     }
   };
 
+  // Client-side derived counts from loaded page rows (never invents API fields)
+  const pageStats = useMemo(() => {
+    let cards = 0;
+    let ach = 0;
+    let active = 0;
+    let held = 0;
+
+    for (const r of rows) {
+      const m = String(r.customer_mop || '').toUpperCase();
+      if (m.includes('CARD')) cards += 1;
+      else if (m.includes('ACH')) ach += 1;
+
+      const s = String(r.customer_status || '').toUpperCase();
+      if (s === 'AVAILABLE' || s === 'ACTIVE') active += 1;
+      else if (s === 'ON-HOLD' || s === 'ON HOLD' || s === 'TEMPORARY' || s === 'CANCELLED') held += 1;
+    }
+
+    return { cards, ach, active, held };
+  }, [rows]);
+
+  const hasColFilters = Boolean(
+    colFilters.customer.trim() ||
+    colFilters.mop.trim() ||
+    colFilters.bank.trim() ||
+    colFilters.account.trim() ||
+    colFilters.status.trim()
+  );
+
+  const hasAnyFilter = Boolean(q.trim() || status !== 'All' || mop !== 'All' || hasColFilters);
+
+  // Purely client-side per-column filtering on the currently loaded page
+  const visibleRows = useMemo(() => {
+    if (!hasColFilters) return rows;
+    const fCust = colFilters.customer.trim().toLowerCase();
+    const fMop = colFilters.mop.trim().toLowerCase();
+    const fBank = colFilters.bank.trim().toLowerCase();
+    const fAcc = colFilters.account.trim().toLowerCase();
+    const fStat = colFilters.status.trim().toLowerCase();
+
+    return rows.filter((p) => {
+      if (fCust) {
+        const hay = `${p.customer_name || ''} ${p.customer_no || ''}`.toLowerCase();
+        if (!hay.includes(fCust)) return false;
+      }
+      if (fMop) {
+        const hay = `${p.customer_mop || ''} ${p.payment_terms || ''}`.toLowerCase();
+        if (!hay.includes(fMop)) return false;
+      }
+      if (fBank) {
+        const hay = `${p.card_name || ''} ${p.bank_name || ''} ${p.routing_number || ''}`.toLowerCase();
+        if (!hay.includes(fBank)) return false;
+      }
+      if (fAcc) {
+        const hay = `${p.customer_cc_last4 || ''} ${p.expiration || ''}`.toLowerCase();
+        if (!hay.includes(fAcc)) return false;
+      }
+      if (fStat) {
+        const hay = `${p.customer_status || ''}`.toLowerCase();
+        if (!hay.includes(fStat)) return false;
+      }
+      return true;
+    });
+  }, [rows, colFilters, hasColFilters]);
+
+  const clearAllFilters = () => {
+    setQ('');
+    setStatus('All');
+    setMop('All');
+    setPage(1);
+    setColFilters(EMPTY_COL_FILTERS);
+  };
+
+  const countBadgeText = loading
+    ? 'Loading...'
+    : hasColFilters
+      ? `${visibleRows.length} of ${total.toLocaleString()} methods`
+      : `${total.toLocaleString()} ${total === 1 ? 'method' : 'methods'}`;
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Payment Vault &amp; Billing Methods</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">AES-256-GCM encrypted cards/ACH with audited reveal &amp; role permissions</p>
-        </div>
-        {canModify && (
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setBulkStep(1);
-                setBulkOtp('');
-                setBulkLoginPwd('');
-                setBulkNewPwd('');
-                setBulkOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/60"
-            >
-              <ShieldAlert className="w-4 h-4" /> Set All Passwords
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                ensureCustomersList();
-                setAddOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 shadow-sm"
-            >
-              <Plus className="w-4 h-4" /> Add Payment Method
-            </button>
+    <div className="cust-page pay-page">
+      <div className="cust-inner">
+        {/* Page Header */}
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <h1 className="cust-title">Payment Vault &amp; Billing Methods</h1>
+            <p className="cust-subtitle">
+              AES-256-GCM encrypted cards/ACH with audited reveal &amp; role permissions
+            </p>
           </div>
-        )}
-      </div>
+          {canModify && (
+            <div className="cust-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkStep(1);
+                  setBulkOtp('');
+                  setBulkLoginPwd('');
+                  setBulkNewPwd('');
+                  setBulkOpen(true);
+                }}
+                className="cust-btn cust-btn--amber"
+              >
+                <ShieldAlert /> Set All Passwords
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  ensureCustomersList();
+                  setAddOpen(true);
+                }}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus /> Add Payment Method
+              </button>
+            </div>
+          )}
+        </header>
 
-      {/* Live Payment Summary KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">MTD Processed</div>
-          <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">{fmtMoney(summary?.mtd_processed_amount)}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Pending Queue Items</div>
-          <div className="text-xl font-bold text-amber-700 dark:text-amber-400 mt-1">{summary?.pending_process_count ?? 0}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Open Tracker Balance</div>
-          <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">{fmtMoney(summary?.pending_tracker_amount)}</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Active Payment Methods</div>
-          <div className="text-xl font-bold text-brand-700 dark:text-brand-400 mt-1">{summary?.available_methods_count ?? 0}</div>
-        </div>
-      </div>
+        {/* Gradient Summary Stat Tiles */}
+        <section className="cust-stat-grid" aria-label="Payment vault summary">
+          <article className="cust-stat cust-stat--teal">
+            <span className="cust-stat__icon" aria-hidden="true">
+              <DollarSign />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">MTD Processed</div>
+              <div className="cust-stat__value">{fmtMoney(summary?.mtd_processed_amount)}</div>
+              <div className="cust-stat__hint">Paid &amp; settled this month</div>
+            </div>
+          </article>
 
-      {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap gap-3 items-center">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => {
-              setPage(1);
-              setQ(e.target.value);
-            }}
-            placeholder="Search pharmacy, cardholder, bank, last 4..."
-            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 pl-9 pr-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
-          />
-        </div>
-        <select value={mop} onChange={(e) => { setPage(1); setMop(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-          <option value="All">All Modes</option>
-          <option value="CREDIT CARD">CREDIT CARD</option>
-          <option value="ACH">ACH</option>
-          <option value="CHEQUE">CHEQUE</option>
-          <option value="ACH CHEQUE">ACH CHEQUE</option>
-          <option value="COD">COD</option>
-        </select>
-        <select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-          <option value="All">All Statuses</option>
-          <option value="AVAILABLE">AVAILABLE</option>
-          <option value="ON-HOLD">ON-HOLD</option>
-          <option value="CANCELLED">CANCELLED</option>
-          <option value="TEMPORARY">TEMPORARY</option>
-          <option value="ONE-TIME PAYMENT">ONE-TIME PAYMENT</option>
-        </select>
-      </div>
+          <article className="cust-stat cust-stat--amber">
+            <span className="cust-stat__icon" aria-hidden="true">
+              <Clock />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Pending Queue Items</div>
+              <div className="cust-stat__value">{Number(summary?.pending_process_count ?? 0).toLocaleString()}</div>
+              <div className="cust-stat__hint">{pageStats.held} hold/temp/cancelled on page</div>
+            </div>
+          </article>
 
-      {/* Payments Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-              <tr>
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">MOP / Terms</th>
-                <th className="px-4 py-3">Card / Bank</th>
-                <th className="px-4 py-3">Masked Account / Exp</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {loading ? (
-                <tr><td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading payment records...</td></tr>
-              ) : !rows.length ? (
-                <tr><td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No payment records found.</td></tr>
-              ) : (
-                rows.map((p) => (
-                  <tr key={p.pay_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900 dark:text-slate-100">{p.customer_name}</div>
-                      <div className="text-xs text-slate-400 dark:text-slate-500 font-mono">{p.customer_no}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      <div className="font-semibold flex items-center gap-1"><CreditCard className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" /> {p.customer_mop}</div>
-                      <div className="text-slate-500 dark:text-slate-400">{p.payment_terms}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      <div>{p.card_name || p.bank_name || '—'}</div>
-                      {p.routing_number && <div className="text-slate-400 dark:text-slate-500 font-mono">Routing: {p.routing_number}</div>}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs">
-                      <div>•••• {p.customer_cc_last4 || 'XXXX'}</div>
-                      {p.expiration && <div className="text-slate-400 dark:text-slate-500">Exp: {p.expiration}</div>}
-                    </td>
-                    <td className="px-4 py-3"><StatusBadge status={p.customer_status} /></td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                      {canModify && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRevealPay(p);
-                              setRevealPwd('');
-                              setRevealedData(null);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold hover:bg-slate-700 dark:hover:bg-slate-600"
-                          >
-                            <Eye className="w-3.5 h-3.5" /> Reveal
+          <article className="cust-stat cust-stat--blue">
+            <span className="cust-stat__icon" aria-hidden="true">
+              <Wallet />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Open Tracker Balance</div>
+              <div className="cust-stat__value">{fmtMoney(summary?.pending_tracker_amount)}</div>
+              <div className="cust-stat__hint">{total.toLocaleString()} total profiles matched</div>
+            </div>
+          </article>
+
+          <article className="cust-stat cust-stat--violet">
+            <span className="cust-stat__icon" aria-hidden="true">
+              <CreditCard />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Active Payment Methods</div>
+              <div className="cust-stat__value">{Number(summary?.available_methods_count ?? 0).toLocaleString()}</div>
+              <div className="cust-stat__hint">
+                {pageStats.cards} Card · {pageStats.ach} ACH · {pageStats.active} active on page
+              </div>
+            </div>
+          </article>
+        </section>
+
+        {/* Payment Methods Directory Card */}
+        <section className="cust-card pay-table-card" aria-labelledby="payMethodsTitle">
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon cust-card-icon--amber" aria-hidden="true">
+                <CreditCard />
+              </span>
+              <div>
+                <h2 id="payMethodsTitle" className="cust-card-title">
+                  Payment methods
+                </h2>
+              </div>
+              <span className="cust-count-pill">{countBadgeText}</span>
+            </div>
+
+            <div className="cust-card-head__right">
+              <span className="pay-hint-chip">
+                <Info aria-hidden="true" />
+                <span>Audited vault · Use actions to reveal, edit, or add notes</span>
+              </span>
+              {hasAnyFilter && (
+                <button type="button" onClick={clearAllFilters} className="cust-btn cust-btn--ghost">
+                  <XCircle />
+                  <span>Clear filters</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Primary Search & Filter Toolbar */}
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search aria-hidden="true" />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => {
+                  setPage(1);
+                  setQ(e.target.value);
+                }}
+                placeholder="Search pharmacy, cardholder, bank, last 4..."
+                className="cust-input"
+                aria-label="Search payment records"
+              />
+            </div>
+
+            <select
+              value={mop}
+              onChange={(e) => {
+                setPage(1);
+                setMop(e.target.value);
+              }}
+              className="cust-select"
+              aria-label="Filter by mode of payment"
+            >
+              <option value="All">All Modes</option>
+              <option value="CREDIT CARD">CREDIT CARD</option>
+              <option value="ACH">ACH</option>
+              <option value="CHEQUE">CHEQUE</option>
+              <option value="ACH CHEQUE">ACH CHEQUE</option>
+              <option value="COD">COD</option>
+            </select>
+
+            <select
+              value={status}
+              onChange={(e) => {
+                setPage(1);
+                setStatus(e.target.value);
+              }}
+              className="cust-select"
+              aria-label="Filter by payment status"
+            >
+              <option value="All">All Statuses</option>
+              <option value="AVAILABLE">AVAILABLE</option>
+              <option value="ON-HOLD">ON-HOLD</option>
+              <option value="CANCELLED">CANCELLED</option>
+              <option value="TEMPORARY">TEMPORARY</option>
+              <option value="ONE-TIME PAYMENT">ONE-TIME PAYMENT</option>
+            </select>
+
+            {hasColFilters && (
+              <span className="pay-toolbar-meta">
+                Page filter: {visibleRows.length} of {rows.length} shown
+              </span>
+            )}
+          </div>
+
+          {/* Payments Table */}
+          <div className="cust-table-scroll">
+            <table className="cust-table pay-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th scope="col">Customer</th>
+                  <th scope="col">MOP / Terms</th>
+                  <th scope="col">Card / Bank</th>
+                  <th scope="col">Masked Account / Exp</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" className="cust-right">
+                    Actions
+                  </th>
+                </tr>
+                <tr className="cust-filter-row">
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter customer..."
+                      aria-label="Filter customer column on page"
+                      value={colFilters.customer}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, customer: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter MOP / terms..."
+                      aria-label="Filter mode of payment or terms column on page"
+                      value={colFilters.mop}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, mop: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter card / bank..."
+                      aria-label="Filter cardholder or bank column on page"
+                      value={colFilters.bank}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter last 4 / exp..."
+                      aria-label="Filter masked account or expiration column on page"
+                      value={colFilters.account}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, account: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter status..."
+                      aria-label="Filter status column on page"
+                      value={colFilters.status}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, status: e.target.value }))}
+                    />
+                  </th>
+                  <th></th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 5 }).map((_, idx) => (
+                    <tr key={`skel-${idx}`} aria-hidden="true">
+                      <td><span className="cust-skel-bar" style={{ width: '78%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '68%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '72%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '64%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '60%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '58%', marginLeft: 'auto' }} /></td>
+                    </tr>
+                  ))
+                ) : !visibleRows.length ? (
+                  <tr>
+                    <td colSpan={6} className="cust-empty-cell">
+                      <div className="pay-empty-box">
+                        <span className="pay-empty-box__icon" aria-hidden="true">
+                          <CreditCard />
+                        </span>
+                        <span>
+                          {hasAnyFilter ? 'No payment records match the active filters.' : 'No payment records found.'}
+                        </span>
+                        {hasAnyFilter && (
+                          <button type="button" onClick={clearAllFilters} className="cust-btn cust-btn--ghost">
+                            <XCircle /> Clear filters
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditPay(p);
-                              setEditMop(p.customer_mop || 'CREDIT CARD');
-                              setEditTerms(p.payment_terms || 'NET 30');
-                              setEditStatus(p.customer_status || 'AVAILABLE');
-                              setEditCardNum('');
-                              setEditCvv('');
-                              setEditExp(p.exp_ym || '');
-                              setEditCardName(p.card_name || '');
-                              setEditBankName(p.bank_name || '');
-                              setEditRouting(p.routing_number || '');
-                              setEditNameOnBank(p.name_on_bank || '');
-                              setEditBillAddr(p.cc_billing_address || p.bank_billing_address || '');
-                            }}
-                            className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            Edit
-                          </button>
-                        </>
-                      )}
-                      <button type="button" onClick={() => openNotes(p)} className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800" title="Notes">
-                        <MessageSquare className="w-3.5 h-3.5" />
-                      </button>
-                      {canModify && (
-                        <button type="button" onClick={() => handleDeletePayment(p)} className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40" title="Delete">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                        )}
+                      </div>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+                ) : (
+                  visibleRows.map((p, idx) => {
+                    const mopMeta = getMopMeta(p.customer_mop);
+                    const avatarTone = Math.abs((p.customer_id || idx) % 7);
+                    const holderLabel = p.card_name || p.bank_name;
+
+                    return (
+                      <tr key={p.pay_id}>
+                        <td>
+                          <div className="cust-pharm-cell">
+                            <span className={`cust-avatar cust-avatar--${avatarTone}`} aria-hidden="true">
+                              {getInitials(p.customer_name)}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="cust-pharm-name" title={p.customer_name}>
+                                {p.customer_name}
+                              </span>
+                              {p.customer_no ? (
+                                <span className="cust-sub cust-mono">{p.customer_no}</span>
+                              ) : (
+                                <span className="cust-empty-dash">—</span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td>
+                          <div className="pay-mop-stack">
+                            {p.customer_mop ? (
+                              <span className={`pay-mop-pill pay-mop-pill--${mopMeta.variant}`} title={p.customer_mop}>
+                                <span className="pay-mop-icon">{mopMeta.icon}</span>
+                                <span className="pay-mop-text">{p.customer_mop}</span>
+                              </span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                            {p.payment_terms && (
+                              <span className="pay-terms-chip" title={p.payment_terms}>
+                                {p.payment_terms}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td>
+                          <div className="pay-holder-stack">
+                            {holderLabel ? (
+                              <span className="pay-holder-name">{holderLabel}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                            {p.routing_number && (
+                              <span className="cust-no-chip cust-mono">Routing: {p.routing_number}</span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td>
+                          <div className="pay-account-stack">
+                            <span className="cust-no-chip cust-mono pay-masked-chip">
+                              •••• {p.customer_cc_last4 || 'XXXX'}
+                            </span>
+                            {p.expiration && (
+                              <span className="pay-exp-sub cust-mono">Exp: {p.expiration}</span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td>
+                          <StatusBadge status={p.customer_status} />
+                        </td>
+
+                        <td className="cust-right whitespace-nowrap">
+                          <div className="cust-row-actions">
+                            {canModify && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRevealPay(p);
+                                    setRevealPwd('');
+                                    setRevealedData(null);
+                                  }}
+                                  className="cust-icon-btn"
+                                  title="Reveal payment vault"
+                                  aria-label={`Reveal payment details for ${p.customer_name}`}
+                                >
+                                  <Eye />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditPay(p);
+                                    setEditMop(p.customer_mop || 'CREDIT CARD');
+                                    setEditTerms(p.payment_terms || 'NET 30');
+                                    setEditStatus(p.customer_status || 'AVAILABLE');
+                                    setEditCardNum('');
+                                    setEditCvv('');
+                                    setEditExp(p.exp_ym || '');
+                                    setEditCardName(p.card_name || '');
+                                    setEditBankName(p.bank_name || '');
+                                    setEditRouting(p.routing_number || '');
+                                    setEditNameOnBank(p.name_on_bank || '');
+                                    setEditBillAddr(p.cc_billing_address || p.bank_billing_address || '');
+                                  }}
+                                  className="cust-icon-btn cust-icon-btn--warning"
+                                  title="Edit payment method"
+                                  aria-label={`Edit payment method for ${p.customer_name}`}
+                                >
+                                  <Pencil />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openNotes(p)}
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="Payment notes"
+                              aria-label={`View notes for ${p.customer_name}`}
+                            >
+                              <MessageSquare />
+                            </button>
+                            {canModify && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePayment(p)}
+                                className="cust-icon-btn cust-icon-btn--danger"
+                                title="Delete payment method"
+                                aria-label={`Delete payment method for ${p.customer_name}`}
+                              >
+                                <Trash2 />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+        </section>
       </div>
 
       {/* Reveal Modal */}
@@ -472,220 +852,747 @@ export const PaymentsPage: React.FC = () => {
         }}
         title={`Reveal Payment Vault — ${revealPay?.customer_name || ''}`}
         subtitle="Audited in sensitive_access_logs & log_entries"
+        icon={<ShieldCheck />}
+        tone={revealedData ? 'teal' : 'indigo'}
         size="sm"
+        footer={
+          !revealedData ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setRevealPay(null)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="pay-reveal-form"
+                disabled={revealBusy}
+                className="cust-btn cust-btn--primary"
+              >
+                <Eye /> {revealBusy ? 'Unlocking...' : 'Reveal'}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setRevealPay(null);
+                setRevealedData(null);
+              }}
+              className="cust-btn cust-btn--primary"
+            >
+              Close &amp; Clear Screen
+            </button>
+          )
+        }
       >
         {!revealedData ? (
-          <form onSubmit={handleRevealSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Vault Password</label>
+          <form id="pay-reveal-form" onSubmit={handleRevealSubmit} className="space-y-4">
+            <div className="cust-warning-banner">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Verification required to decrypt this vault entry. Every reveal attempt is recorded in the security audit log.
+              </span>
+            </div>
+            <div className="cust-modal-panel !mt-0">
+              <div className="cust-modal-section-label">Vault verification</div>
+              <label className="cust-label" htmlFor="pay-reveal-pwd">
+                Vault Password <span className="cust-req">*</span>
+              </label>
               <input
+                id="pay-reveal-pwd"
                 type="password"
                 required
                 value={revealPwd}
                 onChange={(e) => setRevealPwd(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+                placeholder="Enter vault password"
+                className="cust-input"
                 autoFocus
               />
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setRevealPay(null)} className="px-4 py-2 rounded-lg text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-              <button type="submit" disabled={revealBusy} className="px-4 py-2 rounded-lg text-sm font-semibold bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-50">
-                {revealBusy ? 'Unlocking...' : 'Reveal'}
-              </button>
-            </div>
           </form>
         ) : (
-          <div className="space-y-3 text-sm">
-            <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 space-y-2">
-              <div className="flex justify-between">
-                <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Card / Account #</span>
-                <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{revealedData.card}</span>
+          <div className="space-y-4">
+            <div className="pay-reveal-card">
+              <div className="cust-modal-section-label">Decrypted credentials</div>
+              <div className="pay-reveal-row">
+                <span className="pay-reveal-label">Card / Account #</span>
+                <span className="cust-mono pay-reveal-value">{revealedData.card}</span>
               </div>
               {revealedData.cvv && (
-                <div className="flex justify-between">
-                  <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">CVV / Security Code</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{revealedData.cvv}</span>
+                <div className="pay-reveal-row">
+                  <span className="pay-reveal-label">CVV / Security Code</span>
+                  <span className="cust-mono pay-reveal-value">{revealedData.cvv}</span>
                 </div>
               )}
             </div>
-            <button type="button" onClick={() => { setRevealPay(null); setRevealedData(null); }} className="w-full py-2 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-slate-600">
-              Close &amp; Clear Screen
-            </button>
+            <div className="cust-warning-banner">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Close this window right after use to clear decrypted values from memory and screen.</span>
+            </div>
           </div>
         )}
       </Modal>
 
       {/* Notes Modal */}
-      <Modal open={Boolean(notesPay)} onClose={() => setNotesPay(null)} title={`Payment Notes — ${notesPay?.customer_name || ''}`} size="md">
-        <div className="space-y-4">
-          <form onSubmit={handleAddPayNote} className="flex gap-2">
-            <input type="text" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Write payment note..." className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm" />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">Add</button>
-          </form>
-          <div className="space-y-2 max-h-64 overflow-y-auto erp-scroll-thin">
+      <Modal
+        open={Boolean(notesPay)}
+        onClose={() => setNotesPay(null)}
+        title={`Payment Notes — ${notesPay?.customer_name || ''}`}
+        subtitle="Internal activity and payment remarks"
+        icon={<MessageSquare />}
+        tone="teal"
+        size="md"
+        footer={
+          <button type="button" onClick={() => setNotesPay(null)} className="cust-btn cust-btn--secondary">
+            Close
+          </button>
+        }
+      >
+        <div>
+          <div className="cust-modal-section-label">Activity thread</div>
+          <div className="cust-notes-box erp-scroll-thin">
             {!notesList.length ? (
-              <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">No notes found.</div>
+              <div className="pay-note-empty">
+                <span className="pay-note-empty__icon" aria-hidden="true">
+                  <MessageSquare className="w-5 h-5" />
+                </span>
+                <span>No notes found.</span>
+              </div>
             ) : (
-              notesList.map((n) => (
-                <div key={n.notes_id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                  <div className="flex justify-between font-semibold"><span>{n.user_name}</span><span className="text-slate-400 dark:text-slate-500">{n.date}</span></div>
-                  <p className="mt-1 text-slate-700 dark:text-slate-300">{n.notes}</p>
-                </div>
-              ))
+              <div className="pay-note-list">
+                {notesList.map((n) => (
+                  <div key={n.notes_id} className="pay-note-item">
+                    <span className="pay-note-avatar" aria-hidden="true">
+                      {getInitials(n.user_name)}
+                    </span>
+                    <div className="pay-note-content">
+                      <div className="pay-note-header">
+                        <span className="pay-note-author">{n.user_name}</span>
+                        <span className="pay-note-date">{n.date}</span>
+                      </div>
+                      <p className="pay-note-body">{n.notes}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
+
+          <form onSubmit={handleAddPayNote} className="pay-note-form">
+            <input
+              type="text"
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="Write payment note..."
+              className="cust-input flex-1"
+            />
+            <button type="submit" className="cust-btn cust-btn--primary">
+              <Send /> Add
+            </button>
+          </form>
         </div>
       </Modal>
 
       {/* Add Payment Modal */}
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Payment Method" size="lg">
-        <form onSubmit={handleAddPayment} className="space-y-4 text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Customer *</label>
-              <select required value={addCustId} onChange={(e) => setAddCustId(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-                <option value="">-- Select Customer --</option>
-                {customers.map((c) => <option key={c.customer_id} value={c.customer_id}>{c.customer_name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Mode of Payment</label>
-              <select value={addMop} onChange={(e) => setAddMop(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-                <option value="CREDIT CARD">CREDIT CARD</option>
-                <option value="ACH">ACH</option>
-                <option value="CHEQUE">CHEQUE</option>
-                <option value="ACH CHEQUE">ACH CHEQUE</option>
-                <option value="COD">COD</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Terms</label>
-              <select value={addTerms} onChange={(e) => setAddTerms(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-                <option value="NET 30">NET 30</option>
-                <option value="NET 15">NET 15</option>
-                <option value="NET 10">NET 10</option>
-                <option value="AUTOPAY ON DUE">AUTOPAY ON DUE</option>
-                <option value="AUTOPAY COD">AUTOPAY COD</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Status</label>
-              <select value={addStatus} onChange={(e) => setAddStatus(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-                <option value="AVAILABLE">AVAILABLE</option>
-                <option value="ON-HOLD">ON-HOLD</option>
-                <option value="TEMPORARY">TEMPORARY</option>
-                <option value="ONE-TIME PAYMENT">ONE-TIME PAYMENT</option>
-                <option value="CANCELLED">CANCELLED</option>
-              </select>
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Add Payment Method"
+        subtitle="Register an encrypted card, ACH, or cheque profile"
+        icon={<Plus />}
+        tone="indigo"
+        size="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setAddOpen(false)} className="cust-btn cust-btn--secondary">
+              Cancel
+            </button>
+            <button type="submit" form="pay-add-form" disabled={addBusy} className="cust-btn cust-btn--primary">
+              <CheckCircle2 /> {addBusy ? 'Saving...' : 'Save Payment Method'}
+            </button>
+          </>
+        }
+      >
+        <form id="pay-add-form" onSubmit={handleAddPayment} className="space-y-4">
+          <div className="cust-modal-panel !mt-0">
+            <div className="cust-modal-section-label">Account &amp; billing terms</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="cust-label" htmlFor="pay-add-customer">
+                  Customer <span className="cust-req">*</span>
+                </label>
+                <select
+                  id="pay-add-customer"
+                  required
+                  value={addCustId}
+                  onChange={(e) => setAddCustId(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="">-- Select Customer --</option>
+                  {customers.map((c) => (
+                    <option key={c.customer_id} value={c.customer_id}>
+                      {c.customer_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-add-mop">
+                  Mode of Payment
+                </label>
+                <select
+                  id="pay-add-mop"
+                  value={addMop}
+                  onChange={(e) => setAddMop(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="CREDIT CARD">CREDIT CARD</option>
+                  <option value="ACH">ACH</option>
+                  <option value="CHEQUE">CHEQUE</option>
+                  <option value="ACH CHEQUE">ACH CHEQUE</option>
+                  <option value="COD">COD</option>
+                </select>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-add-terms">
+                  Payment Terms
+                </label>
+                <select
+                  id="pay-add-terms"
+                  value={addTerms}
+                  onChange={(e) => setAddTerms(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="NET 30">NET 30</option>
+                  <option value="NET 15">NET 15</option>
+                  <option value="NET 10">NET 10</option>
+                  <option value="AUTOPAY ON DUE">AUTOPAY ON DUE</option>
+                  <option value="AUTOPAY COD">AUTOPAY COD</option>
+                </select>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-add-status">
+                  Status
+                </label>
+                <select
+                  id="pay-add-status"
+                  value={addStatus}
+                  onChange={(e) => setAddStatus(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="AVAILABLE">AVAILABLE</option>
+                  <option value="ON-HOLD">ON-HOLD</option>
+                  <option value="TEMPORARY">TEMPORARY</option>
+                  <option value="ONE-TIME PAYMENT">ONE-TIME PAYMENT</option>
+                  <option value="CANCELLED">CANCELLED</option>
+                </select>
+              </div>
             </div>
           </div>
 
-          {addMop === 'CREDIT CARD' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <input type="text" required placeholder="Cardholder Name" value={addCardName} onChange={(e) => setAddCardName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <input type="text" required placeholder="Card Number" value={addCardNum} onChange={(e) => setAddCardNum(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <input type="month" required value={addExp} onChange={(e) => setAddExp(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-              <input type="text" required placeholder="CVV (leading zero preserved)" value={addCvv} onChange={(e) => setAddCvv(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+          <div className="cust-modal-panel">
+            <div className="cust-modal-section-label">
+              {addMop === 'CREDIT CARD' ? 'Encrypted card details' : 'Bank & ACH details'}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <input type="text" placeholder="Bank Name" value={addBankName} onChange={(e) => setAddBankName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <input type="text" placeholder="Account Number" value={addAccNum} onChange={(e) => setAddAccNum(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <input type="text" placeholder="Routing Number" value={addRouting} onChange={(e) => setAddRouting(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <input type="text" placeholder="Name on Bank" value={addNameOnBank} onChange={(e) => setAddNameOnBank(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+
+            {addMop === 'CREDIT CARD' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-cardname">
+                    Cardholder Name <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="pay-add-cardname"
+                    type="text"
+                    required
+                    placeholder="Cardholder Name"
+                    value={addCardName}
+                    onChange={(e) => setAddCardName(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-ccnum">
+                    Card Number <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="pay-add-ccnum"
+                    type="text"
+                    required
+                    placeholder="Card Number"
+                    value={addCardNum}
+                    onChange={(e) => setAddCardNum(e.target.value)}
+                    className="cust-input cust-mono"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-exp">
+                    Expiration <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="pay-add-exp"
+                    type="month"
+                    required
+                    value={addExp}
+                    onChange={(e) => setAddExp(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-cvv">
+                    CVV <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="pay-add-cvv"
+                    type="text"
+                    required
+                    placeholder="CVV (leading zero preserved)"
+                    value={addCvv}
+                    onChange={(e) => setAddCvv(e.target.value)}
+                    className="cust-input cust-mono"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-bank">
+                    Bank Name
+                  </label>
+                  <input
+                    id="pay-add-bank"
+                    type="text"
+                    placeholder="Bank Name"
+                    value={addBankName}
+                    onChange={(e) => setAddBankName(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-acc">
+                    Account Number
+                  </label>
+                  <input
+                    id="pay-add-acc"
+                    type="text"
+                    placeholder="Account Number"
+                    value={addAccNum}
+                    onChange={(e) => setAddAccNum(e.target.value)}
+                    className="cust-input cust-mono"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-routing">
+                    Routing Number
+                  </label>
+                  <input
+                    id="pay-add-routing"
+                    type="text"
+                    placeholder="Routing Number"
+                    value={addRouting}
+                    onChange={(e) => setAddRouting(e.target.value)}
+                    className="cust-input cust-mono"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-add-bankholder">
+                    Name on Bank
+                  </label>
+                  <input
+                    id="pay-add-bankholder"
+                    type="text"
+                    placeholder="Name on Bank"
+                    value={addNameOnBank}
+                    onChange={(e) => setAddNameOnBank(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="mt-3">
+              <label className="cust-label" htmlFor="pay-add-billaddr">
+                Billing Address
+              </label>
+              <input
+                id="pay-add-billaddr"
+                type="text"
+                placeholder="Billing Address"
+                value={addBillAddr}
+                onChange={(e) => setAddBillAddr(e.target.value)}
+                className="cust-input"
+              />
             </div>
-          )}
-
-          <input type="text" placeholder="Billing Address" value={addBillAddr} onChange={(e) => setAddBillAddr(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAddOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={addBusy} className="px-5 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 disabled:opacity-50">
-              {addBusy ? 'Saving...' : 'Save Payment Method'}
-            </button>
           </div>
         </form>
       </Modal>
 
       {/* Edit Payment Modal */}
-      <Modal open={Boolean(editPay)} onClose={() => setEditPay(null)} title={`Edit Payment — ${editPay?.customer_name || ''}`} size="md">
-        <form onSubmit={handleEditPayment} className="space-y-3 text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select value={editMop} onChange={(e) => setEditMop(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-              <option value="CREDIT CARD">CREDIT CARD</option>
-              <option value="ACH">ACH</option>
-              <option value="CHEQUE">CHEQUE</option>
-              <option value="COD">COD</option>
-            </select>
-            <select value={editTerms} onChange={(e) => setEditTerms(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-              <option value="NET 30">NET 30</option>
-              <option value="NET 15">NET 15</option>
-              <option value="NET 10">NET 10</option>
-              <option value="AUTOPAY ON DUE">AUTOPAY ON DUE</option>
-              <option value="AUTOPAY COD">AUTOPAY COD</option>
-            </select>
-            <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-              <option value="AVAILABLE">AVAILABLE</option>
-              <option value="ON-HOLD">ON-HOLD</option>
-              <option value="CANCELLED">CANCELLED</option>
-              <option value="TEMPORARY">TEMPORARY</option>
-              <option value="ONE-TIME PAYMENT">ONE-TIME PAYMENT</option>
-            </select>
+      <Modal
+        open={Boolean(editPay)}
+        onClose={() => setEditPay(null)}
+        title={`Edit Payment — ${editPay?.customer_name || ''}`}
+        subtitle="Update payment terms, encrypted credentials, or status"
+        icon={<Pencil />}
+        tone="amber"
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setEditPay(null)} className="cust-btn cust-btn--secondary">
+              Cancel
+            </button>
+            <button type="submit" form="pay-edit-form" disabled={addBusy} className="cust-btn cust-btn--primary">
+              <CheckCircle2 /> {addBusy ? 'Saving...' : 'Save'}
+            </button>
+          </>
+        }
+      >
+        <form id="pay-edit-form" onSubmit={handleEditPayment} className="space-y-4">
+          <div className="cust-modal-panel !mt-0">
+            <div className="cust-modal-section-label">Method configuration</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-mop">
+                  Mode
+                </label>
+                <select
+                  id="pay-edit-mop"
+                  value={editMop}
+                  onChange={(e) => setEditMop(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="CREDIT CARD">CREDIT CARD</option>
+                  <option value="ACH">ACH</option>
+                  <option value="CHEQUE">CHEQUE</option>
+                  <option value="COD">COD</option>
+                </select>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-terms">
+                  Terms
+                </label>
+                <select
+                  id="pay-edit-terms"
+                  value={editTerms}
+                  onChange={(e) => setEditTerms(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="NET 30">NET 30</option>
+                  <option value="NET 15">NET 15</option>
+                  <option value="NET 10">NET 10</option>
+                  <option value="AUTOPAY ON DUE">AUTOPAY ON DUE</option>
+                  <option value="AUTOPAY COD">AUTOPAY COD</option>
+                </select>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-status">
+                  Status
+                </label>
+                <select
+                  id="pay-edit-status"
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="AVAILABLE">AVAILABLE</option>
+                  <option value="ON-HOLD">ON-HOLD</option>
+                  <option value="CANCELLED">CANCELLED</option>
+                  <option value="TEMPORARY">TEMPORARY</option>
+                  <option value="ONE-TIME PAYMENT">ONE-TIME PAYMENT</option>
+                </select>
+              </div>
+            </div>
           </div>
-          <input type="text" placeholder="Cardholder / Name on Bank" value={editCardName} onChange={(e) => setEditCardName(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input type="text" placeholder="New Card/Acc # (optional)" value={editCardNum} onChange={(e) => setEditCardNum(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="month" value={editExp} onChange={(e) => setEditExp(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            <input type="text" placeholder="New CVV (optional)" value={editCvv} onChange={(e) => setEditCvv(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input type="text" placeholder="Bank Name" value={editBankName} onChange={(e) => setEditBankName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" placeholder="Routing Number" value={editRouting} onChange={(e) => setEditRouting(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          </div>
-          <input type="text" placeholder="Name on Bank" value={editNameOnBank} onChange={(e) => setEditNameOnBank(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          <input type="text" placeholder="Billing Address" value={editBillAddr} onChange={(e) => setEditBillAddr(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setEditPay(null)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={addBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 disabled:opacity-50">Save</button>
+
+          <div className="cust-modal-panel">
+            <div className="cust-modal-section-label">Card &amp; bank credentials</div>
+            <div>
+              <label className="cust-label" htmlFor="pay-edit-cardname">
+                Cardholder / Name on Bank
+              </label>
+              <input
+                id="pay-edit-cardname"
+                type="text"
+                placeholder="Cardholder / Name on Bank"
+                value={editCardName}
+                onChange={(e) => setEditCardName(e.target.value)}
+                className="cust-input"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-ccnum">
+                  New Card/Acc #
+                </label>
+                <input
+                  id="pay-edit-ccnum"
+                  type="text"
+                  placeholder="New Card/Acc # (optional)"
+                  value={editCardNum}
+                  onChange={(e) => setEditCardNum(e.target.value)}
+                  className="cust-input cust-mono"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-exp">
+                  Expiration
+                </label>
+                <input
+                  id="pay-edit-exp"
+                  type="month"
+                  value={editExp}
+                  onChange={(e) => setEditExp(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-cvv">
+                  New CVV
+                </label>
+                <input
+                  id="pay-edit-cvv"
+                  type="text"
+                  placeholder="New CVV (optional)"
+                  value={editCvv}
+                  onChange={(e) => setEditCvv(e.target.value)}
+                  className="cust-input cust-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-bankname">
+                  Bank Name
+                </label>
+                <input
+                  id="pay-edit-bankname"
+                  type="text"
+                  placeholder="Bank Name"
+                  value={editBankName}
+                  onChange={(e) => setEditBankName(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-edit-routing">
+                  Routing Number
+                </label>
+                <input
+                  id="pay-edit-routing"
+                  type="text"
+                  placeholder="Routing Number"
+                  value={editRouting}
+                  onChange={(e) => setEditRouting(e.target.value)}
+                  className="cust-input cust-mono"
+                />
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <label className="cust-label" htmlFor="pay-edit-namebank">
+                Name on Bank
+              </label>
+              <input
+                id="pay-edit-namebank"
+                type="text"
+                placeholder="Name on Bank"
+                value={editNameOnBank}
+                onChange={(e) => setEditNameOnBank(e.target.value)}
+                className="cust-input"
+              />
+            </div>
+
+            <div className="mt-3">
+              <label className="cust-label" htmlFor="pay-edit-billaddr">
+                Billing Address
+              </label>
+              <input
+                id="pay-edit-billaddr"
+                type="text"
+                placeholder="Billing Address"
+                value={editBillAddr}
+                onChange={(e) => setEditBillAddr(e.target.value)}
+                className="cust-input"
+              />
+            </div>
           </div>
         </form>
       </Modal>
 
-      {/* Bulk Vault Password Reset Modal */}
-      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Set All Vault Passwords" subtitle={`Step ${bulkStep} of 4`} size="sm">
-        <div className="space-y-4 text-sm">
-          {bulkStep === 1 && (
-            <>
-              <p className="text-slate-600 dark:text-slate-300 text-xs">Send a 6-digit security verification OTP to the configured Admin email first.</p>
-              <button type="button" disabled={bulkBusy} onClick={() => runBulkStep('send_otp')} className="w-full py-2.5 rounded-xl bg-brand-700 text-white font-semibold hover:bg-brand-800">
+      {/* Bulk Vault Password Reset Modal (4-Step Wizard) */}
+      <Modal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        title="Set All Vault Passwords"
+        subtitle={`Step ${bulkStep} of 4 — Security verification wizard`}
+        icon={<ShieldAlert />}
+        tone={bulkStep === 4 ? 'teal' : 'amber'}
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setBulkOpen(false)} className="cust-btn cust-btn--secondary">
+              Cancel
+            </button>
+            {bulkStep === 1 && (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulkStep('send_otp')}
+                className="cust-btn cust-btn--primary"
+              >
                 {bulkBusy ? 'Sending...' : 'Send Security OTP'}
               </button>
-            </>
-          )}
-          {bulkStep === 2 && (
-            <>
-              <input type="text" value={bulkOtp} onChange={(e) => setBulkOtp(e.target.value)} placeholder="Enter 6-digit OTP" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-center font-mono tracking-widest" />
-              <button type="button" disabled={bulkBusy} onClick={() => runBulkStep('verify_otp', { otp: bulkOtp })} className="w-full py-2.5 rounded-xl bg-brand-700 text-white font-semibold hover:bg-brand-800">
+            )}
+            {bulkStep === 2 && (
+              <button type="submit" form="pay-bulk-form" disabled={bulkBusy} className="cust-btn cust-btn--primary">
                 Verify OTP
               </button>
-            </>
-          )}
-          {bulkStep === 3 && (
-            <>
-              <input type="password" value={bulkLoginPwd} onChange={(e) => setBulkLoginPwd(e.target.value)} placeholder="Confirm your own login password" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <button type="button" disabled={bulkBusy} onClick={() => runBulkStep('verify_login', { login_password: bulkLoginPwd })} className="w-full py-2.5 rounded-xl bg-brand-700 text-white font-semibold hover:bg-brand-800">
+            )}
+            {bulkStep === 3 && (
+              <button type="submit" form="pay-bulk-form" disabled={bulkBusy} className="cust-btn cust-btn--primary">
                 Confirm Account Password
               </button>
-            </>
-          )}
-          {bulkStep === 4 && (
-            <>
-              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-semibold"><KeyRound className="w-4 h-4" /> Identity Verified</div>
-              <input type="password" value={bulkNewPwd} onChange={(e) => setBulkNewPwd(e.target.value)} placeholder="New vault reveal password (8+ chars)" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-              <button type="button" disabled={bulkBusy} onClick={() => runBulkStep('reset_password', { password: bulkNewPwd })} className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700">
+            )}
+            {bulkStep === 4 && (
+              <button type="submit" form="pay-bulk-form" disabled={bulkBusy} className="cust-btn cust-btn--teal">
                 Apply to All Payment Records
               </button>
-            </>
+            )}
+          </>
+        }
+      >
+        <div>
+          {/* Gradient 4-step progress indicator */}
+          <div className="pay-wizard" aria-label={`Step ${bulkStep} of 4`}>
+            <div className="pay-wizard-track">
+              <div
+                className={`pay-wizard-fill ${bulkStep === 4 ? 'pay-wizard-fill--done' : ''}`}
+                style={{ width: `${(bulkStep / 4) * 100}%` }}
+              />
+            </div>
+            <div className="pay-wizard-steps">
+              {BULK_STEPS.map(({ step, label }) => {
+                const stateClass =
+                  step < bulkStep
+                    ? 'pay-wizard-step--done'
+                    : step === bulkStep
+                      ? 'pay-wizard-step--active'
+                      : 'pay-wizard-step--upcoming';
+                return (
+                  <div key={step} className={`pay-wizard-step ${stateClass}`}>
+                    <span className="pay-wizard-step__num">
+                      {step < bulkStep ? <Check className="w-3 h-3" aria-hidden="true" /> : step}
+                    </span>
+                    <span className="pay-wizard-step__label">{label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {bulkStep === 1 && (
+            <div className="space-y-3">
+              <div className="cust-warning-banner">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Send a 6-digit security verification OTP to the configured Admin email first.
+                </span>
+              </div>
+              <div className="cust-modal-panel !mt-0">
+                <div className="cust-modal-section-label">Step 1 · Dispatch verification code</div>
+                <p className="pay-wizard-desc">
+                  This multi-step check ensures only authorized administrators can rotate vault reveal passwords across all payment profiles.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {bulkStep === 2 && (
+            <form
+              id="pay-bulk-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runBulkStep('verify_otp', { otp: bulkOtp });
+              }}
+            >
+              <div className="cust-modal-panel !mt-0">
+                <div className="cust-modal-section-label">Step 2 · Email OTP verification</div>
+                <label className="cust-label" htmlFor="pay-bulk-otp">
+                  6-Digit OTP <span className="cust-req">*</span>
+                </label>
+                <input
+                  id="pay-bulk-otp"
+                  type="text"
+                  value={bulkOtp}
+                  onChange={(e) => setBulkOtp(e.target.value)}
+                  placeholder="Enter 6-digit OTP"
+                  className="cust-input cust-mono pay-otp-input"
+                  autoFocus
+                />
+              </div>
+            </form>
+          )}
+
+          {bulkStep === 3 && (
+            <form
+              id="pay-bulk-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runBulkStep('verify_login', { login_password: bulkLoginPwd });
+              }}
+            >
+              <div className="cust-modal-panel !mt-0">
+                <div className="cust-modal-section-label">Step 3 · Confirm account password</div>
+                <label className="cust-label" htmlFor="pay-bulk-login">
+                  Login Password <span className="cust-req">*</span>
+                </label>
+                <input
+                  id="pay-bulk-login"
+                  type="password"
+                  value={bulkLoginPwd}
+                  onChange={(e) => setBulkLoginPwd(e.target.value)}
+                  placeholder="Confirm your own login password"
+                  className="cust-input"
+                  autoFocus
+                />
+              </div>
+            </form>
+          )}
+
+          {bulkStep === 4 && (
+            <form
+              id="pay-bulk-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runBulkStep('reset_password', { password: bulkNewPwd });
+              }}
+              className="space-y-3"
+            >
+              <div className="pay-verified-pill">
+                <KeyRound className="w-4 h-4" aria-hidden="true" />
+                <span>Identity Verified</span>
+              </div>
+              <div className="cust-modal-panel !mt-0">
+                <div className="cust-modal-section-label">Step 4 · Set new vault password</div>
+                <label className="cust-label" htmlFor="pay-bulk-new">
+                  New Vault Reveal Password <span className="cust-req">*</span>
+                </label>
+                <input
+                  id="pay-bulk-new"
+                  type="password"
+                  value={bulkNewPwd}
+                  onChange={(e) => setBulkNewPwd(e.target.value)}
+                  placeholder="New vault reveal password (8+ chars)"
+                  className="cust-input"
+                  autoFocus
+                />
+              </div>
+            </form>
           )}
         </div>
       </Modal>

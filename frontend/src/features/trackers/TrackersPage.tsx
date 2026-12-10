@@ -1,6 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, History, Trash2, Download } from 'lucide-react';
+import {
+  Building2,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  DollarSign,
+  Download,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
+  Flag,
+  Hash,
+  History,
+  Mail,
+  PenLine,
+  Pencil,
+  Plus,
+  Receipt,
+  Search,
+  Shield,
+  Trash2,
+  Truck,
+  UserCheck,
+  XCircle,
+} from 'lucide-react';
 import { erpService, trackerService } from '../../services';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
@@ -9,8 +35,139 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import type { CustomerRow } from '../../types';
+import './trackers.css';
 
 type TabKey = 'all' | 'open' | 'processed' | 'process' | 'sales_orders' | 'transactions';
+
+interface TabMeta {
+  key: TabKey;
+  label: string;
+  cardTitle: string;
+  cardSub: string;
+  icon: React.ReactNode;
+  cardIconMod: string;
+  countPillMod: string;
+  emptyIconMod: string;
+  searchPlaceholder: string;
+  emptyTitle: string;
+  emptyDesc: string;
+}
+
+const TAB_META: Record<TabKey, TabMeta> = {
+  all: {
+    key: 'all',
+    label: 'Main Tracker',
+    cardTitle: 'Main tracker entries',
+    cardSub: 'Track customer invoices, payment statuses, delivery updates, and modification logs',
+    icon: <Truck />,
+    cardIconMod: '',
+    countPillMod: '',
+    emptyIconMod: '',
+    searchPlaceholder: 'Search account, invoice #, status, notes...',
+    emptyTitle: 'No tracker entries found',
+    emptyDesc: 'Customer invoices, payment statuses, and delivery updates will appear here.',
+  },
+  open: {
+    key: 'open',
+    label: 'Open Invoices',
+    cardTitle: 'Open invoices',
+    cardSub: 'Pending and unsettled tracker invoices awaiting payment or delivery follow-up',
+    icon: <Clock />,
+    cardIconMod: 'cust-card-icon--amber',
+    countPillMod: 'cust-count-pill--amber',
+    emptyIconMod: 'trk-empty-icon--amber',
+    searchPlaceholder: 'Search open accounts, invoice #, delivery status...',
+    emptyTitle: 'No open invoices found',
+    emptyDesc: 'Unsettled or pending tracker entries matching your filters will appear here.',
+  },
+  processed: {
+    key: 'processed',
+    label: 'Processed Invoices',
+    cardTitle: 'Processed invoices',
+    cardSub: 'Settled, paid, and reconciled main tracker invoice records',
+    icon: <CheckCircle2 />,
+    cardIconMod: 'cust-card-icon--teal',
+    countPillMod: 'cust-count-pill--teal',
+    emptyIconMod: 'trk-empty-icon--teal',
+    searchPlaceholder: 'Search processed accounts, invoice #, notes...',
+    emptyTitle: 'No processed invoices found',
+    emptyDesc: 'Paid and completed tracker records will appear here.',
+  },
+  process: {
+    key: 'process',
+    label: 'Process Tracker',
+    cardTitle: 'Process tracker',
+    cardSub: 'Monitor payment authorizations, processed amounts, and invoice transactions',
+    icon: <CreditCard />,
+    cardIconMod: 'cust-card-icon--pink',
+    countPillMod: '',
+    emptyIconMod: 'trk-empty-icon--pink',
+    searchPlaceholder: 'Search pharmacy, invoice #, CC digits, trans #, notes...',
+    emptyTitle: 'No process tracker records found',
+    emptyDesc: 'Payment authorizations and card processing records will appear here.',
+  },
+  sales_orders: {
+    key: 'sales_orders',
+    label: 'Legacy Sales Orders',
+    cardTitle: 'Legacy sales orders',
+    cardSub: 'Historical sales order records, status snapshots, and downloadable PDFs',
+    icon: <FileSpreadsheet />,
+    cardIconMod: 'cust-card-icon--sky',
+    countPillMod: '',
+    emptyIconMod: 'trk-empty-icon--sky',
+    searchPlaceholder: 'Search order #, account, payment or delivery status...',
+    emptyTitle: 'No legacy sales orders found',
+    emptyDesc: 'Historical sales order archives matching your criteria will appear here.',
+  },
+  transactions: {
+    key: 'transactions',
+    label: 'Transactions',
+    cardTitle: 'Transaction records',
+    cardSub: 'Card and ACH payment logs, authorization numbers, and settlement statuses',
+    icon: <Receipt />,
+    cardIconMod: 'cust-card-icon--teal',
+    countPillMod: 'cust-count-pill--teal',
+    emptyIconMod: 'trk-empty-icon--teal',
+    searchPlaceholder: 'Search trans #, invoice, pharmacy, card type...',
+    emptyTitle: 'No transactions found',
+    emptyDesc: 'Recorded card and ACH transactions will appear here.',
+  },
+};
+
+const TABS_ORDER: TabKey[] = ['all', 'open', 'processed', 'process', 'sales_orders', 'transactions'];
+
+const SKEL_WIDTHS = [
+  ['72%', '84%', '66%', '62%', '70%', '78%', '74%', '64%', '56%', '60%'],
+  ['64%', '76%', '74%', '58%', '64%', '70%', '66%', '60%', '56%', '68%'],
+  ['76%', '88%', '62%', '68%', '74%', '82%', '60%', '68%', '56%', '72%'],
+  ['68%', '80%', '70%', '64%', '66%', '74%', '68%', '62%', '56%', '64%'],
+];
+
+function getInitials(name?: string | null): string {
+  const clean = String(name || '').trim();
+  if (!clean) return '?';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function getDeliveryPillTone(status?: string | null): string {
+  const norm = String(status || '').trim().toUpperCase();
+  if (!norm) return 'unset';
+  if (norm === 'RECEIVED ORDER' || norm === 'DELIVERED' || norm === 'COMPLETED') return 'active';
+  if (norm === 'OUT FOR DELIVERY' || norm === 'ON THE WAY' || norm === 'TO SHIP') return 'info';
+  if (norm === 'CANCELLED ORDER' || norm === 'WITH ISSUE' || norm === 'MISSING ITEM') return 'inactive';
+  if (
+    norm === 'DELAYED ORDER' ||
+    norm === 'NO RESPONSE YET' ||
+    norm === 'EMAILED WAITING FOR THE REPLY' ||
+    norm === 'REACH THE PHARMACY TO CONFIRM' ||
+    norm === 'WILL CALL IF THERE IS A PROBLEM'
+  ) {
+    return 'pending';
+  }
+  return 'info';
+}
 
 export const TrackersPage: React.FC = () => {
   const { user } = useAuth();
@@ -273,391 +430,1225 @@ export const TrackersPage: React.FC = () => {
     }
   };
 
-  const tabs: { key: TabKey; label: string }[] = [
-    { key: 'all', label: 'Main Tracker' },
-    { key: 'open', label: 'Open Invoices' },
-    { key: 'processed', label: 'Processed Invoices' },
-    { key: 'process', label: 'Process Tracker' },
-    { key: 'sales_orders', label: 'Legacy Sales Orders' },
-    { key: 'transactions', label: 'Transactions' },
-  ];
-
+  const activeMeta = TAB_META[tab] || TAB_META.all;
   const isMainTab = tab === 'all' || tab === 'open' || tab === 'processed';
+  const hasActiveFilters = Boolean(q || startDate || endDate || (tab === 'process' && ptFilter !== 'all'));
+
+  const clearFilters = () => {
+    setPage(1);
+    setQ('');
+    setStartDate('');
+    setEndDate('');
+    setPtFilter('all');
+  };
+
+  const renderSkeletonRows = (colCount: number) =>
+    SKEL_WIDTHS.map((widths, rowIdx) => (
+      <tr key={rowIdx} className="trk-skel-row" aria-hidden="true">
+        {Array.from({ length: colCount }).map((_, colIdx) => {
+          const w = widths[colIdx % widths.length];
+          const pink = (rowIdx + colIdx) % 3 === 1 ? 'trk-skel-pill--pink' : '';
+          return (
+            <td key={colIdx}>
+              <span className={`cust-skel-bar trk-skel-pill ${pink}`} style={{ width: w }} />
+            </td>
+          );
+        })}
+      </tr>
+    ));
+
+  const renderEmptyRow = (colCount: number) => (
+    <tr className="trk-empty-row">
+      <td colSpan={colCount} className="cust-empty-cell">
+        <div className="cust-empty-box trk-empty-box">
+          <span className={`trk-empty-icon ${activeMeta.emptyIconMod}`} aria-hidden="true">
+            {activeMeta.icon}
+          </span>
+          <p className="trk-empty-title">{activeMeta.emptyTitle}</p>
+          <p className="trk-empty-desc">{activeMeta.emptyDesc}</p>
+          {hasActiveFilters && (
+            <button type="button" onClick={clearFilters} className="cust-btn cust-btn--ghost mt-2">
+              <XCircle />
+              <span>Clear filters</span>
+            </button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Trackers &amp; Order Logs</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Main Tracker, Open Invoices, Process Queue, Legacy SOs &amp; Transactions</p>
+    <div className="cust-page mt-page">
+      <div className="cust-inner">
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <h1 className="cust-title">Trackers &amp; Order Logs</h1>
+            <p className="cust-subtitle">Main Tracker, Open Invoices, Process Queue, Legacy SOs &amp; Transactions</p>
+          </div>
+
+          <div className="cust-actions">
+            {isMainTab && (
+              <>
+                <a
+                  href={trackerService.exportMainTrackerCsvUrl(q, startDate, endDate)}
+                  className="cust-btn cust-btn--export"
+                  title="Download CSV"
+                >
+                  <Download />
+                  <span>CSV</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => openMtModal(null)}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Plus />
+                  <span>Add Main Tracker</span>
+                </button>
+              </>
+            )}
+            {tab === 'process' && (
+              <button
+                type="button"
+                onClick={() => openPtModal(null)}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus />
+                <span>Add Process Entry</span>
+              </button>
+            )}
+            {tab === 'sales_orders' && (
+              <a
+                href={trackerService.exportSalesOrdersCsvUrl()}
+                className="cust-btn cust-btn--export"
+                title="Export Sales Orders CSV"
+              >
+                <Download />
+                <span>Export SO CSV</span>
+              </a>
+            )}
+            {tab === 'transactions' && (
+              <button
+                type="button"
+                onClick={() => {
+                  ensureCustomers();
+                  setTrModalOpen(true);
+                }}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus />
+                <span>Add Transaction</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Sub-navigation Pill Tabs */}
+        <div className="trk-tabs-wrap">
+          <div className="cust-tabs trk-tabs" role="tablist" aria-label="Tracker views">
+            {TABS_ORDER.map((tKey) => {
+              const tMeta = TAB_META[tKey];
+              const isActive = tab === tKey;
+              return (
+                <button
+                  key={tKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setTab(tKey)}
+                  className={`cust-tab trk-tab ${isActive ? 'cust-tab--active' : ''}`}
+                >
+                  {tMeta.icon}
+                  <span>{tMeta.label}</span>
+                  {isActive && (
+                    <span className="cust-tab__count">
+                      {loading ? '…' : total.toLocaleString()}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {isMainTab && (
-            <>
-              <a
-                href={trackerService.exportMainTrackerCsvUrl(q, startDate, endDate)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
+        {/* Active Tracker Card */}
+        <section className="cust-card" aria-label={activeMeta.cardTitle}>
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className={`cust-card-icon ${activeMeta.cardIconMod}`} aria-hidden="true">
+                {activeMeta.icon}
+              </span>
+              <div className="min-w-0">
+                <h2 className="cust-card-title">{activeMeta.cardTitle}</h2>
+                <p className="cust-card-sub">{activeMeta.cardSub}</p>
+              </div>
+              <span className={`cust-count-pill ${activeMeta.countPillMod}`}>
+                {loading ? 'Loading...' : `${total.toLocaleString()} ${total === 1 ? 'entry' : 'entries'}`}
+              </span>
+            </div>
+
+            <div className="cust-card-head__right">
+              <div className="cust-date-range trk-date-range" aria-label="Filter by date range">
+                <div className="trk-date-field">
+                  <span className="cust-date-range__label">From</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setPage(1);
+                      setStartDate(e.target.value);
+                    }}
+                    aria-label="Start date"
+                  />
+                </div>
+                <span className="cust-date-range__arrow" aria-hidden="true">&rarr;</span>
+                <div className="trk-date-field">
+                  <span className="cust-date-range__label">To</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => {
+                      setPage(1);
+                      setEndDate(e.target.value);
+                    }}
+                    aria-label="End date"
+                  />
+                </div>
+              </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="cust-btn cust-btn--ghost"
+                >
+                  <XCircle />
+                  <span>Clear filters</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => {
+                  setPage(1);
+                  setQ(e.target.value);
+                }}
+                placeholder={activeMeta.searchPlaceholder}
+                className="cust-input"
+                aria-label="Search tracker entries"
+              />
+            </div>
+
+            {tab === 'process' && (
+              <select
+                value={ptFilter}
+                onChange={(e) => {
+                  setPage(1);
+                  setPtFilter(e.target.value as 'all' | 'pending' | 'processed');
+                }}
+                className="cust-select"
+                aria-label="Filter process queue status"
               >
-                <Download className="w-3.5 h-3.5" /> CSV
-              </a>
-              <button type="button" onClick={() => openMtModal(null)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
-                <Plus className="w-4 h-4" /> Add Main Tracker
+                <option value="all">All Queue</option>
+                <option value="pending">Pending Only</option>
+                <option value="processed">Processed Only</option>
+              </select>
+            )}
+          </div>
+
+          <div className="cust-table-scroll erp-scroll-thin">
+            {isMainTab && (
+              <table className="cust-table trk-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th scope="col">Date</th>
+                    <th scope="col">Account</th>
+                    <th scope="col">Invoice #</th>
+                    <th scope="col" className="cust-right">Amount</th>
+                    <th scope="col">Payment status</th>
+                    <th scope="col">Delivery</th>
+                    <th scope="col">Notes</th>
+                    <th scope="col">Uploaded by</th>
+                    <th scope="col" className="cust-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading
+                    ? renderSkeletonRows(9)
+                    : !rows.length
+                      ? renderEmptyRow(9)
+                      : rows.map((r, idx) => (
+                        <tr key={r.mgptracker_id}>
+                          <td className="trk-cell-date">{fmtDate(r.date)}</td>
+                          <td>
+                            <div className="cust-pharm-cell">
+                              <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
+                                {getInitials(r.account_name)}
+                              </span>
+                              <span className="cust-pharm-name" title={r.account_name}>
+                                {r.account_name || '—'}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            {r.inv_no ? (
+                              <span className="cust-no-chip cust-mono">{r.inv_no}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td className="cust-right cust-num">
+                            {fmtMoney(String(r.total_amount || '0').replace(/,/g, ''))}
+                          </td>
+                          <td>
+                            <StatusBadge status={r.payment_status} />
+                          </td>
+                          <td>
+                            {r.delivery_status ? (
+                              <span className={`cust-status-pill cust-status-pill--${getDeliveryPillTone(r.delivery_status)}`}>
+                                {r.delivery_status}
+                              </span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {r.notes ? (
+                              <span className="trk-notes-text" title={r.notes}>
+                                {r.notes}
+                              </span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {r.uploaded_by_name ? (
+                              <span className="trk-user-text">{r.uploaded_by_name}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td className="cust-center">
+                            <div className="cust-row-actions">
+                              <button
+                                type="button"
+                                onClick={() => openMtModal(r)}
+                                className="cust-icon-btn"
+                                title="Edit entry"
+                                aria-label={`Edit invoice ${r.inv_no || ''}`}
+                              >
+                                <Pencil />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openHistory(r.mgptracker_id, r.inv_no)}
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title="Modification history"
+                                aria-label={`View history for invoice ${r.inv_no || ''}`}
+                              >
+                                <History />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
+                                className="cust-icon-btn cust-icon-btn--danger"
+                                title="Delete entry"
+                                aria-label={`Delete invoice ${r.inv_no || ''}`}
+                              >
+                                <Trash2 />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                </tbody>
+              </table>
+            )}
+
+            {tab === 'process' && (
+              <table className="cust-table trk-table trk-table--process">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th scope="col">Date</th>
+                    <th scope="col">Pharmacy</th>
+                    <th scope="col">Invoice #</th>
+                    <th scope="col">CC digits</th>
+                    <th scope="col">Trans #</th>
+                    <th scope="col">Authorized by</th>
+                    <th scope="col" className="cust-right">Amount</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Notes</th>
+                    <th scope="col" className="cust-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading
+                    ? renderSkeletonRows(10)
+                    : !rows.length
+                      ? renderEmptyRow(10)
+                      : rows.map((r, idx) => (
+                        <tr key={r.proc_trackerid}>
+                          <td className="trk-cell-date">{fmtDate(r.date)}</td>
+                          <td>
+                            <div className="cust-pharm-cell">
+                              <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
+                                {getInitials(r.pharmacy_name)}
+                              </span>
+                              <div className="min-w-0">
+                                <span className="cust-pharm-name" title={r.pharmacy_name}>
+                                  {r.pharmacy_name || '—'}
+                                </span>
+                                {r.email && (
+                                  <span className="cust-sub cust-email">{r.email}</span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            {r.inv_number ? (
+                              <span className="cust-no-chip cust-mono">{r.inv_number}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {r.ccdigit ? (
+                              <span className="trk-card-chip" title={`Card ending ${r.ccdigit}`}>
+                                <CreditCard />
+                                <span>
+                                  {/^\d{4}$/.test(String(r.ccdigit).trim())
+                                    ? `•••• ${String(r.ccdigit).trim()}`
+                                    : r.ccdigit}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {r.trans_number ? (
+                              <span className="cust-no-chip cust-mono">{r.trans_number}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {r.authorization_form ? (
+                              <span className="trk-user-text">{r.authorization_form}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td className="cust-right cust-num">{fmtMoney(r.processed_amount)}</td>
+                          <td>
+                            <StatusBadge status={r.status} />
+                          </td>
+                          <td>
+                            {r.notes ? (
+                              <span className="trk-notes-text" title={r.notes}>
+                                {r.notes}
+                              </span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td className="cust-center">
+                            <div className="cust-row-actions">
+                              <button
+                                type="button"
+                                onClick={() => openPtModal(r)}
+                                className="cust-icon-btn"
+                                title="Edit process record"
+                                aria-label={`Edit process record for ${r.pharmacy_name || ''}`}
+                              >
+                                <Pencil />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteProcessTracker(r.proc_trackerid)}
+                                className="cust-icon-btn cust-icon-btn--danger"
+                                title="Delete process record"
+                                aria-label={`Delete process record for ${r.pharmacy_name || ''}`}
+                              >
+                                <Trash2 />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                </tbody>
+              </table>
+            )}
+
+            {tab === 'sales_orders' && (
+              <table className="cust-table trk-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th scope="col">Sales date</th>
+                    <th scope="col">Order no</th>
+                    <th scope="col">Account</th>
+                    <th scope="col" className="cust-right">Amount</th>
+                    <th scope="col">Payment</th>
+                    <th scope="col">Delivery</th>
+                    <th scope="col" className="cust-center">PDF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading
+                    ? renderSkeletonRows(7)
+                    : !rows.length
+                      ? renderEmptyRow(7)
+                      : rows.map((r, idx) => (
+                        <tr key={r.sales_order}>
+                          <td className="trk-cell-date">{fmtDate(r.sales_date)}</td>
+                          <td>
+                            {r.order_no ? (
+                              <span className="cust-no-chip cust-mono">{r.order_no}</span>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="cust-pharm-cell">
+                              <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
+                                {getInitials(r.account_name)}
+                              </span>
+                              <span className="cust-pharm-name" title={r.account_name}>
+                                {r.account_name || '—'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                          <td>
+                            <StatusBadge status={r.payment_status} />
+                          </td>
+                          <td>
+                            <StatusBadge status={r.delivery_status} />
+                          </td>
+                          <td className="cust-center">
+                            <div className="cust-row-actions">
+                              <a
+                                href={r.download_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title="Download sales order PDF"
+                                aria-label={`Download PDF for order ${r.order_no || ''}`}
+                              >
+                                <FileDown />
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                </tbody>
+              </table>
+            )}
+
+            {tab === 'transactions' && (
+              <table className="cust-table trk-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th scope="col">Date</th>
+                    <th scope="col">Trans #</th>
+                    <th scope="col">Invoice</th>
+                    <th scope="col">Pharmacy</th>
+                    <th scope="col">Card / Last 4</th>
+                    <th scope="col" className="cust-right">Amount</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading
+                    ? renderSkeletonRows(7)
+                    : !rows.length
+                      ? renderEmptyRow(7)
+                      : rows.map((r, idx) => {
+                        const displayPharmacy = r.pharmacy_name || r.customer_name || '—';
+                        const cardSummary = [
+                          r.card_used || '',
+                          r.trans_cc ? `•••• ${r.trans_cc}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ');
+                        return (
+                          <tr key={r.trans_id}>
+                            <td className="trk-cell-date">{fmtDate(r.trans_date)}</td>
+                            <td>
+                              {r.trans_no ? (
+                                <span className="cust-no-chip cust-mono">{r.trans_no}</span>
+                              ) : (
+                                <span className="cust-empty-dash">—</span>
+                              )}
+                            </td>
+                            <td>
+                              {r.trans_invoice ? (
+                                <span className="cust-no-chip cust-mono">{r.trans_invoice}</span>
+                              ) : (
+                                <span className="cust-empty-dash">—</span>
+                              )}
+                            </td>
+                            <td>
+                              <div className="cust-pharm-cell">
+                                <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
+                                  {getInitials(displayPharmacy)}
+                                </span>
+                                <div className="min-w-0">
+                                  <span className="cust-pharm-name" title={displayPharmacy}>
+                                    {displayPharmacy}
+                                  </span>
+                                  {r.pharmacy_name && r.customer_name && r.pharmacy_name !== r.customer_name && (
+                                    <span className="cust-sub">{r.customer_name}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              {cardSummary ? (
+                                <span className="trk-card-chip">
+                                  <CreditCard />
+                                  <span>{cardSummary}</span>
+                                </span>
+                              ) : (
+                                <span className="cust-empty-dash">—</span>
+                              )}
+                            </td>
+                            <td className="cust-right cust-num">{fmtMoney(r.trans_sales)}</td>
+                            <td>
+                              <StatusBadge status={r.trans_status} />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+        </section>
+
+        {/* Main Tracker Add/Edit Modal */}
+        <Modal
+          open={mtModal.open}
+          onClose={() => setMtModal({ open: false, row: null })}
+          title={mtModal.row ? 'Edit Main Tracker Entry' : 'Add Main Tracker Entry'}
+          subtitle={
+            mtModal.row
+              ? 'Update invoice amount, payment status, or delivery progress'
+              : 'Create a new invoice, payment, and delivery record'
+          }
+          icon={mtModal.row ? <Pencil /> : <Plus />}
+          tone={mtModal.row ? 'amber' : 'indigo'}
+          size="lg"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setMtModal({ open: false, row: null })}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="mt-entry-form"
+                disabled={mtBusy}
+                className="cust-btn cust-btn--primary"
+              >
+                <Check />
+                <span>{mtBusy ? 'Saving...' : 'Save'}</span>
               </button>
             </>
-          )}
-          {tab === 'process' && (
-            <button type="button" onClick={() => openPtModal(null)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
-              <Plus className="w-4 h-4" /> Add Process Entry
-            </button>
-          )}
-          {tab === 'sales_orders' && (
-            <a href={trackerService.exportSalesOrdersCsvUrl()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700">
-              <Download className="w-4 h-4" /> Export SO CSV
-            </a>
-          )}
-          {tab === 'transactions' && (
+          }
+        >
+          <form id="mt-entry-form" onSubmit={saveMainTracker}>
+            <p className="cust-modal-section-label">Invoice &amp; customer details</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="cust-label" htmlFor="mt-date">
+                  <Calendar className="trk-label-icon" />
+                  <span>Date <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="mt-date"
+                  type="date"
+                  required
+                  value={mtDate}
+                  onChange={(e) => setMtDate(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="mt-inv">
+                  <Receipt className="trk-label-icon" />
+                  <span>Invoice # <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="mt-inv"
+                  type="text"
+                  required
+                  placeholder="Enter invoice number"
+                  value={mtInv}
+                  onChange={(e) => setMtInv(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="cust-label" htmlFor="mt-account">
+                  <Building2 className="trk-label-icon" />
+                  <span>Account / Pharmacy <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="mt-account"
+                  type="text"
+                  required
+                  list="mtCustList"
+                  placeholder="Search or enter pharmacy name"
+                  value={mtAccount}
+                  onChange={(e) => setMtAccount(e.target.value)}
+                  className="cust-input"
+                />
+                <datalist id="mtCustList">
+                  {customers.map((c) => (
+                    <option key={c.customer_id} value={c.customer_name} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="cust-modal-panel">
+              <p className="cust-modal-section-label">Payment, delivery &amp; notes</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="cust-label" htmlFor="mt-amt">
+                    <DollarSign className="trk-label-icon" />
+                    <span>Amount</span>
+                  </label>
+                  <div className="cust-input-group">
+                    <span className="cust-input-group__text" aria-hidden="true">$</span>
+                    <input
+                      id="mt-amt"
+                      type="number"
+                      step="0.01"
+                      value={mtAmt}
+                      onChange={(e) => setMtAmt(e.target.value)}
+                      className="cust-input"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="mt-pay-stat">
+                    <CreditCard className="trk-label-icon" />
+                    <span>Payment status</span>
+                  </label>
+                  <input
+                    id="mt-pay-stat"
+                    type="text"
+                    list="mtPayStatList"
+                    placeholder="e.g. PAID, PENDING"
+                    value={mtPayStat}
+                    onChange={(e) => setMtPayStat(e.target.value)}
+                    className="cust-input"
+                  />
+                  <datalist id="mtPayStatList">
+                    <option value="PAID" />
+                    <option value="PENDING" />
+                    <option value="DECLINE" />
+                    <option value="TO PROCESS" />
+                    <option value="PAST DUE" />
+                    <option value="WEBSITE" />
+                    <option value="WEBSITE ORDER" />
+                    <option value="WEBSITE PAID" />
+                    <option value="PAYLINK" />
+                    <option value="PAYLINK PAID" />
+                    <option value="OTHER" />
+                  </datalist>
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="mt-del-stat">
+                    <Truck className="trk-label-icon" />
+                    <span>Delivery status</span>
+                  </label>
+                  <input
+                    id="mt-del-stat"
+                    type="text"
+                    list="mtDelStatList"
+                    placeholder="e.g. OUT FOR DELIVERY"
+                    value={mtDelStat}
+                    onChange={(e) => setMtDelStat(e.target.value)}
+                    className="cust-input"
+                  />
+                  <datalist id="mtDelStatList">
+                    <option value="TO SHIP" />
+                    <option value="ON THE WAY" />
+                    <option value="OUT FOR DELIVERY" />
+                    <option value="RECEIVED ORDER" />
+                    <option value="DELAYED ORDER" />
+                    <option value="CANCELLED ORDER" />
+                    <option value="WITH ISSUE" />
+                    <option value="MISSING ITEM" />
+                    <option value="REACH THE PHARMACY TO CONFIRM" />
+                    <option value="NO RESPONSE YET" />
+                    <option value="EMAILED WAITING FOR THE REPLY" />
+                  </datalist>
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="cust-label" htmlFor="mt-notes">
+                    <FileText className="trk-label-icon" />
+                    <span>Notes</span>
+                  </label>
+                  <textarea
+                    id="mt-notes"
+                    rows={3}
+                    placeholder="Add follow-up or delivery notes..."
+                    value={mtNotes}
+                    onChange={(e) => setMtNotes(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+              </div>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Main Tracker History Modal */}
+        <Modal
+          open={histModal.open}
+          onClose={() => setHistModal({ open: false, inv: '', logs: [] })}
+          title={`Audit History — ${histModal.inv}`}
+          subtitle="Modification logs and field history for this tracker entry"
+          icon={<History />}
+          tone="teal"
+          size="lg"
+          footer={
             <button
               type="button"
-              onClick={() => {
-                ensureCustomers();
-                setTrModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800"
+              onClick={() => setHistModal({ open: false, inv: '', logs: [] })}
+              className="cust-btn cust-btn--secondary"
             >
-              <Plus className="w-4 h-4" /> Add Transaction
+              Close
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap gap-1.5">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
-              tab === t.key
-                ? 'bg-brand-800 border-brand-800 text-white'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-600 dark:hover:border-brand-500'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap gap-3 items-center">
-        <input
-          type="text"
-          value={q}
-          onChange={(e) => {
-            setPage(1);
-            setQ(e.target.value);
-          }}
-          placeholder="Search account, invoice #, status, notes..."
-          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
-        />
-        <input type="date" value={startDate} onChange={(e) => { setPage(1); setStartDate(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" />
-        <input type="date" value={endDate} onChange={(e) => { setPage(1); setEndDate(e.target.value); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" />
-        {tab === 'process' && (
-          <select value={ptFilter} onChange={(e) => { setPage(1); setPtFilter(e.target.value as any); }} className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-            <option value="all">All Queue</option>
-            <option value="pending">Pending Only</option>
-            <option value="processed">Processed Only</option>
-          </select>
-        )}
-      </div>
-
-      {/* Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          {isMainTab && (
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-                <tr>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Account</th>
-                  <th className="px-4 py-3">Invoice #</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3">Payment Status</th>
-                  <th className="px-4 py-3">Delivery</th>
-                  <th className="px-4 py-3">Uploaded By</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {loading ? (
-                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
-                ) : !rows.length ? (
-                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No entries found.</td></tr>
-                ) : (
-                  rows.map((r) => (
-                    <tr key={r.mgptracker_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                      <td className="px-4 py-3 text-xs">{fmtDate(r.date)}</td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.account_name}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{r.inv_no}</td>
-                      <td className="px-4 py-3 text-right font-semibold">{fmtMoney(String(r.total_amount || '0').replace(/,/g, ''))}</td>
-                      <td className="px-4 py-3"><StatusBadge status={r.payment_status} /></td>
-                      <td className="px-4 py-3 text-xs">{r.delivery_status || '—'}</td>
-                      <td className="px-4 py-3 text-xs">{r.uploaded_by_name || '—'}</td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => openMtModal(r)} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">Edit</button>
-                        <button type="button" onClick={() => openHistory(r.mgptracker_id, r.inv_no)} className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800" title="History">
-                          <History className="w-3.5 h-3.5" />
-                        </button>
-                        <button type="button" onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)} className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40" title="Delete">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-
-          {tab === 'process' && (
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-                <tr>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Pharmacy</th>
-                  <th className="px-4 py-3">Invoice #</th>
-                  <th className="px-4 py-3">CC Digits</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
-                ) : !rows.length ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No entries found.</td></tr>
-                ) : (
-                  rows.map((r) => (
-                    <tr key={r.proc_trackerid} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                      <td className="px-4 py-3 text-xs">{fmtDate(r.date)}</td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.pharmacy_name}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{r.inv_number}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{r.ccdigit || '—'}</td>
-                      <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.processed_amount)}</td>
-                      <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                        <button type="button" onClick={() => openPtModal(r)} className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">Edit</button>
-                        <button type="button" onClick={() => deleteProcessTracker(r.proc_trackerid)} className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-
-          {tab === 'sales_orders' && (
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-                <tr>
-                  <th className="px-4 py-3">Sales Date</th>
-                  <th className="px-4 py-3">Order No</th>
-                  <th className="px-4 py-3">Account</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3">Payment</th>
-                  <th className="px-4 py-3">Delivery</th>
-                  <th className="px-4 py-3 text-right">PDF</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
-                ) : !rows.length ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No legacy sales orders found.</td></tr>
-                ) : (
-                  rows.map((r) => (
-                    <tr key={r.sales_order} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                      <td className="px-4 py-3 text-xs">{fmtDate(r.sales_date)}</td>
-                      <td className="px-4 py-3 font-mono font-semibold text-brand-700 dark:text-brand-400">{r.order_no}</td>
-                      <td className="px-4 py-3 font-medium">{r.account_name}</td>
-                      <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.total_amount)}</td>
-                      <td className="px-4 py-3"><StatusBadge status={r.payment_status} /></td>
-                      <td className="px-4 py-3"><StatusBadge status={r.delivery_status} /></td>
-                      <td className="px-4 py-3 text-right">
-                        <a href={r.download_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">PDF</a>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-
-          {tab === 'transactions' && (
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-                <tr>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Trans #</th>
-                  <th className="px-4 py-3">Invoice</th>
-                  <th className="px-4 py-3">Pharmacy</th>
-                  <th className="px-4 py-3">Card / Last 4</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading...</td></tr>
-                ) : !rows.length ? (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No transactions found.</td></tr>
-                ) : (
-                  rows.map((r) => (
-                    <tr key={r.trans_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                      <td className="px-4 py-3 text-xs">{fmtDate(r.trans_date)}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{r.trans_no}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{r.trans_invoice || '—'}</td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">{r.pharmacy_name || r.customer_name || '—'}</td>
-                      <td className="px-4 py-3 text-xs">{r.card_used || ''} {r.trans_cc ? `•••• ${r.trans_cc}` : ''}</td>
-                      <td className="px-4 py-3 text-right font-semibold">{fmtMoney(r.trans_sales)}</td>
-                      <td className="px-4 py-3"><StatusBadge status={r.trans_status} /></td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
-        <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
-      </div>
-
-      {/* Main Tracker Add/Edit Modal */}
-      <Modal open={mtModal.open} onClose={() => setMtModal({ open: false, row: null })} title={mtModal.row ? 'Edit Main Tracker Entry' : 'Add Main Tracker Entry'} size="md">
-        <form onSubmit={saveMainTracker} className="space-y-3 text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Date *</label>
-              <input type="date" required value={mtDate} onChange={(e) => setMtDate(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Invoice # *</label>
-              <input type="text" required value={mtInv} onChange={(e) => setMtInv(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Account / Pharmacy *</label>
-            <input type="text" required list="mtCustList" value={mtAccount} onChange={(e) => setMtAccount(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            <datalist id="mtCustList">
-              {customers.map((c) => <option key={c.customer_id} value={c.customer_name} />)}
-            </datalist>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Amount</label>
-              <input type="number" step="0.01" value={mtAmt} onChange={(e) => setMtAmt(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Status</label>
-              <input type="text" value={mtPayStat} onChange={(e) => setMtPayStat(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Delivery Status</label>
-              <input type="text" value={mtDelStat} onChange={(e) => setMtDelStat(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Notes</label>
-            <textarea rows={2} value={mtNotes} onChange={(e) => setMtNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setMtModal({ open: false, row: null })} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 disabled:opacity-50">Save</button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Main Tracker History Modal */}
-      <Modal open={histModal.open} onClose={() => setHistModal({ open: false, inv: '', logs: [] })} title={`Audit History — ${histModal.inv}`} size="md">
-        <div className="space-y-2 max-h-80 overflow-y-auto erp-scroll-thin">
+          }
+        >
+          <p className="cust-modal-section-label">Modification logs</p>
           {!histModal.logs.length ? (
-            <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">No field history found.</div>
+            <div className="cust-empty-box">No field history found.</div>
           ) : (
-            histModal.logs.map((l, idx) => (
-              <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                <div className="font-semibold text-slate-400 dark:text-slate-500">{l.formatted_date || l.date}</div>
-                <div className="text-slate-800 dark:text-slate-200 mt-0.5">{l.description}</div>
-              </div>
-            ))
+            <div className="cust-table-scroll trk-history-scroll erp-scroll-thin">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th scope="col" style={{ width: '190px' }}>Date</th>
+                    <th scope="col">Log details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {histModal.logs.map((l, idx) => (
+                    <tr key={idx}>
+                      <td className="trk-cell-date">{l.formatted_date || l.date}</td>
+                      <td>{l.description}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </div>
-      </Modal>
+        </Modal>
 
-      {/* Process Tracker Modal */}
-      <Modal open={ptModal.open} onClose={() => setPtModal({ open: false, row: null })} title={ptModal.row ? 'Edit Process Tracker Record' : 'New Process Tracker Record'} size="md">
-        <form onSubmit={saveProcessTracker} className="space-y-3 text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="date" required value={ptDate} onChange={(e) => setPtDate(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            <input type="text" required placeholder="Pharmacy Name" list="ptCustList" value={ptPharmacy} onChange={(e) => setPtPharmacy(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <datalist id="ptCustList">{customers.map((c) => <option key={c.customer_id} value={c.customer_name} />)}</datalist>
-            <input type="text" required placeholder="Invoice Number" value={ptInv} onChange={(e) => setPtInv(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" placeholder="CC Last 4 Digits" value={ptCc} onChange={(e) => setPtCc(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="number" step="0.01" placeholder="Processed Amount" value={ptAmt} onChange={(e) => setPtAmt(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" placeholder="Authorized By" value={ptAuthBy} onChange={(e) => setPtAuthBy(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" placeholder="Transaction Number" value={ptTransNo} onChange={(e) => setPtTransNo(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <select value={ptStatus} onChange={(e) => setPtStatus(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-              <option value="Pending">Pending</option>
-              <option value="PAID">PAID</option>
-              <option value="WEBSITE PAID">WEBSITE PAID</option>
-              <option value="PAYLINK PAID">PAYLINK PAID</option>
-              <option value="DECLINED">DECLINED</option>
-              <option value="PAST DUE">PAST DUE</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
-          </div>
-          <input type="email" placeholder="Receipt Email" value={ptEmail} onChange={(e) => setPtEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          <textarea rows={2} placeholder="Notes" value={ptNotes} onChange={(e) => setPtNotes(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setPtModal({ open: false, row: null })} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800">Save</button>
-          </div>
-        </form>
-      </Modal>
+        {/* Process Tracker Modal */}
+        <Modal
+          open={ptModal.open}
+          onClose={() => setPtModal({ open: false, row: null })}
+          title={ptModal.row ? 'Edit Process Tracker Record' : 'New Process Tracker Record'}
+          subtitle="Enter card authorization, pharmacy, and invoice processing details"
+          icon={<CreditCard />}
+          tone={ptModal.row ? 'amber' : 'pink'}
+          size="lg"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setPtModal({ open: false, row: null })}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="pt-entry-form"
+                disabled={mtBusy}
+                className="cust-btn cust-btn--primary"
+              >
+                <Check />
+                <span>{mtBusy ? 'Saving...' : 'Save'}</span>
+              </button>
+            </>
+          }
+        >
+          <form id="pt-entry-form" onSubmit={saveProcessTracker}>
+            <p className="cust-modal-section-label">Card &amp; invoice details</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="cust-label" htmlFor="pt-date">
+                  <Calendar className="trk-label-icon" />
+                  <span>Date <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="pt-date"
+                  type="date"
+                  required
+                  value={ptDate}
+                  onChange={(e) => setPtDate(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pt-cc">
+                  <CreditCard className="trk-label-icon" />
+                  <span>CC last 4 digits</span>
+                </label>
+                <input
+                  id="pt-cc"
+                  type="text"
+                  placeholder="e.g. 1234"
+                  value={ptCc}
+                  onChange={(e) => setPtCc(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pt-pharmacy">
+                  <Building2 className="trk-label-icon" />
+                  <span>Pharmacy name <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="pt-pharmacy"
+                  type="text"
+                  required
+                  placeholder="Search pharmacy name"
+                  list="ptCustList"
+                  value={ptPharmacy}
+                  onChange={(e) => setPtPharmacy(e.target.value)}
+                  className="cust-input"
+                />
+                <datalist id="ptCustList">
+                  {customers.map((c) => (
+                    <option key={c.customer_id} value={c.customer_name} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pt-inv">
+                  <Receipt className="trk-label-icon" />
+                  <span>Invoice number <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="pt-inv"
+                  type="text"
+                  required
+                  placeholder="Enter invoice number"
+                  value={ptInv}
+                  onChange={(e) => setPtInv(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pt-amt">
+                  <DollarSign className="trk-label-icon" />
+                  <span>Processed amount</span>
+                </label>
+                <div className="cust-input-group">
+                  <span className="cust-input-group__text" aria-hidden="true">$</span>
+                  <input
+                    id="pt-amt"
+                    type="number"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={ptAmt}
+                    onChange={(e) => setPtAmt(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pt-auth">
+                  <UserCheck className="trk-label-icon" />
+                  <span>Authorized by</span>
+                </label>
+                <input
+                  id="pt-auth"
+                  type="text"
+                  placeholder="Authorizing person or form"
+                  value={ptAuthBy}
+                  onChange={(e) => setPtAuthBy(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+            </div>
 
-      {/* Add Transaction Modal */}
-      <Modal open={trModalOpen} onClose={() => setTrModalOpen(false)} title="Record Card / ACH Transaction" size="md">
-        <form onSubmit={saveTransaction} className="space-y-3 text-sm">
-          <select required value={trCustId} onChange={(e) => setTrCustId(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-            <option value="">-- Select Customer --</option>
-            {customers.map((c) => <option key={c.customer_id} value={c.customer_id}>{c.customer_name}</option>)}
-          </select>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="date" required value={trDate} onChange={(e) => setTrDate(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2" />
-            <input type="text" required placeholder="Transaction # *" value={trNo} onChange={(e) => setTrNo(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" placeholder="Invoice #" value={trInv} onChange={(e) => setTrInv(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="number" step="0.01" placeholder="Amount ($)" value={trSales} onChange={(e) => setTrSales(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" placeholder="Card Type (VISA/MC)" value={trCardUsed} onChange={(e) => setTrCardUsed(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" maxLength={4} placeholder="Last 4 Digits" value={trLast4} onChange={(e) => setTrLast4(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <select value={trStatus} onChange={(e) => setTrStatus(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-              <option value="SUCCESS">SUCCESS</option>
-              <option value="DECLINED">DECLINED</option>
-              <option value="REFUND">REFUND</option>
-              <option value="CARD INVALID">CARD INVALID</option>
-              <option value="PENDING">PENDING</option>
-            </select>
-            <input type="text" placeholder="Processed By / Note" value={trSign} onChange={(e) => setTrSign(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setTrModalOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={mtBusy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800">Save Transaction</button>
-          </div>
-        </form>
-      </Modal>
+            <div className="cust-modal-panel">
+              <p className="cust-modal-section-label">Transaction status &amp; notes</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="cust-label" htmlFor="pt-trans">
+                    <Hash className="trk-label-icon" />
+                    <span>Transaction number</span>
+                  </label>
+                  <input
+                    id="pt-trans"
+                    type="text"
+                    placeholder="Enter transaction #"
+                    value={ptTransNo}
+                    onChange={(e) => setPtTransNo(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pt-status">
+                    <Flag className="trk-label-icon" />
+                    <span>Status</span>
+                  </label>
+                  <select
+                    id="pt-status"
+                    value={ptStatus}
+                    onChange={(e) => setPtStatus(e.target.value)}
+                    className="cust-select trk-select-full"
+                  >
+                    <option value="Pending">Pending</option>
+                    <option value="PAID">PAID</option>
+                    <option value="WEBSITE PAID">WEBSITE PAID</option>
+                    <option value="PAYLINK PAID">PAYLINK PAID</option>
+                    <option value="DECLINED">DECLINED</option>
+                    <option value="PAST DUE">PAST DUE</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="cust-label" htmlFor="pt-email">
+                    <Mail className="trk-label-icon" />
+                    <span>Receipt email</span>
+                  </label>
+                  <input
+                    id="pt-email"
+                    type="email"
+                    placeholder="billing@pharmacy.com"
+                    value={ptEmail}
+                    onChange={(e) => setPtEmail(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="cust-label" htmlFor="pt-notes">
+                    <FileText className="trk-label-icon" />
+                    <span>Notes</span>
+                  </label>
+                  <textarea
+                    id="pt-notes"
+                    rows={2}
+                    placeholder="Add authorization or follow-up notes..."
+                    value={ptNotes}
+                    onChange={(e) => setPtNotes(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+              </div>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Add Transaction Modal */}
+        <Modal
+          open={trModalOpen}
+          onClose={() => setTrModalOpen(false)}
+          title="Record Card / ACH Transaction"
+          subtitle="Record a new card or ACH payment transaction for a pharmacy"
+          icon={<Receipt />}
+          tone="teal"
+          size="lg"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setTrModalOpen(false)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="tr-entry-form"
+                disabled={mtBusy}
+                className="cust-btn cust-btn--primary"
+              >
+                <Check />
+                <span>{mtBusy ? 'Saving...' : 'Save Transaction'}</span>
+              </button>
+            </>
+          }
+        >
+          <form id="tr-entry-form" onSubmit={saveTransaction}>
+            <p className="cust-modal-section-label">Transaction overview</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="sm:col-span-2">
+                <label className="cust-label" htmlFor="tr-cust">
+                  <Building2 className="trk-label-icon" />
+                  <span>Customer / Pharmacy <span className="cust-req">*</span></span>
+                </label>
+                <select
+                  id="tr-cust"
+                  required
+                  value={trCustId}
+                  onChange={(e) => setTrCustId(e.target.value)}
+                  className="cust-select trk-select-full"
+                >
+                  <option value="">-- Select Customer --</option>
+                  {customers.map((c) => (
+                    <option key={c.customer_id} value={c.customer_id}>
+                      {c.customer_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="tr-date">
+                  <Calendar className="trk-label-icon" />
+                  <span>Transaction date <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="tr-date"
+                  type="date"
+                  required
+                  value={trDate}
+                  onChange={(e) => setTrDate(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="tr-no">
+                  <Hash className="trk-label-icon" />
+                  <span>Transaction # <span className="cust-req">*</span></span>
+                </label>
+                <input
+                  id="tr-no"
+                  type="text"
+                  required
+                  placeholder="e.g. TXN-10045"
+                  value={trNo}
+                  onChange={(e) => setTrNo(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="tr-inv">
+                  <Receipt className="trk-label-icon" />
+                  <span>Invoice #</span>
+                </label>
+                <input
+                  id="tr-inv"
+                  type="text"
+                  placeholder="e.g. CINV-5342"
+                  value={trInv}
+                  onChange={(e) => setTrInv(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="tr-status">
+                  <CheckCircle2 className="trk-label-icon" />
+                  <span>Status</span>
+                </label>
+                <select
+                  id="tr-status"
+                  value={trStatus}
+                  onChange={(e) => setTrStatus(e.target.value)}
+                  className="cust-select trk-select-full"
+                >
+                  <option value="SUCCESS">SUCCESS</option>
+                  <option value="DECLINED">DECLINED</option>
+                  <option value="REFUND">REFUND</option>
+                  <option value="CARD INVALID">CARD INVALID</option>
+                  <option value="PENDING">PENDING</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="cust-modal-panel">
+              <p className="cust-modal-section-label">Payment &amp; authorization</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="cust-label" htmlFor="tr-sales">
+                    <DollarSign className="trk-label-icon" />
+                    <span>Amount ($)</span>
+                  </label>
+                  <div className="cust-input-group">
+                    <span className="cust-input-group__text" aria-hidden="true">$</span>
+                    <input
+                      id="tr-sales"
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={trSales}
+                      onChange={(e) => setTrSales(e.target.value)}
+                      className="cust-input"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="tr-card">
+                    <CreditCard className="trk-label-icon" />
+                    <span>Card type</span>
+                  </label>
+                  <input
+                    id="tr-card"
+                    type="text"
+                    placeholder="Card Type (VISA/MC)"
+                    value={trCardUsed}
+                    onChange={(e) => setTrCardUsed(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="tr-last4">
+                    <Shield className="trk-label-icon" />
+                    <span>Last 4 digits</span>
+                  </label>
+                  <input
+                    id="tr-last4"
+                    type="text"
+                    maxLength={4}
+                    placeholder="1234"
+                    value={trLast4}
+                    onChange={(e) => setTrLast4(e.target.value)}
+                    className="cust-input"
+                  />
+                  <span className="trk-field-hint">Enter only the last 4 card digits</span>
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="tr-sign">
+                    <PenLine className="trk-label-icon" />
+                    <span>Processed by / Note</span>
+                  </label>
+                  <input
+                    id="tr-sign"
+                    type="text"
+                    placeholder="Authorized name or initials"
+                    value={trSign}
+                    onChange={(e) => setTrSign(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      </div>
     </div>
   );
 };

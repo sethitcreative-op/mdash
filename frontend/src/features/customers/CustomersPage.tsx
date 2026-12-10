@@ -1,5 +1,22 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Search, Plus, Eye, MessageSquarePlus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Building2,
+  CreditCard,
+  ExternalLink,
+  Eye,
+  FileText,
+  MessageSquare,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  Search,
+  ShoppingBag,
+  Trash2,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { customerService } from '../../services';
 import { fmtDate, fmtMoney } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
@@ -9,6 +26,28 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { ErpCustomerModal } from '../erp/ErpModals';
 import type { CustomerRow } from '../../types';
+import './customers.css';
+
+const EMPTY_COL_FILTERS = {
+  no: '',
+  name: '',
+  rep: '',
+  contact: '',
+  email: '',
+  status: '',
+};
+
+function getInitials(name?: string | null): string {
+  const clean = String(name || '')
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .trim();
+  if (!clean) return 'PH';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
 
 export const CustomersPage: React.FC = () => {
   const { user } = useAuth();
@@ -19,6 +58,7 @@ export const CustomersPage: React.FC = () => {
   const [status, setStatus] = useState('All');
   const [rep, setRep] = useState('All');
   const [page, setPage] = useState(1);
+  const [colFilters, setColFilters] = useState(EMPTY_COL_FILTERS);
   const limit = 25;
 
   const [rows, setRows] = useState<CustomerRow[]>([]);
@@ -100,371 +140,808 @@ export const CustomersPage: React.FC = () => {
     }
   };
 
+  const hasColFilters = useMemo(
+    () => Object.values(colFilters).some((v) => v.trim() !== ''),
+    [colFilters],
+  );
+  const hasFilters = Boolean(q || status !== 'All' || rep !== 'All' || hasColFilters);
+
+  const handleClearFilters = () => {
+    setQ('');
+    setStatus('All');
+    setRep('All');
+    setPage(1);
+    setColFilters(EMPTY_COL_FILTERS);
+  };
+
+  const displayedRows = useMemo(() => {
+    const fNo = colFilters.no.trim().toLowerCase();
+    const fName = colFilters.name.trim().toLowerCase();
+    const fRep = colFilters.rep.trim().toLowerCase();
+    const fContact = colFilters.contact.trim().toLowerCase();
+    const fEmail = colFilters.email.trim().toLowerCase();
+    const fStatus = colFilters.status.trim().toLowerCase();
+
+    if (!fNo && !fName && !fRep && !fContact && !fEmail && !fStatus) {
+      return rows;
+    }
+
+    return rows.filter((c) => {
+      if (fNo && !(c.customer_no || '').toLowerCase().includes(fNo)) return false;
+      if (fName) {
+        const nameHaystack = `${c.customer_name || ''} ${c.dba || ''}`.toLowerCase();
+        if (!nameHaystack.includes(fName)) return false;
+      }
+      if (fRep && !(c.sales_rep || '').toLowerCase().includes(fRep)) return false;
+      if (fContact) {
+        const contactHaystack = `${c.customer_contact || ''} ${c.customer_phone || ''} ${c.direct_number || ''}`.toLowerCase();
+        if (!contactHaystack.includes(fContact)) return false;
+      }
+      if (fEmail && !(c.customer_email || '').toLowerCase().includes(fEmail)) return false;
+      if (fStatus && !(c.pharmacy_status || 'ACTIVE').toLowerCase().includes(fStatus)) return false;
+      return true;
+    });
+  }, [rows, colFilters]);
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Customers &amp; Pharmacies</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Unified directory with notes, payment profiles, invoices, and orders</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setEditModal({ open: true, id: 0 })}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 shadow-sm"
-        >
-          <Plus className="w-4 h-4" /> New Customer
-        </button>
-      </div>
+    <div className="cust-page">
+      <div className="cust-inner">
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <h1 className="cust-title">Customers &amp; Pharmacies</h1>
+            <p className="cust-subtitle">Unified directory with notes, payment profiles, invoices, and orders</p>
+          </div>
+          <div className="cust-header__actions">
+            <button
+              type="button"
+              onClick={() => setEditModal({ open: true, id: 0 })}
+              className="cust-btn cust-btn--primary"
+            >
+              <Plus />
+              <span>Register customer</span>
+            </button>
+          </div>
+        </header>
 
-      {/* Filter Bar */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-wrap gap-3 items-center">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => {
-              setPage(1);
-              setQ(e.target.value);
-            }}
-            placeholder="Search name, CUS#, DBA, phone, email..."
-            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 pl-9 pr-3 py-2 text-sm focus:border-brand-600 dark:focus:border-brand-500 focus:outline-none"
-          />
-        </div>
-        <select
-          value={status}
-          onChange={(e) => {
-            setPage(1);
-            setStatus(e.target.value);
-          }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-        >
-          <option value="All">All Statuses</option>
-          <option value="ACTIVE">ACTIVE</option>
-          <option value="INACTIVE">INACTIVE</option>
-          <option value="ON HOLD">ON HOLD</option>
-        </select>
-        <select
-          value={rep}
-          onChange={(e) => {
-            setPage(1);
-            setRep(e.target.value);
-          }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-        >
-          <option value="All">All Account Owners</option>
-          {reps.map((r) => (
-            <option key={r} value={r}>{r}</option>
-          ))}
-        </select>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-              <tr>
-                <th className="px-4 py-3">No.</th>
-                <th className="px-4 py-3">Pharmacy Name</th>
-                <th className="px-4 py-3">Account Owner</th>
-                <th className="px-4 py-3">Contact &amp; Phone</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {loading ? (
-                <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading customers...</td></tr>
-              ) : !rows.length ? (
-                <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No customers matched filters.</td></tr>
-              ) : (
-                rows.map((c) => (
-                  <tr key={c.customer_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                    <td className="px-4 py-3 font-mono text-xs">{c.customer_no || '—'}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900 dark:text-slate-100">{c.customer_name}</div>
-                      {c.dba && <div className="text-xs text-slate-500 dark:text-slate-400">DBA: {c.dba}</div>}
-                    </td>
-                    <td className="px-4 py-3 text-xs font-medium">{c.sales_rep || '—'}</td>
-                    <td className="px-4 py-3 text-xs">
-                      <div>{c.customer_contact || '—'}</div>
-                      <div className="text-slate-500 dark:text-slate-400">{c.customer_phone || c.direct_number || ''}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">{c.customer_email || '—'}</td>
-                    <td className="px-4 py-3"><StatusBadge status={c.pharmacy_status || 'ACTIVE'} /></td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                      <button
-                        type="button"
-                        onClick={() => loadDetail(c.customer_id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-brand-900/60"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> Profile
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditModal({ open: true, id: c.customer_id })}
-                        className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        Edit
-                      </button>
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCustomer(c.customer_id, c.customer_name)}
-                          className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                          title="Archive customer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
-      </div>
-
-      {/* Customer 360 Detail Modal */}
-      <Modal
-        open={detailId > 0}
-        onClose={() => setDetailId(0)}
-        title={detailData?.customer?.customer_name || 'Customer Profile'}
-        subtitle={detailData?.customer ? `${detailData.customer.customer_no || ''} • Owner: ${detailData.customer.sales_rep || 'Unassigned'}` : 'Loading...'}
-        size="xl"
-      >
-        {!detailData ? (
-          <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading customer details...</div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
-              {(
-                [
-                  ['overview', 'Overview'],
-                  ['notes', `Notes (${detailData.notes?.length || 0})`],
-                  ['payments', `Payments (${detailData.payments?.length || 0})`],
-                  ['orders', `Orders (${detailData.sales_orders?.length || 0})`],
-                  ['invoices', `Invoices (${detailData.invoices?.length || 0})`],
-                  ['transactions', `Transactions (${detailData.transactions?.length || 0})`],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setDetailTab(k)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    detailTab === k ? 'bg-brand-700 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+        <section className="cust-card" aria-labelledby="customerDirectoryTitle">
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon" aria-hidden="true">
+                <Users />
+              </span>
+              <h2 id="customerDirectoryTitle" className="cust-card-title">Customer Directory</h2>
+              <span className="cust-count-pill">{total} customers</span>
             </div>
 
-            {detailTab === 'overview' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
-                  <div className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Contact &amp; Billing</div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Contact:</span> {detailData.customer.customer_contact || '—'}</div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Phone:</span> {detailData.customer.customer_phone || '—'}</div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Email:</span> {detailData.customer.customer_email || '—'}</div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Billing Address:</span> {detailData.customer.billing_address || '—'}</div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Shipping Address:</span> {detailData.customer.shipping_address || '—'}</div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-                  <div className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Additional Contacts</div>
-                  {!detailData.contacts?.length ? (
-                    <div className="text-xs text-slate-500 dark:text-slate-400">No structured contacts recorded yet.</div>
-                  ) : (
-                    detailData.contacts.map((ct: any) => (
-                      <div key={ct.contact_id} className="text-xs border-b border-slate-200 dark:border-slate-700 pb-1.5 last:border-none">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">{ct.contact_name} {ct.role_title ? `(${ct.role_title})` : ''}</div>
-                        <div className="text-slate-500 dark:text-slate-400">{ct.email || ''} {ct.phone ? `• ${ct.phone}` : ''}</div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
+            <div className="cust-card-head__right cu-head-filters">
+              <select
+                value={status}
+                onChange={(e) => {
+                  setPage(1);
+                  setStatus(e.target.value);
+                }}
+                className="cust-select cu-filter-select"
+                aria-label="Filter by status"
+              >
+                <option value="All">All Statuses</option>
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="INACTIVE">INACTIVE</option>
+                <option value="ON HOLD">ON HOLD</option>
+              </select>
 
-            {detailTab === 'notes' && (
-              <div className="space-y-4">
-                <form onSubmit={handleAddNote} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={noteInput}
-                    onChange={(e) => setNoteInput(e.target.value)}
-                    placeholder="Add internal customer note..."
-                    className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingNote || !noteInput.trim()}
-                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 disabled:opacity-50"
-                  >
-                    <MessageSquarePlus className="w-4 h-4" /> Add Note
-                  </button>
-                </form>
-                <div className="space-y-2 max-h-72 overflow-y-auto erp-scroll-thin">
-                  {!detailData.notes?.length ? (
-                    <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">No notes yet.</div>
-                  ) : (
-                    detailData.notes.map((n: any) => (
-                      <div key={n.notes_id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                        <div className="flex justify-between font-semibold text-slate-700 dark:text-slate-300">
-                          <span>{n.user_name}</span>
-                          <span className="text-slate-400 dark:text-slate-500">{n.date}</span>
-                        </div>
-                        <p className="text-slate-700 dark:text-slate-300 mt-1 whitespace-pre-wrap">{n.notes}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
+              <select
+                value={rep}
+                onChange={(e) => {
+                  setPage(1);
+                  setRep(e.target.value);
+                }}
+                className="cust-select cu-filter-select"
+                aria-label="Filter by account owner"
+              >
+                <option value="All">All Account Owners</option>
+                {reps.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
 
-            {detailTab === 'payments' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-3 py-2">MOP</th>
-                      <th className="px-3 py-2">Terms</th>
-                      <th className="px-3 py-2">Card / Bank</th>
-                      <th className="px-3 py-2">Last 4 / Routing</th>
-                      <th className="px-3 py-2">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {!detailData.payments?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No payment methods on file.</td></tr>
-                    ) : (
-                      detailData.payments.map((p: any) => (
-                        <tr key={p.pay_id}>
-                          <td className="px-3 py-2 font-semibold">{p.customer_mop}</td>
-                          <td className="px-3 py-2">{p.payment_terms}</td>
-                          <td className="px-3 py-2">{p.card_name || p.bank_name || '—'}</td>
-                          <td className="px-3 py-2 font-mono">{p.customer_cc_last4 ? `•••• ${p.customer_cc_last4}` : p.routing_number || '—'}</td>
-                          <td className="px-3 py-2"><StatusBadge status={p.customer_status} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="cust-btn cust-btn--ghost"
+                >
+                  <XCircle />
+                  <span>Clear filters</span>
+                </button>
+              )}
+            </div>
+          </div>
 
-            {detailTab === 'orders' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-3 py-2">Order #</th>
-                      <th className="px-3 py-2">Date</th>
-                      <th className="px-3 py-2 text-right">Total</th>
-                      <th className="px-3 py-2">Delivery</th>
-                      <th className="px-3 py-2">Assigned</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {!detailData.sales_orders?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No orders found.</td></tr>
-                    ) : (
-                      detailData.sales_orders.map((s: any) => (
-                        <tr key={s.sales_order}>
-                          <td className="px-3 py-2 font-semibold">{s.order_no}</td>
-                          <td className="px-3 py-2">{fmtDate(s.sales_date)}</td>
-                          <td className="px-3 py-2 text-right font-semibold">{fmtMoney(s.total_amount)}</td>
-                          <td className="px-3 py-2"><StatusBadge status={s.delivery_status} /></td>
-                          <td className="px-3 py-2">{s.assigned_to || '—'}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {detailTab === 'invoices' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-3 py-2">Invoice #</th>
-                      <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2">Assigned</th>
-                      <th className="px-3 py-2">Uploaded</th>
-                      <th className="px-3 py-2 text-right">File</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {!detailData.invoices?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No invoices found.</td></tr>
-                    ) : (
-                      detailData.invoices.map((i: any) => (
-                        <tr key={i.invoice_id}>
-                          <td className="px-3 py-2 font-semibold">{i.invoice_no}</td>
-                          <td className="px-3 py-2"><StatusBadge status={i.status} /></td>
-                          <td className="px-3 py-2">{i.assigned_to || '—'}</td>
-                          <td className="px-3 py-2">{fmtDate(i.date_uploaded)}</td>
-                          <td className="px-3 py-2 text-right">
-                            <a href={i.download_url} target="_blank" rel="noreferrer" className="text-brand-600 dark:text-brand-400 font-semibold hover:underline">PDF</a>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {detailTab === 'transactions' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-3 py-2">Date</th>
-                      <th className="px-3 py-2">Trans #</th>
-                      <th className="px-3 py-2">Invoice</th>
-                      <th className="px-3 py-2 text-right">Amount</th>
-                      <th className="px-3 py-2">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {!detailData.transactions?.length ? (
-                      <tr><td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">No transactions found.</td></tr>
-                    ) : (
-                      detailData.transactions.map((t: any) => (
-                        <tr key={t.trans_id}>
-                          <td className="px-3 py-2">{fmtDate(t.trans_date)}</td>
-                          <td className="px-3 py-2 font-mono">{t.trans_no}</td>
-                          <td className="px-3 py-2">{t.trans_invoice || '—'}</td>
-                          <td className="px-3 py-2 text-right font-semibold">{fmtMoney(t.trans_sales)}</td>
-                          <td className="px-3 py-2"><StatusBadge status={t.trans_status} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search aria-hidden="true" />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => {
+                  setPage(1);
+                  setQ(e.target.value);
+                }}
+                placeholder="Search name, CUS#, DBA, phone, email..."
+                aria-label="Search customers"
+                className="cust-input cu-search-input"
+              />
+              {q && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setQ('');
+                  }}
+                  className="cu-search-clear"
+                  aria-label="Clear search"
+                  title="Clear search"
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+            {hasColFilters && (
+              <span className="cust-count-pill cust-count-pill--amber">
+                {displayedRows.length} of {rows.length} on page
+              </span>
             )}
           </div>
-        )}
-      </Modal>
 
-      <ErpCustomerModal
-        open={editModal.open}
-        customerId={editModal.id}
-        onClose={() => setEditModal({ open: false, id: 0 })}
-        onSaved={() => {
-          loadList();
-          if (detailId > 0) loadDetail(detailId);
-        }}
-      />
+          <div className="cust-table-scroll erp-scroll-thin">
+            <table className="cust-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th>No.</th>
+                  <th>Pharmacy Name</th>
+                  <th>Account Owner</th>
+                  <th>Contact &amp; Phone</th>
+                  <th>Email</th>
+                  <th>Status</th>
+                  <th className="cust-right">Actions</th>
+                </tr>
+                <tr className="cust-filter-row">
+                  <th>
+                    <input
+                      type="text"
+                      value={colFilters.no}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, no: e.target.value }))}
+                      placeholder="Search"
+                      aria-label="Filter No."
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colFilters.name}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, name: e.target.value }))}
+                      placeholder="Search"
+                      aria-label="Filter Pharmacy Name"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colFilters.rep}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, rep: e.target.value }))}
+                      placeholder="Search"
+                      aria-label="Filter Account Owner"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colFilters.contact}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, contact: e.target.value }))}
+                      placeholder="Search"
+                      aria-label="Filter Contact & Phone"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colFilters.email}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, email: e.target.value }))}
+                      placeholder="Search"
+                      aria-label="Filter Email"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colFilters.status}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, status: e.target.value }))}
+                      placeholder="Search"
+                      aria-label="Filter Status"
+                    />
+                  </th>
+                  <th className="cust-right" />
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, rIdx) => (
+                    <tr key={`skel-${rIdx}`} aria-hidden="true">
+                      <td><span className="cust-skel-bar" style={{ width: '74px' }} /></td>
+                      <td>
+                        <div className="cu-skel-pharm">
+                          <span className="cust-skel-bar cu-skel-avatar" />
+                          <span className="cust-skel-bar" style={{ width: '72%' }} />
+                        </div>
+                      </td>
+                      <td><span className="cust-skel-bar" style={{ width: '68%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '78%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '82%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '64px' }} /></td>
+                      <td className="cust-right">
+                        <div className="cu-skel-actions">
+                          <span className="cust-skel-bar cu-skel-btn" />
+                          <span className="cust-skel-bar cu-skel-btn" />
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : !displayedRows.length ? (
+                  <tr>
+                    <td colSpan={7} className="cust-empty-cell">
+                      <div className="cust-empty-box">
+                        {hasFilters ? 'No customers matched filters.' : 'No customers found.'}
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  displayedRows.map((c, idx) => (
+                    <tr key={c.customer_id}>
+                      <td>
+                        {c.customer_no ? (
+                          <span className="cust-no-chip" title={c.customer_no}>{c.customer_no}</span>
+                        ) : (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => loadDetail(c.customer_id)}
+                          className="cust-pharm-cell cu-pharm-btn"
+                          title={c.customer_name}
+                        >
+                          <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
+                            {getInitials(c.customer_name)}
+                          </span>
+                          <span className="cu-pharm-text">
+                            <span className="cust-pharm-name">{c.customer_name}</span>
+                            {c.dba && <span className="cust-sub">DBA: {c.dba}</span>}
+                          </span>
+                        </button>
+                      </td>
+                      <td>
+                        {c.sales_rep ? (
+                          <span className="cust-plain">{c.sales_rep}</span>
+                        ) : (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {c.customer_contact || c.customer_phone || c.direct_number ? (
+                          <div className="cu-contact-cell">
+                            {c.customer_contact ? (
+                              <span className="cust-contact">{c.customer_contact}</span>
+                            ) : (
+                              <span className="cust-empty-dash" aria-label="Empty">—</span>
+                            )}
+                            {(c.customer_phone || c.direct_number) && (
+                              <span className="cust-sub">{c.customer_phone || c.direct_number}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {c.customer_email ? (
+                          <span className="cust-email">{c.customer_email}</span>
+                        ) : (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <StatusBadge status={c.pharmacy_status || 'ACTIVE'} />
+                      </td>
+                      <td className="cust-right">
+                        <div className="cust-row-actions">
+                          <button
+                            type="button"
+                            onClick={() => loadDetail(c.customer_id)}
+                            className="cust-icon-btn"
+                            title="Profile"
+                            aria-label={`View profile for ${c.customer_name}`}
+                          >
+                            <Eye />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditModal({ open: true, id: c.customer_id })}
+                            className="cust-icon-btn cust-icon-btn--warning"
+                            title="Edit"
+                            aria-label={`Edit ${c.customer_name}`}
+                          >
+                            <Pencil />
+                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomer(c.customer_id, c.customer_name)}
+                              className="cust-icon-btn cust-icon-btn--danger"
+                              title="Archive customer"
+                              aria-label={`Archive ${c.customer_name}`}
+                            >
+                              <Trash2 />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
+        </section>
+
+        {/* Customer 360 Detail Modal */}
+        <Modal
+          open={detailId > 0}
+          onClose={() => setDetailId(0)}
+          title={detailData?.customer?.customer_name || 'Customer Profile'}
+          subtitle={
+            detailData?.customer
+              ? `${detailData.customer.customer_no ? `${detailData.customer.customer_no} • ` : ''}Owner: ${detailData.customer.sales_rep || 'Unassigned'}`
+              : 'Loading...'
+          }
+          size="xl"
+          icon={<Building2 />}
+          tone="indigo"
+          footer={
+            <>
+              {detailData?.customer && (
+                <button
+                  type="button"
+                  onClick={() => setEditModal({ open: true, id: detailId })}
+                  className="cust-btn cust-btn--secondary"
+                >
+                  <Pencil />
+                  <span>Edit customer</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailId(0)}
+                className="cust-btn cust-btn--primary"
+              >
+                Close
+              </button>
+            </>
+          }
+        >
+          {!detailData ? (
+            <div className="cu-detail-body" aria-busy="true">
+              <span className="sr-only">Loading customer details...</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="cust-info-card space-y-2.5">
+                  <span className="cust-skel-bar" style={{ width: '44%' }} />
+                  <span className="cust-skel-bar" style={{ width: '80%' }} />
+                  <span className="cust-skel-bar" style={{ width: '66%' }} />
+                  <span className="cust-skel-bar" style={{ width: '88%' }} />
+                </div>
+                <div className="cust-info-card space-y-2.5">
+                  <span className="cust-skel-bar" style={{ width: '48%' }} />
+                  <span className="cust-skel-bar" style={{ width: '74%' }} />
+                  <span className="cust-skel-bar" style={{ width: '60%' }} />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="cu-detail-body">
+              <div className="cu-detail-tabs-wrap">
+                <div className="cust-tabs" role="tablist" aria-label="Customer 360 sections">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'overview'}
+                    onClick={() => setDetailTab('overview')}
+                    className={`cust-tab ${detailTab === 'overview' ? 'cust-tab--active' : ''}`}
+                  >
+                    <Building2 />
+                    <span>Overview</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'notes'}
+                    onClick={() => setDetailTab('notes')}
+                    className={`cust-tab ${detailTab === 'notes' ? 'cust-tab--active' : ''}`}
+                  >
+                    <MessageSquare />
+                    <span>Notes</span>
+                    <span className="cust-tab__count">{detailData.notes?.length || 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'payments'}
+                    onClick={() => setDetailTab('payments')}
+                    className={`cust-tab ${detailTab === 'payments' ? 'cust-tab--active' : ''}`}
+                  >
+                    <CreditCard />
+                    <span>Payments</span>
+                    <span className="cust-tab__count">{detailData.payments?.length || 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'orders'}
+                    onClick={() => setDetailTab('orders')}
+                    className={`cust-tab ${detailTab === 'orders' ? 'cust-tab--active' : ''}`}
+                  >
+                    <ShoppingBag />
+                    <span>Orders</span>
+                    <span className="cust-tab__count">{detailData.sales_orders?.length || 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'invoices'}
+                    onClick={() => setDetailTab('invoices')}
+                    className={`cust-tab ${detailTab === 'invoices' ? 'cust-tab--active' : ''}`}
+                  >
+                    <FileText />
+                    <span>Invoices</span>
+                    <span className="cust-tab__count">{detailData.invoices?.length || 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'transactions'}
+                    onClick={() => setDetailTab('transactions')}
+                    className={`cust-tab ${detailTab === 'transactions' ? 'cust-tab--active' : ''}`}
+                  >
+                    <ArrowLeftRight />
+                    <span>Transactions</span>
+                    <span className="cust-tab__count">{detailData.transactions?.length || 0}</span>
+                  </button>
+                </div>
+              </div>
+
+              {detailTab === 'overview' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="cust-info-card">
+                    <div className="cust-info-card__label">Contact &amp; Billing</div>
+                    <div className="cust-kv">
+                      <span>Contact</span>
+                      <span>
+                        {detailData.customer.customer_contact || (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="cust-kv">
+                      <span>Phone</span>
+                      <span>
+                        {detailData.customer.customer_phone || (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="cust-kv">
+                      <span>Email</span>
+                      <span>
+                        {detailData.customer.customer_email ? (
+                          <span className="cust-email">{detailData.customer.customer_email}</span>
+                        ) : (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="cust-kv">
+                      <span>Billing Address</span>
+                      <span>
+                        {detailData.customer.billing_address || (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="cust-kv">
+                      <span>Shipping Address</span>
+                      <span>
+                        {detailData.customer.shipping_address || (
+                          <span className="cust-empty-dash" aria-label="Empty">—</span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="cust-info-card">
+                    <div className="cust-info-card__label">Additional Contacts</div>
+                    {!detailData.contacts?.length ? (
+                      <div className="cust-plain">No structured contacts recorded yet.</div>
+                    ) : (
+                      <div className="cu-contact-list">
+                        {detailData.contacts.map((ct: any) => (
+                          <div key={ct.contact_id} className="cu-contact-item">
+                            <div className="cu-contact-item__top">
+                              <span className="cu-contact-item__name">{ct.contact_name}</span>
+                              {ct.role_title && (
+                                <span className="cu-contact-item__role">{ct.role_title}</span>
+                              )}
+                            </div>
+                            {(ct.email || ct.phone) && (
+                              <div className="cu-contact-item__meta">
+                                {ct.email || ''}
+                                {ct.email && ct.phone ? ' • ' : ''}
+                                {ct.phone || ''}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {detailTab === 'notes' && (
+                <div>
+                  <div className="cust-notes-box erp-scroll-thin">
+                    {!detailData.notes?.length ? (
+                      <div className="cu-notes-empty">
+                        <MessageSquare aria-hidden="true" />
+                        <span>No notes yet.</span>
+                      </div>
+                    ) : (
+                      <div className="cu-notes-list">
+                        {detailData.notes.map((n: any) => (
+                          <div key={n.notes_id} className="cust-note">
+                            <div className="cu-note-head">
+                              <span className="cu-note-author">{n.user_name}</span>
+                              <span className="cust-sub">{n.date}</span>
+                            </div>
+                            <p className="cu-note-body">{n.notes}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <form onSubmit={handleAddNote} className="cu-note-form">
+                    <input
+                      type="text"
+                      value={noteInput}
+                      onChange={(e) => setNoteInput(e.target.value)}
+                      placeholder="Add internal customer note..."
+                      aria-label="Internal customer note"
+                      className="cust-input"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingNote || !noteInput.trim()}
+                      className="cust-btn cust-btn--primary"
+                    >
+                      <MessageSquarePlus />
+                      <span>{savingNote ? 'Saving...' : 'Add Note'}</span>
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {detailTab === 'payments' && (
+                <div className="cust-table-scroll erp-scroll-thin">
+                  <table className="cust-table">
+                    <thead>
+                      <tr className="cust-col-row">
+                        <th>MOP</th>
+                        <th>Terms</th>
+                        <th>Card / Bank</th>
+                        <th>Last 4 / Routing</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!detailData.payments?.length ? (
+                        <tr>
+                          <td colSpan={5} className="cust-empty-cell">
+                            <div className="cust-empty-box">No payment methods on file.</div>
+                          </td>
+                        </tr>
+                      ) : (
+                        detailData.payments.map((p: any) => (
+                          <tr key={p.pay_id}>
+                            <td className="font-semibold">{p.customer_mop}</td>
+                            <td>{p.payment_terms}</td>
+                            <td>
+                              {p.card_name || p.bank_name || (
+                                <span className="cust-empty-dash" aria-label="Empty">—</span>
+                              )}
+                            </td>
+                            <td>
+                              {p.customer_cc_last4 ? (
+                                <span className="cust-mono">•••• {p.customer_cc_last4}</span>
+                              ) : p.routing_number ? (
+                                <span className="cust-mono">{p.routing_number}</span>
+                              ) : (
+                                <span className="cust-empty-dash" aria-label="Empty">—</span>
+                              )}
+                            </td>
+                            <td>
+                              <StatusBadge status={p.customer_status} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {detailTab === 'orders' && (
+                <div className="cust-table-scroll erp-scroll-thin">
+                  <table className="cust-table">
+                    <thead>
+                      <tr className="cust-col-row">
+                        <th>Order #</th>
+                        <th>Date</th>
+                        <th className="cust-right">Total</th>
+                        <th>Delivery</th>
+                        <th>Assigned</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!detailData.sales_orders?.length ? (
+                        <tr>
+                          <td colSpan={5} className="cust-empty-cell">
+                            <div className="cust-empty-box">No orders found.</div>
+                          </td>
+                        </tr>
+                      ) : (
+                        detailData.sales_orders.map((s: any) => (
+                          <tr key={s.sales_order}>
+                            <td>
+                              <span className="cust-no-chip">{s.order_no}</span>
+                            </td>
+                            <td>{fmtDate(s.sales_date)}</td>
+                            <td className="cust-right cust-num">{fmtMoney(s.total_amount)}</td>
+                            <td>
+                              <StatusBadge status={s.delivery_status} />
+                            </td>
+                            <td>
+                              {s.assigned_to || (
+                                <span className="cust-empty-dash" aria-label="Empty">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {detailTab === 'invoices' && (
+                <div className="cust-table-scroll erp-scroll-thin">
+                  <table className="cust-table">
+                    <thead>
+                      <tr className="cust-col-row">
+                        <th>Invoice #</th>
+                        <th>Status</th>
+                        <th>Assigned</th>
+                        <th>Uploaded</th>
+                        <th className="cust-right">File</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!detailData.invoices?.length ? (
+                        <tr>
+                          <td colSpan={5} className="cust-empty-cell">
+                            <div className="cust-empty-box">No invoices found.</div>
+                          </td>
+                        </tr>
+                      ) : (
+                        detailData.invoices.map((i: any) => (
+                          <tr key={i.invoice_id}>
+                            <td>
+                              <span className="cust-no-chip">{i.invoice_no}</span>
+                            </td>
+                            <td>
+                              <StatusBadge status={i.status} />
+                            </td>
+                            <td>
+                              {i.assigned_to || (
+                                <span className="cust-empty-dash" aria-label="Empty">—</span>
+                              )}
+                            </td>
+                            <td>{fmtDate(i.date_uploaded)}</td>
+                            <td className="cust-right">
+                              <a
+                                href={i.download_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cust-link cu-pdf-link"
+                              >
+                                <span>PDF</span>
+                                <ExternalLink />
+                              </a>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {detailTab === 'transactions' && (
+                <div className="cust-table-scroll erp-scroll-thin">
+                  <table className="cust-table">
+                    <thead>
+                      <tr className="cust-col-row">
+                        <th>Date</th>
+                        <th>Trans #</th>
+                        <th>Invoice</th>
+                        <th className="cust-right">Amount</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!detailData.transactions?.length ? (
+                        <tr>
+                          <td colSpan={5} className="cust-empty-cell">
+                            <div className="cust-empty-box">No transactions found.</div>
+                          </td>
+                        </tr>
+                      ) : (
+                        detailData.transactions.map((t: any) => (
+                          <tr key={t.trans_id}>
+                            <td>{fmtDate(t.trans_date)}</td>
+                            <td>
+                              <span className="cust-mono">{t.trans_no}</span>
+                            </td>
+                            <td>
+                              {t.trans_invoice || (
+                                <span className="cust-empty-dash" aria-label="Empty">—</span>
+                              )}
+                            </td>
+                            <td className="cust-right cust-num">{fmtMoney(t.trans_sales)}</td>
+                            <td>
+                              <StatusBadge status={t.trans_status} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </Modal>
+
+        <ErpCustomerModal
+          open={editModal.open}
+          customerId={editModal.id}
+          onClose={() => setEditModal({ open: false, id: 0 })}
+          onSaved={() => {
+            loadList();
+            if (detailId > 0) loadDetail(detailId);
+          }}
+        />
+      </div>
     </div>
   );
 };

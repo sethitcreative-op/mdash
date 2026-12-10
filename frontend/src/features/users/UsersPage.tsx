@@ -1,24 +1,118 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { UserPlus, Edit3 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Briefcase,
+  Edit3,
+  Eye,
+  EyeOff,
+  KeyRound,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { adminOpsService } from '../../services';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
+import './users.css';
+
+type RoleType = 'ADMIN' | 'ACCOUNTING' | 'EMPLOYEE';
+type RoleFilter = 'ALL' | RoleType;
+
+function getInitials(name?: string | null): string {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!parts.length) return 'US';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function hasCustomPhoto(u: any): boolean {
+  const rawPhoto = String(u?.photo || '').trim();
+  const url = String(u?.photo_url || '').trim();
+  if (!url) return false;
+  if (!rawPhoto || rawPhoto === 'default.png') return false;
+  if (url.endsWith('/default.png')) return false;
+  return true;
+}
+
+const UserAvatar: React.FC<{ user: any; index: number }> = ({ user, index }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [user?.photo_url]);
+
+  if (hasCustomPhoto(user) && !imgFailed) {
+    return (
+      <img
+        src={user.photo_url}
+        alt={user.emp_name || ''}
+        onError={() => setImgFailed(true)}
+        className="usr-avatar-img"
+      />
+    );
+  }
+
+  return (
+    <span className={`cust-avatar cust-avatar--${index % 7}`} aria-hidden="true">
+      {getInitials(user?.emp_name)}
+    </span>
+  );
+};
+
+function renderRolePill(role?: string | null) {
+  const r = String(role || '').toUpperCase();
+  if (r === 'ADMIN') {
+    return <span className="cust-status-pill cust-status-pill--violet">ADMIN</span>;
+  }
+  if (r === 'ACCOUNTING') {
+    return <span className="cust-status-pill cust-status-pill--info">ACCOUNTING</span>;
+  }
+  if (r === 'EMPLOYEE') {
+    return <span className="cust-status-pill cust-status-pill--active">EMPLOYEE</span>;
+  }
+  return <span className="cust-status-pill cust-status-pill--unset">{r || 'N/A'}</span>;
+}
 
 export const UsersPage: React.FC = () => {
   const { notify } = useToast();
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
+  const [colId, setColId] = useState('');
+  const [colName, setColName] = useState('');
+  const [colUser, setColUser] = useState('');
+  const [colEmail, setColEmail] = useState('');
+
   const [modalOpen, setModalOpen] = useState(false);
   const [empId, setEmpId] = useState(0);
   const [empName, setEmpName] = useState('');
   const [empUser, setEmpUser] = useState('');
   const [email, setEmail] = useState('');
-  const [empType, setEmpType] = useState<'ADMIN' | 'ACCOUNTING' | 'EMPLOYEE'>('EMPLOYEE');
+  const [empType, setEmpType] = useState<RoleType>('EMPLOYEE');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [existingPhotoUrl, setExistingPhotoUrl] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [resetTarget, setResetTarget] = useState<any | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+
+  const [unblockTarget, setUnblockTarget] = useState<any | null>(null);
+  const [unblockBusy, setUnblockBusy] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -36,6 +130,17 @@ export const UsersPage: React.FC = () => {
     loadUsers();
   }, [loadUsers]);
 
+  const photoPreviewUrl = useMemo(() => {
+    if (!photoFile) return '';
+    return URL.createObjectURL(photoFile);
+  }, [photoFile]);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    };
+  }, [photoPreviewUrl]);
+
   const openModal = (u: any | null) => {
     setEmpId(u?.emp_id || 0);
     setEmpName(u?.emp_name || '');
@@ -43,8 +148,17 @@ export const UsersPage: React.FC = () => {
     setEmail(u?.email || '');
     setEmpType(u?.emp_type || 'EMPLOYEE');
     setPassword('');
+    setShowPassword(false);
     setPhotoFile(null);
+    setExistingPhotoUrl(u && hasCustomPhoto(u) ? String(u.photo_url || '') : '');
     setModalOpen(true);
+  };
+
+  const openResetModal = (u: any) => {
+    setResetTarget(u);
+    setResetPassword('');
+    setResetConfirm('');
+    setShowResetPw(false);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -75,97 +189,810 @@ export const UsersPage: React.FC = () => {
     }
   };
 
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    if (resetPassword.length < 8) {
+      notify('Password must be at least 8 characters.', 'warning');
+      return;
+    }
+    if (resetPassword !== resetConfirm) {
+      notify('Passwords do not match.', 'warning');
+      return;
+    }
+
+    setResetBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('emp_id', String(resetTarget.emp_id));
+      fd.append('emp_name', String(resetTarget.emp_name || '').trim());
+      fd.append('emp_user', String(resetTarget.emp_user || '').trim());
+      fd.append('email', String(resetTarget.email || '').trim());
+      fd.append('emp_type', String(resetTarget.emp_type || 'EMPLOYEE').trim());
+      fd.append('password', resetPassword);
+
+      const res = await adminOpsService.saveUser(Number(resetTarget.emp_id), fd);
+      if (res?.success || res?.status === 'success') {
+        notify(res.message || 'Password reset successfully.', 'success');
+        setResetTarget(null);
+        setResetPassword('');
+        setResetConfirm('');
+        loadUsers();
+      } else {
+        notify(res?.message || 'Unable to reset password.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Password reset failed.', 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleUnblockUser = async () => {
+    if (!unblockTarget) return;
+    setUnblockBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('emp_id', String(unblockTarget.emp_id));
+      fd.append('emp_name', String(unblockTarget.emp_name || '').trim());
+      fd.append('emp_user', String(unblockTarget.emp_user || '').trim());
+      fd.append('email', String(unblockTarget.email || '').trim());
+      fd.append('emp_type', String(unblockTarget.emp_type || 'EMPLOYEE').trim());
+      fd.append('unblock_user', '1');
+
+      const res = await adminOpsService.saveUser(Number(unblockTarget.emp_id), fd);
+      if (res?.success || res?.status === 'success') {
+        notify(res.message || 'User account unblocked.', 'success');
+        setUnblockTarget(null);
+        loadUsers();
+      } else {
+        notify(res?.message || 'Unable to unblock user.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unblock user failed.', 'error');
+    } finally {
+      setUnblockBusy(false);
+    }
+  };
+
+  const roleCounts = useMemo(() => {
+    let admin = 0;
+    let accounting = 0;
+    let employee = 0;
+    let blocked = 0;
+    for (const u of users) {
+      const r = String(u.emp_type || '').toUpperCase();
+      if (r === 'ADMIN') admin += 1;
+      else if (r === 'ACCOUNTING') accounting += 1;
+      else if (r === 'EMPLOYEE') employee += 1;
+      if (Number(u.is_blocked) === 1) blocked += 1;
+    }
+    return { admin, accounting, employee, blocked, active: users.length - blocked };
+  }, [users]);
+
+  const filteredUsers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const idQ = colId.trim().toLowerCase();
+    const nameQ = colName.trim().toLowerCase();
+    const userQ = colUser.trim().toLowerCase();
+    const emailQ = colEmail.trim().toLowerCase();
+
+    return users.filter((u) => {
+      const role = String(u.emp_type || '').toUpperCase();
+      if (roleFilter !== 'ALL' && role !== roleFilter) return false;
+      if (q) {
+        const hay = `${u.emp_id ?? ''} ${u.emp_name ?? ''} ${u.emp_user ?? ''} ${u.email ?? ''} ${role}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (idQ && !String(u.emp_id ?? '').toLowerCase().includes(idQ)) return false;
+      if (nameQ && !String(u.emp_name ?? '').toLowerCase().includes(nameQ)) return false;
+      if (userQ && !String(u.emp_user ?? '').toLowerCase().includes(userQ)) return false;
+      if (emailQ && !String(u.email ?? '').toLowerCase().includes(emailQ)) return false;
+      return true;
+    });
+  }, [users, search, roleFilter, colId, colName, colUser, colEmail]);
+
+  const hasFilters =
+    Boolean(search.trim()) ||
+    roleFilter !== 'ALL' ||
+    Boolean(colId.trim()) ||
+    Boolean(colName.trim()) ||
+    Boolean(colUser.trim()) ||
+    Boolean(colEmail.trim());
+
+  const clearFilters = () => {
+    setSearch('');
+    setRoleFilter('ALL');
+    setColId('');
+    setColName('');
+    setColUser('');
+    setColEmail('');
+  };
+
+  const modalPreviewSrc = photoPreviewUrl || existingPhotoUrl;
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Manage Staff &amp; Permissions</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Admin-only staff accounts &amp; role assignments</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => openModal(null)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800"
-        >
-          <UserPlus className="w-4 h-4" /> Register Employee
-        </button>
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-x-auto">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">
-            <tr>
-              <th className="px-4 py-3">Employee</th>
-              <th className="px-4 py-3">Username</th>
-              <th className="px-4 py-3">Email</th>
-              <th className="px-4 py-3">Role</th>
-              <th className="px-4 py-3 text-right">Edit</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {loading ? (
-              <tr><td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">Loading users...</td></tr>
-            ) : !users.length ? (
-              <tr><td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">No users found.</td></tr>
-            ) : (
-              users.map((u) => (
-                <tr key={u.emp_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                  <td className="px-4 py-3 flex items-center gap-3 font-semibold text-slate-900 dark:text-slate-100">
-                    <img src={u.photo_url} alt="" className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700" />
-                    <span>{u.emp_name}</span>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs">{u.emp_user}</td>
-                  <td className="px-4 py-3 text-xs">{u.email}</td>
-                  <td className="px-4 py-3"><StatusBadge status={u.emp_type} /></td>
-                  <td className="px-4 py-3 text-right">
-                    <button type="button" onClick={() => openModal(u)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">
-                      <Edit3 className="w-3.5 h-3.5" /> Edit
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={empId > 0 ? 'Edit User Account' : 'Register New Employee'} size="md">
-        <form onSubmit={handleSave} className="space-y-3 text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="text" required placeholder="Full Name *" value={empName} onChange={(e) => setEmpName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <input type="text" required placeholder="Username *" value={empUser} onChange={(e) => setEmpUser(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
+    <div className="cust-page">
+      <div className="cust-inner">
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <span className="cust-kicker">Administration</span>
+            <h1 className="cust-title">Manage Staff &amp; Permissions</h1>
+            <p className="cust-subtitle">
+              Admin-only staff accounts, role assignments, and credential management
+            </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="email" required placeholder="Email *" value={email} onChange={(e) => setEmail(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2" />
-            <select value={empType} onChange={(e) => setEmpType(e.target.value as any)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-              <option value="EMPLOYEE">EMPLOYEE (Operations)</option>
-              <option value="ACCOUNTING">ACCOUNTING (Receivable)</option>
-              <option value="ADMIN">ADMIN</option>
-            </select>
-          </div>
-          <div>
-            <input
-              type="password"
-              required={empId === 0}
-              minLength={8}
-              placeholder={empId > 0 ? 'New Password (leave blank to keep existing)' : 'Initial Password (min 8 chars) *'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Profile Photo (optional)</label>
-            <input type="file" accept="image/png,image/jpeg" onChange={(e) => setPhotoFile(e.target.files?.[0] || null)} className="w-full text-xs text-slate-700 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-700 file:bg-slate-50 dark:file:bg-slate-800 file:text-slate-700 dark:file:text-slate-200" />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
-            <button type="submit" disabled={busy} className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 disabled:opacity-50">
-              {busy ? 'Saving...' : 'Save Account'}
+          <div className="cust-actions">
+            <button
+              type="button"
+              onClick={loadUsers}
+              disabled={loading}
+              className="cust-btn cust-btn--secondary"
+            >
+              <RefreshCw className={loading ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openModal(null)}
+              className="cust-btn cust-btn--primary"
+            >
+              <UserPlus />
+              <span>Register Employee</span>
             </button>
           </div>
-        </form>
-      </Modal>
+        </header>
+
+        <section className="cust-stat-grid" aria-label="Staff summary">
+          <div className="cust-stat">
+            <span className="cust-stat__icon">
+              <Users />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Total Staff</div>
+              <div className="cust-stat__value">{users.length}</div>
+              <div className="cust-stat__hint">
+                {roleCounts.blocked > 0
+                  ? `${roleCounts.active} active • ${roleCounts.blocked} blocked`
+                  : `${roleCounts.active} active accounts`}
+              </div>
+            </div>
+          </div>
+
+          <div className="cust-stat cust-stat--violet">
+            <span className="cust-stat__icon">
+              <ShieldCheck />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Admins</div>
+              <div className="cust-stat__value">{roleCounts.admin}</div>
+              <div className="cust-stat__hint">Full administrative privileges</div>
+            </div>
+          </div>
+
+          <div className="cust-stat cust-stat--blue">
+            <span className="cust-stat__icon">
+              <Briefcase />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Accounting</div>
+              <div className="cust-stat__value">{roleCounts.accounting}</div>
+              <div className="cust-stat__hint">Receivables &amp; billing access</div>
+            </div>
+          </div>
+
+          <div className="cust-stat cust-stat--teal">
+            <span className="cust-stat__icon">
+              <UserCheck />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Employees</div>
+              <div className="cust-stat__value">{roleCounts.employee}</div>
+              <div className="cust-stat__hint">Operations portal users</div>
+            </div>
+          </div>
+        </section>
+
+        <section className="cust-card" aria-labelledby="usrDirectoryTitle">
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon">
+                <Users />
+              </span>
+              <div>
+                <h2 id="usrDirectoryTitle" className="cust-card-title">
+                  Staff Directory
+                </h2>
+                <p className="cust-card-sub">
+                  Filter accounts by role, employee name, username, or email
+                </p>
+              </div>
+              <span className="cust-count-pill">
+                {hasFilters
+                  ? `${filteredUsers.length} of ${users.length} staff`
+                  : `${users.length} ${users.length === 1 ? 'account' : 'accounts'}`}
+              </span>
+            </div>
+
+            <div className="cust-card-head__right">
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="cust-btn cust-btn--ghost"
+                >
+                  <RotateCcw />
+                  <span>Clear filters</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search employee name, username, or email..."
+                className="cust-input"
+                aria-label="Search staff accounts"
+              />
+            </div>
+
+            <div className="usr-tabs-scroll">
+              <div className="cust-tabs" role="tablist" aria-label="Filter by role">
+                {(
+                  [
+                    { key: 'ALL', label: 'All', count: users.length },
+                    { key: 'ADMIN', label: 'Admin', count: roleCounts.admin },
+                    { key: 'ACCOUNTING', label: 'Accounting', count: roleCounts.accounting },
+                    { key: 'EMPLOYEE', label: 'Employee', count: roleCounts.employee },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={roleFilter === tab.key}
+                    onClick={() => setRoleFilter(tab.key)}
+                    className={`cust-tab ${roleFilter === tab.key ? 'cust-tab--active' : ''}`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="cust-tab__count">{tab.count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="cust-table-scroll erp-scroll-thin">
+            <table className="cust-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th>Employee No</th>
+                  <th>Employee</th>
+                  <th>Username</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th className="cust-right">Actions</th>
+                </tr>
+                <tr className="cust-filter-row">
+                  <th>
+                    <input
+                      type="text"
+                      value={colId}
+                      onChange={(e) => setColId(e.target.value)}
+                      placeholder="ID..."
+                      aria-label="Filter by employee ID"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colName}
+                      onChange={(e) => setColName(e.target.value)}
+                      placeholder="Filter name..."
+                      aria-label="Filter by employee name"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colUser}
+                      onChange={(e) => setColUser(e.target.value)}
+                      placeholder="Filter username..."
+                      aria-label="Filter by username"
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      value={colEmail}
+                      onChange={(e) => setColEmail(e.target.value)}
+                      placeholder="Filter email..."
+                      aria-label="Filter by email"
+                    />
+                  </th>
+                  <th>
+                    <select
+                      value={roleFilter}
+                      onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
+                      aria-label="Filter by role"
+                    >
+                      <option value="ALL">All Roles</option>
+                      <option value="ADMIN">ADMIN</option>
+                      <option value="ACCOUNTING">ACCOUNTING</option>
+                      <option value="EMPLOYEE">EMPLOYEE</option>
+                    </select>
+                  </th>
+                  <th />
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, idx) => (
+                    <tr key={`usr-skel-${idx}`}>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '54px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '175px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '100px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '180px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '92px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '74px' }} />
+                      </td>
+                      <td className="cust-right">
+                        <span
+                          className="cust-skel-bar"
+                          style={{ width: '68px', marginLeft: 'auto' }}
+                        />
+                      </td>
+                    </tr>
+                  ))
+                ) : !filteredUsers.length ? (
+                  <tr>
+                    <td colSpan={7} className="cust-empty-cell">
+                      <div className="cust-empty-box">
+                        <div className="usr-empty-icon">
+                          <Users />
+                        </div>
+                        <div>No users found.</div>
+                        <p className="usr-empty-sub">
+                          {hasFilters
+                            ? 'No staff accounts match your active filters.'
+                            : 'Register an employee to create the first staff account.'}
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredUsers.map((u, idx) => {
+                    const isBlocked = Number(u.is_blocked) === 1;
+                    return (
+                      <tr key={u.emp_id} className={isBlocked ? 'cust-row--rose' : undefined}>
+                        <td>
+                          <span className="cust-no-chip cust-mono">#{u.emp_id}</span>
+                        </td>
+                        <td>
+                          <div className="cust-pharm-cell">
+                            <UserAvatar user={u} index={idx} />
+                            <div className="min-w-0">
+                              <div className="cust-pharm-name">{u.emp_name}</div>
+                              <span className="cust-sub">Staff #{u.emp_id}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <span className="cust-mono usr-username">@{u.emp_user}</span>
+                        </td>
+                        <td>
+                          <span className="cust-email">{u.email}</span>
+                        </td>
+                        <td>{renderRolePill(u.emp_type)}</td>
+                        <td>
+                          <StatusBadge status={isBlocked ? 'INACTIVE' : 'ACTIVE'} />
+                        </td>
+                        <td className="cust-right">
+                          <div className="cust-row-actions">
+                            <button
+                              type="button"
+                              onClick={() => openModal(u)}
+                              className="cust-icon-btn"
+                              title="Edit user account"
+                              aria-label={`Edit ${u.emp_name}`}
+                            >
+                              <Edit3 />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openResetModal(u)}
+                              className="cust-icon-btn cust-icon-btn--warning"
+                              title="Reset password"
+                              aria-label={`Reset password for ${u.emp_name}`}
+                            >
+                              <KeyRound />
+                            </button>
+                            {isBlocked && (
+                              <button
+                                type="button"
+                                onClick={() => setUnblockTarget(u)}
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title="Unblock account"
+                                aria-label={`Unblock ${u.emp_name}`}
+                              >
+                                <ShieldCheck />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <Modal
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          title={empId > 0 ? 'Edit User Account' : 'Register New Employee'}
+          subtitle={
+            empId > 0
+              ? 'Update staff details, role permissions, or credentials'
+              : 'Provision a new staff account with role access'
+          }
+          size="md"
+          icon={empId > 0 ? <Edit3 /> : <UserPlus />}
+          tone={empId > 0 ? 'amber' : 'indigo'}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="usrAccountForm"
+                disabled={busy}
+                className="cust-btn cust-btn--primary"
+              >
+                {empId > 0 ? <Edit3 /> : <UserPlus />}
+                <span>{busy ? 'Saving...' : 'Save Account'}</span>
+              </button>
+            </>
+          }
+        >
+          <form id="usrAccountForm" onSubmit={handleSave} className="space-y-4">
+            <div className="usr-photo-panel">
+              {modalPreviewSrc ? (
+                <img
+                  src={modalPreviewSrc}
+                  alt={empName || 'Employee preview'}
+                  className="usr-photo-preview"
+                />
+              ) : (
+                <span
+                  className={`cust-avatar cust-avatar--${empId % 7} usr-photo-initials`}
+                  aria-hidden="true"
+                >
+                  {getInitials(empName)}
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <label htmlFor="usrPhotoInput" className="cust-label">
+                  Profile Photo (optional)
+                </label>
+                <input
+                  id="usrPhotoInput"
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
+                  className="usr-file-input"
+                />
+                <div className="usr-helper-text">PNG or JPG up to 5MB</div>
+              </div>
+            </div>
+
+            <div>
+              <div className="cust-modal-section-label">Account Details</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label htmlFor="usrNameInput" className="cust-label">
+                    Full Name <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="usrNameInput"
+                    type="text"
+                    required
+                    placeholder="e.g. Jane Doe"
+                    value={empName}
+                    onChange={(e) => setEmpName(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="usrUsernameInput" className="cust-label">
+                    Username <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="usrUsernameInput"
+                    type="text"
+                    required
+                    placeholder="e.g. jdoe"
+                    value={empUser}
+                    onChange={(e) => setEmpUser(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="usrEmailInput" className="cust-label">
+                    Email <span className="cust-req">*</span>
+                  </label>
+                  <input
+                    id="usrEmailInput"
+                    type="email"
+                    required
+                    placeholder="name@company.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="usrRoleSelect" className="cust-label">
+                    Role <span className="cust-req">*</span>
+                  </label>
+                  <select
+                    id="usrRoleSelect"
+                    value={empType}
+                    onChange={(e) => setEmpType(e.target.value as RoleType)}
+                    className="cust-select w-full"
+                  >
+                    <option value="EMPLOYEE">EMPLOYEE (Operations)</option>
+                    <option value="ACCOUNTING">ACCOUNTING (Receivable)</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="cust-modal-panel">
+              <div className="cust-modal-section-label">Credentials &amp; Security</div>
+              <label htmlFor="usrPasswordInput" className="cust-label">
+                {empId > 0 ? (
+                  'New Password (optional)'
+                ) : (
+                  <>
+                    Initial Password <span className="cust-req">*</span>
+                  </>
+                )}
+              </label>
+              <div className="usr-pw-wrap">
+                <input
+                  id="usrPasswordInput"
+                  type={showPassword ? 'text' : 'password'}
+                  required={empId === 0}
+                  minLength={8}
+                  placeholder={
+                    empId > 0
+                      ? 'Leave blank to keep existing password'
+                      : 'Minimum 8 characters'
+                  }
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="cust-input"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="usr-pw-eye"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <div className="usr-helper-text">
+                {empId > 0
+                  ? 'Minimum 8 characters when updating password.'
+                  : 'Minimum 8 characters required for new accounts.'}
+              </div>
+
+              {empId > 0 && password.length > 0 && (
+                <div className="cust-warning-banner mt-3">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    Saving with a new password will immediately replace{' '}
+                    <strong>{empName || empUser}</strong>&rsquo;s current login credentials.
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </Modal>
+
+        <Modal
+          open={Boolean(resetTarget)}
+          onClose={() => {
+            if (!resetBusy) setResetTarget(null);
+          }}
+          title="Reset User Password"
+          subtitle={
+            resetTarget ? `${resetTarget.emp_name} (@${resetTarget.emp_user})` : undefined
+          }
+          size="sm"
+          icon={<KeyRound />}
+          tone="amber"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={resetBusy}
+                onClick={() => setResetTarget(null)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="usrResetPwForm"
+                disabled={resetBusy}
+                className="cust-btn cust-btn--amber"
+              >
+                <KeyRound />
+                <span>{resetBusy ? 'Resetting...' : 'Reset Password'}</span>
+              </button>
+            </>
+          }
+        >
+          {resetTarget && (
+            <form id="usrResetPwForm" onSubmit={handleResetPassword} className="space-y-4">
+              <div className="cust-warning-banner">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  Resetting this password will immediately overwrite{' '}
+                  <strong>{resetTarget.emp_name}</strong>&rsquo;s current password. Share the new
+                  password securely with the staff member.
+                </div>
+              </div>
+
+              <div className="cust-modal-panel">
+                <div className="cust-modal-section-label">New Password</div>
+                <div className="space-y-3">
+                  <div>
+                    <label htmlFor="usrResetPwInput" className="cust-label">
+                      New Password <span className="cust-req">*</span>
+                    </label>
+                    <div className="usr-pw-wrap">
+                      <input
+                        id="usrResetPwInput"
+                        type={showResetPw ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={resetPassword}
+                        onChange={(e) => setResetPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        className="cust-input"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowResetPw((prev) => !prev)}
+                        className="usr-pw-eye"
+                        aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                      >
+                        {showResetPw ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="usrResetConfirmInput" className="cust-label">
+                      Confirm Password <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="usrResetConfirmInput"
+                      type={showResetPw ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={resetConfirm}
+                      onChange={(e) => setResetConfirm(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="cust-input"
+                    />
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+        </Modal>
+
+        <Modal
+          open={Boolean(unblockTarget)}
+          onClose={() => {
+            if (!unblockBusy) setUnblockTarget(null);
+          }}
+          title="Unblock Staff Account"
+          subtitle={
+            unblockTarget ? `${unblockTarget.emp_name} (@${unblockTarget.emp_user})` : undefined
+          }
+          size="sm"
+          icon={<ShieldCheck />}
+          tone="teal"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={unblockBusy}
+                onClick={() => setUnblockTarget(null)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={unblockBusy}
+                onClick={handleUnblockUser}
+                className="cust-btn cust-btn--teal"
+              >
+                <ShieldCheck />
+                <span>{unblockBusy ? 'Unblocking...' : 'Unblock Account'}</span>
+              </button>
+            </>
+          }
+        >
+          {unblockTarget && (
+            <div className="space-y-4">
+              <div className="cust-warning-banner">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  Unblocking <strong>{unblockTarget.emp_name}</strong> restores portal sign-in
+                  access and clears login &amp; OTP rate-limit locks.
+                </div>
+              </div>
+
+              <div className="cust-modal-panel">
+                <div className="cust-modal-section-label">Account Summary</div>
+                <div className="cust-kv">
+                  <span>Full Name</span>
+                  <span>{unblockTarget.emp_name}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Username</span>
+                  <span className="cust-mono">@{unblockTarget.emp_user}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Email</span>
+                  <span>{unblockTarget.email}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Role</span>
+                  <span>{unblockTarget.emp_type}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </Modal>
+      </div>
     </div>
   );
 };
