@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -26,6 +27,15 @@ import type { NotificationItem } from '../types';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
+const AppHeaderSlotContext = createContext<HTMLElement | null>(null);
+
+/** Portals page-specific controls (such as sub-navigation tabs) into the AppShell top bar. */
+export const AppHeaderSlot: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const slotEl = useContext(AppHeaderSlotContext);
+  if (!slotEl) return null;
+  return createPortal(children, slotEl);
+};
+
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -36,6 +46,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [pwdOpen, setPwdOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotif, setUnreadNotif] = useState(0);
+  const [headerSlotEl, setHeaderSlotEl] = useState<HTMLDivElement | null>(null);
   const headerMenuRef = useRef<HTMLDivElement>(null);
 
   const role = user?.role || 'EMPLOYEE';
@@ -197,22 +208,23 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
+            <div ref={setHeaderSlotEl} className="min-w-0 flex-1 flex items-center" />
           </div>
 
-          <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3">
+          <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3 shrink-0">
             {/* OneUp Quick Launcher */}
             <Link
               to="/erp"
-              className="text-xs sm:text-sm font-semibold text-brand-800 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 px-3 py-1.5 rounded-full border border-brand-100 dark:border-brand-800/70 hover:bg-brand-100 dark:hover:bg-brand-900/60 transition"
+              className="whitespace-nowrap shrink-0 text-xs sm:text-sm font-semibold text-brand-800 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 px-3 py-1.5 rounded-full border border-brand-100 dark:border-brand-800/70 hover:bg-brand-100 dark:hover:bg-brand-900/60 transition"
             >
               + OneUp Quick Launcher
             </Link>
@@ -337,7 +349,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </header>
 
-        <main className="flex-1 w-full min-w-0 mdash-canvas">{children}</main>
+        <AppHeaderSlotContext.Provider value={headerSlotEl}>
+          <main className="flex-1 w-full min-w-0 mdash-canvas">{children}</main>
+        </AppHeaderSlotContext.Provider>
       </div>
 
       <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />

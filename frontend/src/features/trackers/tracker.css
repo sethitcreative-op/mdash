@@ -5,6 +5,40 @@
    ========================================================================== */
 
 /* Page wrapper: canvas & padding already handled by AppShell + .cust-page */
+.trk-header-tabs-wrap {
+    position: relative;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 2px;
+}
+
+.trk-header-tabs-wrap :focus-visible {
+    outline: 2px solid #7C5CFF;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(124, 92, 255, 0.18);
+}
+
+.trk-tabs--header {
+    flex-wrap: nowrap;
+    width: max-content;
+    flex-shrink: 0;
+}
+
+@media (max-width: 1640px) {
+    .trk-tabs--header .cust-tab {
+        height: 32px;
+        padding: 0 11px;
+        gap: 6px;
+        font-size: 0.76rem;
+    }
+
+    .trk-tabs--header .cust-tab svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
 .mt-page .trk-tabs-wrap {
     margin-bottom: 18px;
 }
@@ -223,7 +257,7 @@
 }
 
 /* Responsive adjustments */
-@media (max-width: 768px) {
+@media (max-width: 767px) {
     .mt-page .trk-tabs {
         width: 100%;
     }
@@ -232,7 +266,9 @@
         flex: 1 1 auto;
         justify-content: center;
     }
+}
 
+@media (max-width: 768px) {
     .mt-page .cust-card-head__right {
         width: 100%;
     }

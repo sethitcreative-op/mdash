@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Building2,
@@ -31,6 +31,7 @@ import { erpService, trackerService } from '../../services';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { AppHeaderSlot } from '../../components';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
@@ -192,6 +193,21 @@ export const TrackersPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
+  const headerTabsScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = headerTabsScrollRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector<HTMLElement>('.cust-tab--active');
+    if (!activeEl) return;
+    const left = activeEl.offsetLeft;
+    const right = left + activeEl.offsetWidth;
+    if (left < container.scrollLeft) {
+      container.scrollTo({ left: Math.max(0, left - 8), behavior: 'smooth' });
+    } else if (right > container.scrollLeft + container.clientWidth) {
+      container.scrollTo({ left: right - container.clientWidth + 8, behavior: 'smooth' });
+    }
+  }, [tab, loading, total]);
 
   // Main Tracker Modal
   const [mtModal, setMtModal] = useState<{ open: boolean; row: any | null }>({ open: false, row: null });
@@ -477,8 +493,48 @@ export const TrackersPage: React.FC = () => {
     </tr>
   );
 
+  const renderTabsList = (inHeader: boolean) => (
+    <div
+      className={`cust-tabs trk-tabs ${inHeader ? 'trk-tabs--header' : ''}`}
+      role="tablist"
+      aria-label="Tracker views"
+    >
+      {TABS_ORDER.map((tKey) => {
+        const tMeta = TAB_META[tKey];
+        const isActive = tab === tKey;
+        return (
+          <button
+            key={tKey}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => setTab(tKey)}
+            className={`cust-tab trk-tab ${isActive ? 'cust-tab--active' : ''}`}
+          >
+            {tMeta.icon}
+            <span>{tMeta.label}</span>
+            {isActive && (
+              <span className="cust-tab__count">
+                {loading ? '…' : total.toLocaleString()}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="cust-page mt-page">
+      <AppHeaderSlot>
+        <div
+          ref={headerTabsScrollRef}
+          className="cust-scope trk-header-tabs-wrap erp-scroll-thin hidden md:flex items-center"
+        >
+          {renderTabsList(true)}
+        </div>
+      </AppHeaderSlot>
+
       <div className="cust-inner">
         <header className="cust-header">
           <div className="cust-header__titles">
@@ -543,32 +599,9 @@ export const TrackersPage: React.FC = () => {
           </div>
         </header>
 
-        {/* Sub-navigation Pill Tabs */}
-        <div className="trk-tabs-wrap">
-          <div className="cust-tabs trk-tabs" role="tablist" aria-label="Tracker views">
-            {TABS_ORDER.map((tKey) => {
-              const tMeta = TAB_META[tKey];
-              const isActive = tab === tKey;
-              return (
-                <button
-                  key={tKey}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => setTab(tKey)}
-                  className={`cust-tab trk-tab ${isActive ? 'cust-tab--active' : ''}`}
-                >
-                  {tMeta.icon}
-                  <span>{tMeta.label}</span>
-                  {isActive && (
-                    <span className="cust-tab__count">
-                      {loading ? '…' : total.toLocaleString()}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+        {/* Mobile fallback sub-navigation pill tabs */}
+        <div className="trk-tabs-wrap md:hidden">
+          {renderTabsList(false)}
         </div>
 
         {/* Active Tracker Card */}
