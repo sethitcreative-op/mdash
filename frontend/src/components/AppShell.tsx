@@ -206,15 +206,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             >
               <Menu className="w-5 h-5" />
             </button>
+          </div>
+
+          <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3">
+            {/* OneUp Quick Launcher */}
             <Link
               to="/erp"
               className="text-xs sm:text-sm font-semibold text-brand-800 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 px-3 py-1.5 rounded-full border border-brand-100 dark:border-brand-800/70 hover:bg-brand-100 dark:hover:bg-brand-900/60 transition"
             >
               + OneUp Quick Launcher
             </Link>
-          </div>
 
-          <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3">
             {/* Theme Switcher */}
             <ThemeSwitcher
               variant="menu"
