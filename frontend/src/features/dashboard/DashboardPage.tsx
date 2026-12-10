@@ -16,10 +16,8 @@ import {
 } from 'lucide-react';
 import { dashboardService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
-import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
-import { formatRoleLabel } from '../../types';
 import type { DashboardData } from '../../types';
 import './dashboard.css';
 
@@ -92,7 +90,6 @@ function getInitials(name: string): string {
 }
 
 export const DashboardPage: React.FC = () => {
-  const { user } = useAuth();
   const { notify } = useToast();
   const [filterType, setFilterType] = useState<'today' | 'week' | 'month' | 'year'>('month');
   const [monthValue, setMonthValue] = useState(currentMonthYm());
@@ -230,16 +227,6 @@ export const DashboardPage: React.FC = () => {
       <div className="cust-inner">
         {/* Header & Period Controls */}
         <header className="cust-header">
-          <div className="cust-header__titles">
-            <h1 className="cust-title">Welcome back, {user?.full_name || 'User'}</h1>
-            <div className="cust-subtitle dash-subtitle">
-              <span className="cust-live-pill rec-live-pill">Live</span>
-              <span>
-                {user?.role ? `${formatRoleLabel(user.role)} overview` : 'Department overview'} ({data ? `${data.start_date} to ${data.end_date}` : 'loading...'})
-              </span>
-            </div>
-          </div>
-
           <div className="rec-filter-bar">
             <div className="rec-filter-group">
               <span className="rec-filter-label">

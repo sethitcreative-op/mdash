@@ -928,7 +928,6 @@ export const OneUpErpPage: React.FC = () => {
 
   const navTabs: { key: ErpView; label: string; hide?: boolean; icon: React.ReactNode; count?: number }[] = [
     { key: 'hub', label: 'Dashboard', icon: <LayoutGrid /> },
-    { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
     { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count },
     { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count },
     { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count },
