@@ -35,7 +35,7 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import type { CustomerRow } from '../../types';
-import './trackers.css';
+import './tracker.css';
 
 type TabKey = 'all' | 'open' | 'processed' | 'process' | 'sales_orders' | 'transactions';
 

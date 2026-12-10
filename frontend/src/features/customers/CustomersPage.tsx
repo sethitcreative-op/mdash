@@ -26,7 +26,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { ErpCustomerModal } from '../erp/ErpModals';
 import type { CustomerRow } from '../../types';
-import './customers.css';
+import './customer.css';
 
 const EMPTY_COL_FILTERS = {
   no: '',

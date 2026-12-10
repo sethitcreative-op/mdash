@@ -29,7 +29,7 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import type { CustomerRow, PaymentRow } from '../../types';
-import './payments.css';
+import './payment.css';
 
 interface ColumnFilters {
   customer: string;
