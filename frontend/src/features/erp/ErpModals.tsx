@@ -30,7 +30,7 @@ import { Modal } from '../../components/Modal';
 import { GoogleAddressInput } from '../../components/GoogleAddressInput';
 import { erpService } from '../../services';
 import { fmtMoney, todayYmd } from '../../lib/format';
-import type { ParsedGoogleAddress } from '../../lib/googleMaps';
+import type { MapsProvider, ParsedGoogleAddress } from '../../lib/googleMaps';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { CustomerRow, ErpProduct, ErpVendor } from '../../types';
@@ -92,7 +92,10 @@ export const ErpCustomerModal: React.FC<{
   const { user } = useAuth();
   const { notify } = useToast();
   const isAdmin = user?.role === 'ADMIN';
-  const envMapsKey = String((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  const envGeoKey = String((import.meta as any).env?.VITE_GEOAPIFY_API_KEY || '').trim();
+  const envGoogleKey = String((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  const defaultEnvProvider: MapsProvider = envGeoKey || !envGoogleKey ? 'geoapify' : 'google';
+  const defaultEnvKey = defaultEnvProvider === 'google' ? envGoogleKey : envGeoKey;
 
   const [busy, setBusy] = useState(false);
   const [customerStage, setCustomerStage] = useState<'CUSTOMER' | 'LEAD'>('CUSTOMER');
@@ -120,27 +123,47 @@ export const ErpCustomerModal: React.FC<{
     { contact_name: '', role_title: '', email: '', phone: '', is_primary: 1 },
   ]);
 
-  const [mapsKey, setMapsKey] = useState(envMapsKey);
-  const [mapsConfigLoaded, setMapsConfigLoaded] = useState(Boolean(envMapsKey));
+  const [mapsProvider, setMapsProvider] = useState<MapsProvider>(defaultEnvProvider);
+  const [mapsKey, setMapsKey] = useState(defaultEnvKey);
+  const [geoKeyCache, setGeoKeyCache] = useState(envGeoKey);
+  const [googleKeyCache, setGoogleKeyCache] = useState(envGoogleKey);
+  const [mapsConfigLoaded, setMapsConfigLoaded] = useState(Boolean(defaultEnvKey));
   const [mapsKeyEditorOpen, setMapsKeyEditorOpen] = useState(false);
-  const [mapsKeyDraft, setMapsKeyDraft] = useState('');
+  const [mapsProviderDraft, setMapsProviderDraft] = useState<MapsProvider>(defaultEnvProvider);
+  const [mapsKeyDraft, setMapsKeyDraft] = useState(defaultEnvKey);
   const [savingMapsKey, setSavingMapsKey] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     erpService.getMapsConfig()
       .then((res) => {
-        const keyFromServer = String(res?.data?.api_key || '').trim();
-        setMapsKey(keyFromServer || envMapsKey);
-        setMapsKeyDraft(keyFromServer || envMapsKey);
+        const d = res?.data;
+        const srvGeo = String(d?.geoapify_api_key || '').trim() || envGeoKey;
+        const srvGoogle = String(d?.google_maps_api_key || '').trim() || envGoogleKey;
+        const prov: MapsProvider =
+          d?.provider === 'google' || d?.provider === 'geoapify'
+            ? d.provider
+            : srvGeo || !srvGoogle
+              ? 'geoapify'
+              : 'google';
+        const active = prov === 'google' ? srvGoogle : srvGeo;
+        setGeoKeyCache(srvGeo);
+        setGoogleKeyCache(srvGoogle);
+        setMapsProvider(prov);
+        setMapsProviderDraft(prov);
+        setMapsKey(active);
+        setMapsKeyDraft(active);
       })
       .catch(() => {
-        setMapsKey(envMapsKey);
+        setMapsProvider(defaultEnvProvider);
+        setMapsProviderDraft(defaultEnvProvider);
+        setMapsKey(defaultEnvKey);
+        setMapsKeyDraft(defaultEnvKey);
       })
       .finally(() => {
         setMapsConfigLoaded(true);
       });
-  }, [open, envMapsKey]);
+  }, [open, envGeoKey, envGoogleKey, defaultEnvProvider, defaultEnvKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -261,15 +284,24 @@ export const ErpCustomerModal: React.FC<{
   const handleSaveMapsKey = async () => {
     setSavingMapsKey(true);
     try {
-      const res = await erpService.saveMapsConfig(mapsKeyDraft.trim());
-      if (res?.success) {
-        const nextKey = String(res.data?.api_key || '').trim();
+      const res = await erpService.saveMapsConfig(mapsKeyDraft.trim(), mapsProviderDraft);
+      if (res?.success && res.data) {
+        const nextProv: MapsProvider = res.data.provider === 'google' ? 'google' : 'geoapify';
+        const nextGeo = String(res.data.geoapify_api_key || '').trim();
+        const nextGoogle = String(res.data.google_maps_api_key || '').trim();
+        const nextKey = String(res.data.api_key || '').trim();
+        setGeoKeyCache(nextGeo);
+        setGoogleKeyCache(nextGoogle);
+        setMapsProvider(nextProv);
+        setMapsProviderDraft(nextProv);
         setMapsKey(nextKey);
+        setMapsKeyDraft(nextKey);
         setMapsKeyEditorOpen(false);
-        notify(nextKey ? 'Google Maps API key saved.' : 'Google Maps API key cleared.', 'success');
+        const providerLabel = nextProv === 'google' ? 'Google Maps' : 'Geoapify';
+        notify(nextKey ? `${providerLabel} API key saved.` : `${providerLabel} API key cleared.`, 'success');
       }
     } catch (err: any) {
-      notify(err?.message || 'Unable to save Google Maps API key.', 'error');
+      notify(err?.message || 'Unable to save address lookup API key.', 'error');
     } finally {
       setSavingMapsKey(false);
     }
@@ -411,7 +443,7 @@ export const ErpCustomerModal: React.FC<{
       title={customerId > 0 ? 'Edit Customer' : 'New Customer'}
       subtitle={
         customerId > 0
-          ? 'Update pharmacy company overview, Google Maps-verified address, and contacts'
+          ? 'Update pharmacy company overview, address, and contacts'
           : 'Add a new pharmacy customer with billing, delivery, and contacts'
       }
       icon={<Users />}
@@ -545,39 +577,74 @@ export const ErpCustomerModal: React.FC<{
               {mapsKey ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
                   <CheckCircle2 className="w-3 h-3" />
-                  <span>{billMapFilled ? 'Auto-filled via Google Maps' : 'Google Maps Linked'}</span>
+                  <span>
+                    {billMapFilled
+                      ? `Auto-filled via ${mapsProvider === 'geoapify' ? 'Geoapify' : 'Google Maps'}`
+                      : `${mapsProvider === 'geoapify' ? 'Geoapify' : 'Google Maps'} Linked`}
+                  </span>
                 </span>
               ) : mapsConfigLoaded ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
-                  <span>Google Maps key not set</span>
+                  <span>Address lookup key not set</span>
                 </span>
               ) : null}
 
               {isAdmin && mapsConfigLoaded && (
                 <button
                   type="button"
-                  onClick={() => setMapsKeyEditorOpen((prev) => !prev)}
+                  onClick={() => {
+                    setMapsProviderDraft(mapsProvider);
+                    setMapsKeyDraft(mapsProvider === 'google' ? googleKeyCache : geoKeyCache);
+                    setMapsKeyEditorOpen((prev) => !prev);
+                  }}
                   className="cust-btn cust-btn--ghost cust-btn--sm"
                 >
                   <KeyRound className="w-3 h-3" />
-                  <span>{mapsKey ? 'Maps Key' : 'Configure Key'}</span>
+                  <span>{mapsKey ? 'API Key' : 'Configure Key'}</span>
                 </button>
               )}
             </div>
           </div>
 
           {mapsKeyEditorOpen && isAdmin && (
-            <div className="cust-note mb-3 space-y-2">
-              <label className="cust-label !mb-0">
-                <KeyRound className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-                <span>Google Maps Places API Key</span>
-              </label>
+            <div className="cust-note mb-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="cust-label !mb-0">
+                  <KeyRound className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                  <span>Address Autocomplete Provider &amp; API Key</span>
+                </label>
+                <div className="cust-tabs">
+                  {(['geoapify', 'google'] as const).map((prov) => (
+                    <button
+                      key={prov}
+                      type="button"
+                      onClick={() => {
+                        setMapsProviderDraft(prov);
+                        setMapsKeyDraft(prov === 'google' ? googleKeyCache : geoKeyCache);
+                      }}
+                      className={`cust-tab ${mapsProviderDraft === prov ? 'cust-tab--active' : ''}`}
+                    >
+                      {prov === 'geoapify' ? 'Geoapify' : 'Google Maps'}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                 <input
                   type="password"
-                  placeholder="Paste AIza... Google Maps API key"
+                  placeholder={
+                    mapsProviderDraft === 'geoapify'
+                      ? 'Paste your Geoapify API key...'
+                      : 'Paste AIza... Google Maps API key...'
+                  }
                   value={mapsKeyDraft}
-                  onChange={(e) => setMapsKeyDraft(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setMapsKeyDraft(nextVal);
+                    if (nextVal.trim().startsWith('AIza')) {
+                      setMapsProviderDraft('google');
+                    }
+                  }}
                   className="cust-input cust-input--sm flex-1 min-w-[200px]"
                 />
                 <button
@@ -590,7 +657,9 @@ export const ErpCustomerModal: React.FC<{
                 </button>
               </div>
               <p className="m-0 text-[11px] text-slate-500 dark:text-slate-400">
-                Enable Maps JavaScript API and Places API (New) on your Google Cloud project.
+                {mapsProviderDraft === 'geoapify'
+                  ? 'Uses Geoapify Address Autocomplete API (/v1/geocode/autocomplete). Paste your Geoapify project API key.'
+                  : 'Enable Maps JavaScript API and Places API (New) on your Google Cloud project.'}
               </p>
             </div>
           )}
@@ -624,9 +693,10 @@ export const ErpCustomerModal: React.FC<{
                 }}
                 onPlaceSelected={handleBillPlaceSelected}
                 apiKey={mapsKey}
+                provider={mapsProvider}
                 placeholder={
                   mapsKey
-                    ? 'Search Google Maps or enter street address *'
+                    ? `Search ${mapsProvider === 'geoapify' ? 'address' : 'Google Maps'} or enter street address *`
                     : 'Billing street address *'
                 }
                 ariaLabel="Billing Address"
@@ -743,7 +813,7 @@ export const ErpCustomerModal: React.FC<{
                     </label>
                     {shipMapFilled && (
                       <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mb-1">
-                        Auto-filled via Google Maps
+                        Auto-filled via {mapsProvider === 'geoapify' ? 'Geoapify' : 'Google Maps'}
                       </span>
                     )}
                   </div>
@@ -755,9 +825,10 @@ export const ErpCustomerModal: React.FC<{
                     }}
                     onPlaceSelected={handleShipPlaceSelected}
                     apiKey={mapsKey}
+                    provider={mapsProvider}
                     placeholder={
                       mapsKey
-                        ? 'Search Google Maps or enter delivery street *'
+                        ? `Search ${mapsProvider === 'geoapify' ? 'address' : 'Google Maps'} or enter delivery street *`
                         : 'Delivery street address *'
                     }
                     ariaLabel="Delivery Street Address"

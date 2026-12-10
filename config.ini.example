@@ -23,5 +23,8 @@ password = smtp-app-password
 host = smtp.gmail.com
 port = 587
 
+[geoapify]
+api_key = ""
+
 [google_maps]
 api_key = ""

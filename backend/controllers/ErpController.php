@@ -122,7 +122,14 @@ class ErpController extends BaseController
             switch ($action) {
                 case 'save_maps_config':
                     RoleGuard::requireRole(['ADMIN'], true);
-                    self::jsonSuccess(ErpService::saveMapsConfig($conn, (string)($input['api_key'] ?? '')), 'Google Maps configuration saved.');
+                    self::jsonSuccess(
+                        ErpService::saveMapsConfig(
+                            $conn,
+                            (string)($input['api_key'] ?? ''),
+                            (string)($input['provider'] ?? '')
+                        ),
+                        'Address autocomplete configuration saved.'
+                    );
                 case 'save_customer':
                     self::jsonSuccess(CustomerService::saveCustomer($conn, $input), 'Customer saved.');
                 case 'save_quote':

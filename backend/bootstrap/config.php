@@ -552,19 +552,53 @@ if (!function_exists('mdash_email_config')) {
     }
 }
 
-if (!function_exists('mdash_google_maps_config')) {
-    function mdash_google_maps_config(): array
+if (!function_exists('mdash_maps_config')) {
+    function mdash_maps_config(): array
     {
         $cfg = mdash_config();
+        $geo = is_array($cfg['geoapify'] ?? null) ? $cfg['geoapify'] : [];
         $gm = is_array($cfg['google_maps'] ?? null) ? $cfg['google_maps'] : [];
-        $apiKey = trim((string)(
+        $maps = is_array($cfg['maps'] ?? null) ? $cfg['maps'] : [];
+
+        $geoKey = trim((string)(
+            $geo['api_key']
+            ?? $cfg['geoapify_api_key']
+            ?? mdash_env_value(['MDASH_GEOAPIFY_API_KEY', 'GEOAPIFY_API_KEY', 'VITE_GEOAPIFY_API_KEY'], '')
+        ));
+
+        $googleKey = trim((string)(
             $gm['api_key']
             ?? $cfg['google_maps_api_key']
             ?? mdash_env_value(['MDASH_GOOGLE_MAPS_API_KEY', 'GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY'], '')
         ));
 
+        $explicitProvider = strtolower(trim((string)(
+            $maps['provider']
+            ?? $cfg['maps_provider']
+            ?? mdash_env_value(['MDASH_MAPS_PROVIDER', 'MAPS_PROVIDER'], '')
+        )));
+
+        if (!in_array($explicitProvider, ['geoapify', 'google'], true)) {
+            $explicitProvider = ($geoKey !== '' || $googleKey === '') ? 'geoapify' : 'google';
+        }
+
+        $activeKey = $explicitProvider === 'google' ? $googleKey : $geoKey;
+
         return [
-            'api_key' => $apiKey,
+            'provider'            => $explicitProvider,
+            'api_key'             => $activeKey,
+            'geoapify_api_key'    => $geoKey,
+            'google_maps_api_key' => $googleKey,
+        ];
+    }
+}
+
+if (!function_exists('mdash_google_maps_config')) {
+    function mdash_google_maps_config(): array
+    {
+        $cfg = mdash_maps_config();
+        return [
+            'api_key' => $cfg['google_maps_api_key'],
         ];
     }
 }

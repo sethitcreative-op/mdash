@@ -6,6 +6,7 @@ import {
   onGoogleMapsAuthError,
   resolveAddressSelection,
   type AddressSuggestion,
+  type MapsProvider,
   type ParsedGoogleAddress,
 } from '../lib/googleMaps';
 
@@ -14,6 +15,7 @@ interface GoogleAddressInputProps {
   onChange: (value: string) => void;
   onPlaceSelected: (parsed: ParsedGoogleAddress) => void;
   apiKey: string;
+  provider?: MapsProvider;
   placeholder?: string;
   className?: string;
   ariaLabel?: string;
@@ -26,6 +28,7 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
   onChange,
   onPlaceSelected,
   apiKey,
+  provider = 'geoapify',
   placeholder = 'Start typing street address...',
   className = 'cust-input',
   ariaLabel,
@@ -45,17 +48,18 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
+    if (provider !== 'google') return;
     return onGoogleMapsAuthError((msg) => {
       setApiError(msg);
       setOpen(false);
       onApiStatusChange?.({ error: msg });
     });
-  }, [onApiStatusChange]);
+  }, [provider, onApiStatusChange]);
 
   useEffect(() => {
     setApiError('');
     sessionTokenRef.current = undefined;
-  }, [apiKey]);
+  }, [apiKey, provider]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -83,7 +87,7 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
     return () => window.removeEventListener('keydown', onWinKey, true);
   }, [open]);
 
-  // Debounced Google Places autocomplete lookup when user actively types
+  // Debounced address autocomplete lookup when user actively types
   useEffect(() => {
     if (!userTypedRef.current) return;
     const trimmed = value.trim();
@@ -95,13 +99,20 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
     }
 
     const seq = ++reqSeqRef.current;
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
-        if (!sessionTokenRef.current) {
-          sessionTokenRef.current = await createSessionToken(apiKey).catch(() => undefined);
+        if (provider === 'google' && !sessionTokenRef.current) {
+          sessionTokenRef.current = await createSessionToken(apiKey, provider).catch(() => undefined);
         }
-        const res = await fetchAddressSuggestions(apiKey, trimmed, sessionTokenRef.current);
+        const res = await fetchAddressSuggestions(
+          apiKey,
+          trimmed,
+          sessionTokenRef.current,
+          provider,
+          controller.signal
+        );
         if (seq !== reqSeqRef.current) return;
         sessionTokenRef.current = res.token;
         if (res.error) {
@@ -117,8 +128,8 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
           setOpen(res.suggestions.length > 0);
         }
       } catch (err: any) {
-        if (seq !== reqSeqRef.current) return;
-        const msg = err?.message || 'Unable to reach Google Maps Places.';
+        if (err?.name === 'AbortError' || seq !== reqSeqRef.current) return;
+        const msg = err?.message || 'Unable to fetch address suggestions.';
         setApiError(msg);
         onApiStatusChange?.({ error: msg });
         setSuggestions([]);
@@ -130,8 +141,11 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
       }
     }, 240);
 
-    return () => window.clearTimeout(timer);
-  }, [value, apiKey, disabled, onApiStatusChange]);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [value, apiKey, provider, disabled, onApiStatusChange]);
 
   const handleSelect = async (item: AddressSuggestion) => {
     userTypedRef.current = false;
@@ -236,7 +250,7 @@ export const GoogleAddressInput: React.FC<GoogleAddressInputProps> = ({
           </ul>
           <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] font-medium text-slate-400 dark:text-slate-500">
             <span>Select an address to auto-fill</span>
-            <span>Powered by Google</span>
+            <span>{provider === 'geoapify' ? 'Powered by Geoapify' : 'Powered by Google'}</span>
           </div>
         </div>
       )}

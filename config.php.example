@@ -36,7 +36,10 @@ return [
         'port'        => (int)(getenv('SMTP_PORT') ?: 587),
     ],
 
-    // Optional Google Maps Places API key for customer address autocomplete
+    // Optional address autocomplete API keys (Geoapify or Google Maps Places)
+    'geoapify' => [
+        'api_key' => getenv('GEOAPIFY_API_KEY') ?: '',
+    ],
     'google_maps' => [
         'api_key' => getenv('GOOGLE_MAPS_API_KEY') ?: '',
     ],

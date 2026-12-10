@@ -1,3 +1,5 @@
+export type MapsProvider = 'geoapify' | 'google';
+
 export interface ParsedGoogleAddress {
   street: string;
   line2: string;
@@ -13,8 +15,9 @@ export interface AddressSuggestion {
   mainText: string;
   secondaryText: string;
   fullText: string;
-  mode: 'new' | 'legacy';
+  mode: 'geoapify' | 'new' | 'legacy';
   raw: any;
+  parsed?: ParsedGoogleAddress;
 }
 
 declare global {
@@ -66,7 +69,6 @@ export function loadGoogleMapsPlaces(apiKey: string): Promise<any> {
     return loadPromise;
   }
 
-  // If a different key is supplied before SDK initialized, reset loader state
   if (activeApiKey !== cleanKey) {
     const existingScript = document.querySelector('script[data-mdash-gmaps="1"]');
     if (existingScript && !window.google?.maps) {
@@ -116,7 +118,8 @@ export function loadGoogleMapsPlaces(apiKey: string): Promise<any> {
   return loadPromise;
 }
 
-export async function createSessionToken(apiKey: string): Promise<any | undefined> {
+export async function createSessionToken(apiKey: string, provider: MapsProvider): Promise<any | undefined> {
+  if (provider !== 'google') return undefined;
   const places = await loadGoogleMapsPlaces(apiKey);
   if (places?.AutocompleteSessionToken) {
     return new places.AutocompleteSessionToken();
@@ -124,15 +127,111 @@ export async function createSessionToken(apiKey: string): Promise<any | undefine
   return undefined;
 }
 
+function parseGeoapifyResult(r: any): ParsedGoogleAddress {
+  const streetJoined = [r?.housenumber, r?.street].filter(Boolean).join(' ').trim();
+  const street =
+    streetJoined ||
+    String(r?.address_line1 || '').trim() ||
+    String(r?.formatted || '').split(',')[0]?.trim() ||
+    '';
+  const city = String(r?.city || r?.town || r?.village || r?.hamlet || r?.suburb || r?.county || '').trim();
+  const state = String(r?.state_code || r?.state || '').trim();
+  const postalCode = String(r?.postcode || '').trim();
+  const rawCountry = String(r?.country || '').trim();
+  const country =
+    rawCountry === 'United States of America'
+      ? 'United States'
+      : rawCountry || 'United States';
+
+  return {
+    street,
+    line2: '',
+    city,
+    state,
+    postalCode,
+    country,
+    formattedAddress: String(r?.formatted || '').trim(),
+  };
+}
+
+async function fetchGeoapifySuggestions(
+  apiKey: string,
+  input: string,
+  signal?: AbortSignal
+): Promise<{ suggestions: AddressSuggestion[]; token: undefined; error?: string }> {
+  const url =
+    `https://api.geoapify.com/v1/geocode/autocomplete` +
+    `?text=${encodeURIComponent(input)}&format=json&limit=6&apiKey=${encodeURIComponent(apiKey.trim())}`;
+
+  const resp = await fetch(url, { signal });
+  if (!resp.ok) {
+    let errDetail = '';
+    try {
+      const body = await resp.json();
+      errDetail = String(body?.message || body?.error || '').trim();
+    } catch {
+      // ignore non-JSON body
+    }
+    if (resp.status === 401 || resp.status === 403) {
+      return {
+        suggestions: [],
+        token: undefined,
+        error: errDetail || 'Geoapify API key was rejected. Verify your API key in Geoapify.',
+      };
+    }
+    if (resp.status === 429) {
+      return {
+        suggestions: [],
+        token: undefined,
+        error: 'Geoapify quota/rate limit reached. Please try again shortly or enter address manually.',
+      };
+    }
+    return {
+      suggestions: [],
+      token: undefined,
+      error: errDetail || `Geoapify lookup failed (HTTP ${resp.status}).`,
+    };
+  }
+
+  const data = await resp.json();
+  const list = Array.isArray(data?.results) ? data.results : [];
+  const suggestions: AddressSuggestion[] = list.map((r: any, idx: number) => {
+    const parsed = parseGeoapifyResult(r);
+    const mainText = String(r?.address_line1 || parsed.street || r?.formatted || '').trim();
+    const secondaryText =
+      String(r?.address_line2 || '').trim() ||
+      [parsed.city, parsed.state, parsed.postalCode, parsed.country].filter(Boolean).join(', ');
+    const fullText = String(r?.formatted || [mainText, secondaryText].filter(Boolean).join(', ')).trim();
+    return {
+      id: String(r?.place_id || `geo-${idx}-${mainText}`),
+      mainText,
+      secondaryText,
+      fullText,
+      mode: 'geoapify' as const,
+      raw: r,
+      parsed,
+    };
+  });
+
+  return { suggestions, token: undefined };
+}
+
 export async function fetchAddressSuggestions(
   apiKey: string,
   input: string,
-  sessionToken?: any
+  sessionToken?: any,
+  provider: MapsProvider = 'geoapify',
+  signal?: AbortSignal
 ): Promise<{ suggestions: AddressSuggestion[]; token: any; error?: string }> {
   const trimmed = input.trim();
   if (trimmed.length < 3) {
     return { suggestions: [], token: sessionToken };
   }
+
+  if (provider === 'geoapify') {
+    return fetchGeoapifySuggestions(apiKey, trimmed, signal);
+  }
+
   if (authFailureMessage) {
     return { suggestions: [], token: sessionToken, error: authFailureMessage };
   }
@@ -165,7 +264,6 @@ export async function fetchAddressSuggestions(
         });
       return { suggestions: mapped, token };
     } catch (err: any) {
-      // Fallback to legacy AutocompleteService only if Places API (New) isn't active on older projects
       if (!places?.AutocompleteService) {
         return {
           suggestions: [],
@@ -273,6 +371,10 @@ export async function resolveAddressSelection(
   suggestion: AddressSuggestion,
   sessionToken?: any
 ): Promise<ParsedGoogleAddress> {
+  if (suggestion.mode === 'geoapify' && suggestion.parsed) {
+    return suggestion.parsed;
+  }
+
   const places = await loadGoogleMapsPlaces(apiKey);
 
   if (suggestion.mode === 'new' && typeof suggestion.raw?.toPlace === 'function') {

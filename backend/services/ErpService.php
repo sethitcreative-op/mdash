@@ -1895,27 +1895,60 @@ class ErpService
 
     public static function getMapsConfig(mysqli $conn): array
     {
-        $apiKey = '';
+        $base = function_exists('mdash_maps_config')
+            ? mdash_maps_config()
+            : ['provider' => 'geoapify', 'api_key' => '', 'geoapify_api_key' => '', 'google_maps_api_key' => ''];
+
+        $dbSettings = [];
         if (Connection::tableExists($conn, 'system_settings')) {
-            $row = Connection::fetchOne(
+            $rows = Connection::fetchAll(
                 $conn,
-                "SELECT setting_value FROM system_settings WHERE setting_key = 'google_maps_api_key' LIMIT 1"
+                "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('maps_provider', 'geoapify_api_key', 'google_maps_api_key')"
             );
-            $apiKey = trim((string)($row['setting_value'] ?? ''));
+            foreach ($rows as $r) {
+                $dbSettings[(string)$r['setting_key']] = trim((string)($r['setting_value'] ?? ''));
+            }
         }
-        if ($apiKey === '' && function_exists('mdash_google_maps_config')) {
-            $cfg = mdash_google_maps_config();
-            $apiKey = trim((string)($cfg['api_key'] ?? ''));
+
+        $geoKey = ($dbSettings['geoapify_api_key'] ?? '') !== ''
+            ? $dbSettings['geoapify_api_key']
+            : (string)($base['geoapify_api_key'] ?? '');
+        $googleKey = ($dbSettings['google_maps_api_key'] ?? '') !== ''
+            ? $dbSettings['google_maps_api_key']
+            : (string)($base['google_maps_api_key'] ?? '');
+
+        $provider = strtolower((string)($dbSettings['maps_provider'] ?? ''));
+        if (!in_array($provider, ['geoapify', 'google'], true)) {
+            if ($geoKey !== '') {
+                $provider = 'geoapify';
+            } elseif ($googleKey !== '') {
+                $provider = 'google';
+            } else {
+                $provider = in_array($base['provider'] ?? '', ['geoapify', 'google'], true)
+                    ? (string)$base['provider']
+                    : 'geoapify';
+            }
         }
+
+        $activeKey = $provider === 'google' ? $googleKey : $geoKey;
+
         return [
-            'api_key'    => $apiKey,
-            'configured' => $apiKey !== '',
+            'provider'            => $provider,
+            'api_key'             => $activeKey,
+            'geoapify_api_key'    => $geoKey,
+            'google_maps_api_key' => $googleKey,
+            'configured'          => $activeKey !== '',
         ];
     }
 
-    public static function saveMapsConfig(mysqli $conn, string $apiKey): array
+    public static function saveMapsConfig(mysqli $conn, string $apiKey, string $provider = ''): array
     {
         $cleanKey = trim($apiKey);
+        $cleanProvider = strtolower(trim($provider));
+        if (!in_array($cleanProvider, ['geoapify', 'google'], true)) {
+            $cleanProvider = ($cleanKey !== '' && stripos($cleanKey, 'AIza') === 0) ? 'google' : 'geoapify';
+        }
+
         if (!Connection::tableExists($conn, 'system_settings')) {
             Connection::execute(
                 $conn,
@@ -1927,17 +1960,14 @@ class ErpService
             );
         }
 
-        Connection::execute(
-            $conn,
-            "INSERT INTO system_settings (setting_key, setting_value)
-             VALUES ('google_maps_api_key', ?)
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
-            's',
-            [$cleanKey]
-        );
+        $keySettingName = $cleanProvider === 'google' ? 'google_maps_api_key' : 'geoapify_api_key';
+        $upsertSql = 'INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)';
+        Connection::execute($conn, $upsertSql, 'ss', ['maps_provider', $cleanProvider]);
+        Connection::execute($conn, $upsertSql, 'ss', [$keySettingName, $cleanKey]);
 
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
-        $actionNote = $cleanKey !== '' ? 'updated Google Maps Places API key.' : 'cleared Google Maps Places API key.';
+        $label = $cleanProvider === 'google' ? 'Google Maps Places' : 'Geoapify Address Autocomplete';
+        $actionNote = $cleanKey !== '' ? "updated {$label} API key." : "cleared {$label} API key.";
         AuditLogService::writeActivity($conn, "{$actor} {$actionNote}", 'ERP Settings');
 
         return self::getMapsConfig($conn);
