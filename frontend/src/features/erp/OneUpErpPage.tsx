@@ -56,6 +56,7 @@ import {
   canVerifySalesOrder,
 } from '../../types';
 import type { CustomerRow, ErpLineItem, ErpProduct, ErpVendor, ErpView } from '../../types';
+import { ErpDocPreview } from './ErpDocPreview';
 import './erp.css';
 
 const ERP_PAGE_SIZE = 20;
@@ -214,6 +215,7 @@ export const OneUpErpPage: React.FC = () => {
   const [soAttachFile, setSoAttachFile] = useState('');
   const [soItems, setSoItems] = useState<ErpLineItem[]>([]);
   const [soLocked, setSoLocked] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<'so' | 'po' | null>(null);
   const [soSubmittedByName, setSoSubmittedByName] = useState('');
   const [soSubmittedAt, setSoSubmittedAt] = useState('');
   const [soVerifiedByName, setSoVerifiedByName] = useState('');
@@ -1962,6 +1964,51 @@ export const OneUpErpPage: React.FC = () => {
           );
         })()}
 
+      {previewDoc === 'so' && (
+        <ErpDocPreview
+          open
+          onClose={() => setPreviewDoc(null)}
+          docTitle="SALES ORDER"
+          docNumber={soCode}
+          date={soOrderDate}
+          terms={soTerms}
+          partyLabel="Customer"
+          partyName={customers.find((c) => Number(c.customer_id) === Number(soCustomerId))?.customer_name || ''}
+          recipient={soRecipient}
+          address={soAddress}
+          refLabel="PO Number"
+          refValue={soPoNum}
+          items={soItems}
+          subtotal={soTotals.subtotal}
+          discRate={soDiscRate}
+          discAmt={soTotals.discAmt}
+          total={soTotals.total}
+          note={soDocNote}
+        />
+      )}
+      {previewDoc === 'po' && (
+        <ErpDocPreview
+          open
+          onClose={() => setPreviewDoc(null)}
+          docTitle="PURCHASE ORDER"
+          docNumber={poCode}
+          date={poDate}
+          terms={poTerms}
+          partyLabel="Vendor"
+          partyName={vendors.find((v) => Number(v.vendor_id) === Number(poVendorId))?.vendor_name || ''}
+          recipient={poRecipient}
+          address={poAddress}
+          refLabel="Ref #"
+          refValue={poRefNum}
+          items={poItems}
+          subtotal={poTotals.subtotal}
+          discRate={poDiscRate}
+          discAmt={poTotals.discAmt}
+          total={poTotals.total}
+          note={poDocNote}
+        />
+      )}
+
         {/* VIEW: NEW / EDIT SALES ORDER */}
         {view === 'new_sales_order' && (
           <section className="cust-card">
@@ -2019,6 +2066,13 @@ export const OneUpErpPage: React.FC = () => {
                   className="cust-btn cust-btn--secondary"
                 >
                   {soLocked ? 'Back' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc('so')}
+                  className="cust-btn cust-btn--export"
+                >
+                  <Eye /> Generate Preview
                 </button>
                 {!soLocked && (soStatus === 'Open' || soStatus === 'Changes Requested') && (
                   <button
@@ -2816,6 +2870,13 @@ export const OneUpErpPage: React.FC = () => {
                   className="cust-btn cust-btn--secondary"
                 >
                   Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc('po')}
+                  className="cust-btn cust-btn--export"
+                >
+                  <Eye /> Generate Preview
                 </button>
                 <button
                   type="button"
