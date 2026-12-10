@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Grid,
@@ -217,18 +217,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div ref={setHeaderSlotEl} className="min-w-0 flex-1 flex items-center" />
+            <div id="erp-topbar-slot" ref={setHeaderSlotEl} className="min-w-0 flex-1 flex items-center" />
           </div>
 
           <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* OneUp Quick Launcher */}
-            <Link
-              to="/erp"
-              className="whitespace-nowrap shrink-0 text-xs sm:text-sm font-semibold text-brand-800 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 px-3 py-1.5 rounded-full border border-brand-100 dark:border-brand-800/70 hover:bg-brand-100 dark:hover:bg-brand-900/60 transition"
-            >
-              + OneUp Quick Launcher
-            </Link>
-
             {/* Theme Switcher */}
             <ThemeSwitcher
               variant="menu"

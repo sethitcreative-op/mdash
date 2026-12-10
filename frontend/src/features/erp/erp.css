@@ -21,14 +21,43 @@
     margin-bottom: 0;
 }
 
-/* ---------- Module Navigation Bar (Integrated in Header) ---------- */
-.erp-page .erp-nav-bar {
+/* ---------- Header with Navigation Slider ---------- */
+.erp-page .erp-header-top {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 18px;
+    gap: 16px;
+    margin-bottom: 16px;
+}
+
+.erp-page .erp-header-left {
+    flex: 1;
+    min-width: 0;
+}
+
+.erp-page .erp-header-right {
+    flex-shrink: 0;
+}
+
+/* Navigation Slider in Header - Guide Style */
+.erp-page .erp-header-slider {
+    margin-bottom: 16px;
+    padding: 8px;
+    background: linear-gradient(135deg, rgba(124, 92, 255, 0.06) 0%, rgba(47, 107, 255, 0.04) 100%);
+    border-radius: 14px;
+    border: 2px solid rgba(124, 92, 255, 0.4);
+    box-shadow: 0 0 0 4px rgba(124, 92, 255, 0.1), 0 4px 16px rgba(124, 92, 255, 0.15);
+    position: relative;
+}
+
+.dark .erp-page .erp-header-slider {
+    background: linear-gradient(135deg, rgba(124, 92, 255, 0.14) 0%, rgba(47, 107, 255, 0.1) 100%);
+    border-color: rgba(139, 108, 255, 0.5);
+    box-shadow: 0 0 0 4px rgba(139, 108, 255, 0.15), 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.erp-page .erp-header-slider .erp-nav-tabs {
+    padding: 0 4px;
 }
 
 .erp-page .erp-nav-tabs {
@@ -37,18 +66,40 @@
     scrollbar-width: thin;
 }
 
-/* Integrated nav tabs in header */
-.erp-page .cust-header .erp-nav-tabs {
-    margin-top: 16px;
-    padding-top: 16px;
-    border-top: 1px solid var(--cust-border);
+.erp-page .erp-header-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
 }
 
-/* Header search bar */
+.erp-page .erp-header-bottom .cust-subtitle {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.erp-page .erp-header-bottom .erp-header-search {
+    flex: 1;
+    min-width: 280px;
+    max-width: 500px;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+}
+
 .erp-page .erp-header-search {
-    margin-top: 16px;
-    padding-top: 16px;
-    border-top: 1px solid var(--cust-border);
+    margin-bottom: 18px;
+    padding: 4px;
+    border-radius: 16px;
+    border: 2px solid rgba(124, 92, 255, 0.3);
+    box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.08);
+}
+
+.dark .erp-page .erp-header-search {
+    border-color: rgba(139, 108, 255, 0.4);
+    box-shadow: 0 0 0 3px rgba(139, 108, 255, 0.12);
 }
 
 .erp-page .erp-header-search .erp-cmd-wrap {
@@ -331,8 +382,8 @@
     padding: 0 14px 0 16px;
     border-radius: 16px;
     background: #ffffff;
-    border: 1.5px solid #dce3f1;
-    box-shadow: 0 6px 20px rgba(79, 70, 229, 0.06);
+    border: 2px solid #7c5cff;
+    box-shadow: 0 6px 20px rgba(124, 92, 255, 0.15);
     transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
@@ -347,8 +398,8 @@
 
 .dark .erp-page .erp-cmd-box {
     background: #0f172a;
-    border-color: rgba(148, 163, 184, 0.28);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    border-color: #8b6cff;
+    box-shadow: 0 8px 24px rgba(139, 108, 255, 0.25);
 }
 
 .dark .erp-page .erp-cmd-box:focus-within {
@@ -1077,3 +1128,88 @@
         transition: none;
     }
 }
+/* ---------- ERP controls rendered inside the global top header ---------- */
+.erp-page.erp-topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+}
+.erp-topbar .erp-topbar-tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 4px;
+    border-radius: 14px;
+    border: 1px solid rgba(124, 92, 255, 0.35);
+    background: linear-gradient(135deg, rgba(124, 92, 255, 0.06) 0%, rgba(47, 107, 255, 0.04) 100%);
+}
+.dark .erp-topbar .erp-topbar-tabs {
+    border-color: rgba(139, 108, 255, 0.5);
+    background: linear-gradient(135deg, rgba(124, 92, 255, 0.14) 0%, rgba(47, 107, 255, 0.1) 100%);
+}
+.erp-topbar .erp-nav-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.erp-topbar .erp-topbar-search {
+    flex: 1 1 220px;
+    min-width: 180px;
+    max-width: 420px;
+    margin-left: auto;
+    padding: 2px;
+    border-radius: 14px;
+    border: 1px solid rgba(124, 92, 255, 0.35);
+}
+.dark .erp-topbar .erp-topbar-search { border-color: rgba(139, 108, 255, 0.5); }
+.erp-topbar .erp-cmd-wrap { position: relative; }
+.erp-topbar .erp-cmd-dropdown {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 8px);
+    z-index: 60;
+}
+@media (max-width: 1100px) {
+    .erp-topbar .erp-topbar-search { display: none; }
+}
+
+/* sizing fixes: keep header controls on a single compact row */
+.erp-topbar .erp-topbar-tabs { padding: 2px; max-width: 100%; overflow: hidden; }
+.erp-topbar .erp-nav-tabs.cust-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.erp-topbar .cust-tab { height: 30px; padding: 0 9px; gap: 5px; font-size: 0.75rem; flex-shrink: 0; }
+.erp-topbar .cust-tab svg { width: 13px; height: 13px; }
+.erp-topbar .erp-topbar-search { flex: 1 1 160px; min-width: 140px; max-width: 320px; }
+.erp-topbar .erp-cmd-box { height: 32px; min-height: 0; padding-top: 0; padding-bottom: 0; }
+.erp-topbar .erp-cmd-input { font-size: 0.78rem; min-width: 0; }
+@media (max-width: 1500px) { .erp-topbar .cust-tab__count { display: none; } }
+@media (max-width: 1280px) { .erp-topbar .erp-topbar-search { display: none; } }
+
+/* search sizing: wider results dropdown, roomier input */
+.erp-topbar .erp-topbar-search { flex: 1 1 240px; min-width: 200px; max-width: 380px; }
+.erp-topbar .erp-cmd-dropdown {
+    left: auto;
+    right: 0;
+    width: 440px;
+    max-width: calc(100vw - 32px);
+    max-height: 70vh;
+}
+.erp-topbar .erp-cmd-item__title { white-space: normal; }
+
+/* header: title left, New button pinned right */
+.erp-page .erp-header-top { margin-bottom: 0; align-items: center; }
+.erp-page .erp-header-right { margin-left: auto; }
+
+/* title removed: New button right-aligned, content pulled up */
+.erp-page .erp-header-top { justify-content: flex-end; margin-bottom: 0; }
+.erp-page .erp-header-left { display: none; }
+.erp-page .cust-header { margin-bottom: 12px; }

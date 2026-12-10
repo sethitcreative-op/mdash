@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -31,8 +32,6 @@ import {
   X,
   XCircle,
   ChevronDown,
-  TrendingUp,
-  Activity,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -60,13 +59,6 @@ import { ErpDocPreview } from './ErpDocPreview';
 import './erp.css';
 
 const ERP_PAGE_SIZE = 20;
-
-function greetingForHour(): string {
-  const h = new Date().getHours();
-  if (h < 12) return 'Good Morning';
-  if (h < 18) return 'Good Afternoon';
-  return 'Good Evening';
-}
 
 function getInitials(label?: string | null): string {
   const clean = String(label || '').trim();
@@ -110,6 +102,10 @@ export const OneUpErpPage: React.FC = () => {
   const isPurchasingView = (v: ErpView) =>
     v === 'purchase_orders' || v === 'new_purchase_order' || v === 'receiving_notes' || v === 'vendors';
   const initialView: ErpView = (!canPurchasing && isPurchasingView(initialViewParam)) ? 'hub' : initialViewParam;
+  const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setTopbarSlot(document.getElementById('erp-topbar-slot'));
+  }, []);
   const [view, setViewState] = useState<ErpView>(initialView);
 
   const setView = useCallback(
@@ -932,7 +928,6 @@ export const OneUpErpPage: React.FC = () => {
 
   const navTabs: { key: ErpView; label: string; hide?: boolean; icon: React.ReactNode; count?: number }[] = [
     { key: 'hub', label: 'Dashboard', icon: <LayoutGrid /> },
-    { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
     { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count },
     { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count },
     { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count },
@@ -968,22 +963,11 @@ export const OneUpErpPage: React.FC = () => {
           </div>
         )}
 
-        {/* Page Header with Integrated Navigation and Search */}
+        {/* Page Header with Navigation Slider */}
         <header className="cust-header">
-          <div className="cust-header__titles">
-            <div className="erp-header-badges">
-              <span className="cust-kicker">OneUp ERP Suite</span>
-              <span className="cust-live-pill">Live ERP Workspace</span>
-            </div>
-            <h1 className="cust-title">OneUp ERP</h1>
-            <p className="cust-subtitle">
-              {greetingForHour()} {user?.full_name || 'User'} —{' '}
-              {canPurchasing
-                ? 'unified quotes, sales orders, verification, invoicing, purchasing, receiving, customers & catalog'
-                : 'unified quotes, sales orders, verification, verified invoices, leads & catalog'}
-            </p>
-          </div>
-          <div className="cust-header__actions" ref={newDropdownRef}>
+          <div className="erp-header-top">
+            <div className="erp-header-left" />
+            <div className="erp-header-right" ref={newDropdownRef}>
             <div className="relative">
               <button
                 type="button"
@@ -1041,9 +1025,12 @@ export const OneUpErpPage: React.FC = () => {
                 </div>
               )}
             </div>
+            </div>
           </div>
-          {/* Integrated ERP Module Navigation */}
-          <div className="cust-tabs erp-nav-tabs" role="tablist" aria-label="OneUp ERP Modules">
+          {topbarSlot && createPortal(
+            <div className="erp-page erp-topbar">
+              <div className="erp-topbar-tabs">
+                <div className="cust-tabs erp-nav-tabs" role="tablist" aria-label="OneUp ERP Modules">
             {navTabs.filter((t) => !t.hide).map((t) => {
               const active =
                 view === t.key ||
@@ -1068,9 +1055,9 @@ export const OneUpErpPage: React.FC = () => {
                 </button>
               );
             })}
-          </div>
-          {/* Integrated Command Search Bar */}
-          <div className="erp-header-search">
+                </div>
+              </div>
+              <div className="erp-topbar-search">
             <div className="erp-cmd-wrap">
               <div className="erp-cmd-box">
                 <Search className="erp-cmd-icon" />
@@ -1159,8 +1146,11 @@ export const OneUpErpPage: React.FC = () => {
                   )}
                 </div>
               )}
-            </div>
-          </div>
+                </div>
+              </div>
+            </div>,
+            topbarSlot
+          )}
         </header>
 
         {/* VIEW: HUB LAUNCHER */}
@@ -1254,34 +1244,6 @@ export const OneUpErpPage: React.FC = () => {
                 </div>
               </button>
             </div>
-
-            {/* Dashboard Graph for Data Visualization */}
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--indigo"><TrendingUp /></span>
-                  <div>
-                    <h2 className="cust-card-title">Activity Overview</h2>
-                    <p className="cust-card-sub">Real-time ERP activity trends and metrics</p>
-                  </div>
-                </div>
-                <div className="cust-card-head__right">
-                  <span className="cust-count-pill cust-count-pill--indigo">Live</span>
-                </div>
-              </div>
-
-              <div className="cust-card-body">
-                <div className="erp-graph-container">
-                  <div className="erp-graph-placeholder">
-                    <Activity className="w-16 h-16 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
-                    <p className="text-slate-500 dark:text-slate-400 text-sm font-medium">Activity graph visualization</p>
-                    <p className="text-slate-400 dark:text-slate-500 text-xs mt-1">
-                      {canPurchasing ? 'Sales, quotes, and purchasing trends' : 'Sales, quotes, and verification trends'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
 
             {/* Quick Action Section with Sliders */}
             <section className="cust-card">
