@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -29,7 +29,13 @@ import {
   Send,
   ShieldCheck,
   X,
+<<<<<<< HEAD
   XCircle,
+=======
+  ChevronDown,
+  TrendingUp,
+  Activity,
+>>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -176,6 +182,8 @@ export const OneUpErpPage: React.FC = () => {
   const [recDate, setRecDate] = useState(todayYmd());
   const [recNotes, setRecNotes] = useState('');
   const [busyAction, setBusyAction] = useState(false);
+  const [newDropdownOpen, setNewDropdownOpen] = useState(false);
+  const newDropdownRef = useRef<HTMLDivElement>(null);
 
   // Quote Editor State
   const [quoteId, setQuoteId] = useState(0);
@@ -338,6 +346,7 @@ export const OneUpErpPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [cmdOpen, cmdQuery]);
 
+<<<<<<< HEAD
   // Helpers to open Quote / SO / Invoice / PO Editors
   const populateCustomerDefaults = async (cid: number, target: 'so' | 'quote' | 'inv', force = false) => {
     if (!cid) return;
@@ -417,6 +426,30 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
+=======
+  // New dropdown click outside effect
+  useEffect(() => {
+    if (!newDropdownOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (newDropdownRef.current && !newDropdownRef.current.contains(e.target as Node)) {
+        setNewDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNewDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [newDropdownOpen]);
+
+  // Helpers to open SO / PO Editors
+>>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
   const openNewSalesOrder = async (presetCustId?: number) => {
     await erpService.listCustomers('', 'All').then((r) => setCustomers(r?.data || []));
     setSoHeaderId(0);
@@ -895,7 +928,7 @@ export const OneUpErpPage: React.FC = () => {
   };
 
   const navTabs: { key: ErpView; label: string; hide?: boolean; icon: React.ReactNode; count?: number }[] = [
-    { key: 'hub', label: 'Launcher', icon: <LayoutGrid /> },
+    { key: 'hub', label: 'Dashboard', icon: <LayoutGrid /> },
     { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
     { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count },
     { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count },
@@ -932,7 +965,7 @@ export const OneUpErpPage: React.FC = () => {
           </div>
         )}
 
-        {/* Page Header */}
+        {/* Page Header with Integrated Navigation and Search */}
         <header className="cust-header">
           <div className="cust-header__titles">
             <div className="erp-header-badges">
@@ -944,6 +977,7 @@ export const OneUpErpPage: React.FC = () => {
               {greetingForHour()} {user?.full_name || 'User'} — unified quotes, sales orders, verification, invoicing, customers &amp; catalog
             </p>
           </div>
+<<<<<<< HEAD
           <div className="cust-header__actions">
             <button
               type="button"
@@ -977,11 +1011,54 @@ export const OneUpErpPage: React.FC = () => {
                 <Plus /> New Purchase Order
               </button>
             )}
+=======
+          <div className="cust-header__actions" ref={newDropdownRef}>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNewDropdownOpen((v) => !v)}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus /> New <ChevronDown className="w-4 h-4 ml-1" />
+              </button>
+              {newDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 py-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewDropdownOpen(false);
+                      setCustModal({ open: true, id: 0 });
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Customer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewDropdownOpen(false);
+                      openNewSalesOrder();
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Sales Order
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewDropdownOpen(false);
+                      openNewPurchaseOrder();
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Purchase Order
+                  </button>
+                </div>
+              )}
+            </div>
+>>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
           </div>
-        </header>
-
-        {/* Top ERP Module Navigation Switcher */}
-        <div className="erp-nav-bar">
+          {/* Integrated ERP Module Navigation */}
           <div className="cust-tabs erp-nav-tabs" role="tablist" aria-label="OneUp ERP Modules">
             {navTabs.filter((t) => !t.hide).map((t) => {
               const active =
@@ -1008,7 +1085,97 @@ export const OneUpErpPage: React.FC = () => {
               );
             })}
           </div>
-        </div>
+          {/* Integrated Command Search Bar */}
+          <div className="erp-header-search">
+            <div className="erp-cmd-wrap">
+              <div className="erp-cmd-box">
+                <Search className="erp-cmd-icon" />
+                <input
+                  type="text"
+                  value={cmdQuery}
+                  onFocus={() => setCmdOpen(true)}
+                  onBlur={() => window.setTimeout(() => setCmdOpen(false), 180)}
+                  onChange={(e) => {
+                    setCmdQuery(e.target.value);
+                    setCmdOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!cmdOpen || !combinedCmdList.length) return;
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setCmdIdx((i) => (i + 1) % combinedCmdList.length);
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setCmdIdx((i) => (i - 1 + combinedCmdList.length) % combinedCmdList.length);
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      executeCommand(combinedCmdList[cmdIdx >= 0 ? cmdIdx : 0]);
+                    } else if (e.key === 'Escape') {
+                      setCmdOpen(false);
+                    }
+                  }}
+                  placeholder="Search customers, orders, purchase orders, or launch any ERP action..."
+                  className="erp-cmd-input"
+                />
+                {cmdQuery && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setCmdQuery('');
+                      setCmdIdx(-1);
+                    }}
+                    className="erp-cmd-clear"
+                    aria-label="Clear command search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {cmdOpen && (
+                <div className="erp-cmd-dropdown erp-scroll-thin">
+                  {cmdData.actions.length > 0 && (
+                    <>
+                      <div className="erp-cmd-section cust-allow-upper">Actions</div>
+                      {cmdData.actions.map((a, idx) => (
+                        <div
+                          key={a.id}
+                          onMouseDown={() => executeCommand({ kind: 'action', ...a })}
+                          className={`erp-cmd-item ${cmdIdx === idx ? 'erp-cmd-item--active' : ''}`}
+                        >
+                          <span className="erp-cmd-item__title">{a.label}</span>
+                          <span className="erp-cmd-item__meta">{a.category}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                  {cmdData.records.length > 0 && (
+                    <>
+                      <div className="erp-cmd-section cust-allow-upper">Records</div>
+                      {cmdData.records.map((r, rIdx) => {
+                        const flatIdx = cmdData.actions.length + rIdx;
+                        return (
+                          <div
+                            key={`${r.type}-${r.id}`}
+                            onMouseDown={() => executeCommand({ kind: 'record', ...r })}
+                            className={`erp-cmd-item ${cmdIdx === flatIdx ? 'erp-cmd-item--active' : ''}`}
+                          >
+                            <span className="erp-cmd-item__title">{r.label}</span>
+                            <span className="erp-cmd-item__meta">{r.sub}</span>
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                  {!combinedCmdList.length && (
+                    <div className="erp-cmd-empty">No matching commands or records.</div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
 
         {/* VIEW: HUB LAUNCHER */}
         {view === 'hub' && (
@@ -1102,26 +1269,32 @@ export const OneUpErpPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Greeting & Command Search Card */}
-            <section className="cust-card cust-card--visible">
+            {/* Dashboard Graph for Data Visualization */}
+            <section className="cust-card">
               <div className="cust-card-head">
                 <div className="cust-card-head__left">
-                  <span className="cust-card-icon"><Sparkles /></span>
+                  <span className="cust-card-icon cust-card-icon--indigo"><TrendingUp /></span>
                   <div>
+<<<<<<< HEAD
                     <h2 className="cust-card-title">{greetingForHour()}, {user?.full_name || 'User'}!</h2>
                     <p className="cust-card-sub">
                       {canPurchasing
                         ? 'Search customers, quotes, sales orders, purchase orders, or launch any ERP action instantly'
                         : 'Search customers, leads, quotes, sales orders, or launch any ERP action instantly'}
                     </p>
+=======
+                    <h2 className="cust-card-title">Activity Overview</h2>
+                    <p className="cust-card-sub">Real-time ERP activity trends and metrics</p>
+>>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
                   </div>
                 </div>
                 <div className="cust-card-head__right">
-                  <span className="cust-count-pill">Quick Command Launcher</span>
+                  <span className="cust-count-pill cust-count-pill--indigo">Live</span>
                 </div>
               </div>
 
               <div className="cust-card-body">
+<<<<<<< HEAD
                 <div className="erp-cmd-wrap">
                   <div className="erp-cmd-box">
                     <Search className="erp-cmd-icon" />
@@ -1169,50 +1342,68 @@ export const OneUpErpPage: React.FC = () => {
                       </button>
                     )}
                     <span className="erp-kbd-hint">↑ ↓ Enter</span>
+=======
+                <div className="erp-graph-container">
+                  <div className="erp-graph-placeholder">
+                    <Activity className="w-16 h-16 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
+                    <p className="text-slate-500 dark:text-slate-400 text-sm font-medium">Activity graph visualization</p>
+                    <p className="text-slate-400 dark:text-slate-500 text-xs mt-1">Sales, orders, and purchasing trends</p>
+>>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
                   </div>
+                </div>
+              </div>
+            </section>
 
-                  {cmdOpen && (
-                    <div className="erp-cmd-dropdown erp-scroll-thin">
-                      {cmdData.actions.length > 0 && (
-                        <>
-                          <div className="erp-cmd-section cust-allow-upper">Actions</div>
-                          {cmdData.actions.map((a, idx) => (
-                            <div
-                              key={a.id}
-                              onMouseDown={() => executeCommand({ kind: 'action', ...a })}
-                              className={`erp-cmd-item ${cmdIdx === idx ? 'erp-cmd-item--active' : ''}`}
-                            >
-                              <span className="erp-cmd-item__title">{a.label}</span>
-                              <span className="erp-cmd-item__meta">{a.category}</span>
-                            </div>
-                          ))}
-                        </>
-                      )}
-                      {cmdData.records.length > 0 && (
-                        <>
-                          <div className="erp-cmd-section cust-allow-upper">Records</div>
-                          {cmdData.records.map((r, rIdx) => {
-                            const flatIdx = cmdData.actions.length + rIdx;
-                            return (
-                              <div
-                                key={`${r.type}-${r.id}`}
-                                onMouseDown={() => executeCommand({ kind: 'record', ...r })}
-                                className={`erp-cmd-item ${cmdIdx === flatIdx ? 'erp-cmd-item--active' : ''}`}
-                              >
-                                <span className="erp-cmd-item__title">{r.label}</span>
-                                <span className="erp-cmd-item__meta">{r.sub}</span>
-                              </div>
-                            );
-                          })}
-                        </>
-                      )}
-                      {!combinedCmdList.length && (
-                        <div className="erp-cmd-empty">No matching commands or records.</div>
-                      )}
-                    </div>
-                  )}
+            {/* Quick Action Section with Sliders */}
+            <section className="cust-card">
+              <div className="cust-card-head">
+                <div className="cust-card-head__left">
+                  <span className="cust-card-icon cust-card-icon--teal"><Sparkles /></span>
+                  <div>
+                    <h2 className="cust-card-title">Quick Actions</h2>
+                    <p className="cust-card-sub">Fast access to common ERP operations</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="cust-card-body">
+                {/* Navigation Sliders/Tabs */}
+                <div className="erp-quick-nav">
+                  <button
+                    type="button"
+                    onClick={() => setView('hub')}
+                    className={`erp-quick-nav-tab ${view === 'hub' ? 'erp-quick-nav-tab--active' : ''}`}
+                  >
+                    <LayoutGrid />
+                    <span>Dashboard</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setView('customers')}
+                    className={`erp-quick-nav-tab ${view === 'customers' ? 'erp-quick-nav-tab--active' : ''}`}
+                  >
+                    <Users />
+                    <span>Customers</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setView('sales_orders')}
+                    className={`erp-quick-nav-tab ${view === 'sales_orders' ? 'erp-quick-nav-tab--active' : ''}`}
+                  >
+                    <FileSpreadsheet />
+                    <span>Sales Orders</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setView('purchase_orders')}
+                    className={`erp-quick-nav-tab ${view === 'purchase_orders' ? 'erp-quick-nav-tab--active' : ''}`}
+                  >
+                    <Receipt />
+                    <span>Purchase Orders</span>
+                  </button>
                 </div>
 
+<<<<<<< HEAD
                 <div className="erp-quick-row">
                   <span className="erp-quick-label">Quick actions:</span>
                   <button type="button" onClick={() => setCustModal({ open: true, id: 0 })} className="cust-chip">
@@ -1241,6 +1432,70 @@ export const OneUpErpPage: React.FC = () => {
                       <span className="cust-chip__dot" /> + New Product
                     </button>
                   )}
+=======
+                {/* Quick Action Cards */}
+                <div className="erp-quick-actions-grid">
+                  <button
+                    type="button"
+                    onClick={() => setCustModal({ open: true, id: 0 })}
+                    className="erp-quick-action-card erp-quick-action-card--green"
+                  >
+                    <span className="erp-quick-action-icon"><Plus /></span>
+                    <div className="erp-quick-action-content">
+                      <span className="erp-quick-action-title">New Customer</span>
+                      <span className="erp-quick-action-desc">Add a new customer account</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openNewSalesOrder()}
+                    className="erp-quick-action-card erp-quick-action-card--blue"
+                  >
+                    <span className="erp-quick-action-icon"><Plus /></span>
+                    <div className="erp-quick-action-content">
+                      <span className="erp-quick-action-title">New Sales Order</span>
+                      <span className="erp-quick-action-desc">Create a sales order</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openNewPurchaseOrder()}
+                    className="erp-quick-action-card erp-quick-action-card--amber"
+                  >
+                    <span className="erp-quick-action-icon"><Plus /></span>
+                    <div className="erp-quick-action-content">
+                      <span className="erp-quick-action-title">New Purchase Order</span>
+                      <span className="erp-quick-action-desc">Create a purchase order</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setVndModal({ open: true, vendor: null })}
+                    className="erp-quick-action-card erp-quick-action-card--teal"
+                  >
+                    <span className="erp-quick-action-icon"><Plus /></span>
+                    <div className="erp-quick-action-content">
+                      <span className="erp-quick-action-title">New Vendor</span>
+                      <span className="erp-quick-action-desc">Add a new vendor</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setProdModalOpen(true)}
+                    className="erp-quick-action-card erp-quick-action-card--violet"
+                  >
+                    <span className="erp-quick-action-icon"><Plus /></span>
+                    <div className="erp-quick-action-content">
+                      <span className="erp-quick-action-title">New Product</span>
+                      <span className="erp-quick-action-desc">Add a new product to catalog</span>
+                    </div>
+                  </button>
+
+>>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
                   {canConvert && (
                     <button
                       type="button"
@@ -1248,9 +1503,13 @@ export const OneUpErpPage: React.FC = () => {
                         loadCustomers('', 'All');
                         setConvertModalOpen(true);
                       }}
-                      className="cust-chip cust-chip--active"
+                      className="erp-quick-action-card erp-quick-action-card--rose"
                     >
-                      <span className="cust-chip__dot" /> Convert SO to Invoice
+                      <span className="erp-quick-action-icon"><RefreshCw /></span>
+                      <div className="erp-quick-action-content">
+                        <span className="erp-quick-action-title">Convert SO to Invoice</span>
+                        <span className="erp-quick-action-desc">Convert sales order to invoice</span>
+                      </div>
                     </button>
                   )}
                 </div>
