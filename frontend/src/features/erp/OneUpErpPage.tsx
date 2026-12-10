@@ -25,17 +25,10 @@ import {
   Sparkles,
   Paperclip,
   FilePlus2,
-  FileText,
-  Send,
-  ShieldCheck,
   X,
-<<<<<<< HEAD
-  XCircle,
-=======
   ChevronDown,
   TrendingUp,
   Activity,
->>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -51,15 +44,20 @@ import {
   ErpProductPickerModal,
   ErpVendorModal,
 } from './ErpModals';
-import { ErpLineItemsEditor } from './ErpLineItemsEditor';
-import {
-  canManageInvoices,
-  canManagePurchasing,
-  canManageQuotes,
-  canVerifySalesOrder,
-} from '../../types';
-import type { CustomerRow, ErpLineItem, ErpProduct, ErpVendor, ErpView } from '../../types';
+import type { CustomerRow, ErpLineItem, ErpProduct, ErpVendor } from '../../types';
 import './erp.css';
+
+type ErpView =
+  | 'hub'
+  | 'customers'
+  | 'sales_orders'
+  | 'new_sales_order'
+  | 'invoices'
+  | 'purchase_orders'
+  | 'new_purchase_order'
+  | 'receiving_notes'
+  | 'vendors'
+  | 'products';
 
 const ERP_PAGE_SIZE = 20;
 
@@ -101,29 +99,21 @@ export const OneUpErpPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const role = user?.role || 'EMPLOYEE';
-  const isAgent = role === 'EMPLOYEE';
-  const canVerifySo = canVerifySalesOrder(role);
-  const canEditQuotes = canManageQuotes(role);
-  const canConvert = canManageInvoices(role);
-  const canPurchasing = canManagePurchasing(role);
+  const canConvert = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
-  const initialViewParam = (searchParams.get('view') as ErpView) || 'hub';
-  const isPurchasingView = (v: ErpView) =>
-    v === 'purchase_orders' || v === 'new_purchase_order' || v === 'receiving_notes' || v === 'vendors';
-  const initialView: ErpView = (!canPurchasing && isPurchasingView(initialViewParam)) ? 'hub' : initialViewParam;
+  const initialView = (searchParams.get('view') as ErpView) || 'hub';
   const [view, setViewState] = useState<ErpView>(initialView);
 
   const setView = useCallback(
     (next: ErpView) => {
-      if (!canPurchasing && isPurchasingView(next)) {
-        notify('Purchase Orders, Receiving Notes, and Vendors are restricted from Sales Agents.', 'warning');
+      if (next === 'invoices' && !canConvert) {
+        notify('Invoices Hub is restricted to Admin and Accounting.', 'warning');
         return;
       }
       setViewState(next);
       setSearchParams({ view: next }, { replace: true });
     },
-    [canPurchasing, notify, setSearchParams]
+    [canConvert, notify, setSearchParams]
   );
 
   // Hub state
@@ -140,12 +130,8 @@ export const OneUpErpPage: React.FC = () => {
 
   // Lists & filters
   const [custQ, setCustQ] = useState('');
-  const [custStageFilter, setCustStageFilter] = useState('All');
   const [vndQ, setVndQ] = useState('');
   const [prdQ, setPrdQ] = useState('');
-  const [quoteList, setQuoteList] = useState<any[]>([]);
-  const [quoteQ, setQuoteQ] = useState('');
-  const [quoteStatusFilter, setQuoteStatusFilter] = useState('All');
   const [soList, setSoList] = useState<any[]>([]);
   const [soQ, setSoQ] = useState('');
   const [soStatusFilter, setSoStatusFilter] = useState('All');
@@ -161,7 +147,6 @@ export const OneUpErpPage: React.FC = () => {
 
   // Client-side pagination per directory/table view
   const [custPage, setCustPage] = useState(1);
-  const [quotePage, setQuotePage] = useState(1);
   const [soPage, setSoPage] = useState(1);
   const [invPage, setInvPage] = useState(1);
   const [poPage, setPoPage] = useState(1);
@@ -170,13 +155,11 @@ export const OneUpErpPage: React.FC = () => {
   const [prdPage, setPrdPage] = useState(1);
 
   // Modals
-  const [custModal, setCustModal] = useState<{ open: boolean; id: number; pickForSo?: boolean; pickForQuote?: boolean }>({ open: false, id: 0 });
+  const [custModal, setCustModal] = useState<{ open: boolean; id: number; pickForSo?: boolean }>({ open: false, id: 0 });
   const [vndModal, setVndModal] = useState<{ open: boolean; vendor: ErpVendor | null; pickForPo?: boolean }>({ open: false, vendor: null });
   const [prodModalOpen, setProdModalOpen] = useState(false);
-  const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' | 'quote' | 'inv' }>({ open: false, target: 'so' });
+  const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' }>({ open: false, target: 'so' });
   const [convertModalOpen, setConvertModalOpen] = useState(false);
-  const [verifyModal, setVerifyModal] = useState<{ open: boolean; so: any | null }>({ open: false, so: null });
-  const [verifyNotes, setVerifyNotes] = useState('');
   const [receiveModal, setReceiveModal] = useState<{ open: boolean; poId: number; poCode: string }>({ open: false, poId: 0, poCode: '' });
   const [recSupInv, setRecSupInv] = useState('');
   const [recDate, setRecDate] = useState(todayYmd());
@@ -184,22 +167,6 @@ export const OneUpErpPage: React.FC = () => {
   const [busyAction, setBusyAction] = useState(false);
   const [newDropdownOpen, setNewDropdownOpen] = useState(false);
   const newDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Quote Editor State
-  const [quoteId, setQuoteId] = useState(0);
-  const [quoteCode, setQuoteCode] = useState('Auto (QUO-*)');
-  const [quoteCustomerId, setQuoteCustomerId] = useState<number | ''>('');
-  const [quoteRecipient, setQuoteRecipient] = useState('');
-  const [quoteAddress, setQuoteAddress] = useState('');
-  const [quoteDate, setQuoteDate] = useState(todayYmd());
-  const [quoteExpiryDate, setQuoteExpiryDate] = useState('');
-  const [quoteTerms, setQuoteTerms] = useState('Due on receipt');
-  const [quoteStatus, setQuoteStatus] = useState('Draft');
-  const [quoteDiscRate, setQuoteDiscRate] = useState(0);
-  const [quoteDocNote, setQuoteDocNote] = useState('');
-  const [quoteAttachFile, setQuoteAttachFile] = useState('');
-  const [quoteItems, setQuoteItems] = useState<ErpLineItem[]>([]);
-  const [quoteConvertedSoNo, setQuoteConvertedSoNo] = useState('');
 
   // Sales Order Editor State
   const [soHeaderId, setSoHeaderId] = useState(0);
@@ -217,27 +184,6 @@ export const OneUpErpPage: React.FC = () => {
   const [soAttachFile, setSoAttachFile] = useState('');
   const [soItems, setSoItems] = useState<ErpLineItem[]>([]);
   const [soLocked, setSoLocked] = useState(false);
-  const [soSubmittedByName, setSoSubmittedByName] = useState('');
-  const [soSubmittedAt, setSoSubmittedAt] = useState('');
-  const [soVerifiedByName, setSoVerifiedByName] = useState('');
-  const [soVerifiedAt, setSoVerifiedAt] = useState('');
-  const [soVerificationNotes, setSoVerificationNotes] = useState('');
-
-  // Invoice Editor / Viewer State
-  const [invId, setInvId] = useState(0);
-  const [invNo, setInvNo] = useState('Auto (CINV-*)');
-  const [invCustomerId, setInvCustomerId] = useState<number | ''>('');
-  const [invSourceSoCode, setInvSourceSoCode] = useState('');
-  const [invDate, setInvDate] = useState(todayYmd());
-  const [invDueDate, setInvDueDate] = useState('');
-  const [invTerms, setInvTerms] = useState('Due on receipt');
-  const [invStatus, setInvStatus] = useState('Unpaid');
-  const [invIsVerified, setInvIsVerified] = useState(true);
-  const [invDiscRate, setInvDiscRate] = useState(0);
-  const [invDocNote, setInvDocNote] = useState('');
-  const [invItems, setInvItems] = useState<ErpLineItem[]>([]);
-  const [invVerifiedByName, setInvVerifiedByName] = useState('');
-  const [invVerifiedAt, setInvVerifiedAt] = useState('');
 
   // Purchase Order Editor State
   const [poId, setPoId] = useState(0);
@@ -260,24 +206,17 @@ export const OneUpErpPage: React.FC = () => {
       .catch(() => { });
   }, []);
 
-  const loadCustomers = useCallback((qVal = custQ, stageVal = custStageFilter) => {
-    erpService.listCustomers(qVal, stageVal)
+  const loadCustomers = useCallback((qVal = custQ) => {
+    erpService.listCustomers(qVal)
       .then((res) => setCustomers(res?.data || []))
       .catch(() => { });
-  }, [custQ, custStageFilter]);
-
-  const loadQuotes = useCallback(() => {
-    erpService.listQuotes(quoteQ, quoteStatusFilter)
-      .then((res) => setQuoteList(res?.data || []))
-      .catch(() => { });
-  }, [quoteQ, quoteStatusFilter]);
+  }, [custQ]);
 
   const loadVendors = useCallback((qVal = vndQ) => {
-    if (!canPurchasing) return;
     erpService.listVendors(qVal)
       .then((res) => setVendors(res?.data || []))
       .catch(() => { });
-  }, [canPurchasing, vndQ]);
+  }, [vndQ]);
 
   const loadProducts = useCallback((qVal = prdQ) => {
     erpService.listProducts(qVal)
@@ -292,45 +231,41 @@ export const OneUpErpPage: React.FC = () => {
   }, [soQ, soStatusFilter]);
 
   const loadInvoices = useCallback(() => {
+    if (!canConvert) return;
     erpService.listInvoices(invBucket, invQ)
       .then((res) => setInvData(res?.data || { buckets: {}, rows: [] }))
       .catch(() => { });
-  }, [invBucket, invQ]);
+  }, [canConvert, invBucket, invQ]);
 
   const loadPurchaseOrders = useCallback(() => {
-    if (!canPurchasing) return;
     erpService.listPurchaseOrders(poQ, poStatusFilter)
       .then((res) => setPoList(res?.data || []))
       .catch(() => { });
-  }, [canPurchasing, poQ, poStatusFilter]);
+  }, [poQ, poStatusFilter]);
 
   const loadReceivingNotes = useCallback(() => {
-    if (!canPurchasing) return;
     erpService.listReceivingNotes(rnQ, rnStatusFilter)
       .then((res) => setRnList(res?.data || []))
       .catch(() => { });
-  }, [canPurchasing, rnQ, rnStatusFilter]);
+  }, [rnQ, rnStatusFilter]);
 
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
 
   useEffect(() => {
-    if (view === 'customers') loadCustomers(custQ, custStageFilter);
-    else if (view === 'quotes') {
-      loadCustomers('', 'All');
-      loadQuotes();
-    } else if (view === 'vendors') loadVendors(vndQ);
+    if (view === 'customers') loadCustomers(custQ);
+    else if (view === 'vendors') loadVendors(vndQ);
     else if (view === 'products') loadProducts(prdQ);
     else if (view === 'sales_orders') {
-      loadCustomers('', 'All');
+      loadCustomers('');
       loadSalesOrders();
     } else if (view === 'invoices') {
-      loadCustomers('', 'All');
+      loadCustomers('');
       loadInvoices();
     } else if (view === 'purchase_orders') loadPurchaseOrders();
     else if (view === 'receiving_notes') loadReceivingNotes();
-  }, [view, custQ, custStageFilter, quoteQ, quoteStatusFilter, vndQ, prdQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadProducts, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
+  }, [view, custQ, vndQ, prdQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadVendors, loadProducts, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
 
   // Command Search effect
   useEffect(() => {
@@ -346,87 +281,6 @@ export const OneUpErpPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [cmdOpen, cmdQuery]);
 
-<<<<<<< HEAD
-  // Helpers to open Quote / SO / Invoice / PO Editors
-  const populateCustomerDefaults = async (cid: number, target: 'so' | 'quote' | 'inv', force = false) => {
-    if (!cid) return;
-    try {
-      const res = await erpService.getCustomerDetail(cid);
-      const d = res?.data;
-      if (!d) return;
-      const contact = d.customer_contact || d.contacts?.[0]?.contact_name || '';
-      const addr = d.shipping_address || d.billing_address || '';
-      const terms = d.payment_terms_label || 'NET 30';
-      if (target === 'so' && (force || soHeaderId === 0)) {
-        setSoRecipient(contact);
-        setSoAddress(addr);
-        setSoTerms(terms);
-      } else if (target === 'quote' && (force || quoteId === 0)) {
-        setQuoteRecipient(contact);
-        setQuoteAddress(addr);
-        setQuoteTerms(terms);
-      } else if (target === 'inv' && (force || invId === 0)) {
-        setInvTerms(terms);
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const openNewQuote = async (presetCustId?: number) => {
-    if (!canEditQuotes) {
-      notify('Quotes can only be created by Admin Sales, Accounting, or Admin.', 'warning');
-      return;
-    }
-    await erpService.listCustomers('', 'All').then((r) => setCustomers(r?.data || []));
-    setQuoteId(0);
-    setQuoteCode('Auto (QUO-*)');
-    setQuoteCustomerId(presetCustId || '');
-    setQuoteRecipient('');
-    setQuoteAddress('');
-    setQuoteDate(todayYmd());
-    setQuoteExpiryDate('');
-    setQuoteTerms('Due on receipt');
-    setQuoteStatus('Draft');
-    setQuoteDiscRate(0);
-    setQuoteDocNote('');
-    setQuoteAttachFile('');
-    setQuoteItems([]);
-    setQuoteConvertedSoNo('');
-    setView('new_quote');
-    if (presetCustId) populateCustomerDefaults(presetCustId, 'quote', true);
-  };
-
-  const openEditQuote = async (id: number) => {
-    try {
-      const [custRes, qtRes] = await Promise.all([
-        erpService.listCustomers('', 'All'),
-        erpService.getQuoteDetail(id),
-      ]);
-      setCustomers(custRes?.data || []);
-      const d = qtRes?.data;
-      if (!d) return;
-      setQuoteId(d.quote_id);
-      setQuoteCode(d.quote_code);
-      setQuoteCustomerId(Number(d.customer_id) || '');
-      setQuoteRecipient(d.recipient_contact || '');
-      setQuoteAddress(d.shipping_address || d.billing_address || '');
-      setQuoteDate(d.quote_date || todayYmd());
-      setQuoteExpiryDate(d.expiry_date || '');
-      setQuoteTerms(d.payment_terms || 'Due on receipt');
-      setQuoteStatus(d.status || 'Draft');
-      setQuoteDiscRate(Number(d.discount_rate || 0));
-      setQuoteDocNote(d.document_note || '');
-      setQuoteAttachFile(d.attachment_file || '');
-      setQuoteItems(d.items || []);
-      setQuoteConvertedSoNo(d.converted_so_code || '');
-      setView('new_quote');
-    } catch (err: any) {
-      notify(err?.message || 'Unable to load quote.', 'error');
-    }
-  };
-
-=======
   // New dropdown click outside effect
   useEffect(() => {
     if (!newDropdownOpen) return;
@@ -449,9 +303,8 @@ export const OneUpErpPage: React.FC = () => {
   }, [newDropdownOpen]);
 
   // Helpers to open SO / PO Editors
->>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
   const openNewSalesOrder = async (presetCustId?: number) => {
-    await erpService.listCustomers('', 'All').then((r) => setCustomers(r?.data || []));
+    await erpService.listCustomers('').then((r) => setCustomers(r?.data || []));
     setSoHeaderId(0);
     setSoCode('Auto (CORD-*)');
     setSoCustomerId(presetCustId || '');
@@ -467,25 +320,20 @@ export const OneUpErpPage: React.FC = () => {
     setSoAttachFile('');
     setSoItems([]);
     setSoLocked(false);
-    setSoSubmittedByName('');
-    setSoSubmittedAt('');
-    setSoVerifiedByName('');
-    setSoVerifiedAt('');
-    setSoVerificationNotes('');
     setView('new_sales_order');
-    if (presetCustId) populateCustomerDefaults(presetCustId, 'so', true);
+    if (presetCustId) handleCustomerSelectChange(presetCustId, true);
   };
 
   const openEditSalesOrder = async (id: number) => {
     try {
       const [custRes, soRes] = await Promise.all([
-        erpService.listCustomers('', 'All'),
+        erpService.listCustomers(''),
         erpService.getSalesOrderDetail(id),
       ]);
       setCustomers(custRes?.data || []);
       const d = soRes?.data;
       if (!d) return;
-      const locked = d.status === 'Converted' || (isAgent && d.status !== 'Open' && d.status !== 'Changes Requested');
+      const locked = d.status === 'Converted';
       setSoHeaderId(d.so_header_id);
       setSoCode(d.so_code);
       setSoCustomerId(Number(d.customer_id) || '');
@@ -495,55 +343,33 @@ export const OneUpErpPage: React.FC = () => {
       setSoOrderDate(d.order_date || todayYmd());
       setSoDelivDate(d.delivery_date || '');
       setSoTerms(d.payment_terms || 'Due on receipt');
-      setSoStatus(d.status || 'Open');
+      setSoStatus(locked ? 'Confirmed' : d.status || 'Open');
       setSoDiscRate(Number(d.discount_rate || 0));
       setSoDocNote(d.document_note || '');
       setSoAttachFile(d.attachment_file || '');
       setSoItems(d.items || []);
       setSoLocked(locked);
-      setSoSubmittedByName(d.submitted_by_name || '');
-      setSoSubmittedAt(d.submitted_at || '');
-      setSoVerifiedByName(d.verified_by_name || '');
-      setSoVerifiedAt(d.verified_at || '');
-      setSoVerificationNotes(d.verification_notes || '');
       setView('new_sales_order');
     } catch (err: any) {
       notify(err?.message || 'Unable to load sales order.', 'error');
     }
   };
 
-  const openInvoiceDetail = async (id: number) => {
-    try {
-      const [custRes, invRes] = await Promise.all([
-        erpService.listCustomers('', 'All'),
-        erpService.getInvoiceDetail(id),
-      ]);
-      setCustomers(custRes?.data || []);
-      const d = invRes?.data;
-      if (!d) return;
-      setInvId(Number(d.invoice_id || d.erp_invoice_id));
-      setInvNo(d.invoice_no || 'CINV');
-      setInvCustomerId(Number(d.customer_id) || '');
-      setInvSourceSoCode(d.source_so_code || '');
-      setInvDate(d.invoice_date || todayYmd());
-      setInvDueDate(d.due_date || '');
-      setInvTerms(d.payment_terms || 'Due on receipt');
-      setInvStatus(d.status || 'Unpaid');
-      setInvIsVerified(Number(d.is_verified ?? 1) === 1);
-      setInvDiscRate(Number(d.discount_rate || 0));
-      setInvDocNote(d.document_note || '');
-      setInvItems(d.items || []);
-      setInvVerifiedByName(d.verified_by_name || '');
-      setInvVerifiedAt(d.verified_at || '');
-      setView('edit_invoice');
-    } catch (err: any) {
-      notify(err?.message || 'Unable to load invoice.', 'error');
-    }
-  };
-
   const handleCustomerSelectChange = async (cid: number, force = false) => {
     setSoCustomerId(cid);
-    await populateCustomerDefaults(cid, 'so', force);
+    if (!cid) return;
+    try {
+      const res = await erpService.getCustomerDetail(cid);
+      const d = res?.data;
+      if (d && (force || soHeaderId === 0)) {
+        const contact = d.customer_contact || d.contacts?.[0]?.contact_name || '';
+        setSoRecipient(contact);
+        setSoAddress(d.shipping_address || d.billing_address || '');
+        setSoTerms(d.payment_terms_label || 'NET 30');
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const openNewPurchaseOrder = async (presetVendorId?: number) => {
@@ -609,17 +435,14 @@ export const OneUpErpPage: React.FC = () => {
     return { subtotal: cleanSub, discAmt, total };
   };
 
-  const quoteTotals = computeTotals(quoteItems, quoteDiscRate);
   const soTotals = computeTotals(soItems, soDiscRate);
-  const invTotals = computeTotals(invItems, invDiscRate);
   const poTotals = computeTotals(poItems, poDiscRate);
 
-  const handleUploadAttachment = async (target: 'so' | 'po' | 'quote', file: File) => {
+  const handleUploadAttachment = async (target: 'so' | 'po', file: File) => {
     try {
       const res = await erpService.uploadAttachment(file);
       if (res?.success && res.filename) {
         if (target === 'so') setSoAttachFile(res.filename);
-        else if (target === 'quote') setQuoteAttachFile(res.filename);
         else setPoAttachFile(res.filename);
         notify('Attachment uploaded.', 'success');
       }
@@ -628,65 +451,7 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const handleSaveQuote = async () => {
-    const validItems = quoteItems.filter((it) => it.description.trim() !== '');
-    if (!quoteCustomerId) {
-      notify('Please select a Customer / Lead.', 'warning');
-      return;
-    }
-    if (!validItems.length) {
-      notify('Please add at least one product line item.', 'warning');
-      return;
-    }
-    setBusyAction(true);
-    try {
-      const res = await erpService.saveQuote({
-        quote_id: quoteId,
-        customer_id: Number(quoteCustomerId),
-        recipient_contact: quoteRecipient,
-        address: quoteAddress,
-        quote_date: quoteDate,
-        expiry_date: quoteExpiryDate,
-        payment_terms: quoteTerms,
-        status: quoteStatus,
-        discount_rate: quoteDiscRate,
-        document_note: quoteDocNote,
-        attachment_file: quoteAttachFile,
-        items: validItems,
-      });
-      if (res?.success) {
-        notify(res.message || 'Quote saved.', 'success');
-        loadSummary();
-        setView('quotes');
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Unable to save quote.', 'error');
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleConvertQuoteToSo = async (id: number) => {
-    setBusyAction(true);
-    try {
-      const res = await erpService.convertQuoteToSalesOrder(id);
-      if (res?.success) {
-        notify(res.message || 'Quote converted to Sales Order.', 'success');
-        loadSummary();
-        if (res.data?.so_header_id) {
-          openEditSalesOrder(Number(res.data.so_header_id));
-        } else {
-          setView('sales_orders');
-        }
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Unable to convert quote.', 'error');
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleSaveSo = async (overrideStatus?: string) => {
+  const handleSaveSo = async () => {
     const validItems = soItems.filter((it) => it.description.trim() !== '');
     if (!soCustomerId) {
       notify('Please select a Customer / Pharmacy.', 'warning');
@@ -707,107 +472,19 @@ export const OneUpErpPage: React.FC = () => {
         order_date: soOrderDate,
         delivery_date: soDelivDate,
         payment_terms: soTerms,
-        status: overrideStatus || soStatus,
+        status: soStatus,
         discount_rate: soDiscRate,
         document_note: soDocNote,
         attachment_file: soAttachFile,
         items: validItems,
       });
       if (res?.success) {
-        notify(
-          overrideStatus === 'Pending Verification'
-            ? 'Sales Order submitted for Admin Sales verification.'
-            : res.message || 'Sales Order saved.',
-          'success'
-        );
+        notify(res.message || 'Sales Order saved.', 'success');
         loadSummary();
         setView('sales_orders');
       }
     } catch (err: any) {
       notify(err?.message || 'Unable to save sales order.', 'error');
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleSubmitSoForVerification = async (id: number) => {
-    setBusyAction(true);
-    try {
-      const res = await erpService.submitSalesOrder(id);
-      if (res?.success) {
-        notify(res.message || 'Sales Order submitted for verification.', 'success');
-        loadSummary();
-        loadSalesOrders();
-        if (view === 'new_sales_order' && res.data) {
-          setSoStatus(res.data.status || 'Pending Verification');
-          setSoSubmittedByName(res.data.submitted_by_name || '');
-          setSoSubmittedAt(res.data.submitted_at || '');
-          if (isAgent) setSoLocked(true);
-        }
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Unable to submit sales order.', 'error');
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleVerifySoDecision = async (decision: 'verify' | 'request_changes') => {
-    if (!verifyModal.so) return;
-    setBusyAction(true);
-    try {
-      const res = await erpService.verifySalesOrder(Number(verifyModal.so.so_header_id), decision, verifyNotes);
-      if (res?.success) {
-        notify(res.message || 'Sales Order updated.', 'success');
-        setVerifyModal({ open: false, so: null });
-        setVerifyNotes('');
-        loadSummary();
-        loadSalesOrders();
-        if (view === 'new_sales_order' && res.data) {
-          setSoStatus(res.data.status);
-          setSoVerifiedByName(res.data.verified_by_name || '');
-          setSoVerifiedAt(res.data.verified_at || '');
-          setSoVerificationNotes(res.data.verification_notes || '');
-        }
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Verification action failed.', 'error');
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleSaveInvoice = async () => {
-    if (!invCustomerId) {
-      notify('Please select a Customer.', 'warning');
-      return;
-    }
-    const validItems = invItems.filter((it) => it.description.trim() !== '');
-    if (!validItems.length) {
-      notify('Please add at least one line item.', 'warning');
-      return;
-    }
-    setBusyAction(true);
-    try {
-      const res = await erpService.saveInvoice({
-        erp_invoice_id: invId,
-        customer_id: Number(invCustomerId),
-        invoice_date: invDate,
-        due_date: invDueDate,
-        payment_terms: invTerms,
-        status: invStatus,
-        is_verified: invStatus === 'Draft' ? 0 : (invIsVerified ? 1 : 0),
-        discount_rate: invDiscRate,
-        document_note: invDocNote,
-        items: validItems,
-      });
-      if (res?.success) {
-        notify(res.message || 'Invoice saved.', 'success');
-        loadSummary();
-        setView('invoices');
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Unable to save invoice.', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -901,14 +578,12 @@ export const OneUpErpPage: React.FC = () => {
     if (!item) return;
     if (item.kind === 'record') {
       if (item.type === 'customer') setCustModal({ open: true, id: item.id });
-      else if (item.type === 'quote') openEditQuote(item.id);
       else if (item.type === 'sales_order') openEditSalesOrder(item.id);
       else if (item.type === 'purchase_order') openEditPurchaseOrder(item.id);
       return;
     }
     if (item.type === 'view') {
       if (item.target === 'new_sales_order') openNewSalesOrder();
-      else if (item.target === 'new_quote') openNewQuote();
       else if (item.target === 'new_purchase_order') openNewPurchaseOrder();
       else setView(item.target);
     } else if (item.type === 'modal') {
@@ -916,7 +591,7 @@ export const OneUpErpPage: React.FC = () => {
       else if (item.target === 'new_vendor_modal') setVndModal({ open: true, vendor: null });
       else if (item.target === 'new_product_modal') setProdModalOpen(true);
       else if (item.target === 'convert_so_modal') {
-        loadCustomers('', 'All');
+        loadCustomers('');
         setConvertModalOpen(true);
       }
     } else if (item.type === 'link') {
@@ -930,17 +605,15 @@ export const OneUpErpPage: React.FC = () => {
   const navTabs: { key: ErpView; label: string; hide?: boolean; icon: React.ReactNode; count?: number }[] = [
     { key: 'hub', label: 'Dashboard', icon: <LayoutGrid /> },
     { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
-    { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count },
     { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count },
-    { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count },
-    { key: 'purchase_orders', label: 'Purchase Orders', hide: !canPurchasing, icon: <Receipt />, count: summary?.open_po_count },
-    { key: 'receiving_notes', label: 'Receiving Notes', hide: !canPurchasing, icon: <Package />, count: summary?.pending_rn_count },
-    { key: 'vendors', label: 'Vendors', hide: !canPurchasing, icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
+    { key: 'invoices', label: 'Invoices', hide: !canConvert, icon: <PieChart />, count: summary?.unpaid_inv_count },
+    { key: 'purchase_orders', label: 'Purchase Orders', icon: <Receipt />, count: summary?.open_po_count },
+    { key: 'receiving_notes', label: 'Receiving Notes', icon: <Package />, count: summary?.pending_rn_count },
+    { key: 'vendors', label: 'Vendors', icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
     { key: 'products', label: 'Products', icon: <Tag />, count: products.length > 0 ? products.length : undefined },
   ];
 
   // Derived paginated slices for each table view
-  const quotePaged = paginateItems(quoteList, quotePage);
   const soPaged = paginateItems(soList, soPage);
   const invRows = invData.rows || [];
   const invPaged = paginateItems(invRows, invPage);
@@ -953,14 +626,11 @@ export const OneUpErpPage: React.FC = () => {
   return (
     <div className="cust-page erp-page">
       <div className="cust-inner">
-        {(summary?.schema_ready === false || summary?.v2_schema_ready === false) && (
+        {summary?.schema_ready === false && (
           <div className="cust-info-banner erp-schema-banner" role="alert">
             <AlertTriangle className="w-5 h-5 shrink-0" />
             <span>
-              {summary?.schema_ready === false
-                ? <>ERP schema migration (<code className="cust-mono">001_audit_and_oneup_erp.sql</code>) has not been executed yet in MySQL.</>
-                : <>OneUp ERP v2 migration (<code className="cust-mono">003_admin_sales_quotes_verification.sql</code>) has not been executed yet in MySQL — Quotes, SO verification audit, and Invoice line-item editing require it.</>
-              }
+              ERP schema migration (<code className="cust-mono">001_audit_and_oneup_erp.sql</code>) has not been executed yet in MySQL.
             </span>
           </div>
         )}
@@ -974,44 +644,9 @@ export const OneUpErpPage: React.FC = () => {
             </div>
             <h1 className="cust-title">OneUp ERP</h1>
             <p className="cust-subtitle">
-              {greetingForHour()} {user?.full_name || 'User'} — unified quotes, sales orders, verification, invoicing, customers &amp; catalog
+              {greetingForHour()} {user?.full_name || 'User'} — unified sales orders, invoicing, purchasing, receiving, customers &amp; catalog
             </p>
           </div>
-<<<<<<< HEAD
-          <div className="cust-header__actions">
-            <button
-              type="button"
-              onClick={() => setCustModal({ open: true, id: 0 })}
-              className="cust-btn cust-btn--export"
-            >
-              <Plus /> New Customer / Lead
-            </button>
-            {canEditQuotes && (
-              <button
-                type="button"
-                onClick={() => openNewQuote()}
-                className="cust-btn cust-btn--secondary"
-              >
-                <Plus /> New Quote
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openNewSalesOrder()}
-              className="cust-btn cust-btn--primary"
-            >
-              <Plus /> New Sales Order
-            </button>
-            {canPurchasing && (
-              <button
-                type="button"
-                onClick={() => openNewPurchaseOrder()}
-                className="cust-btn cust-btn--secondary"
-              >
-                <Plus /> New Purchase Order
-              </button>
-            )}
-=======
           <div className="cust-header__actions" ref={newDropdownRef}>
             <div className="relative">
               <button
@@ -1056,16 +691,13 @@ export const OneUpErpPage: React.FC = () => {
                 </div>
               )}
             </div>
->>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
           </div>
           {/* Integrated ERP Module Navigation */}
           <div className="cust-tabs erp-nav-tabs" role="tablist" aria-label="OneUp ERP Modules">
             {navTabs.filter((t) => !t.hide).map((t) => {
               const active =
                 view === t.key ||
-                (view === 'new_quote' && t.key === 'quotes') ||
                 (view === 'new_sales_order' && t.key === 'sales_orders') ||
-                (view === 'edit_invoice' && t.key === 'invoices') ||
                 (view === 'new_purchase_order' && t.key === 'purchase_orders');
               return (
                 <button
@@ -1191,20 +823,7 @@ export const OneUpErpPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="cust-stat__label">Customers &amp; Leads</div>
                   <div className="cust-stat__value">{summary?.customers_count ?? 0}</div>
-                  <div className="cust-stat__hint">Active directory &amp; lead accounts</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setView('quotes')}
-                className="cust-stat cust-stat--blue erp-stat-btn"
-              >
-                <span className="cust-stat__icon"><FileText /></span>
-                <div className="min-w-0">
-                  <div className="cust-stat__label">Open Quotes</div>
-                  <div className="cust-stat__value">{summary?.open_quotes_count ?? 0}</div>
-                  <div className="cust-stat__hint">{canEditQuotes ? 'Draft & sent quotes' : 'View customer quotes'}</div>
+                  <div className="cust-stat__hint">Active directory accounts</div>
                 </div>
               </button>
 
@@ -1217,43 +836,35 @@ export const OneUpErpPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="cust-stat__label">Open Sales Orders</div>
                   <div className="cust-stat__value">{summary?.open_so_count ?? 0}</div>
-                  <div className="cust-stat__hint">
-                    {(summary?.pending_verification_count ?? 0) > 0
-                      ? `${summary.pending_verification_count} pending verification`
-                      : 'Open, submitted & verified orders'}
-                  </div>
+                  <div className="cust-stat__hint">Open &amp; confirmed orders</div>
                 </div>
               </button>
 
-              {canPurchasing && (
-                <button
-                  type="button"
-                  onClick={() => setView('purchase_orders')}
-                  className="cust-stat cust-stat--amber erp-stat-btn"
-                >
-                  <span className="cust-stat__icon"><Receipt /></span>
-                  <div className="min-w-0">
-                    <div className="cust-stat__label">Open Purchase Orders</div>
-                    <div className="cust-stat__value">{summary?.open_po_count ?? 0}</div>
-                    <div className="cust-stat__hint">Awaiting vendor delivery</div>
-                  </div>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setView('purchase_orders')}
+                className="cust-stat cust-stat--amber erp-stat-btn"
+              >
+                <span className="cust-stat__icon"><Receipt /></span>
+                <div className="min-w-0">
+                  <div className="cust-stat__label">Open Purchase Orders</div>
+                  <div className="cust-stat__value">{summary?.open_po_count ?? 0}</div>
+                  <div className="cust-stat__hint">Awaiting vendor delivery</div>
+                </div>
+              </button>
 
-              {canPurchasing && (
-                <button
-                  type="button"
-                  onClick={() => setView('receiving_notes')}
-                  className="cust-stat cust-stat--rose erp-stat-btn"
-                >
-                  <span className="cust-stat__icon"><Package /></span>
-                  <div className="min-w-0">
-                    <div className="cust-stat__label">Pending Receiving</div>
-                    <div className="cust-stat__value">{summary?.pending_rn_count ?? 0}</div>
-                    <div className="cust-stat__hint">Receiving notes to bill</div>
-                  </div>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setView('receiving_notes')}
+                className="cust-stat cust-stat--rose erp-stat-btn"
+              >
+                <span className="cust-stat__icon"><Package /></span>
+                <div className="min-w-0">
+                  <div className="cust-stat__label">Pending Receiving</div>
+                  <div className="cust-stat__value">{summary?.pending_rn_count ?? 0}</div>
+                  <div className="cust-stat__hint">Receiving notes to bill</div>
+                </div>
+              </button>
 
               <button
                 type="button"
@@ -1262,9 +873,9 @@ export const OneUpErpPage: React.FC = () => {
               >
                 <span className="cust-stat__icon"><PieChart /></span>
                 <div className="min-w-0">
-                  <div className="cust-stat__label">{isAgent ? 'Verified Invoices' : 'Unpaid Invoices'}</div>
+                  <div className="cust-stat__label">Unpaid Invoices</div>
                   <div className="cust-stat__value">{summary?.unpaid_inv_count ?? 0}</div>
-                  <div className="cust-stat__hint">{isAgent ? 'Verified customer invoices' : 'Accounting receivables'}</div>
+                  <div className="cust-stat__hint">Accounting receivables</div>
                 </div>
               </button>
             </div>
@@ -1275,17 +886,8 @@ export const OneUpErpPage: React.FC = () => {
                 <div className="cust-card-head__left">
                   <span className="cust-card-icon cust-card-icon--indigo"><TrendingUp /></span>
                   <div>
-<<<<<<< HEAD
-                    <h2 className="cust-card-title">{greetingForHour()}, {user?.full_name || 'User'}!</h2>
-                    <p className="cust-card-sub">
-                      {canPurchasing
-                        ? 'Search customers, quotes, sales orders, purchase orders, or launch any ERP action instantly'
-                        : 'Search customers, leads, quotes, sales orders, or launch any ERP action instantly'}
-                    </p>
-=======
                     <h2 className="cust-card-title">Activity Overview</h2>
                     <p className="cust-card-sub">Real-time ERP activity trends and metrics</p>
->>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
                   </div>
                 </div>
                 <div className="cust-card-head__right">
@@ -1294,61 +896,11 @@ export const OneUpErpPage: React.FC = () => {
               </div>
 
               <div className="cust-card-body">
-<<<<<<< HEAD
-                <div className="erp-cmd-wrap">
-                  <div className="erp-cmd-box">
-                    <Search className="erp-cmd-icon" />
-                    <input
-                      type="text"
-                      value={cmdQuery}
-                      onFocus={() => setCmdOpen(true)}
-                      onBlur={() => window.setTimeout(() => setCmdOpen(false), 180)}
-                      onChange={(e) => {
-                        setCmdQuery(e.target.value);
-                        setCmdOpen(true);
-                      }}
-                      onKeyDown={(e) => {
-                        if (!cmdOpen || !combinedCmdList.length) return;
-                        if (e.key === 'ArrowDown') {
-                          e.preventDefault();
-                          setCmdIdx((i) => (i + 1) % combinedCmdList.length);
-                        } else if (e.key === 'ArrowUp') {
-                          e.preventDefault();
-                          setCmdIdx((i) => (i - 1 + combinedCmdList.length) % combinedCmdList.length);
-                        } else if (e.key === 'Enter') {
-                          e.preventDefault();
-                          executeCommand(combinedCmdList[cmdIdx >= 0 ? cmdIdx : 0]);
-                        } else if (e.key === 'Escape') {
-                          setCmdOpen(false);
-                        }
-                      }}
-                      placeholder={canPurchasing
-                        ? 'What do you want to do? Search actions, QUO-*, CORD-*, CPO-*, or customer names...'
-                        : 'What do you want to do? Search actions, QUO-*, CORD-*, or customer names...'}
-                      className="erp-cmd-input"
-                    />
-                    {cmdQuery && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setCmdQuery('');
-                          setCmdIdx(-1);
-                        }}
-                        className="erp-cmd-clear"
-                        aria-label="Clear command search"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <span className="erp-kbd-hint">↑ ↓ Enter</span>
-=======
                 <div className="erp-graph-container">
                   <div className="erp-graph-placeholder">
                     <Activity className="w-16 h-16 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
                     <p className="text-slate-500 dark:text-slate-400 text-sm font-medium">Activity graph visualization</p>
                     <p className="text-slate-400 dark:text-slate-500 text-xs mt-1">Sales, orders, and purchasing trends</p>
->>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
                   </div>
                 </div>
               </div>
@@ -1403,36 +955,6 @@ export const OneUpErpPage: React.FC = () => {
                   </button>
                 </div>
 
-<<<<<<< HEAD
-                <div className="erp-quick-row">
-                  <span className="erp-quick-label">Quick actions:</span>
-                  <button type="button" onClick={() => setCustModal({ open: true, id: 0 })} className="cust-chip">
-                    <span className="cust-chip__dot" /> + New Customer / Lead
-                  </button>
-                  {canEditQuotes && (
-                    <button type="button" onClick={() => openNewQuote()} className="cust-chip">
-                      <span className="cust-chip__dot" /> + New Quote
-                    </button>
-                  )}
-                  <button type="button" onClick={() => openNewSalesOrder()} className="cust-chip">
-                    <span className="cust-chip__dot" /> + New Sales Order
-                  </button>
-                  {canPurchasing && (
-                    <button type="button" onClick={() => openNewPurchaseOrder()} className="cust-chip">
-                      <span className="cust-chip__dot" /> + New Purchase Order
-                    </button>
-                  )}
-                  {canPurchasing && (
-                    <button type="button" onClick={() => setVndModal({ open: true, vendor: null })} className="cust-chip">
-                      <span className="cust-chip__dot" /> + New Vendor
-                    </button>
-                  )}
-                  {canPurchasing && (
-                    <button type="button" onClick={() => setProdModalOpen(true)} className="cust-chip">
-                      <span className="cust-chip__dot" /> + New Product
-                    </button>
-                  )}
-=======
                 {/* Quick Action Cards */}
                 <div className="erp-quick-actions-grid">
                   <button
@@ -1495,12 +1017,11 @@ export const OneUpErpPage: React.FC = () => {
                     </div>
                   </button>
 
->>>>>>> 828d9cd6914e951b0f9dbc9fd7ee7b09ecdc1bef
                   {canConvert && (
                     <button
                       type="button"
                       onClick={() => {
-                        loadCustomers('', 'All');
+                        loadCustomers('');
                         setConvertModalOpen(true);
                       }}
                       className="erp-quick-action-card erp-quick-action-card--rose"
@@ -1516,7 +1037,7 @@ export const OneUpErpPage: React.FC = () => {
               </div>
             </section>
 
-            {/* Colored App Tiles Card */}
+            {/* 6 Colored App Tiles Card */}
             <section className="cust-card">
               <div className="cust-card-head">
                 <div className="cust-card-head__left">
@@ -1527,7 +1048,7 @@ export const OneUpErpPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="cust-card-head__right">
-                  <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '7 Apps' : '5 Apps'}</span>
+                  <span className="cust-count-pill cust-count-pill--teal">6 Apps</span>
                 </div>
               </div>
 
@@ -1550,23 +1071,6 @@ export const OneUpErpPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setView('quotes')}
-                    className="erp-app-tile erp-app-tile--teal"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><FileText /></span>
-                      <span className="erp-app-tile__badge">{summary?.open_quotes_count ?? 0}</span>
-                    </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Quotes</h3>
-                      <p className="erp-app-tile__desc">
-                        {canEditQuotes ? 'Create, edit & convert customer quotes' : 'Read-only customer price quotes'}
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => setView('sales_orders')}
                     className="erp-app-tile erp-app-tile--teal"
                   >
@@ -1575,44 +1079,40 @@ export const OneUpErpPage: React.FC = () => {
                       <span className="erp-app-tile__badge">{summary?.open_so_count ?? 0}</span>
                     </div>
                     <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Sales Orders</h3>
-                      <p className="erp-app-tile__desc">Sales orders, verification &amp; PDF export</p>
+                      <h3 className="erp-app-tile__title">Sales</h3>
+                      <p className="erp-app-tile__desc">Sales orders, line items &amp; PDF quotes</p>
                     </div>
                   </button>
 
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setView('purchase_orders')}
-                      className="erp-app-tile erp-app-tile--sky"
-                    >
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><Receipt /></span>
-                        <span className="erp-app-tile__badge">{summary?.open_po_count ?? 0}</span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Purchasing</h3>
-                        <p className="erp-app-tile__desc">Vendor purchase orders &amp; zone pricing</p>
-                      </div>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setView('purchase_orders')}
+                    className="erp-app-tile erp-app-tile--sky"
+                  >
+                    <div className="erp-app-tile__top">
+                      <span className="erp-app-tile__icon"><Receipt /></span>
+                      <span className="erp-app-tile__badge">{summary?.open_po_count ?? 0}</span>
+                    </div>
+                    <div className="erp-app-tile__body">
+                      <h3 className="erp-app-tile__title">Purchasing</h3>
+                      <p className="erp-app-tile__desc">Vendor purchase orders &amp; zone pricing</p>
+                    </div>
+                  </button>
 
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setView('receiving_notes')}
-                      className="erp-app-tile erp-app-tile--amber"
-                    >
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><Package /></span>
-                        <span className="erp-app-tile__badge">{summary?.pending_rn_count ?? 0}</span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Inventory</h3>
-                        <p className="erp-app-tile__desc">Receiving notes &amp; supplier billing</p>
-                      </div>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setView('receiving_notes')}
+                    className="erp-app-tile erp-app-tile--amber"
+                  >
+                    <div className="erp-app-tile__top">
+                      <span className="erp-app-tile__icon"><Package /></span>
+                      <span className="erp-app-tile__badge">{summary?.pending_rn_count ?? 0}</span>
+                    </div>
+                    <div className="erp-app-tile__body">
+                      <h3 className="erp-app-tile__title">Inventory</h3>
+                      <p className="erp-app-tile__desc">Receiving notes &amp; supplier billing</p>
+                    </div>
+                  </button>
 
                   <button
                     type="button"
@@ -1625,9 +1125,7 @@ export const OneUpErpPage: React.FC = () => {
                     </div>
                     <div className="erp-app-tile__body">
                       <h3 className="erp-app-tile__title">Accounting</h3>
-                      <p className="erp-app-tile__desc">
-                        {isAgent ? 'Verified customer invoices (read-only)' : 'Customer invoices & SO conversions'}
-                      </p>
+                      <p className="erp-app-tile__desc">Customer invoices &amp; SO conversions</p>
                     </div>
                   </button>
 
@@ -1650,384 +1148,6 @@ export const OneUpErpPage: React.FC = () => {
           </div>
         )}
 
-        {/* VIEW: QUOTES LIST */}
-        {view === 'quotes' && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--teal"><FileText /></span>
-                <div>
-                  <h2 className="cust-card-title">Quotes</h2>
-                  <p className="cust-card-sub">
-                    {canEditQuotes
-                      ? 'Prepare customer quotations and convert approved quotes into Sales Orders'
-                      : 'Browse and inspect customer price quotations (read-only)'}
-                  </p>
-                </div>
-                <span className="cust-count-pill cust-count-pill--teal">{quoteList.length} quotes</span>
-              </div>
-              <div className="cust-card-head__right">
-                {canEditQuotes && (
-                  <button type="button" onClick={() => openNewQuote()} className="cust-btn cust-btn--primary">
-                    <Plus /> New Quote
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search Quote#, Pharmacy, Sales Rep..."
-                  value={quoteQ}
-                  onChange={(e) => {
-                    setQuoteQ(e.target.value);
-                    setQuotePage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-              <select
-                value={quoteStatusFilter}
-                onChange={(e) => {
-                  setQuoteStatusFilter(e.target.value);
-                  setQuotePage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Statuses</option>
-                <option value="Draft">Draft</option>
-                <option value="Sent">Sent</option>
-                <option value="Accepted">Accepted</option>
-                <option value="Rejected">Rejected</option>
-                <option value="Converted">Converted</option>
-              </select>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>Quote #</th>
-                    <th>Date</th>
-                    <th>Expiry</th>
-                    <th>Customer</th>
-                    <th className="cust-right">Items</th>
-                    <th className="cust-right">Total</th>
-                    <th>Status</th>
-                    <th>Sales Order</th>
-                    <th className="cust-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!quotePaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={9} className="cust-empty-cell">
-                        <div className="cust-empty-box">No quotes found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    quotePaged.pageItems.map((r, idx) => {
-                      const canEditThisQuote = canEditQuotes && r.status !== 'Converted';
-                      const canConvertThisQuote = canEditQuotes && r.status !== 'Converted' && r.status !== 'Rejected';
-                      return (
-                        <tr key={r.quote_id}>
-                          <td><span className="cust-no-chip">{r.quote_code}</span></td>
-                          <td><span className="cust-plain">{r.quote_date || '—'}</span></td>
-                          <td><span className="cust-plain">{r.expiry_date || '—'}</span></td>
-                          <td>
-                            <div className="cust-pharm-cell">
-                              <span className={`cust-avatar ${avatarToneClass(r.customer_id ?? idx)}`}>
-                                {getInitials(r.customer_name)}
-                              </span>
-                              <span className="cust-pharm-name">{r.customer_name}</span>
-                            </div>
-                          </td>
-                          <td className="cust-right cust-num">{r.item_count}</td>
-                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                          <td><StatusBadge status={r.status} /></td>
-                          <td>
-                            {r.converted_so_code ? (
-                              <span className="cust-no-chip">{r.converted_so_code}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td className="cust-right">
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                onClick={() => openEditQuote(r.quote_id)}
-                                className="cust-icon-btn"
-                                title={canEditThisQuote ? 'Edit Quote' : 'View Quote'}
-                                aria-label={canEditThisQuote ? 'Edit' : 'View'}
-                              >
-                                {canEditThisQuote ? <Pencil /> : <Eye />}
-                              </button>
-                              {canConvertThisQuote && (
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => handleConvertQuoteToSo(r.quote_id)}
-                                  className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                                  title="Convert Quote to Sales Order"
-                                  aria-label="Convert to Sales Order"
-                                >
-                                  <FilePlus2 />
-                                </button>
-                              )}
-                              <a
-                                href={erpService.documentPdfUrl('quote', r.quote_id)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download Quote PDF"
-                                aria-label="PDF"
-                              >
-                                <FileDown />
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={quotePaged.safePage} limit={ERP_PAGE_SIZE} total={quoteList.length} onPageChange={setQuotePage} />
-          </section>
-        )}
-
-        {/* VIEW: NEW / EDIT / VIEW QUOTE */}
-        {view === 'new_quote' && (() => {
-          const quoteLocked = !canEditQuotes || quoteStatus === 'Converted';
-          return (
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--teal"><FileText /></span>
-                  <div>
-                    <h2 className="cust-card-title">
-                      {quoteId > 0 ? `Quote ${quoteCode}` : 'New Quote'}
-                    </h2>
-                    <p className="cust-card-sub">
-                      {canEditQuotes
-                        ? 'Customer quotation pricing, expiry schedule, line items & Sales Order conversion'
-                        : 'Read-only view of customer quotation pricing & line items'}
-                    </p>
-                  </div>
-                  <span className="cust-no-chip">{quoteCode}</span>
-                  <StatusBadge status={quoteStatus} />
-                  {quoteConvertedSoNo && <span className="cust-no-chip">SO: {quoteConvertedSoNo}</span>}
-                </div>
-                <div className="cust-card-head__right">
-                  {quoteId > 0 && (
-                    <a
-                      href={erpService.documentPdfUrl('quote', quoteId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cust-btn cust-btn--export"
-                    >
-                      <FileDown /> PDF
-                    </a>
-                  )}
-                  {canEditQuotes && quoteId > 0 && quoteStatus !== 'Converted' && quoteStatus !== 'Rejected' && (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => handleConvertQuoteToSo(quoteId)}
-                      className="cust-btn cust-btn--secondary"
-                    >
-                      <FilePlus2 /> Convert to Sales Order
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setView('quotes')}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    {quoteLocked ? 'Back to Quotes' : 'Cancel'}
-                  </button>
-                  {!quoteLocked && (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={handleSaveQuote}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      {busyAction ? 'Saving...' : 'Save Quote'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="cust-card-body erp-editor-stack">
-                {quoteLocked && (
-                  <div className="cust-info-banner">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>
-                      {quoteStatus === 'Converted'
-                        ? `This quote was already converted to Sales Order ${quoteConvertedSoNo || ''} and is read-only.`
-                        : 'Quotes are read-only for Sales Agents. Contact Admin Sales or Admin for changes.'}
-                    </span>
-                  </div>
-                )}
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Customer &amp; Delivery Details</div>
-                    <div className="erp-field-stack">
-                      <div>
-                        <div className="erp-label-row">
-                          <label className="cust-label">Customer / Lead <span className="cust-req">*</span></label>
-                          <div className="erp-inline-links">
-                            <button type="button" onClick={() => setView('customers')} className="erp-inline-link">
-                              View all Leads and Customers
-                            </button>
-                            {!quoteLocked && (
-                              <button
-                                type="button"
-                                onClick={() => setCustModal({ open: true, id: 0, pickForQuote: true })}
-                                className="erp-inline-link erp-inline-link--teal"
-                              >
-                                + Create Customer / Lead
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <select
-                          disabled={quoteLocked}
-                          value={quoteCustomerId}
-                          onChange={(e) => {
-                            const cid = Number(e.target.value);
-                            setQuoteCustomerId(cid || '');
-                            if (cid) populateCustomerDefaults(cid, 'quote', false);
-                          }}
-                          className="cust-select erp-select-full"
-                        >
-                          <option value="">-- Select Customer / Lead --</option>
-                          {customers.map((c) => (
-                            <option key={c.customer_id} value={c.customer_id}>
-                              {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="cust-label">Recipient</label>
-                        <input disabled={quoteLocked} type="text" value={quoteRecipient} onChange={(e) => setQuoteRecipient(e.target.value)} className="cust-input" />
-                      </div>
-                      <div>
-                        <label className="cust-label">Address</label>
-                        <textarea disabled={quoteLocked} rows={2} value={quoteAddress} onChange={(e) => setQuoteAddress(e.target.value)} className="cust-input erp-textarea" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Quote Schedule &amp; Payment Terms</div>
-                    <div className="erp-field-stack">
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Quote Date</label>
-                          <input disabled={quoteLocked} type="date" value={quoteDate} onChange={(e) => setQuoteDate(e.target.value)} className="cust-input" />
-                        </div>
-                        <div>
-                          <label className="cust-label">Expiry Date</label>
-                          <input disabled={quoteLocked} type="date" value={quoteExpiryDate} onChange={(e) => setQuoteExpiryDate(e.target.value)} className="cust-input" />
-                        </div>
-                      </div>
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Status</label>
-                          <select disabled={quoteLocked} value={quoteStatus} onChange={(e) => setQuoteStatus(e.target.value)} className="cust-select erp-select-full">
-                            <option value="Draft">Draft</option>
-                            <option value="Sent">Sent</option>
-                            <option value="Accepted">Accepted</option>
-                            <option value="Rejected">Rejected</option>
-                            {quoteStatus === 'Converted' && <option value="Converted">Converted</option>}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="cust-label">Payment Terms</label>
-                          <input disabled={quoteLocked} type="text" value={quoteTerms} onChange={(e) => setQuoteTerms(e.target.value)} className="cust-input" />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <ErpLineItemsEditor
-                  items={quoteItems}
-                  onChange={setQuoteItems}
-                  readOnly={quoteLocked}
-                  onOpenPicker={() => setPickerModal({ open: true, target: 'quote' })}
-                />
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card erp-field-stack">
-                    <div>
-                      <label className="cust-label">Document Note</label>
-                      <textarea disabled={quoteLocked} rows={2} value={quoteDocNote} onChange={(e) => setQuoteDocNote(e.target.value)} className="cust-input erp-textarea" />
-                    </div>
-                    {!quoteLocked && (
-                      <label className="erp-upload-zone">
-                        <Upload />
-                        <span>Click to attach PDF/Image</span>
-                        <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('quote', e.target.files[0])} />
-                      </label>
-                    )}
-                    {quoteAttachFile && (
-                      <div>
-                        <span className="erp-attached-pill">
-                          <Paperclip className="w-3.5 h-3.5" />
-                          Attached:{' '}
-                          <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(quoteAttachFile)}>
-                            {quoteAttachFile}
-                          </a>
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="erp-totals-card">
-                    <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Quote Summary</div>
-                    <div className="erp-totals-row">
-                      <span>Subtotal</span>
-                      <span className="cust-num">{fmtMoney(quoteTotals.subtotal)}</span>
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Rate (%)</span>
-                      <input
-                        disabled={quoteLocked}
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.01"
-                        value={quoteDiscRate}
-                        onChange={(e) => setQuoteDiscRate(parseFloat(e.target.value) || 0)}
-                        className="cust-input cust-input--sm erp-totals-disc-input"
-                      />
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Amount</span>
-                      <span className="cust-num">-{fmtMoney(quoteTotals.discAmt)}</span>
-                    </div>
-                    <hr className="erp-totals-divider" />
-                    <div className="erp-totals-grand">
-                      <span>Total</span>
-                      <span className="cust-num">{fmtMoney(quoteTotals.total)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-          );
-        })()}
-
         {/* VIEW: NEW / EDIT SALES ORDER */}
         {view === 'new_sales_order' && (
           <section className="cust-card">
@@ -2038,10 +1158,10 @@ export const OneUpErpPage: React.FC = () => {
                   <h2 className="cust-card-title">
                     {soHeaderId > 0 ? `Sales Order ${soCode}` : 'New Sales Order'}
                   </h2>
-                  <p className="cust-card-sub">Customer order header, verification workflow, line items &amp; attachments</p>
+                  <p className="cust-card-sub">Customer order header, product line items, discounts &amp; attachments</p>
                 </div>
                 <span className="cust-no-chip">{soCode}</span>
-                <StatusBadge status={soStatus} />
+                {soLocked && <StatusBadge status="Converted" />}
               </div>
               <div className="cust-card-head__right">
                 {soHeaderId > 0 && (
@@ -2054,81 +1174,25 @@ export const OneUpErpPage: React.FC = () => {
                     <FileDown /> PDF
                   </a>
                 )}
-                {canVerifySo && soHeaderId > 0 && !['Converted', 'Cancelled'].includes(soStatus) && (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => {
-                      setVerifyNotes(soVerificationNotes || '');
-                      setVerifyModal({ open: true, so: { so_header_id: soHeaderId, so_code: soCode, status: soStatus } });
-                    }}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    <ShieldCheck /> {soStatus === 'Verified' ? 'Review Verification' : 'Verify / Review'}
-                  </button>
-                )}
-                {canConvert && soHeaderId > 0 && soStatus === 'Verified' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadCustomers('', 'All');
-                      setConvertModalOpen(true);
-                    }}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    <RefreshCw /> Convert to Invoice
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setView('sales_orders')}
                   className="cust-btn cust-btn--secondary"
                 >
-                  {soLocked ? 'Back' : 'Cancel'}
+                  Cancel
                 </button>
-                {!soLocked && (soStatus === 'Open' || soStatus === 'Changes Requested') && (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => handleSaveSo('Pending Verification')}
-                    className="cust-btn cust-btn--amber"
-                  >
-                    <Send /> Submit for Verification
-                  </button>
-                )}
-                {!soLocked && (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => handleSaveSo()}
-                    className="cust-btn cust-btn--primary"
-                  >
-                    {busyAction ? 'Saving...' : 'Save Sales Order'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={busyAction || soLocked}
+                  onClick={handleSaveSo}
+                  className="cust-btn cust-btn--primary"
+                >
+                  {busyAction ? 'Saving...' : 'Done'}
+                </button>
               </div>
             </div>
 
             <div className="cust-card-body erp-editor-stack">
-              {(soSubmittedByName || soVerifiedByName || soVerificationNotes || soLocked) && (
-                <div className="cust-info-banner">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <div className="text-sm">
-                    <span className="font-semibold">Workflow Status: {soStatus}.</span>{' '}
-                    {soSubmittedByName && <span>Submitted by {soSubmittedByName}{soSubmittedAt ? ` on ${soSubmittedAt}` : ''}. </span>}
-                    {soVerifiedByName && <span>Reviewed by {soVerifiedByName}{soVerifiedAt ? ` on ${soVerifiedAt}` : ''}. </span>}
-                    {soVerificationNotes && <span>Notes: {soVerificationNotes}. </span>}
-                    {soLocked && (
-                      <span>
-                        {soStatus === 'Converted'
-                          ? 'Converted orders are locked.'
-                          : 'This order is locked for Sales Agents while under review or verified.'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-
               <div className="erp-editor-grid">
                 <div className="cust-info-card">
                   <div className="cust-info-card__label">Customer &amp; Delivery Details</div>
@@ -2140,15 +1204,13 @@ export const OneUpErpPage: React.FC = () => {
                           <button type="button" onClick={() => setView('customers')} className="erp-inline-link">
                             View all Leads and Customers
                           </button>
-                          {!soLocked && (
-                            <button
-                              type="button"
-                              onClick={() => setCustModal({ open: true, id: 0, pickForSo: true })}
-                              className="erp-inline-link erp-inline-link--teal"
-                            >
-                              + Create Customer / Lead
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setCustModal({ open: true, id: 0, pickForSo: true })}
+                            className="erp-inline-link erp-inline-link--teal"
+                          >
+                            + Create Customer
+                          </button>
                         </div>
                       </div>
                       <select
@@ -2167,11 +1229,11 @@ export const OneUpErpPage: React.FC = () => {
                     </div>
                     <div>
                       <label className="cust-label">Recipient</label>
-                      <input disabled={soLocked} type="text" value={soRecipient} onChange={(e) => setSoRecipient(e.target.value)} className="cust-input" />
+                      <input type="text" value={soRecipient} onChange={(e) => setSoRecipient(e.target.value)} className="cust-input" />
                     </div>
                     <div>
                       <label className="cust-label">Address</label>
-                      <textarea disabled={soLocked} rows={2} value={soAddress} onChange={(e) => setSoAddress(e.target.value)} className="cust-input erp-textarea" />
+                      <textarea rows={2} value={soAddress} onChange={(e) => setSoAddress(e.target.value)} className="cust-input erp-textarea" />
                     </div>
                   </div>
                 </div>
@@ -2182,11 +1244,11 @@ export const OneUpErpPage: React.FC = () => {
                     <div className="erp-field-row2">
                       <div>
                         <label className="cust-label">PO Number</label>
-                        <input disabled={soLocked} type="text" value={soPoNum} onChange={(e) => setSoPoNum(e.target.value)} className="cust-input" />
+                        <input type="text" value={soPoNum} onChange={(e) => setSoPoNum(e.target.value)} className="cust-input" />
                       </div>
                       <div>
                         <label className="cust-label">Date</label>
-                        <input disabled={soLocked} type="date" value={soOrderDate} onChange={(e) => setSoOrderDate(e.target.value)} className="cust-input" />
+                        <input type="date" value={soOrderDate} onChange={(e) => setSoOrderDate(e.target.value)} className="cust-input" />
                       </div>
                     </div>
                     <div className="erp-field-row2">
@@ -2194,53 +1256,161 @@ export const OneUpErpPage: React.FC = () => {
                         <label className="cust-label">Status</label>
                         <select disabled={soLocked} value={soStatus} onChange={(e) => setSoStatus(e.target.value)} className="cust-select erp-select-full">
                           <option value="Open">Open</option>
-                          {(!isAgent || soStatus === 'Pending Verification') && (
-                            <option value="Pending Verification">Pending Verification</option>
-                          )}
-                          {(!isAgent || soStatus === 'Changes Requested') && (
-                            <option value="Changes Requested">Changes Requested</option>
-                          )}
-                          {(!isAgent || soStatus === 'Verified') && (
-                            <option value="Verified">Verified</option>
-                          )}
-                          {!isAgent && <option value="Confirmed">Confirmed</option>}
-                          {soStatus === 'Converted' && <option value="Converted">Converted</option>}
+                          <option value="Confirmed">Confirmed</option>
                           <option value="Cancelled">Cancelled</option>
                         </select>
                       </div>
                       <div>
                         <label className="cust-label">Delivery Date</label>
-                        <input disabled={soLocked} type="date" value={soDelivDate} onChange={(e) => setSoDelivDate(e.target.value)} className="cust-input" />
+                        <input type="date" value={soDelivDate} onChange={(e) => setSoDelivDate(e.target.value)} className="cust-input" />
                       </div>
                     </div>
                     <div>
                       <label className="cust-label">Payment Terms</label>
-                      <input disabled={soLocked} type="text" value={soTerms} onChange={(e) => setSoTerms(e.target.value)} className="cust-input" />
+                      <input type="text" value={soTerms} onChange={(e) => setSoTerms(e.target.value)} className="cust-input" />
                     </div>
                   </div>
                 </div>
               </div>
 
-              <ErpLineItemsEditor
-                items={soItems}
-                onChange={setSoItems}
-                readOnly={soLocked}
-                onOpenPicker={() => setPickerModal({ open: true, target: 'so' })}
-              />
+              {/* SO Line Items */}
+              <div>
+                <div className="cust-modal-section-label">Line Items</div>
+                <div className="erp-line-wrap">
+                  <div className="cust-table-scroll">
+                    <table className="cust-table erp-line-table">
+                      <thead>
+                        <tr className="cust-col-row">
+                          <th style={{ minWidth: 220 }}>Description</th>
+                          <th className="cust-right" style={{ width: 92 }}>Pack Qty</th>
+                          <th className="cust-right" style={{ width: 92 }}>Qty</th>
+                          <th className="cust-right" style={{ width: 118 }}>Price ($)</th>
+                          <th className="cust-right" style={{ width: 92 }}>Disc.%</th>
+                          <th className="cust-right" style={{ width: 118 }}>Total</th>
+                          <th style={{ width: 165 }}>Location</th>
+                          <th className="cust-center" style={{ width: 52 }}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {!soItems.length ? (
+                          <tr>
+                            <td colSpan={8} className="cust-empty-cell">
+                              <div className="cust-empty-box">No items added yet. Click &ldquo;+ Add Product or Service&rdquo;.</div>
+                            </td>
+                          </tr>
+                        ) : (
+                          soItems.map((it, idx) => {
+                            const lineTot = Math.round(it.qty * it.unit_price * (1 - (it.discount_pct || 0) / 100) * 100) / 100;
+                            return (
+                              <tr key={idx}>
+                                <td>
+                                  <input
+                                    type="text"
+                                    value={it.description}
+                                    onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, description: e.target.value } : r)))}
+                                    className="cust-input cust-input--sm"
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="0.01"
+                                    value={it.pack_qty}
+                                    onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, pack_qty: parseFloat(e.target.value) || 1 } : r)))}
+                                    className="cust-input cust-input--sm cust-right"
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={it.qty}
+                                    onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, qty: parseFloat(e.target.value) || 0 } : r)))}
+                                    className="cust-input cust-input--sm cust-right"
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={it.unit_price}
+                                    onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, unit_price: parseFloat(e.target.value) || 0 } : r)))}
+                                    className="cust-input cust-input--sm cust-right"
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="0.01"
+                                    value={it.discount_pct}
+                                    onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, discount_pct: parseFloat(e.target.value) || 0 } : r)))}
+                                    className="cust-input cust-input--sm cust-right"
+                                  />
+                                </td>
+                                <td className="cust-right cust-num">{fmtMoney(lineTot)}</td>
+                                <td>
+                                  <input
+                                    type="text"
+                                    value={it.location || ''}
+                                    onChange={(e) => setSoItems(soItems.map((r, j) => (j === idx ? { ...r, location: e.target.value } : r)))}
+                                    className="cust-input cust-input--sm"
+                                  />
+                                </td>
+                                <td className="cust-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSoItems(soItems.filter((_, j) => j !== idx))}
+                                    className="cust-icon-btn cust-icon-btn--danger"
+                                    title="Remove item"
+                                    aria-label="Remove item"
+                                  >
+                                    <Trash2 />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div className="erp-line-actions">
+                  <button
+                    type="button"
+                    disabled={soLocked}
+                    onClick={() => setPickerModal({ open: true, target: 'so' })}
+                    className="cust-btn cust-btn--secondary cust-btn--sm"
+                  >
+                    <Search /> Add Product or Service
+                  </button>
+                  <button
+                    type="button"
+                    disabled={soLocked}
+                    onClick={() => setSoItems([...soItems, { description: '', pack_qty: 1, qty: 1, unit_price: 0, discount_pct: 0, location: 'MAIN WAREHOUSE' }])}
+                    className="cust-btn cust-btn--ghost cust-btn--sm"
+                  >
+                    <Plus /> Add Blank Row
+                  </button>
+                </div>
+              </div>
 
               <div className="erp-editor-grid">
                 <div className="cust-info-card erp-field-stack">
                   <div>
                     <label className="cust-label">Document Note</label>
-                    <textarea disabled={soLocked} rows={2} value={soDocNote} onChange={(e) => setSoDocNote(e.target.value)} className="cust-input erp-textarea" />
+                    <textarea rows={2} value={soDocNote} onChange={(e) => setSoDocNote(e.target.value)} className="cust-input erp-textarea" />
                   </div>
-                  {!soLocked && (
-                    <label className="erp-upload-zone">
-                      <Upload />
-                      <span>Click to attach PDF/Image</span>
-                      <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('so', e.target.files[0])} />
-                    </label>
-                  )}
+                  <label className="erp-upload-zone">
+                    <Upload />
+                    <span>Click to attach PDF/Image</span>
+                    <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('so', e.target.files[0])} />
+                  </label>
                   {soAttachFile && (
                     <div>
                       <span className="erp-attached-pill">
@@ -2263,7 +1433,6 @@ export const OneUpErpPage: React.FC = () => {
                   <div className="erp-totals-row">
                     <span>Discount Rate (%)</span>
                     <input
-                      disabled={soLocked}
                       type="number"
                       min="0"
                       max="100"
@@ -2296,20 +1465,13 @@ export const OneUpErpPage: React.FC = () => {
                 <span className="cust-card-icon cust-card-icon--teal"><FileSpreadsheet /></span>
                 <div>
                   <h2 className="cust-card-title">Sales Orders</h2>
-                  <p className="cust-card-sub">Track customer sales orders, admin verification, PO references &amp; invoice conversion</p>
+                  <p className="cust-card-sub">Track customer sales orders, PO references, and invoice conversion</p>
                 </div>
                 <span className="cust-count-pill cust-count-pill--teal">{soList.length} orders</span>
               </div>
               <div className="cust-card-head__right">
                 {canConvert && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadCustomers('', 'All');
-                      setConvertModalOpen(true);
-                    }}
-                    className="cust-btn cust-btn--secondary"
-                  >
+                  <button type="button" onClick={() => setConvertModalOpen(true)} className="cust-btn cust-btn--secondary">
                     <RefreshCw /> Convert SO to Invoice
                   </button>
                 )}
@@ -2343,9 +1505,6 @@ export const OneUpErpPage: React.FC = () => {
               >
                 <option value="All">All Statuses</option>
                 <option value="Open">Open</option>
-                <option value="Pending Verification">Pending Verification</option>
-                <option value="Changes Requested">Changes Requested</option>
-                <option value="Verified">Verified</option>
                 <option value="Confirmed">Confirmed</option>
                 <option value="Converted">Converted</option>
                 <option value="Cancelled">Cancelled</option>
@@ -2363,7 +1522,6 @@ export const OneUpErpPage: React.FC = () => {
                     <th className="cust-right">Items</th>
                     <th className="cust-right">Total</th>
                     <th>Status</th>
-                    <th>Verification</th>
                     <th>Invoice</th>
                     <th className="cust-right">Actions</th>
                   </tr>
@@ -2371,100 +1529,59 @@ export const OneUpErpPage: React.FC = () => {
                 <tbody>
                   {!soPaged.pageItems.length ? (
                     <tr>
-                      <td colSpan={10} className="cust-empty-cell">
+                      <td colSpan={9} className="cust-empty-cell">
                         <div className="cust-empty-box">No sales orders found.</div>
                       </td>
                     </tr>
                   ) : (
-                    soPaged.pageItems.map((r, idx) => {
-                      const soRowLocked = r.status === 'Converted' || (isAgent && r.status !== 'Open' && r.status !== 'Changes Requested');
-                      const canSubmitRow = r.status === 'Open' || r.status === 'Changes Requested';
-                      const canVerifyRow = canVerifySo && r.status !== 'Converted' && r.status !== 'Cancelled';
-                      return (
-                        <tr key={r.so_header_id}>
-                          <td><span className="cust-no-chip">{r.so_code}</span></td>
-                          <td><span className="cust-plain">{r.order_date}</span></td>
-                          <td>
-                            <div className="cust-pharm-cell">
-                              <span className={`cust-avatar ${avatarToneClass(r.customer_id ?? idx)}`}>
-                                {getInitials(r.customer_name)}
-                              </span>
-                              <span className="cust-pharm-name">{r.customer_name}</span>
-                            </div>
-                          </td>
-                          <td>{r.po_number ? <span className="cust-mono">{r.po_number}</span> : <span className="cust-empty-dash">—</span>}</td>
-                          <td className="cust-right cust-num">{r.item_count}</td>
-                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                          <td><StatusBadge status={r.status} /></td>
-                          <td>
-                            {r.verified_by_name ? (
-                              <span className="cust-plain">Verified by {r.verified_by_name}</span>
-                            ) : r.submitted_by_name ? (
-                              <span className="cust-plain">Submitted by {r.submitted_by_name}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td>
-                            {r.converted_invoice_no ? (
-                              <span className="cust-no-chip">{r.converted_invoice_no}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td className="cust-right">
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                onClick={() => openEditSalesOrder(r.so_header_id)}
-                                className="cust-icon-btn"
-                                title={soRowLocked ? 'View Sales Order' : 'Edit Sales Order'}
-                                aria-label={soRowLocked ? 'View' : 'Edit'}
-                              >
-                                {soRowLocked ? <Eye /> : <Pencil />}
-                              </button>
-                              {canSubmitRow && (
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => handleSubmitSoForVerification(r.so_header_id)}
-                                  className="cust-icon-btn erp-icon-btn--amber-rest"
-                                  title="Submit for Admin Verification"
-                                  aria-label="Submit for Verification"
-                                >
-                                  <Send />
-                                </button>
-                              )}
-                              {canVerifyRow && (
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => {
-                                    setVerifyNotes(r.verification_notes || '');
-                                    setVerifyModal({ open: true, so: r });
-                                  }}
-                                  className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                                  title="Verify / Review Sales Order"
-                                  aria-label="Verify Sales Order"
-                                >
-                                  <ShieldCheck />
-                                </button>
-                              )}
-                              <a
-                                href={erpService.documentPdfUrl('so', r.so_header_id)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download Sales Order PDF"
-                                aria-label="PDF"
-                              >
-                                <FileDown />
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
+                    soPaged.pageItems.map((r, idx) => (
+                      <tr key={r.so_header_id}>
+                        <td><span className="cust-no-chip">{r.so_code}</span></td>
+                        <td><span className="cust-plain">{r.order_date}</span></td>
+                        <td>
+                          <div className="cust-pharm-cell">
+                            <span className={`cust-avatar ${avatarToneClass(r.customer_id ?? idx)}`}>
+                              {getInitials(r.customer_name)}
+                            </span>
+                            <span className="cust-pharm-name">{r.customer_name}</span>
+                          </div>
+                        </td>
+                        <td>{r.po_number ? <span className="cust-mono">{r.po_number}</span> : <span className="cust-empty-dash">—</span>}</td>
+                        <td className="cust-right cust-num">{r.item_count}</td>
+                        <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                        <td><StatusBadge status={r.status} /></td>
+                        <td>
+                          {r.converted_invoice_no ? (
+                            <span className="cust-no-chip">{r.converted_invoice_no}</span>
+                          ) : (
+                            <span className="cust-empty-dash">—</span>
+                          )}
+                        </td>
+                        <td className="cust-right">
+                          <div className="cust-row-actions">
+                            <button
+                              type="button"
+                              onClick={() => openEditSalesOrder(r.so_header_id)}
+                              className="cust-icon-btn"
+                              title={r.status === 'Converted' ? 'View Sales Order' : 'Edit Sales Order'}
+                              aria-label={r.status === 'Converted' ? 'View' : 'Edit'}
+                            >
+                              {r.status === 'Converted' ? <Eye /> : <Pencil />}
+                            </button>
+                            <a
+                              href={erpService.documentPdfUrl('so', r.so_header_id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="Download Sales Order PDF"
+                              aria-label="PDF"
+                            >
+                              <FileDown />
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
@@ -2474,23 +1591,18 @@ export const OneUpErpPage: React.FC = () => {
         )}
 
         {/* VIEW: INVOICES HUB */}
-        {view === 'invoices' && (
+        {view === 'invoices' && canConvert && (
           <div className="erp-hub-stack">
-            {/* Bucket KPI Selector Tiles */}
+            {/* 5 Bucket KPI Selector Tiles */}
             <div className="erp-bucket-grid">
               {(
                 [
                   { key: 'all', label: 'All', tone: 'cust-stat--violet', icon: <PieChart /> },
-                  ...(!isAgent ? [{ key: 'draft' as const, label: 'Draft', tone: 'cust-stat--blue', icon: <FileSpreadsheet /> }] : []),
+                  { key: 'draft', label: 'Draft', tone: 'cust-stat--blue', icon: <FileSpreadsheet /> },
                   { key: 'unpaid', label: 'Unpaid', tone: 'cust-stat--amber', icon: <AlertTriangle /> },
                   { key: 'paid', label: 'Paid', tone: 'cust-stat--teal', icon: <CheckCircle2 /> },
                   { key: 'cancelled', label: 'Cancelled', tone: 'cust-stat--rose', icon: <X /> },
-                ] satisfies {
-                  key: 'all' | 'draft' | 'unpaid' | 'paid' | 'cancelled';
-                  label: string;
-                  tone: string;
-                  icon: React.ReactNode;
-                }[]
+                ] as const
               ).map((item) => {
                 const b = invData.buckets?.[item.key] || { count: 0, total: 0 };
                 const active = invBucket === item.key;
@@ -2523,27 +1635,14 @@ export const OneUpErpPage: React.FC = () => {
                   <span className="cust-card-icon cust-card-icon--pink"><PieChart /></span>
                   <div>
                     <h2 className="cust-card-title">Invoices</h2>
-                    <p className="cust-card-sub">
-                      {isAgent
-                        ? 'Verified customer invoices (read-only view & PDF download)'
-                        : 'Converted sales order invoices, line-item editing & billing status ledger'}
-                    </p>
+                    <p className="cust-card-sub">Converted sales order invoices and billing status ledger</p>
                   </div>
                   <span className="cust-count-pill">{invRows.length} invoices</span>
                 </div>
                 <div className="cust-card-head__right">
-                  {canConvert && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        loadCustomers('', 'All');
-                        setConvertModalOpen(true);
-                      }}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      <RefreshCw /> Convert Sales Orders to Invoices
-                    </button>
-                  )}
+                  <button type="button" onClick={() => setConvertModalOpen(true)} className="cust-btn cust-btn--primary">
+                    <RefreshCw /> Convert Sales Orders to Invoices
+                  </button>
                 </div>
               </div>
 
@@ -2577,75 +1676,55 @@ export const OneUpErpPage: React.FC = () => {
                       <th>Due Date</th>
                       <th className="cust-right">Total</th>
                       <th>Status</th>
-                      <th>Verified</th>
-                      <th className="cust-right">Actions</th>
+                      <th className="cust-right">PDF</th>
                     </tr>
                   </thead>
                   <tbody>
                     {!invPaged.pageItems.length ? (
                       <tr>
-                        <td colSpan={9} className="cust-empty-cell">
+                        <td colSpan={8} className="cust-empty-cell">
                           <div className="cust-empty-box">No matching invoices found.</div>
                         </td>
                       </tr>
                     ) : (
-                      invPaged.pageItems.map((r, idx) => {
-                        const rowVerified = Number(r.is_verified ?? 1) === 1 && r.status !== 'Draft';
-                        return (
-                          <tr key={r.invoice_id}>
-                            <td><span className="cust-no-chip">{r.invoice_no}</span></td>
-                            <td>
-                              <div className="cust-pharm-cell">
-                                <span className={`cust-avatar ${avatarToneClass(r.customer_name || idx)}`}>
-                                  {getInitials(r.customer_name)}
-                                </span>
-                                <span className="cust-pharm-name">{r.customer_name}</span>
-                              </div>
-                            </td>
-                            <td>
-                              {r.source_so_code ? (
-                                <span className="cust-no-chip">{r.source_so_code}</span>
-                              ) : (
-                                <span className="cust-status-pill cust-status-pill--unset">Direct</span>
-                              )}
-                            </td>
-                            <td><span className="cust-plain">{r.invoice_date || '—'}</span></td>
-                            <td><span className="cust-plain">{r.due_date || '—'}</span></td>
-                            <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                            <td><StatusBadge status={r.status} /></td>
-                            <td>
-                              {rowVerified ? (
-                                <StatusBadge status="Verified" />
-                              ) : (
-                                <span className="cust-status-pill cust-status-pill--unset">Unverified</span>
-                              )}
-                            </td>
-                            <td className="cust-right">
-                              <div className="cust-row-actions">
-                                <button
-                                  type="button"
-                                  onClick={() => openInvoiceDetail(r.invoice_id)}
-                                  className="cust-icon-btn"
-                                  title={canConvert ? 'Edit Invoice' : 'View Invoice'}
-                                  aria-label={canConvert ? 'Edit' : 'View'}
-                                >
-                                  {canConvert ? <Pencil /> : <Eye />}
-                                </button>
-                                <a
-                                  href={r.download_url || erpService.documentPdfUrl('inv', r.invoice_id)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="cust-icon-btn cust-icon-btn--teal"
-                                  title="Download Invoice PDF"
-                                  aria-label="PDF"
-                                >
-                                  <FileDown />
-                                </a>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
+                      invPaged.pageItems.map((r, idx) => (
+                        <tr key={r.invoice_id}>
+                          <td><span className="cust-no-chip">{r.invoice_no}</span></td>
+                          <td>
+                            <div className="cust-pharm-cell">
+                              <span className={`cust-avatar ${avatarToneClass(r.customer_name || idx)}`}>
+                                {getInitials(r.customer_name)}
+                              </span>
+                              <span className="cust-pharm-name">{r.customer_name}</span>
+                            </div>
+                          </td>
+                          <td>
+                            {r.source_so_code ? (
+                              <span className="cust-no-chip">{r.source_so_code}</span>
+                            ) : (
+                              <span className="cust-status-pill cust-status-pill--unset">Direct</span>
+                            )}
+                          </td>
+                          <td><span className="cust-plain">{r.invoice_date || '—'}</span></td>
+                          <td><span className="cust-plain">{r.due_date || '—'}</span></td>
+                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                          <td><StatusBadge status={r.status} /></td>
+                          <td className="cust-right">
+                            <div className="cust-row-actions">
+                              <a
+                                href={r.download_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title="Download Invoice PDF"
+                                aria-label="PDF"
+                              >
+                                <FileDown />
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
@@ -2655,203 +1734,8 @@ export const OneUpErpPage: React.FC = () => {
           </div>
         )}
 
-        {/* VIEW: EDIT / VIEW INVOICE */}
-        {view === 'edit_invoice' && (() => {
-          const invReadOnly = !canConvert;
-          return (
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--pink"><PieChart /></span>
-                  <div>
-                    <h2 className="cust-card-title">
-                      {invReadOnly ? `Invoice ${invNo}` : `Edit Invoice ${invNo}`}
-                    </h2>
-                    <p className="cust-card-sub">
-                      {invReadOnly
-                        ? 'Verified invoice line items, billing terms & payment details (read-only)'
-                        : 'Update invoice dates, line items, discounts & billing status'}
-                    </p>
-                  </div>
-                  <span className="cust-no-chip">{invNo}</span>
-                  <StatusBadge status={invStatus} />
-                  {invSourceSoCode && <span className="cust-no-chip">SO: {invSourceSoCode}</span>}
-                </div>
-                <div className="cust-card-head__right">
-                  {invId > 0 && (
-                    <a
-                      href={erpService.documentPdfUrl('inv', invId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cust-btn cust-btn--export"
-                    >
-                      <FileDown /> PDF
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setView('invoices')}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    {invReadOnly ? 'Back to Invoices' : 'Cancel'}
-                  </button>
-                  {!invReadOnly && (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={handleSaveInvoice}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      {busyAction ? 'Saving...' : 'Save Invoice'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="cust-card-body erp-editor-stack">
-                {(invReadOnly || invVerifiedByName || invSourceSoCode) && (
-                  <div className="cust-info-banner">
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <div className="text-sm">
-                      {invSourceSoCode && <span>Converted from Sales Order <strong>{invSourceSoCode}</strong>. </span>}
-                      {invVerifiedByName && <span>Verified by {invVerifiedByName}{invVerifiedAt ? ` on ${invVerifiedAt}` : ''}. </span>}
-                      {invReadOnly && <span>Invoices are read-only for Sales Agents.</span>}
-                    </div>
-                  </div>
-                )}
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Customer &amp; Billing Terms</div>
-                    <div className="erp-field-stack">
-                      <div>
-                        <label className="cust-label">Customer <span className="cust-req">*</span></label>
-                        <select
-                          disabled={invReadOnly}
-                          value={invCustomerId}
-                          onChange={(e) => {
-                            const cid = Number(e.target.value);
-                            setInvCustomerId(cid || '');
-                            if (cid) populateCustomerDefaults(cid, 'inv', false);
-                          }}
-                          className="cust-select erp-select-full"
-                        >
-                          <option value="">-- Select Customer --</option>
-                          {customers.map((c) => (
-                            <option key={c.customer_id} value={c.customer_id}>
-                              {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="cust-label">Payment Terms</label>
-                        <input disabled={invReadOnly} type="text" value={invTerms} onChange={(e) => setInvTerms(e.target.value)} className="cust-input" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Dates, Status &amp; Visibility</div>
-                    <div className="erp-field-stack">
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Invoice Date</label>
-                          <input disabled={invReadOnly} type="date" value={invDate} onChange={(e) => setInvDate(e.target.value)} className="cust-input" />
-                        </div>
-                        <div>
-                          <label className="cust-label">Due Date</label>
-                          <input disabled={invReadOnly} type="date" value={invDueDate} onChange={(e) => setInvDueDate(e.target.value)} className="cust-input" />
-                        </div>
-                      </div>
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Status</label>
-                          <select
-                            disabled={invReadOnly}
-                            value={invStatus}
-                            onChange={(e) => {
-                              const next = e.target.value;
-                              setInvStatus(next);
-                              if (next === 'Draft') setInvIsVerified(false);
-                            }}
-                            className="cust-select erp-select-full"
-                          >
-                            <option value="Draft">Draft</option>
-                            <option value="Unpaid">Unpaid</option>
-                            <option value="Paid">Paid</option>
-                            <option value="Cancelled">Cancelled</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="cust-label">Verified for Agents</label>
-                          <label className="cust-btn cust-btn--secondary erp-select-full justify-start cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={invReadOnly || invStatus === 'Draft'}
-                              checked={invStatus !== 'Draft' && invIsVerified}
-                              onChange={(e) => setInvIsVerified(e.target.checked)}
-                            />
-                            <span>{invStatus !== 'Draft' && invIsVerified ? 'Verified & Visible' : 'Unverified / Hidden'}</span>
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <ErpLineItemsEditor
-                  items={invItems}
-                  onChange={setInvItems}
-                  readOnly={invReadOnly}
-                  onOpenPicker={() => setPickerModal({ open: true, target: 'inv' })}
-                />
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card erp-field-stack">
-                    <div>
-                      <label className="cust-label">Document Note</label>
-                      <textarea disabled={invReadOnly} rows={2} value={invDocNote} onChange={(e) => setInvDocNote(e.target.value)} className="cust-input erp-textarea" />
-                    </div>
-                  </div>
-
-                  <div className="erp-totals-card">
-                    <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Invoice Summary</div>
-                    <div className="erp-totals-row">
-                      <span>Subtotal</span>
-                      <span className="cust-num">{fmtMoney(invTotals.subtotal)}</span>
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Rate (%)</span>
-                      <input
-                        disabled={invReadOnly}
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.01"
-                        value={invDiscRate}
-                        onChange={(e) => setInvDiscRate(parseFloat(e.target.value) || 0)}
-                        className="cust-input cust-input--sm erp-totals-disc-input"
-                      />
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Amount</span>
-                      <span className="cust-num">-{fmtMoney(invTotals.discAmt)}</span>
-                    </div>
-                    <hr className="erp-totals-divider" />
-                    <div className="erp-totals-grand">
-                      <span>Total</span>
-                      <span className="cust-num">{fmtMoney(invTotals.total)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-          );
-        })()}
-
         {/* VIEW: NEW / EDIT PURCHASE ORDER */}
-        {view === 'new_purchase_order' && canPurchasing && (
+        {view === 'new_purchase_order' && (
           <section className="cust-card">
             <div className="cust-card-head">
               <div className="cust-card-head__left">
@@ -3162,7 +2046,7 @@ export const OneUpErpPage: React.FC = () => {
         )}
 
         {/* VIEW: PURCHASE ORDERS LIST */}
-        {view === 'purchase_orders' && canPurchasing && (
+        {view === 'purchase_orders' && (
           <section className="cust-card">
             <div className="cust-card-head">
               <div className="cust-card-head__left">
@@ -3307,7 +2191,7 @@ export const OneUpErpPage: React.FC = () => {
         )}
 
         {/* VIEW: RECEIVING NOTES */}
-        {view === 'receiving_notes' && canPurchasing && (
+        {view === 'receiving_notes' && (
           <section className="cust-card">
             <div className="cust-card-head">
               <div className="cust-card-head__left">
@@ -3422,13 +2306,13 @@ export const OneUpErpPage: React.FC = () => {
                 <span className="cust-card-icon"><Users /></span>
                 <div>
                   <h2 className="cust-card-title">Leads &amp; Customers</h2>
-                  <p className="cust-card-sub">Manage ERP customer contacts, lead prospects, terms &amp; quick sales orders</p>
+                  <p className="cust-card-sub">Manage ERP customer contacts, addresses, terms &amp; quick sales orders</p>
                 </div>
-                <span className="cust-count-pill">{customers.length} accounts</span>
+                <span className="cust-count-pill">{customers.length} customers</span>
               </div>
               <div className="cust-card-head__right">
                 <button type="button" onClick={() => setCustModal({ open: true, id: 0 })} className="cust-btn cust-btn--primary">
-                  <Plus /> New Customer / Lead
+                  <Plus /> New Customer
                 </button>
               </div>
             </div>
@@ -3438,7 +2322,7 @@ export const OneUpErpPage: React.FC = () => {
                 <Search />
                 <input
                   type="text"
-                  placeholder="Search customer or lead..."
+                  placeholder="Search customer..."
                   value={custQ}
                   onChange={(e) => {
                     setCustQ(e.target.value);
@@ -3447,18 +2331,6 @@ export const OneUpErpPage: React.FC = () => {
                   className="cust-input"
                 />
               </div>
-              <select
-                value={custStageFilter}
-                onChange={(e) => {
-                  setCustStageFilter(e.target.value);
-                  setCustPage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Stages</option>
-                <option value="CUSTOMER">Active Customers</option>
-                <option value="LEAD">Lead Customers</option>
-              </select>
             </div>
 
             <div className="cust-table-scroll">
@@ -3491,10 +2363,7 @@ export const OneUpErpPage: React.FC = () => {
                               {getInitials(c.customer_name)}
                             </span>
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="cust-pharm-name">{c.customer_name}</span>
-                                <StatusBadge status={c.customer_stage || 'CUSTOMER'} />
-                              </div>
+                              <span className="cust-pharm-name">{c.customer_name}</span>
                               {c.dba && <span className="cust-sub">DBA: {c.dba}</span>}
                             </div>
                           </div>
@@ -3542,7 +2411,7 @@ export const OneUpErpPage: React.FC = () => {
         )}
 
         {/* VIEW: VENDORS DIRECTORY */}
-        {view === 'vendors' && canPurchasing && (
+        {view === 'vendors' && (
           <section className="cust-card">
             <div className="cust-card-head">
               <div className="cust-card-head__left">
@@ -3657,11 +2526,9 @@ export const OneUpErpPage: React.FC = () => {
                 <span className="cust-count-pill">{products.length} products</span>
               </div>
               <div className="cust-card-head__right">
-                {canPurchasing && (
-                  <button type="button" onClick={() => setProdModalOpen(true)} className="cust-btn cust-btn--primary">
-                    <Plus /> New Product
-                  </button>
-                )}
+                <button type="button" onClick={() => setProdModalOpen(true)} className="cust-btn cust-btn--primary">
+                  <Plus /> New Product
+                </button>
               </div>
             </div>
 
@@ -3741,49 +2608,41 @@ export const OneUpErpPage: React.FC = () => {
           customerId={custModal.id}
           onClose={() => setCustModal({ open: false, id: 0 })}
           onSaved={(saved) => {
-            loadCustomers(custQ, custStageFilter);
+            loadCustomers(custQ);
             loadSummary();
             if (custModal.pickForSo && saved?.customer_id) {
               handleCustomerSelectChange(saved.customer_id, true);
-            } else if (custModal.pickForQuote && saved?.customer_id) {
-              setQuoteCustomerId(saved.customer_id);
-              populateCustomerDefaults(saved.customer_id, 'quote', true);
             }
           }}
         />
 
-        {canPurchasing && (
-          <ErpVendorModal
-            open={vndModal.open}
-            vendor={vndModal.vendor}
-            onClose={() => setVndModal({ open: false, vendor: null })}
-            onSaved={(saved) => {
-              loadVendors(vndQ);
-              loadSummary();
-              if (vndModal.pickForPo && saved?.vendor_id) {
-                setPoVendorId(saved.vendor_id);
-                setPoAddress(saved.billing_address || '');
-                setPoRecipient(saved.contact_person || '');
-                setPoTerms(saved.payment_terms_label || 'Due on receipt');
-              }
-            }}
-          />
-        )}
+        <ErpVendorModal
+          open={vndModal.open}
+          vendor={vndModal.vendor}
+          onClose={() => setVndModal({ open: false, vendor: null })}
+          onSaved={(saved) => {
+            loadVendors(vndQ);
+            loadSummary();
+            if (vndModal.pickForPo && saved?.vendor_id) {
+              setPoVendorId(saved.vendor_id);
+              setPoAddress(saved.billing_address || '');
+              setPoRecipient(saved.contact_person || '');
+              setPoTerms(saved.payment_terms_label || 'Due on receipt');
+            }
+          }}
+        />
 
-        {canPurchasing && (
-          <ErpProductModal
-            open={prodModalOpen}
-            onClose={() => setProdModalOpen(false)}
-            onSaved={() => {
-              loadProducts(prdQ);
-              loadSummary();
-            }}
-          />
-        )}
+        <ErpProductModal
+          open={prodModalOpen}
+          onClose={() => setProdModalOpen(false)}
+          onSaved={() => {
+            loadProducts(prdQ);
+            loadSummary();
+          }}
+        />
 
         <ErpProductPickerModal
           open={pickerModal.open}
-          canCreateProduct={canPurchasing}
           onClose={() => setPickerModal({ open: false, target: 'so' })}
           onOpenNewProduct={() => setProdModalOpen(true)}
           onSelect={(p) => {
@@ -3799,82 +2658,19 @@ export const OneUpErpPage: React.FC = () => {
               location: p.default_location || 'MAIN WAREHOUSE',
             };
             if (pickerModal.target === 'so') setSoItems((prev) => [...prev, item]);
-            else if (pickerModal.target === 'quote') setQuoteItems((prev) => [...prev, item]);
-            else if (pickerModal.target === 'inv') setInvItems((prev) => [...prev, item]);
             else setPoItems((prev) => [...prev, item]);
           }}
         />
 
-        {canConvert && (
-          <ErpConvertSoModal
-            open={convertModalOpen}
-            customers={customers}
-            onClose={() => setConvertModalOpen(false)}
-            onConverted={() => {
-              loadSummary();
-              setView('invoices');
-            }}
-          />
-        )}
-
-        <Modal
-          open={verifyModal.open}
-          onClose={() => setVerifyModal({ open: false, so: null })}
-          title={`Review & Verify ${verifyModal.so?.so_code || 'Sales Order'}`}
-          subtitle="Approve this Sales Order before it can be converted to an Invoice, or request changes"
-          icon={<ShieldCheck />}
-          tone="teal"
-          size="sm"
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setVerifyModal({ open: false, so: null })}
-                className="cust-btn cust-btn--secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => handleVerifySoDecision('request_changes')}
-                className="cust-btn cust-btn--amber"
-              >
-                <XCircle /> Request Changes
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => handleVerifySoDecision('verify')}
-                className="cust-btn cust-btn--primary"
-              >
-                <ShieldCheck /> {busyAction ? 'Saving...' : 'Verify Sales Order'}
-              </button>
-            </>
-          }
-        >
-          <div className="cust-modal-panel erp-modal-panel--flush">
-            <div className="cust-modal-section-label">Verification Decision</div>
-            <div className="space-y-3 text-sm">
-              {verifyModal.so?.status && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="cust-label" style={{ marginBottom: 0 }}>Current Status</span>
-                  <StatusBadge status={verifyModal.so.status} />
-                </div>
-              )}
-              <div>
-                <label className="cust-label">Verification / Review Notes</label>
-                <textarea
-                  rows={3}
-                  placeholder="Optional approval notes, or specific adjustments requested from Sales Agent..."
-                  value={verifyNotes}
-                  onChange={(e) => setVerifyNotes(e.target.value)}
-                  className="cust-input erp-textarea"
-                />
-              </div>
-            </div>
-          </div>
-        </Modal>
+        <ErpConvertSoModal
+          open={convertModalOpen}
+          customers={customers}
+          onClose={() => setConvertModalOpen(false)}
+          onConverted={() => {
+            loadSummary();
+            setView('invoices');
+          }}
+        />
 
         <Modal
           open={receiveModal.open}
