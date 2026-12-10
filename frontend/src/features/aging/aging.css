@@ -1140,6 +1140,122 @@
     color: #fcd34d;
 }
 
+/* ---------- Top Header Bar Integration ---------- */
+.ar-header-topbar-wrap {
+    width: 100%;
+    min-width: 0;
+}
+
+.ar-header-topbar-wrap :focus-visible {
+    outline: 2px solid #7C5CFF;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(124, 92, 255, 0.18);
+}
+
+.ar-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+}
+
+.ar-topbar__left {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 2px;
+}
+
+.ar-topbar__period {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 10px;
+    width: max-content;
+    padding: 4px 10px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #ffffff 0%, #f3f5ff 100%);
+    border: 1px solid var(--ar-border);
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.06);
+}
+
+.dark .ar-topbar__period {
+    background: linear-gradient(135deg, #161f33 0%, #111827 100%);
+    border-color: rgba(148, 163, 184, 0.24);
+}
+
+.ar-topbar__period .ar-period-controls,
+.ar-topbar__period .ar-period-meta {
+    flex-wrap: nowrap;
+    gap: 6px;
+}
+
+.ar-topbar__period .ar-period-label {
+    white-space: nowrap;
+    margin-right: 2px;
+}
+
+.ar-topbar__right {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+@media (min-width: 1024px) {
+    .ar-page .ar-header__actions,
+    .ar-page .ar-period-bar {
+        display: none;
+    }
+}
+
+@media (max-width: 1640px) {
+    .ar-topbar__period {
+        gap: 8px;
+        padding: 3px 8px;
+    }
+
+    .ar-topbar__period .ar-period-label {
+        font-size: 0.75rem;
+    }
+
+    .ar-topbar__period .cust-btn--sm,
+    .ar-topbar__right .cust-btn--sm {
+        height: 30px;
+        padding: 0 10px;
+        gap: 6px;
+        font-size: 0.75rem;
+    }
+
+    .ar-topbar__period .cust-btn--sm svg,
+    .ar-topbar__right .cust-btn--sm svg {
+        width: 14px;
+        height: 14px;
+    }
+
+    .ar-topbar__period .ar-select {
+        height: 30px;
+        padding: 0 24px 0 10px;
+        font-size: 0.76rem;
+    }
+
+    .ar-topbar__period .ar-status-pill,
+    .ar-topbar__period .ar-asof-pill {
+        padding: 5px 10px;
+        font-size: 0.73rem;
+    }
+}
+
+@media (max-width: 1200px) {
+    .ar-topbar__period .ar-period-label {
+        display: none;
+    }
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
     .ar-page .ar-overview-row {

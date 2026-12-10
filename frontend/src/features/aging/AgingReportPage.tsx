@@ -26,6 +26,7 @@ import {
 import { agingService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
 import { useToast } from '../../context/ToastContext';
+import { AppHeaderSlot } from '../../components';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import './aging.css';
@@ -373,8 +374,154 @@ export const AgingReportPage: React.FC = () => {
       Array.isArray(detailPharmacy.credit_memos))
   );
 
+  const renderHeaderActions = (compact: boolean) => {
+    const smClass = compact ? 'cust-btn--sm' : '';
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setOnlyNeedsReview((v) => !v)}
+          className={`cust-btn cust-btn--review ${smClass} ${onlyNeedsReview ? 'ar-btn--review-active' : ''}`}
+          title={onlyNeedsReview ? 'Show all pharmacies' : 'Filter to pharmacies needing review'}
+        >
+          <AlertTriangle />
+          <span>Needs Review</span>
+          <span className="ar-pill-badge">{reviewCount.toLocaleString()}</span>
+        </button>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={handleClearFilters}
+            className={`cust-btn cust-btn--ghost ${smClass}`}
+          >
+            <XCircle />
+            <span>Clear Filters</span>
+          </button>
+        )}
+
+        <a
+          href={agingService.exportCsvUrl(month)}
+          className={`cust-btn cust-btn--export ${smClass}`}
+        >
+          <FileSpreadsheet />
+          <span>Export Excel / CSV</span>
+        </a>
+      </>
+    );
+  };
+
+  const renderPeriodControls = () => (
+    <div className="ar-period-controls">
+      <span className="ar-period-label">Report Period:</span>
+      <button
+        type="button"
+        onClick={() => setMonth((prev) => shiftMonth(prev, -1))}
+        className="cust-btn cust-btn--secondary cust-btn--sm"
+        title="Previous Month"
+        aria-label="Previous Month"
+      >
+        <ChevronLeft />
+      </button>
+
+      <select
+        value={selMonth}
+        onChange={(e) => setMonth(`${selYear}-${e.target.value}`)}
+        className="ar-select"
+        aria-label="Select Month"
+      >
+        {MONTH_OPTIONS.map((m) => (
+          <option key={m.value} value={m.value}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+
+      <select
+        value={String(selYear)}
+        onChange={(e) => setMonth(`${e.target.value}-${selMonth}`)}
+        className="ar-select"
+        aria-label="Select Year"
+      >
+        {yearOptions.map((y) => (
+          <option key={y} value={String(y)}>
+            {y}
+          </option>
+        ))}
+      </select>
+
+      <button
+        type="button"
+        onClick={() => setMonth((prev) => shiftMonth(prev, 1))}
+        className="cust-btn cust-btn--secondary cust-btn--sm"
+        title="Next Month"
+        aria-label="Next Month"
+      >
+        <ChevronRight />
+      </button>
+    </div>
+  );
+
+  const renderPeriodMeta = () => (
+    <div className="ar-period-meta">
+      <span
+        className={`ar-status-pill ${isClosed ? 'ar-status-pill--closed' : 'ar-status-pill--open'}`}
+        title={isClosed && closedTitleInfo ? `Closed (${closedTitleInfo})` : undefined}
+      >
+        {isClosed ? <Lock /> : <Unlock />}
+        <span>{isClosed ? 'Closed & Frozen' : 'Open Period'}</span>
+      </span>
+
+      <span className="ar-asof-pill">
+        <Calendar />
+        <span>
+          As of {report?.as_of_date || '--'} ({report?.timezone || 'America/New_York'})
+        </span>
+      </span>
+
+      {!isClosed && perms.can_close_month && (
+        <button
+          type="button"
+          disabled={busyPeriod}
+          onClick={handleCloseMonth}
+          className="cust-btn cust-btn--sm ar-btn--dark"
+        >
+          <Lock />
+          <span>Close Month</span>
+        </button>
+      )}
+
+      {isClosed && perms.can_reopen_month && (
+        <button
+          type="button"
+          onClick={() => setReopenOpen(true)}
+          className="cust-btn cust-btn--danger cust-btn--sm"
+        >
+          <Unlock />
+          <span>Reopen Month</span>
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="cust-page ar-page">
+      <AppHeaderSlot>
+        <div className="cust-scope ar-page ar-header-topbar-wrap hidden lg:flex items-center">
+          <div className="ar-topbar">
+            <div className="ar-topbar__left erp-scroll-thin" aria-label="Monthly Period Controls">
+              <div className="ar-topbar__period">
+                {renderPeriodControls()}
+                {renderPeriodMeta()}
+              </div>
+            </div>
+            <div className="ar-topbar__right">
+              {renderHeaderActions(true)}
+            </div>
+          </div>
+        </div>
+      </AppHeaderSlot>
+
       <div className="cust-inner">
         {/* Header */}
         <header className="ar-header">
@@ -387,128 +534,14 @@ export const AgingReportPage: React.FC = () => {
           </div>
 
           <div className="ar-header__actions">
-            <button
-              type="button"
-              onClick={() => setOnlyNeedsReview((v) => !v)}
-              className={`cust-btn cust-btn--review ${onlyNeedsReview ? 'ar-btn--review-active' : ''}`}
-              title={onlyNeedsReview ? 'Show all pharmacies' : 'Filter to pharmacies needing review'}
-            >
-              <AlertTriangle />
-              <span>Needs Review</span>
-              <span className="ar-pill-badge">{reviewCount.toLocaleString()}</span>
-            </button>
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleClearFilters}
-                className="cust-btn cust-btn--ghost"
-              >
-                <XCircle />
-                <span>Clear Filters</span>
-              </button>
-            )}
-
-            <a
-              href={agingService.exportCsvUrl(month)}
-              className="cust-btn cust-btn--export"
-            >
-              <FileSpreadsheet />
-              <span>Export Excel / CSV</span>
-            </a>
+            {renderHeaderActions(false)}
           </div>
         </header>
 
-        {/* Monthly Period Bar */}
+        {/* Mobile/Tablet Fallback Monthly Period Bar */}
         <section className="ar-period-bar" aria-label="Monthly Period Controls">
-          <div className="ar-period-controls">
-            <span className="ar-period-label">Report Period:</span>
-            <button
-              type="button"
-              onClick={() => setMonth((prev) => shiftMonth(prev, -1))}
-              className="cust-btn cust-btn--secondary cust-btn--sm"
-              title="Previous Month"
-              aria-label="Previous Month"
-            >
-              <ChevronLeft />
-            </button>
-
-            <select
-              value={selMonth}
-              onChange={(e) => setMonth(`${selYear}-${e.target.value}`)}
-              className="ar-select"
-              aria-label="Select Month"
-            >
-              {MONTH_OPTIONS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={String(selYear)}
-              onChange={(e) => setMonth(`${e.target.value}-${selMonth}`)}
-              className="ar-select"
-              aria-label="Select Year"
-            >
-              {yearOptions.map((y) => (
-                <option key={y} value={String(y)}>
-                  {y}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => setMonth((prev) => shiftMonth(prev, 1))}
-              className="cust-btn cust-btn--secondary cust-btn--sm"
-              title="Next Month"
-              aria-label="Next Month"
-            >
-              <ChevronRight />
-            </button>
-          </div>
-
-          <div className="ar-period-meta">
-            <span
-              className={`ar-status-pill ${isClosed ? 'ar-status-pill--closed' : 'ar-status-pill--open'}`}
-              title={isClosed && closedTitleInfo ? `Closed (${closedTitleInfo})` : undefined}
-            >
-              {isClosed ? <Lock /> : <Unlock />}
-              <span>{isClosed ? 'Closed & Frozen' : 'Open Period'}</span>
-            </span>
-
-            <span className="ar-asof-pill">
-              <Calendar />
-              <span>
-                As of {report?.as_of_date || '--'} ({report?.timezone || 'America/New_York'})
-              </span>
-            </span>
-
-            {!isClosed && perms.can_close_month && (
-              <button
-                type="button"
-                disabled={busyPeriod}
-                onClick={handleCloseMonth}
-                className="cust-btn cust-btn--sm ar-btn--dark"
-              >
-                <Lock />
-                <span>Close Month</span>
-              </button>
-            )}
-
-            {isClosed && perms.can_reopen_month && (
-              <button
-                type="button"
-                onClick={() => setReopenOpen(true)}
-                className="cust-btn cust-btn--danger cust-btn--sm"
-              >
-                <Unlock />
-                <span>Reopen Month</span>
-              </button>
-            )}
-          </div>
+          {renderPeriodControls()}
+          {renderPeriodMeta()}
         </section>
 
         {/* Needs Review Exclusion Banner */}
