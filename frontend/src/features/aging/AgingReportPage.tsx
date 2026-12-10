@@ -102,6 +102,7 @@ export const AgingReportPage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>('invoices');
 
+  const [closeOpen, setCloseOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [universalPwd, setUniversalPwd] = useState('');
   const [busyPeriod, setBusyPeriod] = useState(false);
@@ -149,12 +150,12 @@ export const AgingReportPage: React.FC = () => {
   };
 
   const handleCloseMonth = async () => {
-    if (!window.confirm(`Close and freeze ${report?.month_label || month}?`)) return;
     setBusyPeriod(true);
     try {
       const res = await agingService.closeMonth(month);
       if (res?.success) {
         notify(res.message || 'Month closed.', 'success');
+        setCloseOpen(false);
         loadReport();
       }
     } catch (err: any) {
@@ -483,7 +484,7 @@ export const AgingReportPage: React.FC = () => {
         <button
           type="button"
           disabled={busyPeriod}
-          onClick={handleCloseMonth}
+          onClick={() => setCloseOpen(true)}
           className="cust-btn cust-btn--sm ar-btn--dark"
         >
           <Lock />
@@ -1347,6 +1348,48 @@ export const AgingReportPage: React.FC = () => {
             )}
           </div>
         )}
+      </Modal>
+
+      {/* Close Month Warning Confirmation Modal */}
+      <Modal
+        open={closeOpen}
+        onClose={() => {
+          if (!busyPeriod) setCloseOpen(false);
+        }}
+        title={`Close & Freeze ${report?.month_label || month}`}
+        subtitle="Confirm locking this accounting period"
+        size="sm"
+        icon={<AlertTriangle />}
+        tone="amber"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={busyPeriod}
+              onClick={() => setCloseOpen(false)}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busyPeriod}
+              onClick={handleCloseMonth}
+              className="cust-btn cust-btn--amber"
+            >
+              <Lock />
+              <span>{busyPeriod ? 'Closing...' : 'Close & Freeze'}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="cust-warning-banner">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            Closing and freezing <strong>{report?.month_label || month}</strong> locks its aging balances as a
+            snapshot. Reopening later requires the Universal Password.
+          </span>
+        </div>
       </Modal>
 
       {/* Reopen Month Universal Password Modal */}
