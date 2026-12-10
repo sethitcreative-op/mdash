@@ -120,37 +120,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   ].filter((item) => item.show);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition ${isActive
-      ? 'bg-brand-800 text-white shadow-sm'
-      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+    `flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${isActive
+      ? 'bg-gradient-to-r from-brand-600 to-brand-700 text-white shadow-lg shadow-brand-500/25'
+      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-slate-100'
     }`;
+
+  const iconClass = "w-[18px] h-[18px] shrink-0";
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-screen">
-        <div className="px-4 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
-          <img src="/pics/mgp-clear.png" alt="MGP" className="w-9 h-9 rounded-lg object-contain bg-slate-100 dark:bg-white/95 p-1" />
+      <aside className="hidden lg:flex lg:flex-col w-64 bg-white dark:bg-slate-900 border-r border-slate-200/60 dark:border-slate-800/60 sticky top-0 h-screen shadow-[4px_0_24px_-12px_rgba(0,0,0,0.08)] dark:shadow-[4px_0_24px_-12px_rgba(0,0,0,0.4)]">
+        <div className="px-5 py-5 border-b border-slate-200/60 dark:border-slate-800/60 flex items-center gap-3 bg-gradient-to-b from-white dark:from-slate-900 to-slate-50/50 dark:to-slate-900/50">
+          <div className="relative">
+            <img src="/pics/mgp-clear.png" alt="MGP" className="w-10 h-10 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm" />
+            <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-brand-500 rounded-full border-2 border-white dark:border-slate-900" />
+          </div>
           <div className="min-w-0">
-            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">MDash React</div>
-            <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400 uppercase tracking-wide">{formatRoleLabel(role)} Portal</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight">MDash React</div>
+            <div className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 uppercase tracking-widest mt-0.5">{formatRoleLabel(role)} Portal</div>
           </div>
         </div>
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1 erp-scroll-thin">
+        <nav className="flex-1 overflow-y-auto p-4 space-y-0.5 erp-scroll-thin">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink key={item.to} to={item.to} className={linkClass}>
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className={iconClass} />
                 <span className="flex-1 truncate">{item.label}</span>
               </NavLink>
             );
           })}
         </nav>
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80">
+        <div className="p-4 border-t border-slate-200/60 dark:border-slate-800/60 bg-gradient-to-t from-slate-50/80 dark:from-slate-900/80 to-transparent">
           <a
             href={`${user?.portal_prefix || '/access/operations'}/index`}
-            className="flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
+            className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 hover:text-slate-900 dark:hover:text-slate-200 transition-all duration-200 shadow-sm hover:shadow-md"
           >
             <ExternalLink className="w-3.5 h-3.5" /> Open Legacy PHP View
           </a>
@@ -160,26 +165,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-slate-900/50 dark:bg-slate-950/75" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 h-full shadow-2xl flex flex-col z-10">
-            <div className="px-4 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <img src="/pics/mgp-clear.png" alt="MGP" className="w-8 h-8 rounded object-contain bg-slate-100 dark:bg-white/95 p-0.5" />
+          <div className="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200/60 dark:border-slate-800/60 h-full shadow-2xl flex flex-col z-10">
+            <div className="px-5 py-5 border-b border-slate-200/60 dark:border-slate-800/60 flex items-center justify-between bg-gradient-to-b from-white dark:from-slate-900 to-slate-50/50 dark:to-slate-900/50">
+              <div className="flex items-center gap-3">
+                <div className="relative">
+                  <img src="/pics/mgp-clear.png" alt="MGP" className="w-9 h-9 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm" />
+                  <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-brand-500 rounded-full border-2 border-white dark:border-slate-900" />
+                </div>
                 <div>
-                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">MDash React</div>
-                  <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-400">{formatRoleLabel(role)}</div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">MDash React</div>
+                  <div className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 uppercase tracking-widest mt-0.5">{formatRoleLabel(role)}</div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 aria-label="Close menu"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+            <nav className="flex-1 overflow-y-auto p-4 space-y-0.5">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -189,14 +197,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     onClick={() => setMobileOpen(false)}
                     className={linkClass}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
+                    <Icon className={iconClass} />
                     <span className="flex-1">{item.label}</span>
                   </NavLink>
                 );
               })}
             </nav>
-            <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-0.5">
+            <div className="p-4 border-t border-slate-200/60 dark:border-slate-800/60 bg-gradient-to-t from-slate-50/80 dark:from-slate-900/80 to-transparent space-y-3">
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 px-1">
                 Appearance
               </div>
               <ThemeSwitcher variant="segmented" />
