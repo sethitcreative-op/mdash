@@ -100,7 +100,7 @@ async function coreRequest<T = any>(
       if (/^(?:<!doctype\s+html|<html[\s>])/i.test(cleaned)) {
         throw new ApiError('Server returned HTML instead of JSON. Please verify the PHP API backend is reachable.', res.status, data);
       }
-      throw new ApiError('Unexpected non-JSON response from server.', res.status, data);
+      throw new ApiError(`Unexpected non-JSON response from server: ${cleaned.slice(0, 300)}`, res.status, data);
     }
 
     return data as T;

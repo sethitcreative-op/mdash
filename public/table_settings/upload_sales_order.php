@@ -1,5 +1,5 @@
 <?php
-require_once dirname(__DIR__, 2) . '/backend/bootstrap/app.php';
+require_once (is_file(dirname(__DIR__) . '/backend/bootstrap/app.php') ? dirname(__DIR__) . '/backend/bootstrap/app.php' : dirname(__DIR__, 2) . '/backend/bootstrap/app.php');
 ini_set('display_errors', 0);
 error_reporting(0);
 

@@ -50,7 +50,7 @@ DirectoryIndex index.php index.html
     RewriteRule ^(.+)$ /$1.php [QSA,L]
 
     # Serve React SPA at root for all frontend routes (excluding backend & static asset prefixes)
-    RewriteCond %{REQUEST_URI} !^/(api|table_settings|access|img|pics|dist|assets)(/|$)
+    RewriteCond %{REQUEST_URI} !^/(api|table_settings|access|backend|img|pics|dist|assets)(/|$)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule ^ /index.php [L]
