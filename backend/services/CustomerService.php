@@ -89,13 +89,16 @@ class CustomerService
         }
         unset($r);
 
+        // Get reps from the currently filtered results (not all customers)
         $repRows = Connection::fetchAll(
             $conn,
             "SELECT DISTINCT TRIM(sales_rep) AS rep_name
-             FROM customer
-             WHERE (is_deleted = 0 OR is_deleted IS NULL)
+             FROM customer c
+             {$whereSql}
                AND sales_rep IS NOT NULL AND TRIM(sales_rep) != ''
-             ORDER BY rep_name ASC"
+             ORDER BY rep_name ASC",
+            $types,
+            $params
         );
         $reps = array_values(array_map(static fn($r) => (string)$r['rep_name'], $repRows));
 

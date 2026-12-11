@@ -1015,7 +1015,16 @@ export const CustomersPage: React.FC = () => {
           open={editModal.open}
           customerId={editModal.id}
           onClose={() => setEditModal({ open: false, id: 0 })}
-          onSaved={() => {
+          onSaved={(_saved) => {
+            // If creating a new customer (id was 0), reset filters and page to show the new customer
+            if (editModal.id === 0) {
+              setQ('');
+              setStatus('All');
+              setStage('All');
+              setRep('All');
+              setPage(1);
+              setColFilters(EMPTY_COL_FILTERS);
+            }
             loadList();
             if (detailId > 0) loadDetail(detailId);
           }}
