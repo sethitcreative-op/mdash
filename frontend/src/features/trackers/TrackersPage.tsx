@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Building2,
   Calendar,
@@ -9,6 +9,7 @@ import {
   CreditCard,
   DollarSign,
   Download,
+  ExternalLink,
   Eye,
   FileDown,
   FileSpreadsheet,
@@ -183,7 +184,20 @@ export const TrackersPage: React.FC = () => {
     setSearchParams({ tab: t }, { replace: true });
   };
 
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => searchParams.get('q') || '');
+
+  useEffect(() => {
+    const qp = searchParams.get('q') || '';
+    const tp = searchParams.get('tab') as TabKey | null;
+    if (tp && TABS_ORDER.includes(tp) && tp !== tab) {
+      setTabState(tp);
+    }
+    if (qp) {
+      setPage(1);
+      setQ(qp);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'processed'>('all');
@@ -457,6 +471,9 @@ export const TrackersPage: React.FC = () => {
     setStartDate('');
     setEndDate('');
     setPtFilter('all');
+    if (searchParams.get('q')) {
+      setSearchParams({ tab }, { replace: true });
+    }
   };
 
   const renderSkeletonRows = (colCount: number) =>
@@ -732,7 +749,18 @@ export const TrackersPage: React.FC = () => {
                           </td>
                           <td>
                             {r.inv_no ? (
-                              <span className="cust-no-chip cust-mono">{r.inv_no}</span>
+                              r.erp_invoice_id > 0 ? (
+                                <Link
+                                  to={r.erp_invoice_url || `/erp?view=edit_invoice&invoice_id=${r.erp_invoice_id}`}
+                                  className="cust-no-chip cust-mono trk-erp-link"
+                                  title={`Open ${r.inv_no} in OneUp ERP${r.erp_source_so_code ? ` (Source SO: ${r.erp_source_so_code})` : ''}`}
+                                >
+                                  <span>{r.inv_no}</span>
+                                  <ExternalLink className="trk-erp-link__icon" aria-hidden="true" />
+                                </Link>
+                              ) : (
+                                <span className="cust-no-chip cust-mono">{r.inv_no}</span>
+                              )
                             ) : (
                               <span className="cust-empty-dash">—</span>
                             )}
@@ -795,7 +823,7 @@ export const TrackersPage: React.FC = () => {
                                     target="_blank"
                                     rel="noreferrer"
                                     className="cust-icon-btn"
-                                    title="View invoice PDF"
+                                    title={r.erp_invoice_id > 0 ? 'View OneUp ERP invoice PDF' : 'View invoice PDF'}
                                     aria-label={`View PDF for invoice ${r.inv_no || ''}`}
                                   >
                                     <Eye />
@@ -804,7 +832,7 @@ export const TrackersPage: React.FC = () => {
                                     href={r.invoice_download_url || r.invoice_view_url}
                                     download
                                     className="cust-icon-btn cust-icon-btn--teal"
-                                    title="Download invoice PDF"
+                                    title={r.erp_invoice_id > 0 ? 'Download OneUp ERP invoice PDF' : 'Download invoice PDF'}
                                     aria-label={`Download PDF for invoice ${r.inv_no || ''}`}
                                   >
                                     <FileDown />
@@ -1139,6 +1167,25 @@ export const TrackersPage: React.FC = () => {
           }
         >
           <form id="mt-entry-form" onSubmit={saveMainTracker}>
+            {mtModal.row?.erp_invoice_id > 0 && (
+              <div className="cust-info-banner mb-3">
+                <Receipt className="w-4 h-4 shrink-0" />
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full text-sm">
+                  <span>
+                    Linked to OneUp ERP Invoice <strong>{mtModal.row.erp_invoice_no || mtModal.row.inv_no}</strong>
+                    {mtModal.row.erp_invoice_status ? ` (${mtModal.row.erp_invoice_status})` : ''}. Updating Payment Status here syncs back to OneUp ERP.
+                  </span>
+                  <Link
+                    to={mtModal.row.erp_invoice_url || `/erp?view=edit_invoice&invoice_id=${mtModal.row.erp_invoice_id}`}
+                    onClick={() => setMtModal({ open: false, row: null })}
+                    className="cust-btn cust-btn--secondary cust-btn--sm"
+                  >
+                    <ExternalLink />
+                    <span>Open in OneUp ERP</span>
+                  </Link>
+                </div>
+              </div>
+            )}
             <p className="cust-modal-section-label">Invoice &amp; customer details</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>

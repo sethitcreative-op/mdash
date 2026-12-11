@@ -93,6 +93,15 @@ try {
     $stmt2->close();
 
     // ---------------------------------------------------------
+    // STEP 3B: SYNC ONEUP ERP INVOICE STATUS
+    // ---------------------------------------------------------
+    try {
+        \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $real_invoice_no, $new_status, (int)$customer_id);
+    } catch (\Throwable $e) {
+        error_log('update_invoice_status ERP sync skipped: ' . $e->getMessage());
+    }
+
+    // ---------------------------------------------------------
     // STEP 4: LOGGING
     // ---------------------------------------------------------
     $full_name = $_SESSION['full_name'] ?? 'Unknown User';

@@ -630,6 +630,7 @@ ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `deleted_at` datetime DEFAULT NU
 ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `sales_rep` varchar(255) DEFAULT NULL;
 ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `payment_terms_days` int(11) DEFAULT NULL;
 ALTER TABLE `customer` ADD COLUMN IF NOT EXISTS `payment_terms_label` varchar(50) DEFAULT NULL;
+ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `erp_invoice_id` INT NULL AFTER `mgptracker_id`;
 ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `uploaded_by` varchar(255) DEFAULT NULL;
 ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `tracking_number` varchar(255) DEFAULT NULL;
 ALTER TABLE `mgp_maintracker` ADD COLUMN IF NOT EXISTS `is_deleted` tinyint(1) NOT NULL DEFAULT 0;

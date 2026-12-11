@@ -253,9 +253,11 @@ if ($id > 0) {
         }
 
         // 3. Perform the actual Save/Update
-$paid_statuses = ['PAID', 'WEBSITE PAID', 'PAYLINK PAID'];
+$paid_statuses = ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED'];
+$cancel_statuses = ['CANCELLED', 'CANCELED'];
 $should_update_invoice = false;
-if (in_array($new['status'], $paid_statuses)) {
+$statusUpperNorm = strtoupper(trim((string)$new['status']));
+if (in_array($statusUpperNorm, array_merge($paid_statuses, $cancel_statuses), true)) {
     $should_update_invoice = true;
     // Do NOT overwrite status — keep whatever the user selected
 }
@@ -329,12 +331,35 @@ if (in_array($new['status'], $paid_statuses)) {
                 }
             }
 
-            // Handle Invoice status updates (Existing logic)
+            // Handle Invoice status updates (Existing logic + OneUp ERP sync)
 if ($should_update_invoice && !empty($new['inv_number'])) {
-    $upTracker = $conn->prepare("UPDATE mgp_maintracker SET payment_status = ? WHERE TRIM(inv_no) = ?");
-    $upTracker->bind_param("ss", $new['status'], $new['inv_number']); $upTracker->execute();
-    $upInvoice = $conn->prepare("UPDATE invoice SET status = ? WHERE TRIM(invoice_no) = ?");
-    $upInvoice->bind_param("ss", $new['status'], $new['inv_number']); $upInvoice->execute();
+    $normProcInv = \Mdash\Services\ErpService::normalizeInvoiceNoKey($new['inv_number']);
+    $rawProcInv = trim((string)$new['inv_number']);
+    $bareProcInv = ltrim($rawProcInv, "# \t");
+    $candList = array_values(array_unique(array_filter([$rawProcInv, $normProcInv, '#' . $normProcInv, $bareProcInv, '#' . $bareProcInv])));
+    if (!empty($candList)) {
+        $ph = implode(', ', array_fill(0, count($candList), '?'));
+        $tStr = 's' . str_repeat('s', count($candList));
+        $paramsList = array_merge([$new['status']], $candList);
+
+        $upTracker = $conn->prepare("UPDATE mgp_maintracker SET payment_status = ? WHERE (is_deleted = 0 OR is_deleted IS NULL) AND TRIM(inv_no) IN ({$ph})");
+        if ($upTracker) {
+            $upTracker->bind_param($tStr, ...$paramsList);
+            $upTracker->execute();
+            $upTracker->close();
+        }
+        $upInvoice = $conn->prepare("UPDATE invoice SET status = ? WHERE is_deleted = 0 AND TRIM(invoice_no) IN ({$ph})");
+        if ($upInvoice) {
+            $upInvoice->bind_param($tStr, ...$paramsList);
+            $upInvoice->execute();
+            $upInvoice->close();
+        }
+    }
+    try {
+        \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $new['inv_number'], $new['status'], (int)($custId ?? 0));
+    } catch (\Throwable $e) {
+        error_log('fetch_process_tracker ERP sync skipped: ' . $e->getMessage());
+    }
 }
             echo json_encode(['success' => true, 'message' => 'Saved and Logged successfully']);
         } else {

@@ -212,10 +212,24 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
         json_response(['status' => 'error', 'message' => 'Missing required fields.'], 400);
     }
 
+    \Mdash\Services\ErpService::ensureTrackerLinkSchema($conn);
+
+    $resolvedCustomerId = 0;
+    if ($custStmt = @$conn->prepare("SELECT customer_id FROM customer WHERE UPPER(TRIM(customer_name)) = UPPER(TRIM(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1")) {
+        $custStmt->bind_param('s', $account_name);
+        if ($custStmt->execute()) {
+            $cRow = $custStmt->get_result()->fetch_assoc();
+            if ($cRow) {
+                $resolvedCustomerId = (int)$cRow['customer_id'];
+            }
+        }
+        $custStmt->close();
+    }
+
     $stmt = $conn->prepare("
         INSERT INTO mgp_maintracker
         (customerID, date, account_name, inv_no, total_amount, payment_status, delivery_status, tracking_number, notes, uploaded_by)
-        VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
     if (!$stmt) {
         error_log('update_tracker add prepare failed: ' . $conn->error);
@@ -223,7 +237,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
     }
 
     $stmt->bind_param(
-        'sssdsssss',
+        'isssdsssss',
+        $resolvedCustomerId,
         $date,
         $account_name,
         $inv_no,
@@ -243,6 +258,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
 
     $new_id = (int)$conn->insert_id;
     $stmt->close();
+
+    try {
+        \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $inv_no, $payment_status, $resolvedCustomerId, 0, $new_id);
+    } catch (\Throwable $e) {
+        error_log('update_tracker add ERP sync skipped: ' . $e->getMessage());
+    }
 
     $uName = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'));
     $log_desc = "{$uName} CREATED NEW ENTRY FOR " . strtoupper($account_name) . ": INV# {$inv_no}";
@@ -383,6 +404,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $stmt->close();
 
+    $erpSync = null;
+    if (strtoupper(trim((string)($old['payment_status'] ?? ''))) !== strtoupper(trim($payment_status))) {
+        try {
+            $erpSync = \Mdash\Services\ErpService::syncInvoiceStatusFromTracker(
+                $conn,
+                $inv_no,
+                $payment_status,
+                (int)($old['customerID'] ?? 0),
+                (int)($old['erp_invoice_id'] ?? 0),
+                $id
+            );
+        } catch (\Throwable $e) {
+            error_log('update_tracker ERP sync skipped: ' . $e->getMessage());
+        }
+    }
+
     if (!empty($diffs)) {
         $log_desc = "{$user_name} UPDATED invoice {$invoice} for {$pName} - " . implode(', ', $diffs);
 
@@ -401,7 +438,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    json_response(['status' => 'success', 'message' => 'Record updated successfully.']);
+    json_response([
+        'status'     => 'success',
+        'message'    => 'Record updated successfully.',
+        'erp_synced' => !empty($erpSync['changed']),
+    ]);
 }
 
 json_response(['status' => 'error', 'message' => 'Invalid request.'], 400);

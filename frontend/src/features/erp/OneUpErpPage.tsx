@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   MessageSquare,
@@ -27,6 +27,7 @@ import {
   FileText,
   Send,
   ShieldCheck,
+  Truck,
   X,
   XCircle,
   ChevronDown,
@@ -106,11 +107,16 @@ export const OneUpErpPage: React.FC = () => {
   }, []);
   const [view, setViewState] = useState<ErpView>(initialView);
 
+  const loadedUrlInvIdRef = useRef(0);
+
   const setView = useCallback(
     (next: ErpView) => {
       if (!canPurchasing && isPurchasingView(next)) {
         notify('Purchase Orders, Receiving Notes, and Vendors are restricted from Sales Agents.', 'warning');
         return;
+      }
+      if (next !== 'edit_invoice') {
+        loadedUrlInvIdRef.current = 0;
       }
       setViewState(next);
       setSearchParams({ view: next }, { replace: true });
@@ -228,6 +234,8 @@ export const OneUpErpPage: React.FC = () => {
   const [invItems, setInvItems] = useState<ErpLineItem[]>([]);
   const [invVerifiedByName, setInvVerifiedByName] = useState('');
   const [invVerifiedAt, setInvVerifiedAt] = useState('');
+  const [invTrackerId, setInvTrackerId] = useState(0);
+  const [invTrackerUrl, setInvTrackerUrl] = useState('');
 
   // Purchase Order Editor State
   const [poId, setPoId] = useState(0);
@@ -496,8 +504,9 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const openInvoiceDetail = async (id: number) => {
+  const openInvoiceDetail = useCallback(async (id: number, updateUrl = true) => {
     try {
+      loadedUrlInvIdRef.current = id;
       const [custRes, invRes] = await Promise.all([
         erpService.listCustomers('', 'All'),
         erpService.getInvoiceDetail(id),
@@ -505,7 +514,8 @@ export const OneUpErpPage: React.FC = () => {
       setCustomers(custRes?.data || []);
       const d = invRes?.data;
       if (!d) return;
-      setInvId(Number(d.invoice_id || d.erp_invoice_id));
+      const resolvedId = Number(d.invoice_id || d.erp_invoice_id);
+      setInvId(resolvedId);
       setInvNo(d.invoice_no || 'CINV');
       setInvCustomerId(Number(d.customer_id) || '');
       setInvSourceSoCode(d.source_so_code || '');
@@ -519,11 +529,28 @@ export const OneUpErpPage: React.FC = () => {
       setInvItems(d.items || []);
       setInvVerifiedByName(d.verified_by_name || '');
       setInvVerifiedAt(d.verified_at || '');
-      setView('edit_invoice');
+      setInvTrackerId(Number(d.tracker_id || 0));
+      setInvTrackerUrl(d.tracker_url || '');
+      setViewState('edit_invoice');
+      if (updateUrl && resolvedId > 0) {
+        setSearchParams({ view: 'edit_invoice', invoice_id: String(resolvedId) }, { replace: true });
+      }
     } catch (err: any) {
+      loadedUrlInvIdRef.current = 0;
       notify(err?.message || 'Unable to load invoice.', 'error');
+      setView('invoices');
     }
-  };
+  }, [notify, setSearchParams]);
+
+  useEffect(() => {
+    const viewParam = searchParams.get('view') as ErpView | null;
+    const rawInvParam = Number(searchParams.get('invoice_id') || searchParams.get('id') || 0);
+    if (viewParam === 'edit_invoice' && rawInvParam > 0 && loadedUrlInvIdRef.current !== rawInvParam) {
+      openInvoiceDetail(rawInvParam, false);
+    } else if (viewParam === 'edit_invoice' && rawInvParam <= 0 && invId <= 0) {
+      setView('invoices');
+    }
+  }, [searchParams, invId, openInvoiceDetail, setView]);
 
   const handleCustomerSelectChange = async (cid: number, force = false) => {
     setSoCustomerId(cid);
@@ -2548,6 +2575,16 @@ export const OneUpErpPage: React.FC = () => {
                                 >
                                   {canConvert ? <Pencil /> : <Eye />}
                                 </button>
+                                {Number(r.tracker_id || 0) > 0 && (
+                                  <Link
+                                    to={r.tracker_url || `/trackers?tab=all&q=${encodeURIComponent(r.invoice_no || '')}`}
+                                    className="cust-icon-btn"
+                                    title="View in Main Tracker"
+                                    aria-label={`View ${r.invoice_no || ''} in Main Tracker`}
+                                  >
+                                    <Truck />
+                                  </Link>
+                                )}
                                 <a
                                   href={r.view_url || erpService.documentPdfUrl('inv', r.invoice_id, false)}
                                   target="_blank"
@@ -2604,6 +2641,14 @@ export const OneUpErpPage: React.FC = () => {
                   {invSourceSoCode && <span className="cust-no-chip">SO: {invSourceSoCode}</span>}
                 </div>
                 <div className="cust-card-head__right">
+                  {invTrackerId > 0 && (
+                    <Link
+                      to={invTrackerUrl || `/trackers?tab=all&q=${encodeURIComponent(invNo)}`}
+                      className="cust-btn cust-btn--secondary"
+                    >
+                      <Truck /> View in Tracker
+                    </Link>
+                  )}
                   {invId > 0 && (
                     <>
                       <a
@@ -3683,7 +3728,11 @@ export const OneUpErpPage: React.FC = () => {
             onClose={() => setConvertModalOpen(false)}
             onConverted={() => {
               loadSummary();
-              setView('invoices');
+              if (view === 'invoices') {
+                loadInvoices();
+              } else {
+                setView('invoices');
+              }
             }}
           />
         )}
