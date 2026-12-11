@@ -79,6 +79,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $deleteStmt->execute();
         $debugLog[] = "\n✅ Tracker deleted: {$deleteStmt->affected_rows} row(s)";
         $deleteStmt->close();
+
+        if (\Mdash\Database\Connection::tableExists($conn, 'erp_invoices') && \Mdash\Database\Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')) {
+            $linkedErp = \Mdash\Database\Connection::fetchOne(
+                $conn,
+                'SELECT erp_invoice_id, source_so_id, amount_paid, credit_applied FROM erp_invoices WHERE main_tracker_id = ? LIMIT 1',
+                'i',
+                [$tracker_id]
+            );
+            if ($linkedErp) {
+                $eid = (int)$linkedErp['erp_invoice_id'];
+                $hasSo = !empty($linkedErp['source_so_id']);
+                $hasPaid = ((float)($linkedErp['amount_paid'] ?? 0) > 0.004) || ((float)($linkedErp['credit_applied'] ?? 0) > 0.004);
+                $hasItems = \Mdash\Database\Connection::tableExists($conn, 'erp_invoice_items')
+                    && (bool)\Mdash\Database\Connection::fetchOne($conn, 'SELECT 1 FROM erp_invoice_items WHERE erp_invoice_id = ? LIMIT 1', 'i', [$eid]);
+                if (!$hasSo && !$hasPaid && !$hasItems) {
+                    \Mdash\Database\Connection::execute($conn, 'DELETE FROM erp_invoices WHERE erp_invoice_id = ?', 'i', [$eid]);
+                } else {
+                    \Mdash\Database\Connection::execute($conn, 'UPDATE erp_invoices SET main_tracker_id = NULL WHERE erp_invoice_id = ?', 'i', [$eid]);
+                }
+            }
+        }
         
         // =========================================================
         // STEP 3: FIND MATCHING INVOICES (EXACT MATCH REQUIRED)

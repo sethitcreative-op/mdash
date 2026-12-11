@@ -299,6 +299,8 @@ export const OneUpErpPage: React.FC = () => {
   const [invVerifiedAt, setInvVerifiedAt] = useState('');
   const [invTrackerId, setInvTrackerId] = useState(0);
   const [invTrackerUrl, setInvTrackerUrl] = useState('');
+  const [invViewUrl, setInvViewUrl] = useState('');
+  const [invDownloadUrl, setInvDownloadUrl] = useState('');
 
   // Purchase Order Editor State
   const [poId, setPoId] = useState(0);
@@ -597,6 +599,8 @@ export const OneUpErpPage: React.FC = () => {
       setInvVerifiedAt(d.verified_at || '');
       setInvTrackerId(Number(d.tracker_id || 0));
       setInvTrackerUrl(d.tracker_url || '');
+      setInvViewUrl(d.view_url || '');
+      setInvDownloadUrl(d.download_url || '');
       setInvDetailMeta({
         amountPaid: Number(d.amount_paid || 0),
         creditApplied: Number(d.credit_applied || 0),
@@ -2646,7 +2650,7 @@ export const OneUpErpPage: React.FC = () => {
                     <p className="cust-card-sub">
                       {isAgent
                         ? 'Verified customer invoices (read-only view & PDF download)'
-                        : 'Converted sales order invoices, line-item editing & billing status ledger'}
+                        : 'Sales order & Main Tracker invoices, line-item editing & billing status ledger'}
                     </p>
                   </div>
                   <span className="cust-count-pill">{invRows.length} invoices</span>
@@ -2729,6 +2733,8 @@ export const OneUpErpPage: React.FC = () => {
                             <td>
                               {r.source_so_code ? (
                                 <span className="cust-no-chip">{r.source_so_code}</span>
+                              ) : Number(r.tracker_id || 0) > 0 ? (
+                                <span className="cust-status-pill cust-status-pill--info">Tracker</span>
                               ) : (
                                 <span className="cust-status-pill cust-status-pill--unset">Direct</span>
                               )}
@@ -2843,7 +2849,7 @@ export const OneUpErpPage: React.FC = () => {
                   {invId > 0 && (
                     <>
                       <a
-                        href={erpService.documentPdfUrl('inv', invId, false)}
+                        href={invViewUrl || erpService.documentPdfUrl('inv', invId, false)}
                         target="_blank"
                         rel="noreferrer"
                         className="cust-btn cust-btn--secondary"
@@ -2851,7 +2857,7 @@ export const OneUpErpPage: React.FC = () => {
                         <FileText /> View PDF
                       </a>
                       <a
-                        href={erpService.documentPdfUrl('inv', invId, true)}
+                        href={invDownloadUrl || erpService.documentPdfUrl('inv', invId, true)}
                         download
                         className="cust-btn cust-btn--export"
                       >

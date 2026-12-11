@@ -586,6 +586,14 @@ try {
         );
     }
 
+    if (!empty($tracker_id)) {
+        try {
+            \Mdash\Services\InvoiceSyncService::syncTrackerRowToErp($conn, (int)$tracker_id);
+        } catch (\Throwable $syncErr) {
+            error_log('save_invoice ERP sync skipped: ' . $syncErr->getMessage());
+        }
+    }
+
     $notif_title = "New Invoice Uploaded";
     $notif_message = "{$assigned_to} uploaded invoice {$dbInvoiceNumber} for {$dbPharmacyName}. Amount: $" . number_format($totalAmount, 2);
     $notif_link = "/access/receivable/mgp_maintracker.php";

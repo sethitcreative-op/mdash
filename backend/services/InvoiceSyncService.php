@@ -168,6 +168,8 @@ class InvoiceSyncService
         ];
 
         $needsMigration = !Connection::columnExists($conn, 'erp_invoices', 'balance_due')
+            || !Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
+            || (Connection::tableExists($conn, 'mgp_maintracker') && !Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id'))
             || !Connection::tableExists($conn, 'erp_credit_memo_applications')
             || !Connection::tableExists($conn, 'erp_expenses')
             || !Connection::tableExists($conn, 'erp_cash_adjustments')
@@ -973,5 +975,496 @@ class InvoiceSyncService
         }
 
         return ['erp_invoice_id' => $erpInvoiceId, 'status' => 'Cancelled'];
+    }
+
+    /**
+     * Checks whether a Main Tracker inv_no represents a real invoice rather than a placeholder or Sales Order ref.
+     */
+    public static function isSyncableTrackerInvoiceNo(string $invNo): bool
+    {
+        $clean = strtoupper(trim($invNo));
+        if ($clean === '' || in_array($clean, ['PENDING', 'N/A', 'NA', '0', 'NONE', '-', '--'], true)) {
+            return false;
+        }
+        if (strpos($clean, '#SORD') === 0 || strpos($clean, 'SORD-') === 0) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Maps Main Tracker payment_status and settlement figures into erp_invoices state.
+     *
+     * @return array{status:string,amount_paid:float,credit_applied:float,balance_due:float,is_verified:int}
+     */
+    public static function mapTrackerStatusToErpState(
+        string $paymentStatus,
+        float $totalAmount,
+        float $amountPaid = 0.0,
+        float $creditApplied = 0.0
+    ): array {
+        $upper = strtoupper(trim($paymentStatus));
+        $total = max(0.0, round($totalAmount, 2));
+        $paid = max(0.0, round($amountPaid, 2));
+        $cred = max(0.0, round($creditApplied, 2));
+
+        if ($upper === 'DRAFT') {
+            return [
+                'status'         => 'Draft',
+                'amount_paid'    => 0.0,
+                'credit_applied' => 0.0,
+                'balance_due'    => $total,
+                'is_verified'    => 0,
+            ];
+        }
+
+        if (strpos($upper, 'CANCEL') !== false) {
+            return [
+                'status'         => 'Cancelled',
+                'amount_paid'    => $paid,
+                'credit_applied' => $cred,
+                'balance_due'    => 0.0,
+                'is_verified'    => 1,
+            ];
+        }
+
+        $paidStatuses = ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED', 'COLLECTED'];
+        $settled = round($paid + $cred, 2);
+        if (in_array($upper, $paidStatuses, true) || ($total > 0.004 && $settled >= $total - 0.004)) {
+            if ($settled <= 0.004 && $total > 0.004) {
+                $paid = $total;
+            }
+            return [
+                'status'         => 'Paid',
+                'amount_paid'    => $paid,
+                'credit_applied' => $cred,
+                'balance_due'    => 0.0,
+                'is_verified'    => 1,
+            ];
+        }
+
+        return [
+            'status'         => 'Unpaid',
+            'amount_paid'    => $paid,
+            'credit_applied' => $cred,
+            'balance_due'    => max(0.0, round($total - $paid - $cred, 2)),
+            'is_verified'    => 1,
+        ];
+    }
+
+    /**
+     * Backfills Main Tracker invoices missing from OneUp ERP `erp_invoices` without overwriting Tracker statuses.
+     */
+    public static function syncMissingTrackerInvoicesToErp(mysqli $conn, string $searchQ = '', int $limit = 500): int
+    {
+        static $didFullSweep = false;
+        $cleanQ = trim($searchQ);
+        if ($cleanQ === '' && $didFullSweep) {
+            return 0;
+        }
+
+        self::ensureAccountingSchema($conn);
+        if (!Connection::tableExists($conn, 'erp_invoices') || !Connection::tableExists($conn, 'mgp_maintracker')) {
+            return 0;
+        }
+        if ($cleanQ === '') {
+            $didFullSweep = true;
+        }
+
+        $hasMtErpCol = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id');
+        if (!$hasMtErpCol) {
+            return 0;
+        }
+
+        $limit = max(1, min(1000, $limit));
+        $optMtCols = [];
+        $hasMtDue = Connection::columnExists($conn, 'mgp_maintracker', 'due_date');
+        $hasMtTerms = Connection::columnExists($conn, 'mgp_maintracker', 'terms_label_applied');
+        $hasMtDays = Connection::columnExists($conn, 'mgp_maintracker', 'terms_days_applied');
+        $hasMtPaid = Connection::columnExists($conn, 'mgp_maintracker', 'amount_paid');
+        $hasMtCred = Connection::columnExists($conn, 'mgp_maintracker', 'credit_applied');
+
+        $optMtCols[] = $hasMtDue ? 'due_date' : 'NULL AS due_date';
+        $optMtCols[] = $hasMtTerms ? 'terms_label_applied' : 'NULL AS terms_label_applied';
+        $optMtCols[] = $hasMtDays ? 'terms_days_applied' : 'NULL AS terms_days_applied';
+        $optMtCols[] = $hasMtPaid ? 'amount_paid' : '0.00 AS amount_paid';
+        $optMtCols[] = $hasMtCred ? 'credit_applied' : '0.00 AS credit_applied';
+        $optSelect = implode(', ', $optMtCols);
+
+        $where = [
+            '(is_deleted = 0 OR is_deleted IS NULL)',
+            '(erp_invoice_id IS NULL OR erp_invoice_id = 0)',
+            "TRIM(COALESCE(inv_no, '')) != ''",
+            "UPPER(TRIM(inv_no)) NOT IN ('PENDING', 'N/A', 'NA', '0', 'NONE', '-', '--')",
+            "UPPER(TRIM(inv_no)) NOT LIKE '#SORD%'",
+            "UPPER(TRIM(inv_no)) NOT LIKE 'SORD-%'",
+        ];
+        $types = '';
+        $params = [];
+        if ($cleanQ !== '') {
+            $like = '%' . $cleanQ . '%';
+            $where[] = '(inv_no LIKE ? OR account_name LIKE ?)';
+            $types .= 'ss';
+            array_push($params, $like, $like);
+        }
+        $params[] = $limit;
+        $types .= 'i';
+
+        $whereSql = implode(' AND ', $where);
+        $missingRows = Connection::fetchAll(
+            $conn,
+            "SELECT mgptracker_id, customerID, date, account_name, inv_no, total_amount, payment_status, notes, {$optSelect}
+             FROM mgp_maintracker
+             WHERE {$whereSql}
+             ORDER BY COALESCE(NULLIF(DATE(date), '0000-00-00'), '1970-01-01') DESC, mgptracker_id DESC
+             LIMIT ?",
+            $types,
+            $params
+        );
+
+        if (empty($missingRows)) {
+            return 0;
+        }
+
+        // Preload customers & existing erp_invoices for O(1) lookup without N+1 queries
+        $custById = [];
+        $custByName = [];
+        $hasCustTerms = Connection::columnExists($conn, 'customer', 'payment_terms_label');
+        $hasCustDays = Connection::columnExists($conn, 'customer', 'payment_terms_days');
+        $cTermsSel = $hasCustTerms ? 'payment_terms_label' : "'NET 30' AS payment_terms_label";
+        $cDaysSel = $hasCustDays ? 'payment_terms_days' : '30 AS payment_terms_days';
+        foreach (Connection::fetchAll(
+            $conn,
+            "SELECT customer_id, customer_name, is_deleted, {$cTermsSel}, {$cDaysSel} FROM customer"
+        ) as $cRow) {
+            $cid = (int)$cRow['customer_id'];
+            $custById[$cid] = $cRow;
+            $cKey = strtoupper(trim((string)($cRow['customer_name'] ?? '')));
+            if ($cKey !== '' && (!isset($custByName[$cKey]) || empty($cRow['is_deleted']))) {
+                $custByName[$cKey] = $cRow;
+            }
+        }
+
+        $hasInvMainTracker = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id');
+        $mtColSel = $hasInvMainTracker ? 'main_tracker_id' : '0 AS main_tracker_id';
+        $erpByExact = [];
+        $erpByNorm = [];
+        $erpByTrackerId = [];
+        foreach (Connection::fetchAll(
+            $conn,
+            "SELECT erp_invoice_id, invoice_no, customer_id, {$mtColSel} FROM erp_invoices"
+        ) as $eRow) {
+            $eid = (int)$eRow['erp_invoice_id'];
+            $exact = strtoupper(trim((string)($eRow['invoice_no'] ?? '')));
+            $norm = ErpService::normalizeInvoiceNoKey($exact);
+            if ($exact !== '') {
+                $erpByExact[$exact] = $eRow;
+            }
+            if ($norm !== '') {
+                $erpByNorm[$norm][] = $eRow;
+            }
+            $emtid = (int)($eRow['main_tracker_id'] ?? 0);
+            if ($emtid > 0) {
+                $erpByTrackerId[$emtid] = $eRow;
+            }
+        }
+
+        $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasInvBal = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+
+        $syncedCount = 0;
+        foreach ($missingRows as $mt) {
+            $mtId = (int)$mt['mgptracker_id'];
+            $rawInvNo = trim((string)($mt['inv_no'] ?? ''));
+            if (!self::isSyncableTrackerInvoiceNo($rawInvNo)) {
+                continue;
+            }
+            $normKey = ErpService::normalizeInvoiceNoKey($rawInvNo);
+            if ($normKey === '') {
+                continue;
+            }
+
+            $custId = (int)($mt['customerID'] ?? 0);
+            $accUpper = strtoupper(trim((string)($mt['account_name'] ?? '')));
+            $custMeta = ($custId > 0 && isset($custById[$custId]))
+                ? $custById[$custId]
+                : ($accUpper !== '' ? ($custByName[$accUpper] ?? null) : null);
+            if ($custId <= 0 && $custMeta) {
+                $custId = (int)$custMeta['customer_id'];
+            }
+
+            // Look for an already-existing matching erp_invoices row
+            $matchedErp = $erpByTrackerId[$mtId] ?? null;
+            if (!$matchedErp && isset($erpByNorm[$normKey])) {
+                foreach ($erpByNorm[$normKey] as $cand) {
+                    $cCustId = (int)$cand['customer_id'];
+                    if ($cCustId === $custId || $custId === 0 || $cCustId === 0) {
+                        $matchedErp = $cand;
+                        break;
+                    }
+                }
+            }
+
+            if ($matchedErp) {
+                $linkedId = (int)$matchedErp['erp_invoice_id'];
+                Connection::execute(
+                    $conn,
+                    'UPDATE mgp_maintracker SET erp_invoice_id = ? WHERE mgptracker_id = ?',
+                    'ii',
+                    [$linkedId, $mtId]
+                );
+                if ($hasInvMainTracker && empty($matchedErp['main_tracker_id'])) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_invoices SET main_tracker_id = ? WHERE erp_invoice_id = ? AND (main_tracker_id IS NULL OR main_tracker_id = 0)',
+                        'ii',
+                        [$mtId, $linkedId]
+                    );
+                }
+                $syncedCount++;
+                continue;
+            }
+
+            // Pick a unique invoice_no (disambiguate only if another customer already holds this exact invoice_no)
+            $cleanInvNo = mb_substr($rawInvNo, 0, 60);
+            $upperInvNo = strtoupper($cleanInvNo);
+            if (isset($erpByExact[$upperInvNo])) {
+                $holder = $erpByExact[$upperInvNo];
+                if ((int)$holder['customer_id'] !== $custId) {
+                    $cleanInvNo = mb_substr($rawInvNo . '-T' . $mtId, 0, 60);
+                    $upperInvNo = strtoupper($cleanInvNo);
+                }
+            }
+            if (isset($erpByExact[$upperInvNo])) {
+                continue;
+            }
+
+            $rawDate = substr(trim((string)($mt['date'] ?? '')), 0, 10);
+            $invDate = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate) && $rawDate !== '0000-00-00')
+                ? $rawDate
+                : date('Y-m-d');
+
+            $termsLabel = trim((string)($mt['terms_label_applied'] ?? ($custMeta['payment_terms_label'] ?? 'NET 30'))) ?: 'NET 30';
+            $termsDays = isset($mt['terms_days_applied']) && is_numeric($mt['terms_days_applied'])
+                ? (int)$mt['terms_days_applied']
+                : (isset($custMeta['payment_terms_days']) && is_numeric($custMeta['payment_terms_days']) ? (int)$custMeta['payment_terms_days'] : 30);
+            $termsMeta = self::resolveTermsAndDueDate($invDate, $termsLabel, $termsDays);
+
+            $rawDue = substr(trim((string)($mt['due_date'] ?? '')), 0, 10);
+            $dueDate = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDue) && $rawDue !== '0000-00-00')
+                ? $rawDue
+                : $termsMeta['due_date'];
+
+            $totalAmt = max(0.0, round((float)($mt['total_amount'] ?? 0), 2));
+            $state = self::mapTrackerStatusToErpState(
+                (string)($mt['payment_status'] ?? ''),
+                $totalAmt,
+                (float)($mt['amount_paid'] ?? 0),
+                (float)($mt['credit_applied'] ?? 0)
+            );
+            $docNote = trim((string)($mt['notes'] ?? ''));
+
+            try {
+                $newErpId = self::insertErpInvoiceFromTrackerRow($conn, [
+                    'invoice_no'     => $cleanInvNo,
+                    'customer_id'    => $custId,
+                    'main_tracker_id'=> $mtId,
+                    'invoice_date'   => $invDate,
+                    'due_date'       => $dueDate,
+                    'payment_terms'  => $termsMeta['label'],
+                    'total_amount'   => $totalAmt,
+                    'amount_paid'    => $state['amount_paid'],
+                    'credit_applied' => $state['credit_applied'],
+                    'balance_due'    => $state['balance_due'],
+                    'status'         => $state['status'],
+                    'document_note'  => $docNote,
+                    'is_verified'    => $state['is_verified'],
+                    'created_by'     => $userId,
+                ], $hasInvExt, $hasInvBal, $hasInvMainTracker);
+
+                if ($newErpId > 0) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE mgp_maintracker SET erp_invoice_id = ? WHERE mgptracker_id = ?',
+                        'ii',
+                        [$newErpId, $mtId]
+                    );
+                    $newCacheRow = [
+                        'erp_invoice_id'  => $newErpId,
+                        'invoice_no'      => $cleanInvNo,
+                        'customer_id'     => $custId,
+                        'main_tracker_id' => $mtId,
+                    ];
+                    $erpByExact[$upperInvNo] = $newCacheRow;
+                    $erpByNorm[$normKey][] = $newCacheRow;
+                    $erpByTrackerId[$mtId] = $newCacheRow;
+                    $syncedCount++;
+                }
+            } catch (\Throwable $e) {
+                error_log("syncMissingTrackerInvoicesToErp skipped tracker #{$mtId}: " . $e->getMessage());
+            }
+        }
+
+        return $syncedCount;
+    }
+
+    /**
+     * Syncs a single Main Tracker row into OneUp ERP `erp_invoices` (insert, link, or update non-SO fields).
+     */
+    public static function syncTrackerRowToErp(mysqli $conn, int $trackerId): int
+    {
+        if ($trackerId <= 0) {
+            return 0;
+        }
+        self::ensureAccountingSchema($conn);
+        if (!Connection::tableExists($conn, 'erp_invoices') || !Connection::tableExists($conn, 'mgp_maintracker')) {
+            return 0;
+        }
+
+        $mt = Connection::fetchOne(
+            $conn,
+            'SELECT * FROM mgp_maintracker WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'i',
+            [$trackerId]
+        );
+        if (!$mt || !self::isSyncableTrackerInvoiceNo((string)($mt['inv_no'] ?? ''))) {
+            return 0;
+        }
+
+        $linkedId = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id')
+            ? (int)($mt['erp_invoice_id'] ?? 0)
+            : 0;
+        $existingErp = null;
+        if ($linkedId > 0) {
+            $existingErp = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$linkedId]);
+        }
+
+        if ($existingErp) {
+            // Update Tracker-originated ERP invoices cleanly when Main Tracker edits date/total/status/note
+            $isSoOrigin = !empty($existingErp['source_so_id']);
+            if (!$isSoOrigin) {
+                $totalAmt = max(0.0, round((float)($mt['total_amount'] ?? 0), 2));
+                $paid = Connection::columnExists($conn, 'mgp_maintracker', 'amount_paid')
+                    ? round((float)($mt['amount_paid'] ?? 0), 2)
+                    : 0.0;
+                $cred = Connection::columnExists($conn, 'erp_invoices', 'credit_applied')
+                    ? round((float)($existingErp['credit_applied'] ?? 0), 2)
+                    : 0.0;
+                $state = self::mapTrackerStatusToErpState((string)($mt['payment_status'] ?? ''), $totalAmt, $paid, $cred);
+
+                $rawDate = substr(trim((string)($mt['date'] ?? '')), 0, 10);
+                $invDate = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate) && $rawDate !== '0000-00-00')
+                    ? $rawDate
+                    : (string)$existingErp['invoice_date'];
+
+                $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+                $hasNoteCol = Connection::columnExists($conn, 'erp_invoices', 'document_note');
+                $docNote = trim((string)($mt['notes'] ?? ''));
+
+                if ($hasBalCols && $hasNoteCol) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_invoices
+                         SET invoice_date = ?, subtotal = ?, total_amount = ?, amount_paid = ?, balance_due = ?, status = ?, document_note = ?
+                         WHERE erp_invoice_id = ?',
+                        'sddddssi',
+                        [$invDate, $totalAmt, $totalAmt, $state['amount_paid'], $state['balance_due'], $state['status'], $docNote, (int)$existingErp['erp_invoice_id']]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_invoices SET invoice_date = ?, subtotal = ?, total_amount = ?, status = ? WHERE erp_invoice_id = ?',
+                        'sddsi',
+                        [$invDate, $totalAmt, $totalAmt, $state['status'], (int)$existingErp['erp_invoice_id']]
+                    );
+                }
+            }
+            return (int)$existingErp['erp_invoice_id'];
+        }
+
+        // Not linked yet: run targeted backfill matching inv_no
+        $invNo = trim((string)$mt['inv_no']);
+        self::syncMissingTrackerInvoicesToErp($conn, $invNo, 50);
+        if (Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id')) {
+            $refreshed = Connection::fetchOne($conn, 'SELECT erp_invoice_id FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1', 'i', [$trackerId]);
+            return (int)($refreshed['erp_invoice_id'] ?? 0);
+        }
+        return 0;
+    }
+
+    private static function insertErpInvoiceFromTrackerRow(
+        mysqli $conn,
+        array $row,
+        bool $hasInvExt,
+        bool $hasInvBal,
+        bool $hasInvMainTracker
+    ): int {
+        if ($hasInvExt && $hasInvBal && $hasInvMainTracker) {
+            return Connection::insert(
+                $conn,
+                'INSERT INTO erp_invoices
+                    (invoice_no, customer_id, main_tracker_id, invoice_date, due_date, payment_terms, subtotal, discount_rate, discount_amount, total_amount, amount_paid, credit_applied, balance_due, status, document_note, is_verified, verified_at, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)',
+                'siisssdddddssii',
+                [
+                    $row['invoice_no'],
+                    $row['customer_id'],
+                    $row['main_tracker_id'],
+                    $row['invoice_date'],
+                    $row['due_date'],
+                    $row['payment_terms'],
+                    $row['total_amount'],
+                    $row['total_amount'],
+                    $row['amount_paid'],
+                    $row['credit_applied'],
+                    $row['balance_due'],
+                    $row['status'],
+                    $row['document_note'],
+                    $row['is_verified'],
+                    $row['created_by'],
+                ]
+            );
+        }
+
+        if ($hasInvExt) {
+            return Connection::insert(
+                $conn,
+                'INSERT INTO erp_invoices
+                    (invoice_no, customer_id, invoice_date, due_date, payment_terms, subtotal, discount_rate, discount_amount, total_amount, status, document_note, is_verified, verified_at, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, 0.00, 0.00, ?, ?, ?, ?, NOW(), ?)',
+                'sisssddssii',
+                [
+                    $row['invoice_no'],
+                    $row['customer_id'],
+                    $row['invoice_date'],
+                    $row['due_date'],
+                    $row['payment_terms'],
+                    $row['total_amount'],
+                    $row['total_amount'],
+                    $row['status'],
+                    $row['document_note'],
+                    $row['is_verified'],
+                    $row['created_by'],
+                ]
+            );
+        }
+
+        return Connection::insert(
+            $conn,
+            'INSERT INTO erp_invoices (invoice_no, customer_id, invoice_date, due_date, subtotal, discount_amount, total_amount, status, created_by)
+             VALUES (?, ?, ?, ?, ?, 0.00, ?, ?, ?)',
+            'sissddsi',
+            [
+                $row['invoice_no'],
+                $row['customer_id'],
+                $row['invoice_date'],
+                $row['due_date'],
+                $row['total_amount'],
+                $row['total_amount'],
+                $row['status'],
+                $row['created_by'],
+            ]
+        );
     }
 }

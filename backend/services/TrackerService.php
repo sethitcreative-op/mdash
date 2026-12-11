@@ -171,9 +171,14 @@ class TrackerService
                 $erpParams = array_merge($erpParams, $noList);
             }
 
+            $hasErpItemsTable = Connection::tableExists($conn, 'erp_invoice_items');
+            $hasItemsCol = $hasErpItemsTable
+                ? 'EXISTS(SELECT 1 FROM erp_invoice_items ii WHERE ii.erp_invoice_id = erp_invoices.erp_invoice_id) AS has_erp_items'
+                : '0 AS has_erp_items';
+
             $erpRows = Connection::fetchAll(
                 $conn,
-                "SELECT erp_invoice_id, invoice_no, customer_id, source_so_id, source_so_code, status, {$verifiedSel}
+                "SELECT erp_invoice_id, invoice_no, customer_id, source_so_id, source_so_code, status, {$verifiedSel}, {$hasItemsCol}
                  FROM erp_invoices
                  WHERE " . implode(' OR ', $whereParts) . '
                  ORDER BY erp_invoice_id DESC',
@@ -227,7 +232,8 @@ class TrackerService
             $r['erp_invoice_status'] = $erpMatch ? (string)($erpMatch['status'] ?? '') : '';
             $r['erp_invoice_url'] = $resolvedErpId > 0 ? ('/erp?view=edit_invoice&invoice_id=' . $resolvedErpId) : '';
 
-            if ($resolvedErpId > 0 && ($rowErpId > 0 || $legacyInvId <= 0)) {
+            $hasErpPdfBody = $erpMatch && (!empty($erpMatch['source_so_id']) || !empty($erpMatch['has_erp_items']));
+            if ($resolvedErpId > 0 && ($hasErpPdfBody || $legacyInvId <= 0)) {
                 $r['invoice_view_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $resolvedErpId;
                 $r['invoice_download_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $resolvedErpId . '&download=1';
             } elseif ($legacyInvId > 0) {

@@ -51,6 +51,11 @@ class ErpService
     public static function getSummary(mysqli $conn, string $role = ''): array
     {
         InvoiceSyncService::ensureAccountingSchema($conn);
+        try {
+            InvoiceSyncService::syncMissingTrackerInvoicesToErp($conn);
+        } catch (\Throwable $e) {
+            error_log('ErpService::getSummary tracker sync skipped: ' . $e->getMessage());
+        }
         $schemaReady = self::isSchemaReady($conn);
         $v2Ready = self::isV2SchemaReady($conn);
         $normRole = strtoupper(trim($role));
@@ -1407,6 +1412,11 @@ class ErpService
     public static function listInvoices(mysqli $conn, string $bucket = 'all', string $q = '', bool $verifiedOnly = false): array
     {
         InvoiceSyncService::ensureAccountingSchema($conn);
+        try {
+            InvoiceSyncService::syncMissingTrackerInvoicesToErp($conn, $q);
+        } catch (\Throwable $e) {
+            error_log('ErpService::listInvoices tracker sync skipped: ' . $e->getMessage());
+        }
         $buckets = [
             'all'       => ['count' => 0, 'total' => 0.0],
             'draft'     => ['count' => 0, 'total' => 0.0],
@@ -1424,6 +1434,8 @@ class ErpService
         $hasDiscRate = Connection::columnExists($conn, 'erp_invoices', 'discount_rate');
         $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
         $hasCancelCols = Connection::columnExists($conn, 'erp_invoices', 'cancellation_reason');
+        $hasMainTrackerJoin = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
+            && Connection::tableExists($conn, 'mgp_maintracker');
 
         $baseWhere = ['1=1'];
         if ($verifiedOnly) {
@@ -1462,9 +1474,15 @@ class ErpService
         }
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
-            $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR i.source_so_code LIKE ?)';
-            array_push($params, $like, $like, $like);
-            $types .= 'sss';
+            if ($hasMainTrackerJoin) {
+                $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR mt.account_name LIKE ? OR i.source_so_code LIKE ?)';
+                array_push($params, $like, $like, $like, $like);
+                $types .= 'ssss';
+            } else {
+                $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR i.source_so_code LIKE ?)';
+                array_push($params, $like, $like, $like);
+                $types .= 'sss';
+            }
         }
 
         $extraCols = [];
@@ -1475,33 +1493,115 @@ class ErpService
         $extraCols[] = $hasBalCols ? 'i.amount_paid, i.credit_applied, i.balance_due, i.payment_method, i.paid_at, i.main_tracker_id' : "0.00 AS amount_paid, 0.00 AS credit_applied, CASE WHEN LOWER(i.status)='unpaid' THEN i.total_amount ELSE 0.00 END AS balance_due, NULL AS payment_method, NULL AS paid_at, NULL AS main_tracker_id";
         $extraCols[] = $hasCancelCols ? 'i.cancelled_by_name, i.cancelled_at, i.cancellation_reason' : "NULL AS cancelled_by_name, NULL AS cancelled_at, NULL AS cancellation_reason";
         $extraSelect = implode(', ', $extraCols);
+        $custNameExpr = $hasMainTrackerJoin
+            ? "COALESCE(NULLIF(TRIM(c.customer_name), ''), NULLIF(TRIM(mt.account_name), ''), 'Unknown')"
+            : "COALESCE(NULLIF(TRIM(c.customer_name), ''), 'Unknown')";
+        $mtJoinSql = $hasMainTrackerJoin ? 'LEFT JOIN mgp_maintracker mt ON mt.mgptracker_id = i.main_tracker_id' : '';
+        $mtPayStatExpr = $hasMainTrackerJoin ? "COALESCE(mt.payment_status, '') AS tracker_payment_status" : "'' AS tracker_payment_status";
 
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $rows = Connection::fetchAll(
             $conn,
             "SELECT i.erp_invoice_id AS invoice_id, i.invoice_no, i.customer_id,
-                    COALESCE(c.customer_name, 'Unknown') AS customer_name,
+                    {$custNameExpr} AS customer_name,
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
+                    {$mtPayStatExpr},
                     so.verified_by_name, so.verified_at,
                     COALESCE(so.cancel_request_status, '') AS cancel_request_status
              FROM erp_invoices i
              LEFT JOIN customer c ON i.customer_id = c.customer_id
+             {$mtJoinSql}
              LEFT JOIN erp_sales_orders so ON i.source_so_id = so.so_header_id
              {$whereSql}
-             ORDER BY i.erp_invoice_id DESC LIMIT 250",
+             ORDER BY i.invoice_date DESC, i.erp_invoice_id DESC LIMIT 500",
             $types,
             $params
         );
+
+        // Batch detect ERP item rows & uploaded legacy invoice PDFs so Tracker uploads keep their original PDF
+        $invIds = [];
+        $candNos = [];
+        foreach ($rows as $rowItem) {
+            $eid = (int)$rowItem['invoice_id'];
+            $invIds[] = $eid;
+            $rawNo = trim((string)($rowItem['invoice_no'] ?? ''));
+            $normNo = self::normalizeInvoiceNoKey($rawNo);
+            if ($rawNo !== '') {
+                $candNos[$rawNo] = true;
+            }
+            if ($normNo !== '') {
+                $candNos[$normNo] = true;
+                $candNos['#' . $normNo] = true;
+            }
+        }
+
+        $erpItemsSet = [];
+        if (!empty($invIds) && Connection::tableExists($conn, 'erp_invoice_items')) {
+            $idPh = implode(', ', array_fill(0, count($invIds), '?'));
+            foreach (Connection::fetchAll(
+                $conn,
+                "SELECT DISTINCT erp_invoice_id FROM erp_invoice_items WHERE erp_invoice_id IN ({$idPh})",
+                str_repeat('i', count($invIds)),
+                $invIds
+            ) as $itemRow) {
+                $erpItemsSet[(int)$itemRow['erp_invoice_id']] = true;
+            }
+        }
+
+        $legacyByCustAndNo = [];
+        $legacyByNo = [];
+        if (!empty($candNos) && Connection::tableExists($conn, 'invoice')) {
+            $noList = array_keys($candNos);
+            $noPh = implode(', ', array_fill(0, count($noList), '?'));
+            foreach (Connection::fetchAll(
+                $conn,
+                "SELECT invoice_id, customerID, invoice_no
+                 FROM invoice
+                 WHERE (is_deleted = 0 OR is_deleted IS NULL)
+                   AND invoice_file IS NOT NULL AND TRIM(invoice_file) != ''
+                   AND invoice_no IN ({$noPh})
+                 ORDER BY invoice_id DESC",
+                str_repeat('s', count($noList)),
+                $noList
+            ) as $leg) {
+                $k = self::normalizeInvoiceNoKey((string)($leg['invoice_no'] ?? ''));
+                if ($k === '') {
+                    continue;
+                }
+                $ck = (int)($leg['customerID'] ?? 0) . '|' . $k;
+                if (!isset($legacyByCustAndNo[$ck])) {
+                    $legacyByCustAndNo[$ck] = (int)$leg['invoice_id'];
+                }
+                if (!isset($legacyByNo[$k])) {
+                    $legacyByNo[$k] = (int)$leg['invoice_id'];
+                }
+            }
+        }
+
         foreach ($rows as &$r) {
             $invId = (int)$r['invoice_id'];
             $trackerId = (int)($r['main_tracker_id'] ?? 0);
+            $hasOwnItems = !empty($erpItemsSet[$invId]) || !empty($r['source_so_id']);
+            $k = self::normalizeInvoiceNoKey((string)($r['invoice_no'] ?? ''));
+            $ck = (int)($r['customer_id'] ?? 0) . '|' . $k;
+            $legacyId = $legacyByCustAndNo[$ck] ?? ($legacyByNo[$k] ?? 0);
+
             $r['tracker_id'] = $trackerId;
             $r['tracker_url'] = $trackerId > 0
                 ? ('/trackers?tab=all&q=' . urlencode((string)$r['invoice_no']))
                 : '';
-            $r['view_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $invId;
-            $r['download_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $invId . '&download=1';
+            $r['is_tracker_origin'] = ($trackerId > 0 && !$hasOwnItems) ? 1 : 0;
+            $r['tracker_status'] = (string)($r['tracker_payment_status'] ?? '');
+
+            if (!$hasOwnItems && $legacyId > 0) {
+                $base = '/table_settings/download_invoice.php?invoice_id=' . $legacyId;
+                $r['view_url'] = $base . '&inline=1';
+                $r['download_url'] = $base;
+            } else {
+                $r['view_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $invId;
+                $r['download_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $invId . '&download=1';
+            }
         }
         unset($r);
 
@@ -1523,10 +1623,16 @@ class ErpService
         $hasCustBilling = Connection::columnExists($conn, 'customer', 'billing_address');
         $hasCustShipping = Connection::columnExists($conn, 'customer', 'shipping_address');
         $hasCustAddr = Connection::columnExists($conn, 'customer', 'address');
+        $hasMainTrackerJoin = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
+            && Connection::tableExists($conn, 'mgp_maintracker');
 
         $custFallbackAddr = $hasCustAddr ? 'COALESCE(c.address, "")' : "''";
         $billingCol = $hasCustBilling ? 'c.billing_address' : "{$custFallbackAddr} AS billing_address";
         $shippingCol = $hasCustShipping ? 'c.shipping_address' : "{$custFallbackAddr} AS shipping_address";
+        $custNameExpr = $hasMainTrackerJoin
+            ? "COALESCE(NULLIF(TRIM(c.customer_name), ''), NULLIF(TRIM(mt.account_name), ''), 'Unknown')"
+            : "COALESCE(NULLIF(TRIM(c.customer_name), ''), 'Unknown')";
+        $mtJoinSql = $hasMainTrackerJoin ? 'LEFT JOIN mgp_maintracker mt ON mt.mgptracker_id = i.main_tracker_id' : '';
 
         $extraSelect = implode(', ', [
             $hasIsVerified ? 'i.is_verified' : '1 AS is_verified',
@@ -1540,7 +1646,7 @@ class ErpService
         $inv = Connection::fetchOne(
             $conn,
             "SELECT i.erp_invoice_id AS invoice_id, i.erp_invoice_id, i.invoice_no, i.customer_id,
-                    COALESCE(c.customer_name, 'Unknown') AS customer_name, {$billingCol}, {$shippingCol},
+                    {$custNameExpr} AS customer_name, {$billingCol}, {$shippingCol},
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
                     so.verified_by_name, so.verified_at,
@@ -1548,6 +1654,7 @@ class ErpService
                     COALESCE(so.cancel_request_reason, '') AS cancel_request_reason
              FROM erp_invoices i
              LEFT JOIN customer c ON i.customer_id = c.customer_id
+             {$mtJoinSql}
              LEFT JOIN erp_sales_orders so ON i.source_so_id = so.so_header_id
              WHERE i.erp_invoice_id = ? LIMIT 1",
             'i',
@@ -1566,6 +1673,50 @@ class ErpService
         }
         if (empty($items) && !empty($inv['source_so_id']) && Connection::tableExists($conn, 'erp_sales_order_items')) {
             $items = Connection::fetchAll($conn, 'SELECT * FROM erp_sales_order_items WHERE so_header_id = ? ORDER BY so_item_id ASC', 'i', [(int)$inv['source_so_id']]);
+        }
+
+        $hasOwnItems = !empty($items);
+        $legacyId = 0;
+        if (!$hasOwnItems && Connection::tableExists($conn, 'invoice')) {
+            $normKey = self::normalizeInvoiceNoKey((string)($inv['invoice_no'] ?? ''));
+            if ($normKey !== '') {
+                $custId = (int)($inv['customer_id'] ?? 0);
+                $legMatch = $custId > 0
+                    ? Connection::fetchOne(
+                        $conn,
+                        "SELECT invoice_id FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file IS NOT NULL AND TRIM(invoice_file) != '' AND customerID = ? AND (UPPER(TRIM(invoice_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?) ORDER BY invoice_id DESC LIMIT 1",
+                        'iss',
+                        [$custId, strtoupper(trim((string)$inv['invoice_no'])), $normKey]
+                    )
+                    : null;
+                if (!$legMatch) {
+                    $legMatch = Connection::fetchOne(
+                        $conn,
+                        "SELECT invoice_id FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file IS NOT NULL AND TRIM(invoice_file) != '' AND (UPPER(TRIM(invoice_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?) ORDER BY invoice_id DESC LIMIT 1",
+                        'ss',
+                        [strtoupper(trim((string)$inv['invoice_no'])), $normKey]
+                    );
+                }
+                if ($legMatch) {
+                    $legacyId = (int)$legMatch['invoice_id'];
+                }
+            }
+        }
+
+        if (empty($items) && (float)($inv['total_amount'] ?? 0) > 0) {
+            $fallbackAmt = round((float)$inv['total_amount'], 2);
+            $items = [[
+                'inv_item_id'  => 0,
+                'product_id'   => null,
+                'sku'          => '',
+                'description'  => 'Tracker Invoice ' . (string)$inv['invoice_no'],
+                'pack_qty'     => 1,
+                'qty'          => 1,
+                'unit_price'   => $fallbackAmt,
+                'discount_pct' => 0,
+                'line_total'   => $fallbackAmt,
+                'location'     => 'MAIN WAREHOUSE',
+            ]];
         }
         $inv['items'] = $items;
 
@@ -1599,6 +1750,15 @@ class ErpService
         $inv['tracker_url'] = $trackerId > 0
             ? ('/trackers?tab=all&q=' . urlencode((string)$inv['invoice_no']))
             : '';
+        $inv['is_tracker_origin'] = ($trackerId > 0 && !$hasOwnItems) ? 1 : 0;
+        if (!$hasOwnItems && $legacyId > 0) {
+            $base = '/table_settings/download_invoice.php?invoice_id=' . $legacyId;
+            $inv['view_url'] = $base . '&inline=1';
+            $inv['download_url'] = $base;
+        } else {
+            $inv['view_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $id;
+            $inv['download_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $id . '&download=1';
+        }
 
         return $inv;
     }
@@ -2696,6 +2856,14 @@ class ErpService
         foreach ($missing as $m) {
             InvoiceSyncService::syncErpInvoiceToTrackers($conn, (int)$m['erp_invoice_id']);
         }
+    }
+
+    /**
+     * Backfill any Main Tracker invoices missing from OneUp ERP erp_invoices.
+     */
+    public static function syncMissingTrackerInvoicesToErp(mysqli $conn): int
+    {
+        return InvoiceSyncService::syncMissingTrackerInvoicesToErp($conn);
     }
 
     /**

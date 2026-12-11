@@ -260,7 +260,10 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
     $stmt->close();
 
     try {
-        \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $inv_no, $payment_status, $resolvedCustomerId, 0, $new_id);
+        $syncedErpId = \Mdash\Services\InvoiceSyncService::syncTrackerRowToErp($conn, $new_id);
+        if (in_array(strtoupper(trim($payment_status)), ['CANCELLED', 'CANCELED'], true) && $syncedErpId > 0) {
+            \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $inv_no, $payment_status, $resolvedCustomerId, $syncedErpId, $new_id);
+        }
     } catch (\Throwable $e) {
         error_log('update_tracker add ERP sync skipped: ' . $e->getMessage());
     }
@@ -405,19 +408,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt->close();
 
     $erpSync = null;
-    if (strtoupper(trim((string)($old['payment_status'] ?? ''))) !== strtoupper(trim($payment_status))) {
-        try {
-            $erpSync = \Mdash\Services\ErpService::syncInvoiceStatusFromTracker(
-                $conn,
-                $inv_no,
-                $payment_status,
-                (int)($old['customerID'] ?? 0),
-                (int)($old['erp_invoice_id'] ?? 0),
-                $id
-            );
-        } catch (\Throwable $e) {
-            error_log('update_tracker ERP sync skipped: ' . $e->getMessage());
+    try {
+        $syncedErpId = \Mdash\Services\InvoiceSyncService::syncTrackerRowToErp($conn, $id);
+        if ($syncedErpId > 0) {
+            $erpSync = ['changed' => true];
         }
+        $oldPayStat = strtoupper(trim((string)($old['payment_status'] ?? '')));
+        $newPayStat = strtoupper(trim($payment_status));
+        if ($oldPayStat !== $newPayStat) {
+            if (in_array($newPayStat, ['CANCELLED', 'CANCELED'], true)) {
+                $erpSync = \Mdash\Services\ErpService::syncInvoiceStatusFromTracker(
+                    $conn,
+                    $inv_no,
+                    $payment_status,
+                    (int)($old['customerID'] ?? 0),
+                    $syncedErpId > 0 ? $syncedErpId : (int)($old['erp_invoice_id'] ?? 0),
+                    $id
+                );
+            } elseif ($syncedErpId > 0) {
+                $erpRowCheck = \Mdash\Database\Connection::fetchOne(
+                    $conn,
+                    'SELECT source_so_id, credit_applied FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
+                    'i',
+                    [$syncedErpId]
+                );
+                if ($erpRowCheck && (!empty($erpRowCheck['source_so_id']) || (float)($erpRowCheck['credit_applied'] ?? 0) > 0.004)) {
+                    $erpSync = \Mdash\Services\ErpService::syncInvoiceStatusFromTracker(
+                        $conn,
+                        $inv_no,
+                        $payment_status,
+                        (int)($old['customerID'] ?? 0),
+                        $syncedErpId,
+                        $id
+                    );
+                }
+            }
+        }
+    } catch (\Throwable $e) {
+        error_log('update_tracker ERP sync skipped: ' . $e->getMessage());
     }
 
     if (!empty($diffs)) {
