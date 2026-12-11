@@ -389,7 +389,7 @@ export const OneUpErpPage: React.FC = () => {
 
   const openNewQuote = async (presetCustId?: number) => {
     if (!canEditQuotes) {
-      notify('Quotes can only be created by Admin Sales, Accounting, or Admin.', 'warning');
+      notify('Quotes can only be created by authorized staff.', 'warning');
       return;
     }
     await erpService.listCustomers('', 'All').then((r) => setCustomers(r?.data || []));
@@ -1561,7 +1561,7 @@ export const OneUpErpPage: React.FC = () => {
                   ) : (
                     quotePaged.pageItems.map((r, idx) => {
                       const canEditThisQuote = canEditQuotes && r.status !== 'Converted';
-                      const canConvertThisQuote = canEditQuotes && r.status !== 'Converted' && r.status !== 'Rejected';
+                      const canConvertThisQuote = canEditQuotes && r.status !== 'Converted' && r.status !== 'Rejected' && r.status !== 'Declined';
                       return (
                         <tr key={r.quote_id}>
                           <td><span className="cust-no-chip">{r.quote_code}</span></td>
@@ -1664,7 +1664,7 @@ export const OneUpErpPage: React.FC = () => {
                       <FileDown /> PDF
                     </a>
                   )}
-                  {canEditQuotes && quoteId > 0 && quoteStatus !== 'Converted' && quoteStatus !== 'Rejected' && (
+                  {canEditQuotes && quoteId > 0 && quoteStatus !== 'Converted' && quoteStatus !== 'Rejected' && quoteStatus !== 'Declined' && (
                     <button
                       type="button"
                       disabled={busyAction}
@@ -1701,7 +1701,7 @@ export const OneUpErpPage: React.FC = () => {
                     <span>
                       {quoteStatus === 'Converted'
                         ? `This quote was already converted to Sales Order ${quoteConvertedSoNo || ''} and is read-only.`
-                        : 'Quotes are read-only for Sales Agents. Contact Admin Sales or Admin for changes.'}
+                        : 'Quotes are read-only for your role. Contact Admin Sales or Admin for changes.'}
                     </span>
                   </div>
                 )}
@@ -1778,6 +1778,7 @@ export const OneUpErpPage: React.FC = () => {
                             <option value="Sent">Sent</option>
                             <option value="Accepted">Accepted</option>
                             <option value="Rejected">Rejected</option>
+                            {quoteStatus === 'Declined' && <option value="Declined">Declined</option>}
                             {quoteStatus === 'Converted' && <option value="Converted">Converted</option>}
                           </select>
                         </div>

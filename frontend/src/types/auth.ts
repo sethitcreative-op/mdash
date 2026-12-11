@@ -14,7 +14,7 @@ export function canVerifySalesOrder(role?: string | null): boolean {
 
 export function canManageQuotes(role?: string | null): boolean {
   const r = String(role || '').toUpperCase().trim();
-  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';
+  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING' || r === 'EMPLOYEE';
 }
 
 export function canManageInvoices(role?: string | null): boolean {
