@@ -148,9 +148,9 @@ export const PaymentsPage: React.FC = () => {
   const [bulkNewPwd, setBulkNewPwd] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  // History modal
-  const [historyPay, setHistoryPay] = useState<PaymentRow | null>(null);
-  const [historyList, setHistoryList] = useState<any[]>([]);
+  // Reveal modal tabs: 'credentials' | 'history'
+  const [revealTab, setRevealTab] = useState<'credentials' | 'history'>('credentials');
+  const [chargeHistory, setChargeHistory] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const loadPayments = useCallback(async () => {
@@ -191,6 +191,16 @@ export const PaymentsPage: React.FC = () => {
           card: res.card_number || res.ccnum || res.account_number || res.decrypted_value || 'Verified',
           cvv: res.security_code || res.cvv || '',
         });
+        // Load charge history after successful reveal
+        setHistoryLoading(true);
+        try {
+          const historyRes = await paymentService.getChargeHistory(revealPay.customer_id);
+          setChargeHistory(historyRes?.history || []);
+        } catch {
+          setChargeHistory([]);
+        } finally {
+          setHistoryLoading(false);
+        }
       } else {
         notify(res?.message || 'Incorrect verification password.', 'error');
       }
@@ -345,20 +355,6 @@ export const PaymentsPage: React.FC = () => {
       notify(err?.message || 'Bulk reset request failed.', 'error');
     } finally {
       setBulkBusy(false);
-    }
-  };
-
-  const openHistory = async (p: PaymentRow) => {
-    setHistoryPay(p);
-    setHistoryList([]);
-    setHistoryLoading(true);
-    try {
-      const res = await paymentService.getChargeHistory(p.customer_id);
-      setHistoryList(res?.history || []);
-    } catch {
-      setHistoryList([]);
-    } finally {
-      setHistoryLoading(false);
     }
   };
 
@@ -852,6 +848,8 @@ export const PaymentsPage: React.FC = () => {
                                     setRevealPay(p);
                                     setRevealPwd('');
                                     setRevealedData(null);
+                                    setRevealTab('credentials');
+                                    setChargeHistory([]);
                                   }}
                                   className="cust-icon-btn"
                                   title="Reveal payment vault"
@@ -892,15 +890,6 @@ export const PaymentsPage: React.FC = () => {
                             >
                               <MessageSquare />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => openHistory(p)}
-                              className="cust-icon-btn cust-icon-btn--indigo"
-                              title="Charge history"
-                              aria-label={`View charge history for ${p.customer_name}`}
-                            >
-                              <Clock />
-                            </button>
                             {canModify && (
                               <button
                                 type="button"
@@ -933,12 +922,14 @@ export const PaymentsPage: React.FC = () => {
           setRevealPay(null);
           setRevealedData(null);
           setRevealPwd('');
+          setRevealTab('credentials');
+          setChargeHistory([]);
         }}
         title={`Reveal Payment Vault — ${revealPay?.customer_name || ''}`}
         subtitle="Audited in sensitive_access_logs & log_entries"
         icon={<ShieldCheck />}
         tone={revealedData ? 'teal' : 'indigo'}
-        size="sm"
+        size="md"
         footer={
           !revealedData ? (
             <>
@@ -964,6 +955,8 @@ export const PaymentsPage: React.FC = () => {
               onClick={() => {
                 setRevealPay(null);
                 setRevealedData(null);
+                setRevealTab('credentials');
+                setChargeHistory([]);
               }}
               className="cust-btn cust-btn--primary"
             >
@@ -999,23 +992,90 @@ export const PaymentsPage: React.FC = () => {
           </form>
         ) : (
           <div className="space-y-4">
-            <div className="pay-reveal-card">
-              <div className="cust-modal-section-label">Decrypted credentials</div>
-              <div className="pay-reveal-row">
-                <span className="pay-reveal-label">Card / Account #</span>
-                <span className="cust-mono pay-reveal-value">{revealedData.card}</span>
-              </div>
-              {revealedData.cvv && (
-                <div className="pay-reveal-row">
-                  <span className="pay-reveal-label">CVV / Security Code</span>
-                  <span className="cust-mono pay-reveal-value">{revealedData.cvv}</span>
+            {/* Tabs */}
+            <div className="cust-tabs">
+              <button
+                type="button"
+                onClick={() => setRevealTab('credentials')}
+                className={`cust-tab ${revealTab === 'credentials' ? 'cust-tab--active' : ''}`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Credentials</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRevealTab('history')}
+                className={`cust-tab ${revealTab === 'history' ? 'cust-tab--active' : ''}`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Credit Statement</span>
+              </button>
+            </div>
+
+            {revealTab === 'credentials' && (
+              <>
+                <div className="pay-reveal-card">
+                  <div className="cust-modal-section-label">Decrypted credentials</div>
+                  <div className="pay-reveal-row">
+                    <span className="pay-reveal-label">Card / Account #</span>
+                    <span className="cust-mono pay-reveal-value">{revealedData.card}</span>
+                  </div>
+                  {revealedData.cvv && (
+                    <div className="pay-reveal-row">
+                      <span className="pay-reveal-label">CVV / Security Code</span>
+                      <span className="cust-mono pay-reveal-value">{revealedData.cvv}</span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-            <div className="cust-warning-banner">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Close this window right after use to clear decrypted values from memory and screen.</span>
-            </div>
+                <div className="cust-warning-banner">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>Close this window right after use to clear decrypted values from memory and screen.</span>
+                </div>
+              </>
+            )}
+
+            {revealTab === 'history' && (
+              <>
+                <div className="cust-modal-section-label">Credit Statement</div>
+                <div className="cust-notes-box erp-scroll-thin">
+                  {historyLoading ? (
+                    <div className="pay-note-empty">
+                      <span>Loading...</span>
+                    </div>
+                  ) : !chargeHistory.length ? (
+                    <div className="pay-note-empty">
+                      <span className="pay-note-empty__icon" aria-hidden="true">
+                        <Clock className="w-5 h-5" />
+                      </span>
+                      <span>No charge history found.</span>
+                    </div>
+                  ) : (
+                    <table className="cust-table" style={{ fontSize: '0.875rem' }}>
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Invoice</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {chargeHistory.map((h, idx) => (
+                          <tr key={idx}>
+                            <td>{h.date || '—'}</td>
+                            <td>{h.inv_number || '—'}</td>
+                            <td className="cust-mono">{h.processed_amount ? fmtMoney(h.processed_amount) : '—'}</td>
+                            <td>
+                              <StatusBadge status={h.status || 'PENDING'} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
       </Modal>
@@ -1678,63 +1738,6 @@ export const PaymentsPage: React.FC = () => {
               </div>
             </form>
           )}
-        </div>
-      </Modal>
-
-      {/* History Modal */}
-      <Modal
-        open={Boolean(historyPay)}
-        onClose={() => setHistoryPay(null)}
-        title={`Charge History — ${historyPay?.customer_name || ''}`}
-        subtitle="Credit card charge transaction history"
-        icon={<Clock />}
-        tone="indigo"
-        size="md"
-        footer={
-          <button type="button" onClick={() => setHistoryPay(null)} className="cust-btn cust-btn--secondary">
-            Close
-          </button>
-        }
-      >
-        <div>
-          <div className="cust-modal-section-label">Transaction history</div>
-          <div className="cust-notes-box erp-scroll-thin">
-            {historyLoading ? (
-              <div className="pay-note-empty">
-                <span>Loading...</span>
-              </div>
-            ) : !historyList.length ? (
-              <div className="pay-note-empty">
-                <span className="pay-note-empty__icon" aria-hidden="true">
-                  <Clock className="w-5 h-5" />
-                </span>
-                <span>No charge history found.</span>
-              </div>
-            ) : (
-              <table className="cust-table" style={{ fontSize: '0.875rem' }}>
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Invoice</th>
-                    <th>Amount</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {historyList.map((h, idx) => (
-                    <tr key={idx}>
-                      <td>{h.date || '—'}</td>
-                      <td>{h.inv_number || '—'}</td>
-                      <td className="cust-mono">{h.processed_amount ? fmtMoney(h.processed_amount) : '—'}</td>
-                      <td>
-                        <StatusBadge status={h.status || 'PENDING'} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
         </div>
       </Modal>
     </div>

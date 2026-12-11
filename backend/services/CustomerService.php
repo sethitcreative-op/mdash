@@ -510,10 +510,10 @@ class CustomerService
 
             $customerId = Connection::insert(
                 $conn,
-                "INSERT INTO customer (customer_no, customer_name, customer_phone, customer_email, shipping_address, billing_address, customer_contact, pharmacy_status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
-                'sssssss',
-                [$cusNo, $name, $phone, $email, $shipping['full'], $billing['full'], $primaryContact]
+                "INSERT INTO customer (customer_no, customer_name, customer_phone, customer_email, shipping_address, billing_address, customer_contact, pharmacy_status, acct_payable, direct_number)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', '', '')",
+                'sssssssss',
+                [$cusNo, $name, $phone, $email, $shipping['full'], $billing['full'], $primaryContact, '', '']
             );
         } else {
             Connection::execute(
