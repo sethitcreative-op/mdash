@@ -70,6 +70,9 @@ try {
     $stmt->bind_param('isssdi', $finalCustomerId, $finalPharmacy, $date, $credit_no, $balance_credit, $creditmemo_id);
 
     if ($stmt->execute()) {
+        if (\Mdash\Database\Connection::columnExists($conn, 'credit_memo', 'remaining_credit')) {
+            \Mdash\Services\CreditMemoService::refreshCreditMemoTotals($conn, $creditmemo_id);
+        }
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         \Mdash\Services\AuditLogService::writeActivity(
             $conn,

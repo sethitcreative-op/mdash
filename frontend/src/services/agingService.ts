@@ -26,6 +26,30 @@ export const agingService = {
       reason,
     }),
 
+  resolveReview: (trackerId: number, payload: { customer_id?: number; account_name: string; inv_no: string; date: string; total_amount: number }) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'resolve_review',
+      mgptracker_id: trackerId,
+      ...payload,
+    }),
+
+  updateCustomerTerms: (customerId: number, termsLabel: string, termsDays: number, reason: string) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'update_customer_terms',
+      customer_id: customerId,
+      terms_label: termsLabel,
+      terms_days: termsDays,
+      reason,
+    }),
+
+  updateAsOfDate: (month: string, asOfDate: string, defaultAsOfDay?: number) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'update_as_of_date',
+      month,
+      as_of_date: asOfDate,
+      ...(defaultAsOfDay !== undefined ? { default_as_of_day: defaultAsOfDay } : {}),
+    }),
+
   exportCsvUrl: (month: string) =>
     `${API_ENDPOINTS.aging.base}?export=csv&month=${encodeURIComponent(month)}`,
 

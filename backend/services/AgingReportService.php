@@ -244,6 +244,15 @@ function agingNormalizeTerms(?string $label, $days = null): array
         ];
     }
 
+    if (strpos($rawLabel, 'RECEIPT') !== false || $rawLabel === 'COD' || strpos($rawLabel, 'AUTOPAY COD') !== false) {
+        return [
+            'label'   => 'CUSTOM',
+            'days'    => 0,
+            'is_set'  => true,
+            'display' => 'Due on receipt (0d)',
+        ];
+    }
+
     if (strpos($rawLabel, 'AUTOPAY') === 0) {
         $d = $intDays ?? AGING_DEFAULT_AUTOPAY_DAYS;
         return [
@@ -758,7 +767,8 @@ function agingBuildMonthlyReportData(
     array $invoiceFileMap = [],
     ?string $cutoffDateStr = null,
     ?string $rangeStartDateStr = null,
-    array $creditMemos = []
+    array $creditMemos = [],
+    array $creditApplications = []
 ): array {
     $todayMidnight = ($today ?? agingGetToday())->setTime(0, 0, 0);
     $cutoffDateObj = ($cutoffDateStr !== null && trim($cutoffDateStr) !== '') ? agingParseDate($cutoffDateStr) : null;
@@ -967,6 +977,7 @@ function agingBuildMonthlyReportData(
         $validInvoices[$dedupeKey] = [
             'dedupe_key'               => $dedupeKey,
             'mgptracker_id'            => (int)($inv['mgptracker_id'] ?? 0),
+            'erp_invoice_id'           => (int)($inv['erp_invoice_id'] ?? 0),
             'customer_id'              => $custId,
             'pharmacy_key'             => $pharmacyKey,
             'inv_no'                   => $rawInvNo,
@@ -1126,6 +1137,48 @@ function agingBuildMonthlyReportData(
         ];
     }
 
+    // 3b. Index non-reversed Credit Memo Applications by target invoice
+    $creditsByMtId = [];
+    $creditsByErpId = [];
+    $creditsByNormKey = [];
+    foreach ($creditApplications as $cma) {
+        if ((int)($cma['is_reversed'] ?? 0) === 1) {
+            continue;
+        }
+        $cmaAmt = round((float)($cma['applied_amount'] ?? 0), 2);
+        if ($cmaAmt <= 0.004) {
+            continue;
+        }
+        $appDateObj = agingParseDate($cma['applied_at'] ?? null);
+        $appDateStr = $appDateObj ? $appDateObj->format('Y-m-d') : '';
+        $appMonth = $appDateObj ? $appDateObj->format('Y-m') : '';
+        if ($cutoffDate !== null && $appDateStr !== '' && $appDateStr > $cutoffDate) {
+            continue;
+        } elseif ($cutoffDate === null && $appMonth !== '' && $appMonth > $validMonth) {
+            continue;
+        }
+
+        $cmaEntry = [
+            'amount'    => $cmaAmt,
+            'date'      => $appDateStr,
+            'app_month' => $appMonth,
+            'credit_no' => trim((string)($cma['credit_no'] ?? '')),
+        ];
+        $mtId = (int)($cma['mgptracker_id'] ?? 0);
+        $erpId = (int)($cma['erp_invoice_id'] ?? 0);
+        $cCustId = (int)($cma['customer_id'] ?? 0);
+        $cPharmKey = $resolvePharmacyKey($cCustId, (string)($cma['pharmacy_name'] ?? ''));
+        $cNormInv = agingNormalizeInvoiceNo($cma['invoice_no'] ?? '');
+
+        if ($mtId > 0) {
+            $creditsByMtId[$mtId][] = $cmaEntry;
+        } elseif ($erpId > 0) {
+            $creditsByErpId[$erpId][] = $cmaEntry;
+        } elseif ($cPharmKey !== '' && $cNormInv !== '') {
+            $creditsByNormKey[$cPharmKey . '||' . $cNormInv][] = $cmaEntry;
+        }
+    }
+
     // 4. Evaluate each valid invoice for $validMonth (future, carry-over, current month, collected, buckets)
     foreach ($validInvoices as $dedupeKey => $inv) {
         $pk = $inv['pharmacy_key'];
@@ -1206,9 +1259,39 @@ function agingBuildMonthlyReportData(
             }
         }
 
+        $invCreditApps = [];
+        if ((int)$inv['mgptracker_id'] > 0 && isset($creditsByMtId[(int)$inv['mgptracker_id']])) {
+            $invCreditApps = $creditsByMtId[(int)$inv['mgptracker_id']];
+        } elseif ((int)($inv['erp_invoice_id'] ?? 0) > 0 && isset($creditsByErpId[(int)$inv['erp_invoice_id']])) {
+            $invCreditApps = $creditsByErpId[(int)$inv['erp_invoice_id']];
+        } elseif (isset($creditsByNormKey[$dedupeKey])) {
+            $invCreditApps = $creditsByNormKey[$dedupeKey];
+        }
+
+        $creditBefore = 0.0;
+        $creditInMonth = 0.0;
+        foreach ($invCreditApps as $cmaItem) {
+            $cDate = (string)($cmaItem['date'] ?? '');
+            $cMonth = (string)($cmaItem['app_month'] ?? '');
+            if ($rangeStart !== null) {
+                if ($cDate !== '' && $cDate < $rangeStart && $inv['effective_due_date'] < $rangeStart) {
+                    $creditBefore += $cmaItem['amount'];
+                } else {
+                    $creditInMonth += $cmaItem['amount'];
+                }
+            } elseif ($cMonth !== '' && $cMonth < $validMonth && $entryMonth < $validMonth) {
+                $creditBefore += $cmaItem['amount'];
+            } else {
+                $creditInMonth += $cmaItem['amount'];
+            }
+        }
+        $creditBefore = round($creditBefore, 2);
+        $creditInMonth = round($creditInMonth, 2);
+        $totalCreditAppliedOnInv = round($creditBefore + $creditInMonth, 2);
+
         $paidBefore = round($paidBefore, 2);
         $paidInMonth = round($paidInMonth, 2);
-        $openAtStart = round($inv['amount'] - $paidBefore, 2);
+        $openAtStart = round(max(0.0, $inv['amount'] - $paidBefore - $creditBefore), 2);
         $isPriorCarry = ($rangeStart !== null)
             ? ($inv['effective_due_date'] < $rangeStart)
             : ($entryMonth < $validMonth);
@@ -1256,7 +1339,8 @@ function agingBuildMonthlyReportData(
             continue;
         }
 
-        $dueInMonth = $isPriorCarry ? $openAtStart : $inv['amount'];
+        $grossDueInMonth = $isPriorCarry ? $openAtStart : $inv['amount'];
+        $dueInMonth = max(0.0, round($grossDueInMonth - $creditInMonth, 2));
         $ageDays = agingComputeAgeFromDueDate($inv['effective_due_date'], $asOfDateObj);
         $trueAgeDays = agingComputeAgeFromDueDate($inv['effective_due_date'], $todayMidnight);
         $bucket = agingResolveBucket((int)$ageDays);
@@ -1283,6 +1367,9 @@ function agingBuildMonthlyReportData(
             $tags[] = 'Prepaid';
             $pharmacies[$pk]['row_notes'][] = 'Prepaid applied: ' . $inv['inv_no'];
         }
+        if ($totalCreditAppliedOnInv > 0.004) {
+            $tags[] = 'Credit Memo Applied ($' . number_format($totalCreditAppliedOnInv, 2) . ')';
+        }
         if ($remainingAtEom < -0.004) {
             $tags[] = 'Overpayment / Credit';
         }
@@ -1294,7 +1381,7 @@ function agingBuildMonthlyReportData(
             $paidStatus = 'OVERPAID (CREDIT)';
         } elseif ($remainingAtEom <= 0.004) {
             $paidStatus = 'PAID';
-        } elseif ($paidInMonth > 0.0 || $paidBefore > 0.0) {
+        } elseif ($paidInMonth > 0.0 || $paidBefore > 0.0 || $totalCreditAppliedOnInv > 0.004) {
             $paidStatus = 'PARTIAL';
         } else {
             $paidStatus = 'UNPAID';
@@ -1315,6 +1402,7 @@ function agingBuildMonthlyReportData(
             'due_date_override_by'     => $inv['due_date_override_by'],
             'due_date_override_reason' => $inv['due_date_override_reason'],
             'amount'                   => $inv['amount'],
+            'credit_applied'           => $totalCreditAppliedOnInv,
             'open_amount'              => round($dueInMonth, 2),
             'paid_in_month'            => $paidInMonth,
             'remaining_balance'        => $remainingAtEom,
@@ -1846,6 +1934,9 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
     }
 
     $selectExtra = [];
+    $selectExtra[] = agingHasColumn($conn, 'mgp_maintracker', 'erp_invoice_id')
+        ? 'm.erp_invoice_id'
+        : '0 AS erp_invoice_id';
     $selectExtra[] = agingTrackerHasReviewColumns($conn)
         ? 'm.needs_review, m.review_reason'
         : '0 AS needs_review, NULL AS review_reason';
@@ -1906,14 +1997,38 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
 
     $fileMap = agingLoadInvoiceFileMap($conn);
     $creditMemos = agingFetchCreditMemosFromDb($conn);
+    $creditApplications = agingFetchCreditApplicationsFromDb($conn);
 
     return [
-        'customers'    => $customers,
-        'invoices'     => $invoices,
-        'payments'     => $payments,
-        'file_map'     => $fileMap,
-        'credit_memos' => $creditMemos,
+        'customers'           => $customers,
+        'invoices'            => $invoices,
+        'payments'            => $payments,
+        'file_map'            => $fileMap,
+        'credit_memos'        => $creditMemos,
+        'credit_applications' => $creditApplications,
     ];
+}
+
+function agingFetchCreditApplicationsFromDb(mysqli $conn): array
+{
+    if (!agingHasTable($conn, 'erp_credit_memo_applications')) {
+        return [];
+    }
+    $rows = [];
+    $sql = "
+        SELECT a.*, cm.credit_no, cm.pharmacy_name
+        FROM erp_credit_memo_applications a
+        LEFT JOIN credit_memo cm ON cm.creditmemo_id = a.creditmemo_id
+        WHERE a.is_reversed = 0
+        ORDER BY a.app_id ASC
+    ";
+    if ($res = $conn->query($sql)) {
+        while ($r = $res->fetch_assoc()) {
+            $rows[] = $r;
+        }
+        $res->free();
+    }
+    return $rows;
 }
 
 /**
@@ -1925,6 +2040,8 @@ function agingFetchCreditMemosFromDb(mysqli $conn): array
         return [];
     }
 
+    $hasExt = agingHasColumn($conn, 'credit_memo', 'remaining_credit');
+    $extCols = $hasExt ? ', applied_amount, remaining_credit, status, reason' : ", 0.00 AS applied_amount, 0.00 AS remaining_credit, 'Legacy' AS status, 'Damaged Items' AS reason";
     $rows = [];
     $sql = "
         SELECT
@@ -1933,7 +2050,7 @@ function agingFetchCreditMemosFromDb(mysqli $conn): array
             date,
             pharmacy_name,
             credit_no,
-            balance_credit,
+            balance_credit{$extCols},
             creditfile,
             uploaded_by,
             uploaded_at,
@@ -1952,9 +2069,8 @@ function agingFetchCreditMemosFromDb(mysqli $conn): array
 }
 
 /**
- * Enrich aging pharmacy rows with Credit Memo totals, counts, net balance after CM,
+ * Enrich aging pharmacy rows with Credit Memo totals, available store credits, net balance after remaining CM,
  * and drilldown items matched via ID-first + normalized pharmacy fallback up to $asOfDateStr.
- * Preserves existing invoice/collection/balance totals untouched.
  */
 function agingEnrichRowsWithCreditMemos(
     array &$rows,
@@ -1968,6 +2084,7 @@ function agingEnrichRowsWithCreditMemos(
 
     foreach ($rows as $idx => &$row) {
         $row['credit_memo_total'] = 0.0;
+        $row['available_store_credit_total'] = 0.0;
         $row['credit_memo_count'] = 0;
         $row['credit_memos'] = [];
         $row['net_balance_after_cm'] = round((float)($row['balance'] ?? 0.0), 2);
@@ -2003,10 +2120,19 @@ function agingEnrichRowsWithCreditMemos(
             $seenIds[$cmId] = true;
         }
 
+        $cmStatus = (string)($cm['status'] ?? 'Legacy');
+        if (strcasecmp($cmStatus, 'Void') === 0) {
+            continue;
+        }
         $amt = round((float)str_replace(',', '', (string)($cm['balance_credit'] ?? 0)), 2);
         if ($amt <= 0.004) {
             continue;
         }
+
+        $isActiveStoreCredit = in_array(strtoupper($cmStatus), ['AVAILABLE', 'PARTIALLY APPLIED'], true);
+        $remCredit = $isActiveStoreCredit
+            ? round((float)str_replace(',', '', (string)($cm['remaining_credit'] ?? $amt)), 2)
+            : 0.0;
 
         $cmDateObj = agingParseDate($cm['date'] ?? null);
         if ($cmDateObj === null) {
@@ -2035,6 +2161,9 @@ function agingEnrichRowsWithCreditMemos(
         }
 
         $rows[$targetIdx]['credit_memo_total'] = round($rows[$targetIdx]['credit_memo_total'] + $amt, 2);
+        if ($isActiveStoreCredit && $remCredit > 0.004) {
+            $rows[$targetIdx]['available_store_credit_total'] = round($rows[$targetIdx]['available_store_credit_total'] + $remCredit, 2);
+        }
         $rows[$targetIdx]['credit_memo_count']++;
         $rows[$targetIdx]['credit_memos'][] = [
             'creditmemo_id'      => $cmId,
@@ -2043,6 +2172,9 @@ function agingEnrichRowsWithCreditMemos(
             'pharmacy_name'      => trim((string)($cm['pharmacy_name'] ?? $rows[$targetIdx]['pharmacy_name'])),
             'credit_no'          => trim((string)($cm['credit_no'] ?? '')),
             'balance_credit'     => $amt,
+            'remaining_credit'   => $remCredit,
+            'status'             => $cmStatus,
+            'reason'             => (string)($cm['reason'] ?? 'Damaged Items'),
             'creditfile'         => basename(trim((string)($cm['creditfile'] ?? ''))),
             'ir_file'            => basename(trim((string)($cm['IRfile'] ?? ''))),
             'uploaded_by'        => trim((string)($cm['uploaded_by'] ?? '')),
@@ -2057,7 +2189,7 @@ function agingEnrichRowsWithCreditMemos(
                 return $cmp !== 0 ? $cmp : ((int)$b['creditmemo_id'] <=> (int)$a['creditmemo_id']);
             });
         }
-        $row['net_balance_after_cm'] = round((float)($row['balance'] ?? 0.0) - (float)$row['credit_memo_total'], 2);
+        $row['net_balance_after_cm'] = round((float)($row['balance'] ?? 0.0) - (float)$row['available_store_credit_total'], 2);
     }
     unset($row);
 }
@@ -2468,7 +2600,8 @@ function agingFetchMonthlyReportFromDb(
             $fileMap,
             $customDateStr,
             $cleanRangeStart,
-            $inputs['credit_memos'] ?? []
+            $inputs['credit_memos'] ?? [],
+            $inputs['credit_applications'] ?? []
         );
     }
 
@@ -2490,7 +2623,8 @@ function agingFetchMonthlyReportFromDb(
         $fileMap,
         null,
         null,
-        $creditMemos
+        $creditMemos,
+        $inputs['credit_applications'] ?? []
     );
 
     if (($period['status'] ?? 'open') === 'closed' && !empty($period['id']) && agingHasTable($conn, 'aging_report_snapshot')) {

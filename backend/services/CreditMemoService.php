@@ -1,0 +1,637 @@
+<?php
+
+namespace Mdash\Services;
+
+use Mdash\Access\RoleGuard;
+use Mdash\Database\Connection;
+use mysqli;
+
+require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
+
+/**
+ * Credit Memo & No-Refund Customer Store Credit Service
+ * Supports direct Unpaid invoice deduction AND holding Paid-invoice credits for future orders.
+ */
+class CreditMemoService
+{
+    public const REASONS = [
+        'Damaged Items',
+        'Missing / Short Items',
+        'Returned Items',
+        'Delayed Order Compensation',
+        'Price Adjustment',
+        'Invoice Correction',
+        'Other Client Compensation',
+    ];
+
+    public static function listCreditMemos(
+        mysqli $conn,
+        string $q = '',
+        string $statusFilter = 'All',
+        int $customerId = 0,
+        int $page = 1,
+        int $limit = 100
+    ): array {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if (!Connection::tableExists($conn, 'credit_memo')) {
+            return ['rows' => [], 'total' => 0, 'summary' => []];
+        }
+
+        $page = max(1, $page);
+        $limit = max(1, min(300, $limit));
+        $offset = ($page - 1) * $limit;
+
+        $hasExt = Connection::columnExists($conn, 'credit_memo', 'remaining_credit');
+        $where = ['1=1'];
+        $types = '';
+        $params = [];
+
+        if ($customerId > 0) {
+            $where[] = 'cm.customer_id = ?';
+            $types .= 'i';
+            $params[] = $customerId;
+        }
+        if ($hasExt && $statusFilter !== '' && strcasecmp($statusFilter, 'All') !== 0) {
+            if (strcasecmp($statusFilter, 'Available Store Credit') === 0 || strcasecmp($statusFilter, 'Available') === 0) {
+                $where[] = "cm.status IN ('Available', 'Partially Applied') AND cm.remaining_credit > 0.004";
+            } else {
+                $where[] = 'cm.status = ?';
+                $types .= 's';
+                $params[] = $statusFilter;
+            }
+        }
+        if (trim($q) !== '') {
+            $like = '%' . trim($q) . '%';
+            if ($hasExt) {
+                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.source_invoice_no LIKE ? OR cm.reason LIKE ?)';
+                array_push($params, $like, $like, $like, $like);
+                $types .= 'ssss';
+            } else {
+                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ?)';
+                array_push($params, $like, $like);
+                $types .= 'ss';
+            }
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $cnt = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM credit_memo cm {$whereSql}", $types, $params);
+
+        $selectCols = $hasExt
+            ? 'cm.creditmemo_id, cm.customer_id, cm.source_invoice_id, cm.source_invoice_no, cm.source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, cm.applied_amount, cm.remaining_credit, cm.status, cm.reason, cm.notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at'
+            : "cm.creditmemo_id, cm.customer_id, NULL AS source_invoice_id, '' AS source_invoice_no, NULL AS source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, 0.00 AS applied_amount, 0.00 AS remaining_credit, 'Legacy' AS status, 'Damaged Items' AS reason, '' AS notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at";
+
+        $rows = Connection::fetchAll(
+            $conn,
+            "SELECT {$selectCols}
+             FROM credit_memo cm
+             {$whereSql}
+             ORDER BY cm.date DESC, cm.creditmemo_id DESC
+             LIMIT ?, ?",
+            $types . 'ii',
+            array_merge($params, [$offset, $limit])
+        );
+
+        $appMap = [];
+        if (Connection::tableExists($conn, 'erp_credit_memo_applications') && !empty($rows)) {
+            $cmIds = array_map(static fn($r) => (int)$r['creditmemo_id'], $rows);
+            $ph = implode(',', array_fill(0, count($cmIds), '?'));
+            $appRows = Connection::fetchAll(
+                $conn,
+                "SELECT * FROM erp_credit_memo_applications WHERE creditmemo_id IN ({$ph}) ORDER BY app_id DESC",
+                str_repeat('i', count($cmIds)),
+                $cmIds
+            );
+            foreach ($appRows as $ar) {
+                $appMap[(int)$ar['creditmemo_id']][] = $ar;
+            }
+        }
+
+        foreach ($rows as &$r) {
+            $id = (int)$r['creditmemo_id'];
+            $r['cm_download_url'] = !empty($r['creditfile'])
+                ? '/table_settings/download_document.php?type=credit_memo&id=' . $id . '&inline=1'
+                : '';
+            $r['ir_download_url'] = !empty($r['IRfile'])
+                ? '/table_settings/download_document.php?type=incident_report&id=' . $id . '&inline=1'
+                : '';
+            $r['applications'] = $appMap[$id] ?? [];
+        }
+        unset($r);
+
+        $sumSql = $hasExt
+            ? "SELECT
+                    COALESCE(SUM(balance_credit), 0) AS total_issued,
+                    COALESCE(SUM(CASE WHEN status IN ('Available', 'Partially Applied') THEN remaining_credit ELSE 0 END), 0) AS available_store_credit,
+                    COALESCE(SUM(applied_amount), 0) AS applied_total,
+                    COALESCE(SUM(CASE WHEN status IN ('Available', 'Partially Applied') AND remaining_credit > 0.004 THEN 1 ELSE 0 END), 0) AS available_count
+               FROM credit_memo"
+            : "SELECT COALESCE(SUM(balance_credit), 0) AS total_issued, 0 AS available_store_credit, 0 AS applied_total, 0 AS available_count FROM credit_memo";
+        $summaryRow = Connection::fetchOne($conn, $sumSql) ?: [];
+
+        return [
+            'rows'    => $rows,
+            'total'   => (int)($cnt['total'] ?? 0),
+            'summary' => [
+                'total_issued'           => round((float)($summaryRow['total_issued'] ?? 0), 2),
+                'available_store_credit' => round((float)($summaryRow['available_store_credit'] ?? 0), 2),
+                'applied_total'          => round((float)($summaryRow['applied_total'] ?? 0), 2),
+                'available_count'        => (int)($summaryRow['available_count'] ?? 0),
+            ],
+        ];
+    }
+
+    /**
+     * Returns customers' open store credits available for applying to new/unpaid invoices.
+     */
+    public static function listCustomerAvailableCredits(mysqli $conn, int $customerId): array
+    {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if ($customerId <= 0 || !Connection::tableExists($conn, 'credit_memo') || !Connection::columnExists($conn, 'credit_memo', 'remaining_credit')) {
+            return [];
+        }
+
+        return Connection::fetchAll(
+            $conn,
+            "SELECT creditmemo_id, date, credit_no, balance_credit, applied_amount, remaining_credit, status, reason, source_invoice_no
+             FROM credit_memo
+             WHERE customer_id = ?
+               AND status IN ('Available', 'Partially Applied')
+               AND remaining_credit > 0.004
+             ORDER BY date ASC, creditmemo_id ASC",
+            'i',
+            [$customerId]
+        );
+    }
+
+    /**
+     * Lists unpaid invoices (OneUp ERP + non-ERP Main Tracker) eligible to receive a Credit Memo.
+     */
+    public static function listCustomerOpenInvoicesForCredit(mysqli $conn, int $customerId): array
+    {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if ($customerId <= 0) {
+            return [];
+        }
+
+        $results = [];
+        if (Connection::tableExists($conn, 'erp_invoices')) {
+            $hasBal = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+            $sql = $hasBal
+                ? "SELECT erp_invoice_id AS id, 'ERP_INVOICE' AS target_type, invoice_no, invoice_date, total_amount, balance_due, status
+                   FROM erp_invoices
+                   WHERE customer_id = ? AND status = 'Unpaid' AND balance_due > 0.004
+                   ORDER BY invoice_date DESC, erp_invoice_id DESC"
+                : "SELECT erp_invoice_id AS id, 'ERP_INVOICE' AS target_type, invoice_no, invoice_date, total_amount, total_amount AS balance_due, status
+                   FROM erp_invoices
+                   WHERE customer_id = ? AND status = 'Unpaid'
+                   ORDER BY invoice_date DESC, erp_invoice_id DESC";
+            foreach (Connection::fetchAll($conn, $sql, 'i', [$customerId]) as $row) {
+                $results[] = $row;
+            }
+        }
+
+        if (Connection::tableExists($conn, 'mgp_maintracker')) {
+            $hasErpId = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id');
+            $hasBal = Connection::columnExists($conn, 'mgp_maintracker', 'balance_due');
+            $extraFilter = $hasErpId ? ' AND (erp_invoice_id IS NULL OR erp_invoice_id = 0)' : '';
+            $balCol = $hasBal ? 'COALESCE(balance_due, total_amount - amount_paid - credit_applied, total_amount)' : 'total_amount';
+            $mtSql = "SELECT mgptracker_id AS id, 'MAIN_TRACKER' AS target_type, inv_no AS invoice_no, date AS invoice_date, total_amount, {$balCol} AS balance_due, payment_status AS status
+                      FROM mgp_maintracker
+                      WHERE customerID = ?
+                        AND (is_deleted = 0 OR is_deleted IS NULL)
+                        {$extraFilter}
+                        AND UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'CANCELLED', 'DECLINE', 'DRAFT')
+                      ORDER BY date DESC, mgptracker_id DESC";
+            foreach (Connection::fetchAll($conn, $mtSql, 'i', [$customerId]) as $row) {
+                if ((float)$row['balance_due'] > 0.004) {
+                    $results[] = $row;
+                }
+            }
+        }
+
+        return $results;
+    }
+
+    /**
+     * Creates a Credit Memo inside OneUp ERP (with optional PDF & Incident Report upload),
+     * auto-applying directly if linked to an Unpaid invoice or holding as Available Store Credit if Paid.
+     */
+    public static function createCreditMemo(
+        mysqli $conn,
+        array $input,
+        ?array $cmPdfFile = null,
+        ?array $irPdfFile = null
+    ): array {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+
+        $customerId = (int)($input['customer_id'] ?? 0);
+        $pharmacyName = trim((string)($input['pharmacy_name'] ?? ''));
+        if ($customerId > 0 && $pharmacyName === '') {
+            $cRow = Connection::fetchOne($conn, 'SELECT customer_name FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$customerId]);
+            $pharmacyName = (string)($cRow['customer_name'] ?? '');
+        } elseif ($customerId <= 0 && $pharmacyName !== '') {
+            $cRow = Connection::fetchOne($conn, 'SELECT customer_id, customer_name FROM customer WHERE LOWER(TRIM(customer_name)) = LOWER(TRIM(?)) LIMIT 1', 's', [$pharmacyName]);
+            if ($cRow) {
+                $customerId = (int)$cRow['customer_id'];
+                $pharmacyName = (string)$cRow['customer_name'];
+            }
+        }
+        if ($pharmacyName === '') {
+            throw new \InvalidArgumentException('Please select or enter a Pharmacy / Customer.');
+        }
+
+        $cmDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($input['date'] ?? '')))
+            ? trim((string)$input['date'])
+            : date('Y-m-d');
+        $creditNo = mb_substr(trim((string)($input['credit_no'] ?? '')), 0, 100);
+        if ($creditNo === '') {
+            $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(creditmemo_id), 0) + 1001 AS n FROM credit_memo');
+            $creditNo = 'CM-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+        }
+
+        $amount = round(abs((float)str_replace([',', '$', ' '], '', (string)($input['balance_credit'] ?? '0'))), 2);
+        if ($amount <= 0.0) {
+            throw new \InvalidArgumentException('Credit amount must be greater than zero.');
+        }
+
+        $reason = trim((string)($input['reason'] ?? 'Damaged Items')) ?: 'Damaged Items';
+        $notes = trim((string)($input['notes'] ?? ''));
+        $sourceInvId = !empty($input['source_invoice_id']) ? (int)$input['source_invoice_id'] : null;
+        $sourceMtId = !empty($input['source_main_tracker_id']) ? (int)$input['source_main_tracker_id'] : null;
+        $sourceInvNo = trim((string)($input['source_invoice_no'] ?? ''));
+
+        $cmFileName = '';
+        $irFileName = '';
+
+        if ($cmPdfFile && !empty($cmPdfFile['tmp_name'])) {
+            $check = mdash_validate_pdf_upload($cmPdfFile, 15 * 1024 * 1024);
+            if (!$check['ok']) {
+                throw new \InvalidArgumentException($check['error']);
+            }
+            $cmFileName = time() . '_' . bin2hex(random_bytes(6)) . '.pdf';
+            $dest = mdash_storage_path('credit_memos') . DIRECTORY_SEPARATOR . $cmFileName;
+            if (!move_uploaded_file($cmPdfFile['tmp_name'], $dest)) {
+                throw new \RuntimeException('Failed to store Credit Memo PDF.');
+            }
+        }
+
+        if ($irPdfFile && !empty($irPdfFile['tmp_name'])) {
+            $checkIr = mdash_validate_pdf_upload($irPdfFile, 20 * 1024 * 1024);
+            if (!$checkIr['ok']) {
+                throw new \InvalidArgumentException($checkIr['error']);
+            }
+            $irFileName = 'IR_' . time() . '_' . bin2hex(random_bytes(6)) . '.pdf';
+            $destIr = mdash_storage_path('incident_reports') . DIRECTORY_SEPARATOR . $irFileName;
+            if (!move_uploaded_file($irPdfFile['tmp_name'], $destIr)) {
+                throw new \RuntimeException('Failed to store Incident Report PDF.');
+            }
+        }
+
+        $actorName = mb_substr((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'), 0, 100);
+        $hasExt = Connection::columnExists($conn, 'credit_memo', 'remaining_credit');
+
+        if ($sourceInvId && $sourceInvNo === '' && Connection::tableExists($conn, 'erp_invoices')) {
+            $srcInv = Connection::fetchOne($conn, 'SELECT invoice_no FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$sourceInvId]);
+            $sourceInvNo = (string)($srcInv['invoice_no'] ?? '');
+        } elseif ($sourceMtId && $sourceInvNo === '' && Connection::tableExists($conn, 'mgp_maintracker')) {
+            $srcMt = Connection::fetchOne($conn, 'SELECT inv_no FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1', 'i', [$sourceMtId]);
+            $sourceInvNo = (string)($srcMt['inv_no'] ?? '');
+        }
+
+        if ($hasExt) {
+            $cmId = Connection::insert(
+                $conn,
+                "INSERT INTO credit_memo
+                    (customer_id, source_invoice_id, source_invoice_no, source_main_tracker_id, date, pharmacy_name, credit_no, balance_credit, applied_amount, remaining_credit, status, reason, notes, creditfile, uploaded_by, uploaded_at, IRfile)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, 'Available', ?, ?, ?, ?, NOW(), ?)",
+                'iisisssddsssss',
+                [
+                    $customerId,
+                    $sourceInvId,
+                    $sourceInvNo !== '' ? $sourceInvNo : null,
+                    $sourceMtId,
+                    $cmDate,
+                    $pharmacyName,
+                    $creditNo,
+                    $amount,
+                    $amount,
+                    $reason,
+                    $notes !== '' ? $notes : null,
+                    $cmFileName,
+                    $actorName,
+                    $irFileName,
+                ]
+            );
+        } else {
+            $cmId = Connection::insert(
+                $conn,
+                "INSERT INTO credit_memo (customer_id, date, pharmacy_name, credit_no, balance_credit, creditfile, uploaded_by, uploaded_at, IRfile)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)",
+                'isssdsss',
+                [$customerId, $cmDate, $pharmacyName, $creditNo, $amount, $cmFileName, $actorName, $irFileName]
+            );
+        }
+
+        // Direct link if source invoice is Unpaid; otherwise holds as Available Store Credit
+        $autoApplied = false;
+        if ($hasExt && ($sourceInvId || $sourceMtId)) {
+            $targetType = $sourceInvId ? 'ERP_INVOICE' : 'MAIN_TRACKER';
+            $targetId = (int)($sourceInvId ?: $sourceMtId);
+            $targetBal = self::getTargetInvoiceBalance($conn, $targetType, $targetId);
+            if ($targetBal !== null && $targetBal > 0.004) {
+                $applyAmt = min($amount, $targetBal);
+                self::applyCreditMemo(
+                    $conn,
+                    $cmId,
+                    $targetType,
+                    $targetId,
+                    $applyAmt,
+                    "Direct link on Credit Memo creation ({$reason})",
+                    'Direct Invoice Credit'
+                );
+                $autoApplied = true;
+            }
+        }
+
+        AuditLogService::writeActivity(
+            $conn,
+            "{$actorName} created Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . ", {$reason})" . ($autoApplied ? ' — directly applied to unpaid invoice.' : ' — held as Available Store Credit.'),
+            'Credit Memo'
+        );
+
+        AuditLogService::notifyRoles(
+            $conn,
+            ['ACCOUNTING', 'ADMIN_SALES'],
+            'credit_memo',
+            "New Credit Memo #{$creditNo}",
+            "{$actorName} recorded Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}).",
+            '/erp?view=credit_memos',
+            $actorName
+        );
+
+        return Connection::fetchOne($conn, 'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1', 'i', [$cmId]) ?: ['creditmemo_id' => $cmId];
+    }
+
+    /**
+     * Applies available Credit Memo funds against an Unpaid invoice (Direct link or Store Credit carry-over).
+     */
+    public static function applyCreditMemo(
+        mysqli $conn,
+        int $creditMemoId,
+        string $targetType,
+        int $targetId,
+        float $amountToApply,
+        string $notes = '',
+        string $applicationType = 'Store Credit Applied'
+    ): array {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+
+        if ($creditMemoId <= 0 || $targetId <= 0) {
+            throw new \InvalidArgumentException('Credit Memo ID and Target Invoice ID are required.');
+        }
+
+        $cm = Connection::fetchOne($conn, 'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1', 'i', [$creditMemoId]);
+        if (!$cm) {
+            throw new \RuntimeException('Credit Memo not found.', 404);
+        }
+
+        $remaining = round((float)($cm['remaining_credit'] ?? 0), 2);
+        if (in_array((string)($cm['status'] ?? ''), ['Legacy', 'Void'], true) || $remaining <= 0.004) {
+            throw new \RuntimeException('This Credit Memo has no remaining available store credit.', 409);
+        }
+
+        $applyAmt = round($amountToApply, 2);
+        if ($applyAmt <= 0.0) {
+            throw new \InvalidArgumentException('Amount to apply must be greater than zero.');
+        }
+        if ($applyAmt > $remaining + 0.005) {
+            throw new \InvalidArgumentException('Amount exceeds remaining available credit ($' . number_format($remaining, 2) . ').');
+        }
+
+        $cleanType = strtoupper(trim($targetType)) === 'MAIN_TRACKER' ? 'MAIN_TRACKER' : 'ERP_INVOICE';
+        $targetInfo = self::getTargetInvoiceMeta($conn, $cleanType, $targetId);
+        if (!$targetInfo) {
+            throw new \RuntimeException('Target invoice not found.', 404);
+        }
+        if ((int)$cm['customer_id'] > 0 && (int)$targetInfo['customer_id'] > 0 && (int)$cm['customer_id'] !== (int)$targetInfo['customer_id']) {
+            throw new \InvalidArgumentException('Credit Memo belongs to a different customer than the selected invoice.');
+        }
+        if ($targetInfo['balance_due'] <= 0.004 || strcasecmp($targetInfo['status'], 'Cancelled') === 0 || strcasecmp($targetInfo['status'], 'Draft') === 0) {
+            throw new \RuntimeException('Target invoice has no unpaid balance available for credit application.', 409);
+        }
+        if ($applyAmt > $targetInfo['balance_due'] + 0.005) {
+            $applyAmt = $targetInfo['balance_due'];
+        }
+
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        $erpInvId = $cleanType === 'ERP_INVOICE' ? $targetId : ($targetInfo['erp_invoice_id'] ?: null);
+        $mtId = $cleanType === 'MAIN_TRACKER' ? $targetId : ($targetInfo['main_tracker_id'] ?: null);
+        $custId = (int)($cm['customer_id'] ?: $targetInfo['customer_id']);
+
+        $conn->begin_transaction();
+        try {
+            $appId = Connection::insert(
+                $conn,
+                "INSERT INTO erp_credit_memo_applications
+                    (creditmemo_id, customer_id, target_type, erp_invoice_id, mgptracker_id, invoice_no, applied_amount, application_type, notes, applied_by, applied_by_name, applied_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+                'iisiisdssis',
+                [
+                    $creditMemoId,
+                    $custId,
+                    $cleanType,
+                    $erpInvId,
+                    $mtId,
+                    $targetInfo['invoice_no'],
+                    $applyAmt,
+                    $applicationType ?: 'Store Credit Applied',
+                    trim($notes) !== '' ? trim($notes) : null,
+                    $userId,
+                    $actorName,
+                ]
+            );
+
+            self::refreshCreditMemoTotals($conn, $creditMemoId);
+            InvoiceSyncService::recalculateInvoiceSettlement($conn, $erpInvId, $mtId, $targetInfo['invoice_no'], $custId);
+
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        AuditLogService::writeActivity(
+            $conn,
+            "{$actorName} applied $" . number_format($applyAmt, 2) . " from Credit Memo #{$cm['credit_no']} to Invoice {$targetInfo['invoice_no']}.",
+            'Credit Memo'
+        );
+
+        return ['app_id' => $appId, 'applied_amount' => $applyAmt, 'invoice_no' => $targetInfo['invoice_no']];
+    }
+
+    /**
+     * Reverses a Credit Memo application cleanly, restoring available store credit and reopening invoice balance.
+     */
+    public static function reverseApplication(mysqli $conn, int $appId, string $reason): array
+    {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        $cleanReason = trim($reason);
+        if ($appId <= 0 || $cleanReason === '') {
+            throw new \InvalidArgumentException('Application ID and reversal reason are required.');
+        }
+
+        $app = Connection::fetchOne($conn, 'SELECT * FROM erp_credit_memo_applications WHERE app_id = ? LIMIT 1', 'i', [$appId]);
+        if (!$app) {
+            throw new \RuntimeException('Credit Memo application not found.', 404);
+        }
+        if ((int)$app['is_reversed'] === 1) {
+            throw new \RuntimeException('Credit Memo application is already reversed.', 409);
+        }
+
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+
+        $conn->begin_transaction();
+        try {
+            Connection::execute(
+                $conn,
+                'UPDATE erp_credit_memo_applications SET is_reversed = 1, reversed_by = ?, reversed_at = NOW(), reverse_reason = ? WHERE app_id = ?',
+                'ssi',
+                [$actorName, mb_substr($cleanReason, 0, 255), $appId]
+            );
+
+            self::refreshCreditMemoTotals($conn, (int)$app['creditmemo_id']);
+            InvoiceSyncService::recalculateInvoiceSettlement(
+                $conn,
+                !empty($app['erp_invoice_id']) ? (int)$app['erp_invoice_id'] : null,
+                !empty($app['mgptracker_id']) ? (int)$app['mgptracker_id'] : null,
+                (string)$app['invoice_no'],
+                (int)$app['customer_id']
+            );
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        AuditLogService::writeActivity(
+            $conn,
+            "{$actorName} reversed Credit Memo application #{$appId} ($" . number_format((float)$app['applied_amount'], 2) . " on {$app['invoice_no']}). Reason: {$cleanReason}",
+            'Credit Memo'
+        );
+
+        return ['app_id' => $appId, 'reversed' => true];
+    }
+
+    /**
+     * Activates a pre-migration 'Legacy' Credit Memo as Available Store Credit.
+     */
+    public static function activateLegacyCreditMemo(mysqli $conn, int $creditMemoId): array
+    {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        $cm = Connection::fetchOne($conn, 'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1', 'i', [$creditMemoId]);
+        if (!$cm) {
+            throw new \RuntimeException('Credit Memo not found.', 404);
+        }
+        if ((string)($cm['status'] ?? '') !== 'Legacy') {
+            throw new \RuntimeException('Only Legacy credit memos can be activated.', 409);
+        }
+
+        $total = round((float)($cm['balance_credit'] ?? 0), 2);
+        Connection::execute(
+            $conn,
+            "UPDATE credit_memo SET status = 'Available', applied_amount = 0.00, remaining_credit = ? WHERE creditmemo_id = ?",
+            'di',
+            [$total, $creditMemoId]
+        );
+
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        AuditLogService::writeActivity($conn, "{$actor} activated Legacy Credit Memo #{$cm['credit_no']} ($" . number_format($total, 2) . ') as Available Store Credit.', 'Credit Memo');
+
+        return ['creditmemo_id' => $creditMemoId, 'status' => 'Available', 'remaining_credit' => $total];
+    }
+
+    public static function refreshCreditMemoTotals(mysqli $conn, int $creditMemoId): void
+    {
+        $cm = Connection::fetchOne($conn, 'SELECT balance_credit, status FROM credit_memo WHERE creditmemo_id = ? LIMIT 1', 'i', [$creditMemoId]);
+        if (!$cm || in_array((string)($cm['status'] ?? ''), ['Legacy', 'Void'], true)) {
+            return;
+        }
+
+        $total = round((float)($cm['balance_credit'] ?? 0), 2);
+        $sumRow = Connection::fetchOne(
+            $conn,
+            'SELECT COALESCE(SUM(applied_amount), 0) AS applied FROM erp_credit_memo_applications WHERE creditmemo_id = ? AND is_reversed = 0',
+            'i',
+            [$creditMemoId]
+        );
+        $applied = min($total, round((float)($sumRow['applied'] ?? 0), 2));
+        $remaining = max(0.0, round($total - $applied, 2));
+
+        $status = 'Available';
+        if ($remaining <= 0.004 && $total > 0) {
+            $status = 'Fully Applied';
+        } elseif ($applied > 0.004) {
+            $status = 'Partially Applied';
+        }
+
+        Connection::execute(
+            $conn,
+            'UPDATE credit_memo SET applied_amount = ?, remaining_credit = ?, status = ? WHERE creditmemo_id = ?',
+            'ddsi',
+            [$applied, $remaining, $status, $creditMemoId]
+        );
+    }
+
+    private static function getTargetInvoiceBalance(mysqli $conn, string $targetType, int $targetId): ?float
+    {
+        $meta = self::getTargetInvoiceMeta($conn, $targetType, $targetId);
+        return $meta ? (float)$meta['balance_due'] : null;
+    }
+
+    private static function getTargetInvoiceMeta(mysqli $conn, string $targetType, int $targetId): ?array
+    {
+        if ($targetType === 'ERP_INVOICE' && Connection::tableExists($conn, 'erp_invoices')) {
+            $row = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$targetId]);
+            if (!$row) {
+                return null;
+            }
+            $total = round((float)$row['total_amount'], 2);
+            $paid = round((float)($row['amount_paid'] ?? 0), 2);
+            $cred = round((float)($row['credit_applied'] ?? 0), 2);
+            $bal = strcasecmp((string)$row['status'], 'Paid') === 0 ? 0.0 : max(0.0, round($total - $paid - $cred, 2));
+            return [
+                'erp_invoice_id'  => (int)$row['erp_invoice_id'],
+                'main_tracker_id' => !empty($row['main_tracker_id']) ? (int)$row['main_tracker_id'] : null,
+                'customer_id'     => (int)$row['customer_id'],
+                'invoice_no'      => (string)$row['invoice_no'],
+                'status'          => (string)$row['status'],
+                'balance_due'     => $bal,
+            ];
+        }
+
+        if ($targetType === 'MAIN_TRACKER' && Connection::tableExists($conn, 'mgp_maintracker')) {
+            $row = Connection::fetchOne($conn, 'SELECT * FROM mgp_maintracker WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1', 'i', [$targetId]);
+            if (!$row) {
+                return null;
+            }
+            $total = round((float)($row['total_amount'] ?? 0), 2);
+            $paid = round((float)($row['amount_paid'] ?? 0), 2);
+            $cred = round((float)($row['credit_applied'] ?? 0), 2);
+            $paySt = strtoupper(trim((string)($row['payment_status'] ?? '')));
+            $bal = in_array($paySt, ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'CANCELLED'], true)
+                ? 0.0
+                : max(0.0, round($total - $paid - $cred, 2));
+            return [
+                'erp_invoice_id'  => !empty($row['erp_invoice_id']) ? (int)$row['erp_invoice_id'] : null,
+                'main_tracker_id' => (int)$row['mgptracker_id'],
+                'customer_id'     => (int)$row['customerID'],
+                'invoice_no'      => (string)$row['inv_no'],
+                'status'          => (string)($row['payment_status'] ?? 'PENDING'),
+                'balance_due'     => $bal,
+            ];
+        }
+
+        return null;
+    }
+}

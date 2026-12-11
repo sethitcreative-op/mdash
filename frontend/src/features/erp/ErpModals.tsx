@@ -1220,27 +1220,40 @@ export const ErpVendorModal: React.FC<{
 // ---------------- New Product Modal ----------------
 export const ErpProductModal: React.FC<{
   open: boolean;
+  product?: ErpProduct | null;
   onClose: () => void;
   onSaved: (p: ErpProduct) => void;
-}> = ({ open, onClose, onSaved }) => {
+}> = ({ open, product, onClose, onSaved }) => {
   const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [price, setPrice] = useState('0.00');
+  const [unitCost, setUnitCost] = useState('0.00');
   const [stock, setStock] = useState('0');
   const [loc, setLoc] = useState('MAIN WAREHOUSE');
   const [desc, setDesc] = useState('');
 
   useEffect(() => {
     if (!open) return;
-    setName('');
-    setSku('');
-    setPrice('0.00');
-    setStock('0');
-    setLoc('MAIN WAREHOUSE');
-    setDesc('');
-  }, [open]);
+    if (product) {
+      setName(product.name || '');
+      setSku(product.sku || '');
+      setPrice(String(product.final_price ?? '0.00'));
+      setUnitCost(String(product.unit_cost ?? '0.00'));
+      setStock(String(product.stock_qty ?? '0'));
+      setLoc(product.default_location || 'MAIN WAREHOUSE');
+      setDesc(product.description || '');
+    } else {
+      setName('');
+      setSku('');
+      setPrice('0.00');
+      setUnitCost('0.00');
+      setStock('0');
+      setLoc('MAIN WAREHOUSE');
+      setDesc('');
+    }
+  }, [open, product]);
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -1250,15 +1263,17 @@ export const ErpProductModal: React.FC<{
     setBusy(true);
     try {
       const res = await erpService.saveProduct({
+        id: product?.id || 0,
         name: name.trim(),
         sku: sku.trim(),
         final_price: parseFloat(price) || 0,
+        unit_cost: parseFloat(unitCost) || 0,
         stock_qty: parseInt(stock, 10) || 0,
         default_location: loc.trim() || 'MAIN WAREHOUSE',
         description: desc.trim(),
       });
       if (res?.success && res.data) {
-        notify(res.message || 'Product added.', 'success');
+        notify(res.message || (product ? 'Product updated.' : 'Product added.'), 'success');
         onSaved(res.data);
         onClose();
       }
@@ -1273,8 +1288,8 @@ export const ErpProductModal: React.FC<{
     <Modal
       open={open}
       onClose={onClose}
-      title="New Product or Service"
-      subtitle="Add a catalog item with default pricing and starting warehouse stock"
+      title={product ? `Edit Product (${product.sku || product.name})` : 'New Product or Service'}
+      subtitle="Manage catalog pricing, unit cost (COGS / Inventory Valuation), and warehouse stock"
       icon={<Package />}
       tone="amber"
       size="md"
@@ -1284,8 +1299,8 @@ export const ErpProductModal: React.FC<{
             Cancel
           </button>
           <button type="button" disabled={busy} onClick={handleSave} className="cust-btn cust-btn--primary">
-            <Plus />
-            <span>{busy ? 'Adding...' : 'Add Product'}</span>
+            <Check />
+            <span>{busy ? 'Saving...' : product ? 'Save Product' : 'Add Product'}</span>
           </button>
         </>
       }
@@ -1326,7 +1341,7 @@ export const ErpProductModal: React.FC<{
           <div>
             <label className="cust-label">
               <DollarSign className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-              <span>Default Price (USD)</span>
+              <span>Selling Price (USD)</span>
             </label>
             <div className="cust-input-group">
               <span className="cust-input-group__text" aria-hidden="true">
@@ -1338,6 +1353,26 @@ export const ErpProductModal: React.FC<{
                 min="0"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
+                className="cust-input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="cust-label">
+              <DollarSign className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
+              <span>Unit Cost (COGS / USD)</span>
+            </label>
+            <div className="cust-input-group">
+              <span className="cust-input-group__text" aria-hidden="true">
+                $
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={unitCost}
+                onChange={(e) => setUnitCost(e.target.value)}
                 className="cust-input"
               />
             </div>

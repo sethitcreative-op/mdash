@@ -266,9 +266,11 @@ class TrackerService
         $params = [];
 
         if ($filterStatus === 'pending') {
-            $where[] = "(status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) = 'pending')";
+            $where[] = "(status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) IN ('pending', 'unpaid'))";
         } elseif ($filterStatus === 'processed') {
             $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('COMPLETED', 'CANCELLED', 'PAID', 'PAID IN ONE UP', 'DECLINED', 'WEBSITE', 'TO PROCESS', 'PAST DUE', 'WEBSITE ORDER', 'WEBSITE PAID', 'PAYLINK', 'PAYLINK PAID', 'SENT')";
+        } elseif ($filterStatus === 'unpaid') {
+            $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'UNPAID', 'DECLINED', 'PAST DUE')";
         }
 
         if (trim($q) !== '') {

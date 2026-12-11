@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   Building2,
   Calendar,
   Check,
@@ -200,7 +201,7 @@ export const TrackersPage: React.FC = () => {
   }, [searchParams]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'processed'>('all');
+  const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'unpaid' | 'processed'>('all');
   const [page, setPage] = useState(1);
   const limit = 25;
 
@@ -248,6 +249,8 @@ export const TrackersPage: React.FC = () => {
   const [ptAuthBy, setPtAuthBy] = useState('');
   const [ptTransNo, setPtTransNo] = useState('');
   const [ptStatus, setPtStatus] = useState('Pending');
+  const [ptMethod, setPtMethod] = useState('');
+  const [ptRevertReason, setPtRevertReason] = useState('');
   const [ptEmail, setPtEmail] = useState('');
   const [ptNotes, setPtNotes] = useState('');
 
@@ -384,12 +387,23 @@ export const TrackersPage: React.FC = () => {
     setPtAuthBy(r?.authorization_form || '');
     setPtTransNo(r?.trans_number || '');
     setPtStatus(r?.status || 'Pending');
+    setPtMethod(r?.payment_method || '');
+    setPtRevertReason('');
     setPtEmail(r?.email || '');
     setPtNotes(r?.notes || '');
   };
 
+  const PAID_STATUS_SET = new Set(['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID']);
+  const ptOldWasPaid = Boolean(ptModal.row && PAID_STATUS_SET.has(String(ptModal.row.status || '').trim().toUpperCase()));
+  const ptNewIsPaid = PAID_STATUS_SET.has(String(ptStatus || '').trim().toUpperCase());
+  const ptRequiresRevertReason = ptOldWasPaid && !ptNewIsPaid;
+
   const saveProcessTracker = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (ptRequiresRevertReason && !ptRevertReason.trim()) {
+      notify('Please enter a reversal reason before changing a Paid entry back to ' + ptStatus + '.', 'warning');
+      return;
+    }
     setMtBusy(true);
     try {
       const res = await trackerService.saveProcessTracker({
@@ -400,13 +414,15 @@ export const TrackersPage: React.FC = () => {
         ccdigit: ptCc,
         processed_amount: ptAmt,
         authorization_form: ptAuthBy,
+        payment_method: ptMethod,
         trans_number: ptTransNo,
         status: ptStatus,
+        revert_reason: ptRequiresRevertReason ? ptRevertReason.trim() : '',
         email: ptEmail,
         notes: ptNotes,
       });
       if (res?.success) {
-        notify('Process tracker entry saved.', 'success');
+        notify(res.message || 'Process tracker entry saved.', 'success');
         setPtModal({ open: false, row: null });
         loadRows();
       } else {
@@ -701,13 +717,14 @@ export const TrackersPage: React.FC = () => {
                 value={ptFilter}
                 onChange={(e) => {
                   setPage(1);
-                  setPtFilter(e.target.value as 'all' | 'pending' | 'processed');
+                  setPtFilter(e.target.value as 'all' | 'pending' | 'unpaid' | 'processed');
                 }}
                 className="cust-select"
                 aria-label="Filter process queue status"
               >
                 <option value="all">All Queue</option>
-                <option value="pending">Pending Only</option>
+                <option value="pending">Pending / Unpaid Only</option>
+                <option value="unpaid">Unpaid / Past Due / Declined</option>
                 <option value="processed">Processed Only</option>
               </select>
             )}
@@ -933,6 +950,14 @@ export const TrackersPage: React.FC = () => {
                           <td className="cust-right cust-num">{fmtMoney(r.processed_amount)}</td>
                           <td>
                             <StatusBadge status={r.status} />
+                            {r.payment_method && (
+                              <div className="cust-sub">{r.payment_method}</div>
+                            )}
+                            {r.revert_reason && (
+                              <div className="cust-sub text-rose-600 dark:text-rose-400" title={r.revert_reason}>
+                                Reverted: {r.revert_reason}
+                              </div>
+                            )}
                           </td>
                           <td>
                             {r.notes ? (
@@ -1539,7 +1564,9 @@ export const TrackersPage: React.FC = () => {
                     className="cust-select trk-select-full"
                   >
                     <option value="Pending">Pending</option>
+                    <option value="Unpaid">Unpaid</option>
                     <option value="PAID">PAID</option>
+                    <option value="PAID IN ONE UP">PAID IN ONE UP</option>
                     <option value="WEBSITE PAID">WEBSITE PAID</option>
                     <option value="PAYLINK PAID">PAYLINK PAID</option>
                     <option value="DECLINED">DECLINED</option>
@@ -1547,7 +1574,51 @@ export const TrackersPage: React.FC = () => {
                     <option value="Cancelled">Cancelled</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2">
+                <div>
+                  <label className="cust-label" htmlFor="pt-method">
+                    <CreditCard className="trk-label-icon" />
+                    <span>Payment Method</span>
+                  </label>
+                  <select
+                    id="pt-method"
+                    value={ptMethod}
+                    onChange={(e) => setPtMethod(e.target.value)}
+                    className="cust-select trk-select-full"
+                  >
+                    <option value="">-- Optional / Auto --</option>
+                    <option value="CREDIT CARD">CREDIT CARD</option>
+                    <option value="ACH">ACH</option>
+                    <option value="CHEQUE">CHEQUE</option>
+                    <option value="ACH CHEQUE">ACH CHEQUE</option>
+                    <option value="COD">COD</option>
+                    <option value="WEBSITE">WEBSITE</option>
+                    <option value="PAYLINK">PAYLINK</option>
+                  </select>
+                </div>
+                {ptRequiresRevertReason && (
+                  <div className="sm:col-span-2 space-y-2">
+                    <div className="cust-warning-banner">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        Reverting a Paid entry to <strong>{ptStatus}</strong> will mark the linked Transaction as{' '}
+                        <strong>{String(ptStatus).toUpperCase().includes('DECLINE') ? 'DECLINED' : 'VOID'}</strong> (preserving history for backtracking), reopen the Invoice as <strong>Unpaid</strong>, and notify the team.
+                      </span>
+                    </div>
+                    <label className="cust-label" htmlFor="pt-revert-reason">
+                      <span>Reversal Reason <span className="cust-req">*</span></span>
+                    </label>
+                    <input
+                      id="pt-revert-reason"
+                      type="text"
+                      required
+                      placeholder="Why are you reverting this payment back to Unpaid? (e.g. Bounced check, wrong invoice, encoding error)"
+                      value={ptRevertReason}
+                      onChange={(e) => setPtRevertReason(e.target.value)}
+                      className="cust-input"
+                    />
+                  </div>
+                )}
+                <div className={ptRequiresRevertReason ? 'sm:col-span-2' : ''}>
                   <label className="cust-label" htmlFor="pt-email">
                     <Mail className="trk-label-icon" />
                     <span>Receipt email</span>

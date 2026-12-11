@@ -172,6 +172,181 @@ export const erpService = {
       rn_id: rnId,
     }),
 
+  markRnPayment: (payload: {
+    rn_id: number;
+    payment_status: 'Paid' | 'Partial' | 'Unpaid';
+    amount_paid?: number;
+    paid_date?: string;
+    payment_method?: string;
+    payment_ref?: string;
+  }) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=mark_rn_payment`, {
+      action: 'mark_rn_payment',
+      ...payload,
+    }),
+
+  requestSalesOrderCancel: (soHeaderId: number, reason: string) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=request_so_cancel`, {
+      action: 'request_so_cancel',
+      so_header_id: soHeaderId,
+      reason,
+    }),
+
+  respondCancelRequest: (soHeaderId: number, decision: 'approve' | 'reject', notes = '') =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=respond_cancel_request`, {
+      action: 'respond_cancel_request',
+      so_header_id: soHeaderId,
+      decision,
+      notes,
+    }),
+
+  cancelInvoice: (erpInvoiceId: number, reason: string) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=cancel_invoice`, {
+      action: 'cancel_invoice',
+      erp_invoice_id: erpInvoiceId,
+      reason,
+    }),
+
+  listCreditMemos: (q = '', status = 'All', customerId = 0) =>
+    apiGet<{ success: boolean; data: { rows: any[]; total: number; summary: any } }>(API_ENDPOINTS.erp.api, {
+      action: 'credit_memos',
+      q,
+      status,
+      customer_id: customerId || '',
+    }),
+
+  listOpenInvoicesForCredit: (customerId: number) =>
+    apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, {
+      action: 'credit_memo_open_invoices',
+      customer_id: customerId,
+    }),
+
+  listCustomerAvailableCredits: (customerId: number) =>
+    apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, {
+      action: 'customer_available_credits',
+      customer_id: customerId,
+    }),
+
+  saveCreditMemo: (formData: FormData) => {
+    if (!formData.has('action')) {
+      formData.append('action', 'save_credit_memo');
+    }
+    return apiPostFormData<any>(`${API_ENDPOINTS.erp.api}?action=save_credit_memo`, formData);
+  },
+
+  applyCreditMemo: (payload: {
+    creditmemo_id: number;
+    target_type: 'ERP_INVOICE' | 'MAIN_TRACKER';
+    target_id: number;
+    amount: number;
+    notes?: string;
+    application_type?: string;
+  }) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=apply_credit_memo`, {
+      action: 'apply_credit_memo',
+      ...payload,
+    }),
+
+  reverseCreditApp: (appId: number, reason: string) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=reverse_credit_app`, {
+      action: 'reverse_credit_app',
+      app_id: appId,
+      reason,
+    }),
+
+  activateLegacyCm: (creditmemoId: number) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=activate_legacy_cm`, {
+      action: 'activate_legacy_cm',
+      creditmemo_id: creditmemoId,
+    }),
+
+  getCustomerStatement: (customerId: number, from: string, to: string) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'customer_statement',
+      customer_id: customerId,
+      from,
+      to,
+    }),
+
+  statementPdfUrl: (customerId: number, from: string, to: string) =>
+    `${API_ENDPOINTS.erp.pdf}?type=statement&id=${customerId}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+
+  getPayableReport: (status = 'all', q = '', asOf = '') =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'payable_report',
+      status,
+      q,
+      as_of: asOf,
+    }),
+
+  getPaymentBreakdown: (from: string, to: string) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'payment_breakdown',
+      from,
+      to,
+    }),
+
+  getIncomeBreakdown: (from: string, to: string) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'income_breakdown',
+      from,
+      to,
+    }),
+
+  listExpenses: (from = '', to = '') =>
+    apiGet<{ success: boolean; data: { rows: any[]; total_paid: number; total_unpaid: number } }>(API_ENDPOINTS.erp.api, {
+      action: 'expenses_list',
+      from,
+      to,
+    }),
+
+  saveExpense: (payload: Record<string, any>) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=save_expense`, {
+      action: 'save_expense',
+      ...payload,
+    }),
+
+  deleteExpense: (expenseId: number) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=delete_expense`, {
+      action: 'delete_expense',
+      expense_id: expenseId,
+    }),
+
+  listCashAdjustments: () =>
+    apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'cash_adjustments_list' }),
+
+  saveCashAdjustment: (payload: Record<string, any>) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=save_cash_adjustment`, {
+      action: 'save_cash_adjustment',
+      ...payload,
+    }),
+
+  deleteCashAdjustment: (adjId: number) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=delete_cash_adjustment`, {
+      action: 'delete_cash_adjustment',
+      adj_id: adjId,
+    }),
+
+  getProfitAndLoss: (from: string, to: string) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'pl_report',
+      from,
+      to,
+    }),
+
+  getCashFlowReport: (from: string, to: string) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'cash_flow_report',
+      from,
+      to,
+    }),
+
+  getBalanceSheet: (asOf: string) =>
+    apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, {
+      action: 'balance_sheet_report',
+      as_of: asOf,
+    }),
+
   uploadAttachment: (file: File) => {
     const fd = new FormData();
     fd.append('action', 'upload_attachment');

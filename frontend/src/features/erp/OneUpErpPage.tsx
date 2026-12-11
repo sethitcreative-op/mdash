@@ -16,9 +16,17 @@ import {
   CheckCircle2,
   ArrowDownToLine,
   AlertTriangle,
+  BarChart3,
+  BookOpen,
   LayoutGrid,
   Users,
   Building2,
+  CreditCard,
+  DollarSign,
+  Landmark,
+  Scale,
+  TrendingUp,
+  Wallet,
   Pencil,
   Eye,
   Sparkles,
@@ -48,6 +56,7 @@ import {
 } from './ErpModals';
 import { ErpLineItemsEditor } from './ErpLineItemsEditor';
 import {
+  canManageAccounting,
   canManageInvoices,
   canManagePurchasing,
   canManageQuotes,
@@ -55,6 +64,16 @@ import {
 } from '../../types';
 import type { CustomerRow, ErpLineItem, ErpVendor, ErpView } from '../../types';
 import { ErpDocPreview } from './ErpDocPreview';
+import { ErpCreditMemosView, ErpCustomerStatementView } from './ErpStatementAndCreditView';
+import {
+  ErpAccountingSetupView,
+  ErpBalanceSheetView,
+  ErpCashFlowView,
+  ErpIncomeBreakdownView,
+  ErpPaymentBreakdownView,
+  ErpProfitAndLossView,
+} from './ErpAccountingViews';
+import { ErpPayableReportView } from './ErpPayableReportView';
 import './erp.css';
 
 const ERP_PAGE_SIZE = 20;
@@ -96,11 +115,20 @@ export const OneUpErpPage: React.FC = () => {
   const canEditQuotes = canManageQuotes(role);
   const canConvert = canManageInvoices(role);
   const canPurchasing = canManagePurchasing(role);
+  const canAccounting = canManageAccounting(role);
 
   const initialViewParam = (searchParams.get('view') as ErpView) || 'hub';
   const isPurchasingView = (v: ErpView) =>
-    v === 'purchase_orders' || v === 'new_purchase_order' || v === 'receiving_notes' || v === 'vendors';
-  const initialView: ErpView = (!canPurchasing && isPurchasingView(initialViewParam)) ? 'hub' : initialViewParam;
+    v === 'purchase_orders' || v === 'new_purchase_order' || v === 'receiving_notes' || v === 'vendors' || v === 'payable_report';
+  const isAccountingView = (v: ErpView) =>
+    v === 'payment_breakdown' || v === 'income_breakdown' || v === 'accounting_setup' || v === 'profit_loss' || v === 'cash_flow' || v === 'balance_sheet';
+  const isCreditMemoView = (v: ErpView) => v === 'credit_memos';
+  const initialView: ErpView =
+    (!canPurchasing && isPurchasingView(initialViewParam)) ||
+    (!canAccounting && isAccountingView(initialViewParam)) ||
+    (!canConvert && isCreditMemoView(initialViewParam))
+      ? 'hub'
+      : initialViewParam;
   const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     setTopbarSlot(document.getElementById('erp-topbar-slot'));
@@ -112,7 +140,15 @@ export const OneUpErpPage: React.FC = () => {
   const setView = useCallback(
     (next: ErpView) => {
       if (!canPurchasing && isPurchasingView(next)) {
-        notify('Purchase Orders, Receiving Notes, and Vendors are restricted from Sales Agents.', 'warning');
+        notify('Purchasing modules are restricted from Sales Agents.', 'warning');
+        return;
+      }
+      if (!canAccounting && isAccountingView(next)) {
+        notify('Accounting financial reports are restricted to Accounting and Admin.', 'warning');
+        return;
+      }
+      if (!canConvert && isCreditMemoView(next)) {
+        notify('Credit Memo management is restricted from Sales Agents.', 'warning');
         return;
       }
       if (next !== 'edit_invoice') {
@@ -121,7 +157,7 @@ export const OneUpErpPage: React.FC = () => {
       setViewState(next);
       setSearchParams({ view: next }, { replace: true });
     },
-    [canPurchasing, notify, setSearchParams]
+    [canPurchasing, canAccounting, canConvert, notify, setSearchParams]
   );
 
   // Hub state
@@ -168,6 +204,33 @@ export const OneUpErpPage: React.FC = () => {
   const [custModal, setCustModal] = useState<{ open: boolean; id: number; pickForSo?: boolean; pickForQuote?: boolean }>({ open: false, id: 0 });
   const [vndModal, setVndModal] = useState<{ open: boolean; vendor: ErpVendor | null; pickForPo?: boolean }>({ open: false, vendor: null });
   const [prodModalOpen, setProdModalOpen] = useState(false);
+  const [statementCustomerId, setStatementCustomerId] = useState<number>(0);
+  const [cancelInvModal, setCancelInvModal] = useState<{ open: boolean; invoiceId: number; invoiceNo: string }>({ open: false, invoiceId: 0, invoiceNo: '' });
+  const [cancelInvReason, setCancelInvReason] = useState('');
+  const [soCancelReqModal, setSoCancelReqModal] = useState<{ open: boolean; soId: number; soCode: string; mode: 'request' | 'respond' }>({ open: false, soId: 0, soCode: '', mode: 'request' });
+  const [soCancelReqReason, setSoCancelReqReason] = useState('');
+  const [applyCreditModal, setApplyCreditModal] = useState<{ open: boolean; creditMemoId: number; creditNo: string; maxAmount: number }>({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 });
+  const [applyCreditAmt, setApplyCreditAmt] = useState('');
+  const [applyCreditNotes, setApplyCreditNotes] = useState('');
+  const [invDetailMeta, setInvDetailMeta] = useState<{
+    amountPaid: number;
+    creditApplied: number;
+    balanceDue: number;
+    paymentMethod: string;
+    cancellationReason: string;
+    cancelRequestStatus: string;
+    creditApplications: any[];
+    availableStoreCredits: any[];
+  }>({
+    amountPaid: 0,
+    creditApplied: 0,
+    balanceDue: 0,
+    paymentMethod: '',
+    cancellationReason: '',
+    cancelRequestStatus: '',
+    creditApplications: [],
+    availableStoreCredits: [],
+  });
   const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' | 'quote' | 'inv' }>({ open: false, target: 'so' });
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [verifyModal, setVerifyModal] = useState<{ open: boolean; so: any | null }>({ open: false, so: null });
@@ -321,6 +384,9 @@ export const OneUpErpPage: React.FC = () => {
       loadInvoices();
     } else if (view === 'purchase_orders') loadPurchaseOrders();
     else if (view === 'receiving_notes') loadReceivingNotes();
+    else if (view === 'customer_statement' || view === 'credit_memos') {
+      loadCustomers('', 'All');
+    }
   }, [view, custQ, custStageFilter, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
 
   // Products moved to its own page — redirect legacy ?view=products links
@@ -531,6 +597,16 @@ export const OneUpErpPage: React.FC = () => {
       setInvVerifiedAt(d.verified_at || '');
       setInvTrackerId(Number(d.tracker_id || 0));
       setInvTrackerUrl(d.tracker_url || '');
+      setInvDetailMeta({
+        amountPaid: Number(d.amount_paid || 0),
+        creditApplied: Number(d.credit_applied || 0),
+        balanceDue: Number(d.balance_due ?? d.total_amount ?? 0),
+        paymentMethod: d.payment_method || '',
+        cancellationReason: d.cancellation_reason || '',
+        cancelRequestStatus: d.cancel_request_status || '',
+        creditApplications: d.credit_applications || [],
+        availableStoreCredits: d.available_store_credits || [],
+      });
       setViewState('edit_invoice');
       if (updateUrl && resolvedId > 0) {
         setSearchParams({ view: 'edit_invoice', invoice_id: String(resolvedId) }, { replace: true });
@@ -947,13 +1023,23 @@ export const OneUpErpPage: React.FC = () => {
   };
 
   const navTabs: { key: ErpView; label: string; hide?: boolean; icon: React.ReactNode; count?: number }[] = [
-    { key: 'hub', label: 'Dashboard', icon: <LayoutGrid /> },
+    { key: 'hub', label: 'Home', icon: <LayoutGrid /> },
+    { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
     { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count },
     { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count },
     { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count },
+    { key: 'customer_statement', label: 'Statement', icon: <BookOpen /> },
+    { key: 'credit_memos', label: 'Credit Memos', hide: !canConvert, icon: <Wallet />, count: summary?.open_credit_memos_count },
     { key: 'purchase_orders', label: 'Purchase Orders', hide: !canPurchasing, icon: <Receipt />, count: summary?.open_po_count },
     { key: 'receiving_notes', label: 'Receiving Notes', hide: !canPurchasing, icon: <Package />, count: summary?.pending_rn_count },
+    { key: 'payable_report', label: 'Payables', hide: !canPurchasing, icon: <DollarSign />, count: summary?.unpaid_payables_count },
     { key: 'vendors', label: 'Vendors', hide: !canPurchasing, icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
+    { key: 'payment_breakdown', label: 'Payments Breakdown', hide: !canAccounting, icon: <CreditCard /> },
+    { key: 'income_breakdown', label: 'Income Breakdown', hide: !canAccounting, icon: <TrendingUp /> },
+    { key: 'accounting_setup', label: 'Expenses & Cash', hide: !canAccounting, icon: <Landmark /> },
+    { key: 'profit_loss', label: 'P&L', hide: !canAccounting, icon: <BarChart3 /> },
+    { key: 'cash_flow', label: 'Cash Flow', hide: !canAccounting, icon: <Landmark /> },
+    { key: 'balance_sheet', label: 'Balance Sheet', hide: !canAccounting, icon: <Scale /> },
   ];
 
   // Derived paginated slices for each table view
@@ -1493,6 +1579,52 @@ export const OneUpErpPage: React.FC = () => {
                     </div>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => navigate('/aging')}
+                    className="erp-app-tile erp-app-tile--rose"
+                  >
+                    <div className="erp-app-tile__top">
+                      <span className="erp-app-tile__icon"><BookOpen /></span>
+                    </div>
+                    <div className="erp-app-tile__body">
+                      <h3 className="erp-app-tile__title">Sales — Aging Report</h3>
+                      <p className="erp-app-tile__desc">Unified AR aging buckets &amp; period close</p>
+                    </div>
+                  </button>
+
+                  {canAccounting && (
+                    <button
+                      type="button"
+                      onClick={() => setView('payment_breakdown')}
+                      className="erp-app-tile erp-app-tile--teal"
+                    >
+                      <div className="erp-app-tile__top">
+                        <span className="erp-app-tile__icon"><CreditCard /></span>
+                      </div>
+                      <div className="erp-app-tile__body">
+                        <h3 className="erp-app-tile__title">Accounting Reports</h3>
+                        <p className="erp-app-tile__desc">Payment &amp; Income breakdowns, P&amp;L, Cash Flow &amp; Balance Sheet</p>
+                      </div>
+                    </button>
+                  )}
+
+                  {canPurchasing && (
+                    <button
+                      type="button"
+                      onClick={() => setView('payable_report')}
+                      className="erp-app-tile erp-app-tile--amber"
+                    >
+                      <div className="erp-app-tile__top">
+                        <span className="erp-app-tile__icon"><DollarSign /></span>
+                        <span className="erp-app-tile__badge">{summary?.unpaid_payables_count ?? 0}</span>
+                      </div>
+                      <div className="erp-app-tile__body">
+                        <h3 className="erp-app-tile__title">Purchasing — Payable Report</h3>
+                        <p className="erp-app-tile__desc">Vendor bills, due dates, AP aging &amp; paid status</p>
+                      </div>
+                    </button>
+                  )}
                 </div>
               </div>
             </section>
@@ -1596,7 +1728,14 @@ export const OneUpErpPage: React.FC = () => {
                           </td>
                           <td className="cust-right cust-num">{r.item_count}</td>
                           <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                          <td><StatusBadge status={r.status} /></td>
+                          <td>
+                            <StatusBadge status={r.status} />
+                            {r.cancel_request_status === 'Pending' && (
+                              <div className="cust-sub text-rose-600 dark:text-rose-400 font-semibold">
+                                Cancel Requested
+                              </div>
+                            )}
+                          </td>
                           <td>
                             {r.converted_so_code ? (
                               <span className="cust-no-chip">{r.converted_so_code}</span>
@@ -1814,8 +1953,8 @@ export const OneUpErpPage: React.FC = () => {
                             <option value="Draft">Draft</option>
                             <option value="Sent">Sent</option>
                             <option value="Accepted">Accepted</option>
-                            <option value="Rejected">Rejected</option>
-                            {quoteStatus === 'Declined' && <option value="Declined">Declined</option>}
+                            <option value="Declined">Declined</option>
+                            {quoteStatus === 'Rejected' && <option value="Rejected">Rejected</option>}
                             {quoteStatus === 'Converted' && <option value="Converted">Converted</option>}
                           </select>
                         </div>
@@ -2002,6 +2141,18 @@ export const OneUpErpPage: React.FC = () => {
                     className="cust-btn cust-btn--secondary"
                   >
                     <RefreshCw /> Convert to Invoice
+                  </button>
+                )}
+                {soHeaderId > 0 && soStatus === 'Converted' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSoCancelReqReason('');
+                      setSoCancelReqModal({ open: true, soId: soHeaderId, soCode, mode: 'request' });
+                    }}
+                    className="cust-btn cust-btn--danger"
+                  >
+                    <XCircle /> Request Cancellation
                   </button>
                 )}
                 <button
@@ -2330,7 +2481,14 @@ export const OneUpErpPage: React.FC = () => {
                           <td>{r.po_number ? <span className="cust-mono">{r.po_number}</span> : <span className="cust-empty-dash">—</span>}</td>
                           <td className="cust-right cust-num">{r.item_count}</td>
                           <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                          <td><StatusBadge status={r.status} /></td>
+                          <td>
+                            <StatusBadge status={r.status} />
+                            {r.cancel_request_status === 'Pending' && (
+                              <div className="cust-sub text-rose-600 dark:text-rose-400 font-semibold">
+                                Cancel Requested
+                              </div>
+                            )}
+                          </td>
                           <td>
                             {r.verified_by_name ? (
                               <span className="cust-plain">Verified by {r.verified_by_name}</span>
@@ -2383,6 +2541,24 @@ export const OneUpErpPage: React.FC = () => {
                                   aria-label="Verify Sales Order"
                                 >
                                   <ShieldCheck />
+                                </button>
+                              )}
+                              {r.status === 'Converted' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSoCancelReqReason(r.cancel_request_reason || '');
+                                    setSoCancelReqModal({
+                                      open: true,
+                                      soId: r.so_header_id,
+                                      soCode: r.so_code,
+                                      mode: canConvert && r.cancel_request_status === 'Pending' ? 'respond' : 'request',
+                                    });
+                                  }}
+                                  className="cust-icon-btn cust-icon-btn--danger"
+                                  title={canConvert && r.cancel_request_status === 'Pending' ? 'Review Cancellation Request' : 'Request Cancellation'}
+                                >
+                                  <XCircle />
                                 </button>
                               )}
                               <a
@@ -2520,6 +2696,8 @@ export const OneUpErpPage: React.FC = () => {
                       <th>Date</th>
                       <th>Due Date</th>
                       <th className="cust-right">Total</th>
+                      <th className="cust-right">Paid / Credit</th>
+                      <th className="cust-right">Balance Due</th>
                       <th>Status</th>
                       <th>Verified</th>
                       <th className="cust-right">Actions</th>
@@ -2528,13 +2706,15 @@ export const OneUpErpPage: React.FC = () => {
                   <tbody>
                     {!invPaged.pageItems.length ? (
                       <tr>
-                        <td colSpan={9} className="cust-empty-cell">
+                        <td colSpan={11} className="cust-empty-cell">
                           <div className="cust-empty-box">No matching invoices found.</div>
                         </td>
                       </tr>
                     ) : (
                       invPaged.pageItems.map((r, idx) => {
                         const rowVerified = Number(r.is_verified ?? 1) === 1 && r.status !== 'Draft';
+                        const settled = Number(r.amount_paid || 0) + Number(r.credit_applied || 0);
+                        const balDue = r.balance_due != null ? Number(r.balance_due) : (r.status === 'Paid' || r.status === 'Cancelled' ? 0 : Number(r.total_amount || 0));
                         return (
                           <tr key={r.invoice_id}>
                             <td><span className="cust-no-chip">{r.invoice_no}</span></td>
@@ -2556,7 +2736,18 @@ export const OneUpErpPage: React.FC = () => {
                             <td><span className="cust-plain">{r.invoice_date || '—'}</span></td>
                             <td><span className="cust-plain">{r.due_date || '—'}</span></td>
                             <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                            <td><StatusBadge status={r.status} /></td>
+                            <td className="cust-right cust-num text-emerald-700 dark:text-emerald-300">
+                              {settled > 0.004 ? fmtMoney(settled) : '—'}
+                            </td>
+                            <td className="cust-right cust-num font-semibold">{fmtMoney(balDue)}</td>
+                            <td>
+                              <StatusBadge status={r.status} />
+                              {r.cancellation_reason && (
+                                <div className="cust-sub text-rose-600 dark:text-rose-400 truncate max-w-[160px]" title={r.cancellation_reason}>
+                                  {r.cancellation_reason}
+                                </div>
+                              )}
+                            </td>
                             <td>
                               {rowVerified ? (
                                 <StatusBadge status="Verified" />
@@ -2676,26 +2867,74 @@ export const OneUpErpPage: React.FC = () => {
                     {invReadOnly ? 'Back to Invoices' : 'Cancel'}
                   </button>
                   {!invReadOnly && (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={handleSaveInvoice}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      {busyAction ? 'Saving...' : 'Save Invoice'}
-                    </button>
+                    <>
+                      {invId > 0 && invStatus === 'Unpaid' && Number(invDetailMeta.amountPaid || 0) <= 0.004 && Number(invDetailMeta.creditApplied || 0) <= 0.004 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelInvReason('');
+                            setCancelInvModal({ open: true, invoiceId: invId, invoiceNo: invNo });
+                          }}
+                          className="cust-btn cust-btn--danger"
+                        >
+                          <XCircle /> Cancel Invoice
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={handleSaveInvoice}
+                        className="cust-btn cust-btn--primary"
+                      >
+                        {busyAction ? 'Saving...' : 'Save Invoice'}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
 
               <div className="cust-card-body erp-editor-stack">
-                {(invReadOnly || invVerifiedByName || invSourceSoCode) && (
+                {(invReadOnly || invVerifiedByName || invSourceSoCode || invDetailMeta.cancellationReason) && (
                   <div className="cust-info-banner">
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                     <div className="text-sm">
                       {invSourceSoCode && <span>Converted from Sales Order <strong>{invSourceSoCode}</strong>. </span>}
                       {invVerifiedByName && <span>Verified by {invVerifiedByName}{invVerifiedAt ? ` on ${invVerifiedAt}` : ''}. </span>}
+                      {invDetailMeta.cancellationReason && <span className="text-rose-700 dark:text-rose-300 font-semibold">Cancellation Reason: {invDetailMeta.cancellationReason}. </span>}
                       {invReadOnly && <span>Invoices are read-only for Sales Agents.</span>}
+                    </div>
+                  </div>
+                )}
+
+                {!invReadOnly && invId > 0 && invStatus === 'Unpaid' && invDetailMeta.availableStoreCredits.length > 0 && invDetailMeta.balanceDue > 0.004 && (
+                  <div className="cust-warning-banner">
+                    <Wallet className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="flex flex-wrap items-center justify-between gap-2 w-full text-sm">
+                      <span>
+                        This pharmacy has <strong>{invDetailMeta.availableStoreCredits.length} Available Store Credit(s)</strong> waiting from previous paid orders!
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {invDetailMeta.availableStoreCredits.map((cm: any) => (
+                          <button
+                            key={cm.creditmemo_id}
+                            type="button"
+                            onClick={() => {
+                              const defAmt = Math.min(Number(cm.remaining_credit || 0), Number(invDetailMeta.balanceDue || 0));
+                              setApplyCreditAmt(defAmt.toFixed(2));
+                              setApplyCreditNotes(`Applied to ${invNo}`);
+                              setApplyCreditModal({
+                                open: true,
+                                creditMemoId: Number(cm.creditmemo_id),
+                                creditNo: String(cm.credit_no || `CM-${cm.creditmemo_id}`),
+                                maxAmount: defAmt,
+                              });
+                            }}
+                            className="cust-btn cust-btn--secondary cust-btn--sm"
+                          >
+                            Apply {cm.credit_no} ({fmtMoney(cm.remaining_credit)})
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2820,9 +3059,26 @@ export const OneUpErpPage: React.FC = () => {
                     </div>
                     <hr className="erp-totals-divider" />
                     <div className="erp-totals-grand">
-                      <span>Total</span>
+                      <span>Invoice Total</span>
                       <span className="cust-num">{fmtMoney(invTotals.total)}</span>
                     </div>
+                    {invId > 0 && (
+                      <>
+                        <div className="erp-totals-row text-emerald-700 dark:text-emerald-300">
+                          <span>Paid via Process Tracker</span>
+                          <span className="cust-num">-{fmtMoney(invDetailMeta.amountPaid)}</span>
+                        </div>
+                        <div className="erp-totals-row text-emerald-700 dark:text-emerald-300">
+                          <span>Credit Memos Applied</span>
+                          <span className="cust-num">-{fmtMoney(invDetailMeta.creditApplied)}</span>
+                        </div>
+                        <hr className="erp-totals-divider" />
+                        <div className="erp-totals-grand">
+                          <span>Balance Due</span>
+                          <span className="cust-num">{fmtMoney(Math.max(0, invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied))}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -3247,7 +3503,14 @@ export const OneUpErpPage: React.FC = () => {
                           </td>
                           <td>{r.ref_number ? <span className="cust-plain">{r.ref_number}</span> : <span className="cust-empty-dash">—</span>}</td>
                           <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                          <td><StatusBadge status={r.status} /></td>
+                          <td>
+                            <StatusBadge status={r.status} />
+                            {r.cancel_request_status === 'Pending' && (
+                              <div className="cust-sub text-rose-600 dark:text-rose-400 font-semibold">
+                                Cancel Requested
+                              </div>
+                            )}
+                          </td>
                           <td>
                             {r.supplier_invoice_no ? (
                               <span className="cust-mono">{r.supplier_invoice_no}</span>
@@ -3537,6 +3800,18 @@ export const OneUpErpPage: React.FC = () => {
                             >
                               <FilePlus2 />
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStatementCustomerId(c.customer_id);
+                                setView('customer_statement');
+                              }}
+                              className="cust-icon-btn"
+                              title="View Customer Statement"
+                              aria-label="Statement"
+                            >
+                              <BookOpen />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -3651,6 +3926,34 @@ export const OneUpErpPage: React.FC = () => {
             <Pagination page={vndPaged.safePage} limit={ERP_PAGE_SIZE} total={vendors.length} onPageChange={setVndPage} />
           </section>
         )}
+
+        {view === 'customer_statement' && (
+          <ErpCustomerStatementView
+            customers={customers}
+            initialCustomerId={statementCustomerId}
+            canConvert={canConvert}
+            onJumpToInvoices={() => setView('invoices')}
+          />
+        )}
+
+        {view === 'credit_memos' && canConvert && (
+          <ErpCreditMemosView
+            customers={customers}
+            canManage={canConvert}
+            onChanged={() => loadSummary()}
+          />
+        )}
+
+        {view === 'payable_report' && canPurchasing && (
+          <ErpPayableReportView onUpdated={() => loadSummary()} />
+        )}
+
+        {view === 'payment_breakdown' && canAccounting && <ErpPaymentBreakdownView />}
+        {view === 'income_breakdown' && canAccounting && <ErpIncomeBreakdownView />}
+        {view === 'accounting_setup' && canAccounting && <ErpAccountingSetupView />}
+        {view === 'profit_loss' && canAccounting && <ErpProfitAndLossView />}
+        {view === 'cash_flow' && canAccounting && <ErpCashFlowView />}
+        {view === 'balance_sheet' && canAccounting && <ErpBalanceSheetView />}
 
         {/* Modals */}
         <ErpCustomerModal
@@ -3855,6 +4158,227 @@ export const OneUpErpPage: React.FC = () => {
                   className="cust-input erp-textarea"
                 />
               </div>
+            </div>
+          </div>
+        </Modal>
+
+        {/* Cancel Invoice Modal */}
+        <Modal
+          open={cancelInvModal.open}
+          onClose={() => !busyAction && setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' })}
+          title={`Cancel Invoice ${cancelInvModal.invoiceNo}`}
+          subtitle="Cancels this Invoice and automatically marks its linked Sales Order and Tracker entry Cancelled"
+          icon={<XCircle />}
+          tone="rose"
+          size="sm"
+          footer={
+            <>
+              <button type="button" disabled={busyAction} onClick={() => setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' })} className="cust-btn cust-btn--secondary">Close</button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={async () => {
+                  if (!cancelInvReason.trim()) {
+                    notify('Cancellation reason is required.', 'warning');
+                    return;
+                  }
+                  setBusyAction(true);
+                  try {
+                    const res = await erpService.cancelInvoice(cancelInvModal.invoiceId, cancelInvReason.trim());
+                    if (res?.success) {
+                      notify('Invoice, source Sales Order, and Tracker cancelled.', 'success');
+                      setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' });
+                      loadSummary();
+                      loadInvoices();
+                      setView('invoices');
+                    }
+                  } catch (err: any) {
+                    notify(err?.message || 'Unable to cancel invoice.', 'error');
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="cust-btn cust-btn--danger"
+              >
+                {busyAction ? 'Cancelling...' : 'Confirm Cancellation'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <label className="cust-label">Cancellation Reason <span className="cust-req">*</span></label>
+            <textarea
+              rows={3}
+              required
+              placeholder="Explain why this invoice and Sales Order are being cancelled..."
+              value={cancelInvReason}
+              onChange={(e) => setCancelInvReason(e.target.value)}
+              className="cust-input"
+            />
+          </div>
+        </Modal>
+
+        {/* Sales Order Cancellation Request / Review Modal */}
+        <Modal
+          open={soCancelReqModal.open}
+          onClose={() => !busyAction && setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' })}
+          title={soCancelReqModal.mode === 'respond' ? `Review Cancel Request · ${soCancelReqModal.soCode}` : `Request Cancellation · ${soCancelReqModal.soCode}`}
+          subtitle={soCancelReqModal.mode === 'respond' ? 'Approve to cancel the replicated Invoice, Sales Order, and Tracker entry' : 'Notify Accounting & Admin Sales to cancel this converted order and its invoice'}
+          icon={<XCircle />}
+          tone="amber"
+          size="sm"
+          footer={
+            soCancelReqModal.mode === 'respond' ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      const res = await erpService.respondCancelRequest(soCancelReqModal.soId, 'reject', soCancelReqReason);
+                      if (res?.success) {
+                        notify('Cancellation request declined.', 'info');
+                        setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
+                        loadSalesOrders();
+                      }
+                    } catch (err: any) {
+                      notify(err?.message || 'Failed to decline request.', 'error');
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                  className="cust-btn cust-btn--secondary"
+                >
+                  Decline Request
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      const res = await erpService.respondCancelRequest(soCancelReqModal.soId, 'approve', soCancelReqReason);
+                      if (res?.success) {
+                        notify('Approved! Invoice, Sales Order & Tracker cancelled.', 'success');
+                        setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
+                        loadSummary();
+                        loadSalesOrders();
+                      }
+                    } catch (err: any) {
+                      notify(err?.message || 'Unable to approve cancellation.', 'error');
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                  className="cust-btn cust-btn--danger"
+                >
+                  Approve &amp; Cancel Both
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" disabled={busyAction} onClick={() => setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' })} className="cust-btn cust-btn--secondary">Close</button>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    if (!soCancelReqReason.trim()) {
+                      notify('Reason is required.', 'warning');
+                      return;
+                    }
+                    setBusyAction(true);
+                    try {
+                      const res = await erpService.requestSalesOrderCancel(soCancelReqModal.soId, soCancelReqReason.trim());
+                      if (res?.success) {
+                        notify('Cancellation request sent to Accounting & Admin Sales.', 'success');
+                        setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
+                        loadSummary();
+                        loadSalesOrders();
+                      }
+                    } catch (err: any) {
+                      notify(err?.message || 'Unable to submit request.', 'error');
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                  className="cust-btn cust-btn--danger"
+                >
+                  Submit Cancel Request
+                </button>
+              </>
+            )
+          }
+        >
+          <div className="space-y-3">
+            <label className="cust-label">Reason / Notes <span className="cust-req">*</span></label>
+            <textarea
+              rows={3}
+              value={soCancelReqReason}
+              onChange={(e) => setSoCancelReqReason(e.target.value)}
+              placeholder="Enter reason for cancelling this replicated order..."
+              className="cust-input"
+            />
+          </div>
+        </Modal>
+
+        {/* Apply Store Credit to Open Invoice Modal */}
+        <Modal
+          open={applyCreditModal.open}
+          onClose={() => !busyAction && setApplyCreditModal({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 })}
+          title={`Apply Store Credit ${applyCreditModal.creditNo} -> ${invNo}`}
+          icon={<Wallet />}
+          tone="teal"
+          size="sm"
+          footer={
+            <>
+              <button type="button" disabled={busyAction} onClick={() => setApplyCreditModal({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 })} className="cust-btn cust-btn--secondary">Cancel</button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={async () => {
+                  const amt = parseFloat(applyCreditAmt) || 0;
+                  if (amt <= 0) {
+                    notify('Enter a valid amount.', 'warning');
+                    return;
+                  }
+                  setBusyAction(true);
+                  try {
+                    const res = await erpService.applyCreditMemo({
+                      creditmemo_id: applyCreditModal.creditMemoId,
+                      target_type: 'ERP_INVOICE',
+                      target_id: invId,
+                      amount: amt,
+                      notes: applyCreditNotes,
+                      application_type: 'Store Credit Applied',
+                    });
+                    if (res?.success) {
+                      notify('Customer Store Credit applied to invoice.', 'success');
+                      setApplyCreditModal({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 });
+                      loadSummary();
+                      openInvoiceDetail(invId);
+                    }
+                  } catch (err: any) {
+                    notify(err?.message || 'Unable to apply Store Credit.', 'error');
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="cust-btn cust-btn--primary"
+              >
+                Apply Credit
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="cust-label">Amount to Apply (Max: {fmtMoney(applyCreditModal.maxAmount)})</label>
+              <input type="number" step="0.01" min="0.01" value={applyCreditAmt} onChange={(e) => setApplyCreditAmt(e.target.value)} className="cust-input" />
+            </div>
+            <div>
+              <label className="cust-label">Notes</label>
+              <input type="text" value={applyCreditNotes} onChange={(e) => setApplyCreditNotes(e.target.value)} className="cust-input" />
             </div>
           </div>
         </Modal>

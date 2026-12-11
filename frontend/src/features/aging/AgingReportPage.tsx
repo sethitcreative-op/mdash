@@ -115,6 +115,10 @@ export const AgingReportPage: React.FC = () => {
   });
   const [overrideReason, setOverrideReason] = useState('');
 
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [termsEdit, setTermsEdit] = useState<{ customerId: number; name: string; label: string; days: string; reason: string } | null>(null);
+  const [revEdit, setRevEdit] = useState<{ trackerId: number; customerId: number; accountName: string; invNo: string; date: string; amount: string } | null>(null);
+
   const loadReport = useCallback(async () => {
     setLoading(true);
     try {
@@ -203,7 +207,7 @@ export const AgingReportPage: React.FC = () => {
 
   const isClosed = report?.period?.status === 'closed';
   const perms = report?.permissions || {};
-  const reviewCount = report?.needs_review?.count || 0;
+  const reviewCount = report?.needs_review?.total_attention_count || report?.needs_review?.count || 0;
   const allRows: any[] = report?.rows || [];
 
   const quickCounts = useMemo(() => {
@@ -229,7 +233,7 @@ export const AgingReportPage: React.FC = () => {
   const rows: any[] = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = allRows.filter((r: any) => {
-      if (onlyNeedsReview && !r.needs_review_count) return false;
+      if (onlyNeedsReview && Number(r.terms_is_set === false ? 1 : 0) === 0 && !r.needs_review_count) return false;
       if (q && !String(r.pharmacy_name || '').toLowerCase().includes(q)) return false;
       if (quickFilter === 'nonzero_due' && Number(r.total_due || 0) <= 0) return false;
       if (quickFilter === 'nonzero_balance' && Number(r.balance || 0) <= 0.004) return false;
@@ -373,9 +377,9 @@ export const AgingReportPage: React.FC = () => {
       <>
         <button
           type="button"
-          onClick={() => setOnlyNeedsReview((v) => !v)}
+          onClick={() => setReviewModalOpen(true)}
           className={`cust-btn cust-btn--review ${smClass} ${onlyNeedsReview ? 'ar-btn--review-active' : ''}`}
-          title={onlyNeedsReview ? 'Show all pharmacies' : 'Filter to pharmacies needing review'}
+          title="Review excluded invoices, unapplied payments, and missing customer terms"
         >
           <AlertTriangle />
           <span>Needs Review</span>
@@ -552,11 +556,11 @@ export const AgingReportPage: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setOnlyNeedsReview((v) => !v)}
+              onClick={() => setReviewModalOpen(true)}
               className="cust-btn cust-btn--review cust-btn--sm"
             >
               <Eye />
-              <span>{onlyNeedsReview ? 'Show All Pharmacies' : 'Filter Needs Review'}</span>
+              <span>Inspect Review Queue</span>
             </button>
           </div>
         )}
@@ -766,6 +770,16 @@ export const AgingReportPage: React.FC = () => {
                 >
                   <span>With Credit Memo</span>
                   <span className="cust-chip__count">{quickCounts.with_cm}</span>
+                </button>
+              )}
+              {(reviewCount > 0 || onlyNeedsReview) && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyNeedsReview((prev) => !prev)}
+                  className={`cust-chip ${onlyNeedsReview ? 'cust-chip--active' : ''}`}
+                >
+                  <span className="cust-chip__dot" style={{ background: '#f59e0b' }} />
+                  <span>Needs Review Only</span>
                 </button>
               )}
             </div>
@@ -1498,6 +1512,201 @@ export const AgingReportPage: React.FC = () => {
             />
           </div>
         </form>
+      </Modal>
+
+      {/* Needs Review, Unapplied Payments & Missing Customer Terms Modal */}
+      <Modal
+        open={reviewModalOpen}
+        onClose={() => setReviewModalOpen(false)}
+        title="Needs Review, Unapplied Payments & Terms Queue"
+        subtitle="Resolve missing invoice metadata, inspect prepayments, or set customer payment terms"
+        icon={<AlertTriangle />}
+        tone="amber"
+        size="xl"
+      >
+        <div className="space-y-5">
+          <div>
+            <h3 className="cust-card-title mb-2">Excluded / Flagged Invoices ({report?.needs_review?.items?.length || 0})</h3>
+            <div className="cust-table-scroll max-h-56 overflow-y-auto">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th>Pharmacy</th>
+                    <th>Invoice #</th>
+                    <th>Date</th>
+                    <th className="cust-right">Amount</th>
+                    <th>Reasons</th>
+                    <th className="cust-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!(report?.needs_review?.items || []).length ? (
+                    <tr><td colSpan={6} className="cust-empty-cell"><div className="cust-empty-box">No excluded invoices.</div></td></tr>
+                  ) : (report.needs_review.items as any[]).map((item) => (
+                    <tr key={item.mgptracker_id}>
+                      <td className="font-semibold">{item.account_name || '—'}</td>
+                      <td><span className="cust-no-chip">{item.inv_no || '—'}</span></td>
+                      <td>{item.date || '—'}</td>
+                      <td className="cust-right cust-num">{fmtMoney(item.amount)}</td>
+                      <td>{(item.reasons || []).join('; ') || item.review_reason || 'Needs review'}</td>
+                      <td className="cust-right">
+                        {perms.can_edit_accounting && (
+                          <button
+                            type="button"
+                            onClick={() => setRevEdit({
+                              trackerId: Number(item.mgptracker_id),
+                              customerId: Number(item.customer_id || 0),
+                              accountName: String(item.account_name || ''),
+                              invNo: String(item.inv_no || ''),
+                              date: String(item.date || ''),
+                              amount: String(item.amount || '0'),
+                            })}
+                            className="cust-btn cust-btn--secondary cust-btn--sm"
+                          >
+                            Resolve
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {revEdit && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusyPeriod(true);
+                try {
+                  const res = await agingService.resolveReview(revEdit.trackerId, {
+                    customer_id: revEdit.customerId,
+                    account_name: revEdit.accountName,
+                    inv_no: revEdit.invNo,
+                    date: revEdit.date,
+                    total_amount: parseFloat(revEdit.amount) || 0,
+                  });
+                  if (res?.success) {
+                    notify('Review item resolved.', 'success');
+                    setRevEdit(null);
+                    loadReport();
+                  }
+                } catch (err: any) {
+                  notify(err?.message || 'Unable to resolve item.', 'error');
+                } finally {
+                  setBusyPeriod(false);
+                }
+              }}
+              className="cust-modal-panel grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+            >
+              <div>
+                <label className="cust-label">Pharmacy Name</label>
+                <input type="text" required value={revEdit.accountName} onChange={(e) => setRevEdit({ ...revEdit, accountName: e.target.value })} className="cust-input" />
+              </div>
+              <div>
+                <label className="cust-label">Invoice #</label>
+                <input type="text" required value={revEdit.invNo} onChange={(e) => setRevEdit({ ...revEdit, invNo: e.target.value })} className="cust-input" />
+              </div>
+              <div>
+                <label className="cust-label">Date</label>
+                <input type="date" required value={revEdit.date} onChange={(e) => setRevEdit({ ...revEdit, date: e.target.value })} className="cust-input" />
+              </div>
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <label className="cust-label">Amount</label>
+                  <input type="number" step="0.01" required value={revEdit.amount} onChange={(e) => setRevEdit({ ...revEdit, amount: e.target.value })} className="cust-input" />
+                </div>
+                <button type="submit" disabled={busyPeriod} className="cust-btn cust-btn--primary cust-btn--sm">Save</button>
+              </div>
+            </form>
+          )}
+
+          <div>
+            <h3 className="cust-card-title mb-2">Customers Without Payment Terms ({report?.needs_review?.terms_not_set?.length || 0})</h3>
+            <div className="cust-table-scroll max-h-48 overflow-y-auto">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th>Pharmacy</th>
+                    <th>Current Fallback</th>
+                    <th className="cust-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!(report?.needs_review?.terms_not_set || []).length ? (
+                    <tr><td colSpan={3} className="cust-empty-cell"><div className="cust-empty-box">All active customers have payment terms set.</div></td></tr>
+                  ) : (report.needs_review.terms_not_set as any[]).map((tc) => (
+                    <tr key={tc.customer_id}>
+                      <td className="font-semibold">{tc.pharmacy_name}</td>
+                      <td>{tc.default_label} ({tc.default_days}d)</td>
+                      <td className="cust-right">
+                        {perms.can_edit_accounting && (
+                          <button
+                            type="button"
+                            onClick={() => setTermsEdit({ customerId: Number(tc.customer_id), name: tc.pharmacy_name, label: 'NET30', days: '30', reason: 'Set customer aging payment terms' })}
+                            className="cust-btn cust-btn--secondary cust-btn--sm"
+                          >
+                            Set Terms
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {termsEdit && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusyPeriod(true);
+                try {
+                  const res = await agingService.updateCustomerTerms(termsEdit.customerId, termsEdit.label, parseInt(termsEdit.days, 10) || 0, termsEdit.reason);
+                  if (res?.success) {
+                    notify(res.message || 'Customer terms updated.', 'success');
+                    setTermsEdit(null);
+                    loadReport();
+                  }
+                } catch (err: any) {
+                  notify(err?.message || 'Unable to save customer terms.', 'error');
+                } finally {
+                  setBusyPeriod(false);
+                }
+              }}
+              className="cust-modal-panel grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+            >
+              <div>
+                <label className="cust-label">Terms ({termsEdit.name})</label>
+                <select
+                  value={termsEdit.label}
+                  onChange={(e) => {
+                    const lbl = e.target.value;
+                    const defDays = lbl === 'NET15' ? '15' : lbl === 'AUTOPAY' ? '8' : lbl === 'NET30' ? '30' : '0';
+                    setTermsEdit({ ...termsEdit, label: lbl, days: defDays });
+                  }}
+                  className="cust-select !w-full"
+                >
+                  <option value="NET30">NET30</option>
+                  <option value="NET15">NET15</option>
+                  <option value="AUTOPAY">AUTOPAY</option>
+                  <option value="CUSTOM">CUSTOM (Days)</option>
+                </select>
+              </div>
+              <div>
+                <label className="cust-label">Days</label>
+                <input type="number" min="0" value={termsEdit.days} onChange={(e) => setTermsEdit({ ...termsEdit, days: e.target.value })} className="cust-input" />
+              </div>
+              <div>
+                <label className="cust-label">Audit Reason</label>
+                <input type="text" required value={termsEdit.reason} onChange={(e) => setTermsEdit({ ...termsEdit, reason: e.target.value })} className="cust-input" />
+              </div>
+              <button type="submit" disabled={busyPeriod} className="cust-btn cust-btn--primary cust-btn--sm">Update Terms</button>
+            </form>
+          )}
+        </div>
       </Modal>
     </div>
   );

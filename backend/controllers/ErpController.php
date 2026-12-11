@@ -5,6 +5,8 @@ namespace Mdash\Controllers;
 use Mdash\Access\AuthGuard;
 use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
+use Mdash\Services\AccountingReportsService;
+use Mdash\Services\CreditMemoService;
 use Mdash\Services\CustomerService;
 use Mdash\Services\ErpService;
 
@@ -110,6 +112,58 @@ class ErpController extends BaseController
                     case 'receiving_notes':
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         self::jsonSuccess(ErpService::listReceivingNotes($conn, (string)($_GET['q'] ?? ''), (string)($_GET['status'] ?? 'All')));
+                    case 'credit_memos':
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                        self::jsonSuccess(CreditMemoService::listCreditMemos(
+                            $conn,
+                            (string)($_GET['q'] ?? ''),
+                            (string)($_GET['status'] ?? 'All'),
+                            (int)($_GET['customer_id'] ?? 0),
+                            (int)($_GET['page'] ?? 1),
+                            (int)($_GET['limit'] ?? 100)
+                        ));
+                    case 'credit_memo_open_invoices':
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                        self::jsonSuccess(CreditMemoService::listCustomerOpenInvoicesForCredit($conn, (int)($_GET['customer_id'] ?? 0)));
+                    case 'customer_available_credits':
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                        self::jsonSuccess(CreditMemoService::listCustomerAvailableCredits($conn, (int)($_GET['customer_id'] ?? 0)));
+                    case 'customer_statement':
+                        self::jsonSuccess(AccountingReportsService::getCustomerStatement(
+                            $conn,
+                            (int)($_GET['customer_id'] ?? 0),
+                            (string)($_GET['from'] ?? ''),
+                            (string)($_GET['to'] ?? '')
+                        ));
+                    case 'payable_report':
+                        RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::getPayableReport(
+                            $conn,
+                            (string)($_GET['status'] ?? 'all'),
+                            (string)($_GET['q'] ?? ''),
+                            (string)($_GET['as_of'] ?? '')
+                        ));
+                    case 'payment_breakdown':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::getPaymentBreakdown($conn, (string)($_GET['from'] ?? ''), (string)($_GET['to'] ?? '')));
+                    case 'income_breakdown':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::getIncomeBreakdown($conn, (string)($_GET['from'] ?? ''), (string)($_GET['to'] ?? '')));
+                    case 'expenses_list':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::listExpenses($conn, (string)($_GET['from'] ?? ''), (string)($_GET['to'] ?? '')));
+                    case 'cash_adjustments_list':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::listCashAdjustments($conn));
+                    case 'pl_report':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::getProfitAndLoss($conn, (string)($_GET['from'] ?? ''), (string)($_GET['to'] ?? '')));
+                    case 'cash_flow_report':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::getCashFlowStatement($conn, (string)($_GET['from'] ?? ''), (string)($_GET['to'] ?? '')));
+                    case 'balance_sheet_report':
+                        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                        self::jsonSuccess(AccountingReportsService::getBalanceSheet($conn, (string)($_GET['as_of'] ?? '')));
                     default:
                         self::jsonError('Unsupported ERP GET action.', 400);
                 }
@@ -183,6 +237,95 @@ class ErpController extends BaseController
                     RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                     ErpService::markReceivingNoteBilled($conn, (int)($input['rn_id'] ?? 0));
                     self::jsonSuccess(null, 'Receiving Note marked Billed.');
+                case 'mark_rn_payment':
+                    RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    self::jsonSuccess(ErpService::markReceivingNotePayment($conn, $input), 'Vendor payment status updated.');
+                case 'request_so_cancel':
+                    self::jsonSuccess(
+                        ErpService::requestSalesOrderCancellation(
+                            $conn,
+                            (int)($input['so_header_id'] ?? 0),
+                            (string)($input['reason'] ?? '')
+                        ),
+                        'Cancellation request submitted.'
+                    );
+                case 'respond_cancel_request':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    $dec = (string)($input['decision'] ?? 'approve');
+                    self::jsonSuccess(
+                        ErpService::respondCancelRequest(
+                            $conn,
+                            (int)($input['so_header_id'] ?? 0),
+                            $dec,
+                            (string)($input['notes'] ?? '')
+                        ),
+                        strtolower(trim($dec)) === 'approve' ? 'Cancellation approved and synced.' : 'Cancellation request declined.'
+                    );
+                case 'cancel_invoice':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    self::jsonSuccess(
+                        ErpService::cancelInvoice(
+                            $conn,
+                            (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0),
+                            (string)($input['reason'] ?? '')
+                        ),
+                        'Invoice and linked records cancelled.'
+                    );
+                case 'save_credit_memo':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    self::jsonSuccess(
+                        CreditMemoService::createCreditMemo(
+                            $conn,
+                            $input,
+                            $_FILES['credit_memo_pdf'] ?? null,
+                            $_FILES['incident_report_pdf'] ?? null
+                        ),
+                        'Credit Memo recorded.'
+                    );
+                case 'apply_credit_memo':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    self::jsonSuccess(
+                        CreditMemoService::applyCreditMemo(
+                            $conn,
+                            (int)($input['creditmemo_id'] ?? 0),
+                            (string)($input['target_type'] ?? 'ERP_INVOICE'),
+                            (int)($input['target_id'] ?? 0),
+                            (float)($input['amount'] ?? 0),
+                            (string)($input['notes'] ?? ''),
+                            (string)($input['application_type'] ?? 'Store Credit Applied')
+                        ),
+                        'Credit Memo applied to invoice.'
+                    );
+                case 'reverse_credit_app':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    self::jsonSuccess(
+                        CreditMemoService::reverseApplication(
+                            $conn,
+                            (int)($input['app_id'] ?? 0),
+                            (string)($input['reason'] ?? '')
+                        ),
+                        'Credit Memo application reversed.'
+                    );
+                case 'activate_legacy_cm':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    self::jsonSuccess(
+                        CreditMemoService::activateLegacyCreditMemo($conn, (int)($input['creditmemo_id'] ?? 0)),
+                        'Legacy Credit Memo activated as Available Store Credit.'
+                    );
+                case 'save_expense':
+                    RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                    self::jsonSuccess(AccountingReportsService::saveExpense($conn, $input), 'Expense saved.');
+                case 'delete_expense':
+                    RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                    AccountingReportsService::deleteExpense($conn, (int)($input['expense_id'] ?? 0));
+                    self::jsonSuccess(null, 'Expense removed.');
+                case 'save_cash_adjustment':
+                    RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                    self::jsonSuccess(AccountingReportsService::saveCashAdjustment($conn, $input), 'Adjustment recorded.');
+                case 'delete_cash_adjustment':
+                    RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+                    AccountingReportsService::deleteCashAdjustment($conn, (int)($input['adj_id'] ?? 0));
+                    self::jsonSuccess(null, 'Adjustment removed.');
                 case 'upload_attachment':
                     if (!isset($_FILES['file'])) {
                         self::jsonError('No attachment file provided.', 400);
@@ -243,7 +386,10 @@ class ErpController extends BaseController
 
         try {
             $conn = Connection::getConnection();
-            $doc = ErpService::generateDocumentPdf($conn, $type, $id, $isAgent);
+            $doc = ErpService::generateDocumentPdf($conn, $type, $id, $isAgent, [
+                'from' => (string)($_GET['from'] ?? ''),
+                'to'   => (string)($_GET['to'] ?? ''),
+            ]);
             $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($doc['filename'] ?? 'document.pdf')));
             if ($safeName === '' || $safeName === '.' || $safeName === '..') {
                 $safeName = 'document.pdf';

@@ -11,6 +11,7 @@ namespace Mdash\Access {
         public const QUOTE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES', 'EMPLOYEE'];
         public const INVOICE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
         public const PURCHASING_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+        public const ACCOUNTING_MANAGERS = ['ADMIN', 'ACCOUNTING'];
         public const CREDIT_MEMO_DELETERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
         public const INVENTORY_MANAGERS = ['ADMIN', 'ACCOUNTING'];
 

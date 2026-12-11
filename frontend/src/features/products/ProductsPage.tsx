@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Search, Tag } from 'lucide-react';
+import { Pencil, Plus, Search, Tag } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { erpService } from '../../services';
 import { canManagePurchasing } from '../../types';
@@ -32,6 +32,7 @@ export const ProductsPage: React.FC = () => {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [prodModalOpen, setProdModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<ErpProduct | null>(null);
 
   const loadProducts = useCallback((qVal = q) => {
     erpService.listProducts(qVal)
@@ -60,7 +61,7 @@ export const ProductsPage: React.FC = () => {
             {canPurchasing && (
               <button
                 type="button"
-                onClick={() => setProdModalOpen(true)}
+                onClick={() => { setEditingProduct(null); setProdModalOpen(true); }}
                 className="cust-btn cust-btn--primary"
               >
                 <Plus /> New Product
@@ -105,14 +106,16 @@ export const ProductsPage: React.FC = () => {
                   <th>Product Name</th>
                   <th>Collection</th>
                   <th className="cust-right">Price</th>
+                  <th className="cust-right">Unit Cost</th>
                   <th className="cust-right">Stock</th>
                   <th>Location</th>
+                  {canPurchasing && <th className="cust-right">Action</th>}
                 </tr>
               </thead>
               <tbody>
                 {!pageItems.length ? (
                   <tr>
-                    <td colSpan={6} className="cust-empty-cell">
+                    <td colSpan={canPurchasing ? 8 : 7} className="cust-empty-cell">
                       <div className="cust-empty-box">No products found.</div>
                     </td>
                   </tr>
@@ -139,8 +142,21 @@ export const ProductsPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
+                      <td className="cust-right cust-num">{fmtMoney(p.unit_cost || 0)}</td>
                       <td className="cust-right cust-num">{p.stock_qty}</td>
                       <td><span className="cust-plain">{p.default_location || 'MAIN WAREHOUSE'}</span></td>
+                      {canPurchasing && (
+                        <td className="cust-right">
+                          <button
+                            type="button"
+                            onClick={() => { setEditingProduct(p); setProdModalOpen(true); }}
+                            className="cust-icon-btn"
+                            title="Edit Product / Unit Cost"
+                          >
+                            <Pencil />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -154,7 +170,8 @@ export const ProductsPage: React.FC = () => {
       {canPurchasing && (
         <ErpProductModal
           open={prodModalOpen}
-          onClose={() => setProdModalOpen(false)}
+          product={editingProduct}
+          onClose={() => { setProdModalOpen(false); setEditingProduct(null); }}
           onSaved={() => loadProducts(q)}
         />
       )}

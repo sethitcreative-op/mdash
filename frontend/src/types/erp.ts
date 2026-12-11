@@ -11,7 +11,16 @@ export type ErpView =
   | 'new_purchase_order'
   | 'receiving_notes'
   | 'vendors'
-  | 'products';
+  | 'products'
+  | 'customer_statement'
+  | 'credit_memos'
+  | 'payment_breakdown'
+  | 'income_breakdown'
+  | 'accounting_setup'
+  | 'profit_loss'
+  | 'cash_flow'
+  | 'balance_sheet'
+  | 'payable_report';
 
 export interface ErpLineItem {
   product_id?: number | null;
@@ -44,6 +53,7 @@ export interface ErpProduct {
   description?: string;
   collection?: string;
   final_price: number;
+  unit_cost?: number;
   stock_qty: number;
   default_location?: string;
 }

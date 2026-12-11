@@ -188,13 +188,25 @@ try {
     $customer_stmt->close();
     
     // H5 Fix: Always supply customer_id (0 if unmatched) and IRfile = '' (both NOT NULL in SQL)
+    \Mdash\Services\InvoiceSyncService::ensureAccountingSchema($conn);
     $customer_id_val = $customer_id ? (int)$customer_id : 0;
     $irFileEmpty = '';
-    $stmt = $conn->prepare("
-        INSERT INTO credit_memo (customer_id, date, pharmacy_name, credit_no, balance_credit, creditfile, uploaded_by, uploaded_at, IRfile)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)
-    ");
-    $stmt->bind_param('isssdsss', $customer_id_val, $date_formatted, $pharmacy_name, $creditNo, $balance_numeric, $unique_filename, $uploaded_by, $irFileEmpty);
+    $reasonVal = mb_substr(trim((string)($_POST['reason'] ?? 'Damaged Items')) ?: 'Damaged Items', 0, 120);
+    $notesVal = trim((string)($_POST['notes'] ?? ''));
+    $hasExtCm = \Mdash\Database\Connection::columnExists($conn, 'credit_memo', 'remaining_credit');
+    if ($hasExtCm) {
+        $stmt = $conn->prepare("
+            INSERT INTO credit_memo (customer_id, date, pharmacy_name, credit_no, balance_credit, applied_amount, remaining_credit, status, reason, notes, creditfile, uploaded_by, uploaded_at, IRfile)
+            VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Available', ?, ?, ?, ?, NOW(), ?)
+        ");
+        $stmt->bind_param('isssddsssss', $customer_id_val, $date_formatted, $pharmacy_name, $creditNo, $balance_numeric, $balance_numeric, $reasonVal, $notesVal, $unique_filename, $uploaded_by, $irFileEmpty);
+    } else {
+        $stmt = $conn->prepare("
+            INSERT INTO credit_memo (customer_id, date, pharmacy_name, credit_no, balance_credit, creditfile, uploaded_by, uploaded_at, IRfile)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)
+        ");
+        $stmt->bind_param('isssdsss', $customer_id_val, $date_formatted, $pharmacy_name, $creditNo, $balance_numeric, $unique_filename, $uploaded_by, $irFileEmpty);
+    }
 
     if (!$stmt->execute()) {
         if (is_file($targetPath)) {

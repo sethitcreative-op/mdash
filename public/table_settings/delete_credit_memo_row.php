@@ -42,6 +42,22 @@ try {
         exit;
     }
 
+    if (\Mdash\Database\Connection::tableExists($conn, 'erp_credit_memo_applications')) {
+        $chkStmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM erp_credit_memo_applications WHERE creditmemo_id = ? AND is_reversed = 0");
+        if ($chkStmt) {
+            $chkStmt->bind_param('i', $creditmemo_id);
+            $chkStmt->execute();
+            $chkRow = $chkStmt->get_result()->fetch_assoc();
+            $chkStmt->close();
+            if ((int)($chkRow['cnt'] ?? 0) > 0) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'message' => 'Cannot delete a Credit Memo with active invoice applications. Reverse the application first.']);
+                $conn->close();
+                exit;
+            }
+        }
+    }
+
     $deleteStmt = $conn->prepare("DELETE FROM credit_memo WHERE creditmemo_id = ?");
     $deleteStmt->bind_param('i', $creditmemo_id);
 

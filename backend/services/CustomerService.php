@@ -219,14 +219,31 @@ class CustomerService
             );
         }
 
+        $erpInvoices = [];
+        if (Connection::tableExists($conn, 'erp_invoices')) {
+            $erpInvoices = Connection::fetchAll(
+                $conn,
+                'SELECT erp_invoice_id, invoice_no, invoice_date, due_date, total_amount, amount_paid, credit_applied, balance_due, status, source_so_code
+                 FROM erp_invoices
+                 WHERE customer_id = ?
+                 ORDER BY invoice_date DESC, erp_invoice_id DESC LIMIT 100',
+                'i',
+                [$customerId]
+            );
+        }
+
+        $availableCredits = CreditMemoService::listCustomerAvailableCredits($conn, $customerId);
+
         return [
-            'customer'     => $customer,
-            'contacts'     => $contacts,
-            'notes'        => $notes,
-            'payments'     => $payments,
-            'sales_orders' => $salesOrders,
-            'invoices'     => $invoices,
-            'transactions' => $transactions,
+            'customer'          => $customer,
+            'contacts'          => $contacts,
+            'notes'             => $notes,
+            'payments'          => $payments,
+            'sales_orders'      => $salesOrders,
+            'invoices'          => $invoices,
+            'erp_invoices'      => $erpInvoices,
+            'available_credits' => $availableCredits,
+            'transactions'      => $transactions,
         ];
     }
 
@@ -498,6 +515,8 @@ class CustomerService
             : self::resolveAddressBlock($input, 'shipping', 'shipping_address', true);
 
         $termsLabel = normalize_upper($input['payment_terms_label'] ?? 'NET 30');
+        $resolvedTerms = InvoiceSyncService::resolveTermsAndDueDate(date('Y-m-d'), $termsLabel);
+        $termsDays = (int)$resolvedTerms['days'];
         [$contacts, $primaryContact] = self::validateAndNormalizeContacts($input);
 
         if ($customerId <= 0) {
@@ -533,6 +552,7 @@ class CustomerService
             'customer_stage'        => $customerStage,
             'customer_type'         => 'COMPANY',
             'payment_terms_label'   => $termsLabel,
+            'payment_terms_days'    => $termsDays,
             'billing_street'        => $billing['street'],
             'billing_line2'         => $billing['line2'],
             'billing_city'          => $billing['city'],

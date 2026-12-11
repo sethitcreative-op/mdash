@@ -27,6 +27,11 @@ export function canManagePurchasing(role?: string | null): boolean {
   return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';
 }
 
+export function canManageAccounting(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ACCOUNTING';
+}
+
 export function canDeleteCreditMemo(role?: string | null): boolean {
   const r = String(role || '').toUpperCase().trim();
   return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';

@@ -51,10 +51,10 @@ $status_filter_sql = "";
 $req_filter = $_REQUEST['filter_status'] ?? '';
 
 if ($req_filter === 'pending') {
-    $status_filter_sql = " AND (status = 'Pending' OR status = 'pending' OR status = '' OR status IS NULL) ";
+    $status_filter_sql = " AND (status = 'Pending' OR status = 'pending' OR LOWER(TRIM(COALESCE(status, ''))) = 'unpaid' OR status = '' OR status IS NULL) ";
 } elseif ($req_filter === 'processed') {
-    // Added: website order, website paid, paylink, paylink paid
-    $status_filter_sql = " AND status IN ('Completed', 'Cancelled', 'PAID', 'DECLINED', 'WEBSITE', 'TO PROCESS', 'PAST DUE', 'WEBSITE ORDER', 'WEBSITE PAID', 'PAYLINK', 'PAYLINK PAID') ";
+    // Added: paid in one up, sent, website order, website paid, paylink, paylink paid
+    $status_filter_sql = " AND UPPER(TRIM(COALESCE(status, ''))) IN ('COMPLETED', 'CANCELLED', 'PAID', 'PAID IN ONE UP', 'DECLINED', 'WEBSITE', 'TO PROCESS', 'PAST DUE', 'WEBSITE ORDER', 'WEBSITE PAID', 'PAYLINK', 'PAYLINK PAID', 'SENT') ";
 }
 
 $start_date = trim((string)($_REQUEST['start_date'] ?? ''));
@@ -171,41 +171,79 @@ $stmt = $conn->prepare("
     // [DELETE]
     if ($_POST['action'] === 'delete') {
         $id = intval($_POST['id']);
+        $oldDel = \Mdash\Database\Connection::fetchOne($conn, "SELECT status, pharmacy_name, inv_number FROM {$table} WHERE {$primaryKey} = ? LIMIT 1", 'i', [$id]);
+        if ($oldDel && in_array(strtoupper(trim((string)($oldDel['status'] ?? ''))), \Mdash\Services\InvoiceSyncService::PAID_TRIGGER_STATUSES, true)) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'Cannot delete a Paid record directly. Revert its status to Unpaid with a reason first so Transactions and Invoices remain auditable.']);
+            exit;
+        }
         $stmt = $conn->prepare("DELETE FROM $table WHERE $primaryKey = ?");
         $stmt->bind_param("i", $id);
-        echo json_encode(['success' => $stmt->execute()]);
+        $ok = $stmt->execute();
+        if ($ok && $oldDel) {
+            $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+            \Mdash\Services\AuditLogService::writeActivity(
+                $conn,
+                "{$actor} deleted pending Process Tracker entry #{$id} ({$oldDel['pharmacy_name']} / {$oldDel['inv_number']}).",
+                'Process Tracker'
+            );
+        }
+        echo json_encode(['success' => $ok]);
         exit;
     }
 
-// [SAVE ACTION - WITH DETAILED LOGGING]
+// [SAVE ACTION - WITH DETAILED LOGGING & BI-DIRECTIONAL ERP/TRANSACTION SYNC]
     if ($_POST['action'] === 'save') {
+        \Mdash\Services\InvoiceSyncService::ensureAccountingSchema($conn);
         $id = isset($_POST['id']) && is_numeric($_POST['id']) ? intval($_POST['id']) : 0;
-        $user_name = $_SESSION['full_name'] ?? $_SESSION['username'] ?? 'System';
+        $user_name = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'System');
         
         // Data from Form (normalized)
         $new = [
-            'date'               => trim($_POST['date'] ?? ''),
+            'date'               => trim((string)($_POST['date'] ?? '')),
             'ccdigit'            => normalize_upper($_POST['ccdigit'] ?? ''),
             'pharmacy_name'      => normalize_upper($_POST['pharmacy_name'] ?? ''),
             'inv_number'         => normalize_upper($_POST['inv_number'] ?? ''),
-            'processed_amount'   => trim($_POST['processed_amount'] ?? ''),
+            'processed_amount'   => trim((string)($_POST['processed_amount'] ?? '')),
             'authorization_form' => normalize_upper($_POST['authorization_form'] ?? ''),
             'trans_number'       => normalize_upper($_POST['trans_number'] ?? '0'),
-            'status'             => trim($_POST['status'] ?? ''),
+            'status'             => trim((string)($_POST['status'] ?? '')),
             'email'              => normalize_email($_POST['email'] ?? ''),
             'notes'              => normalize_note($_POST['notes'] ?? '')
         ];
+        $paymentMethod = normalize_upper($_POST['payment_method'] ?? '');
+        $revertReason  = trim((string)($_POST['revert_reason'] ?? ''));
+        $reqErpInvId   = isset($_POST['erp_invoice_id']) && is_numeric($_POST['erp_invoice_id']) ? (int)$_POST['erp_invoice_id'] : 0;
 
+        $old = null;
         $description = "";
+        $paid_statuses = \Mdash\Services\InvoiceSyncService::PAID_TRIGGER_STATUSES;
 
-if ($id > 0) {
+        if ($id > 0) {
             // 1. Fetch current data BEFORE update
             $stmt_old = $conn->prepare("SELECT * FROM $table WHERE $primaryKey = ?");
             $stmt_old->bind_param("i", $id);
             $stmt_old->execute();
             $old = $stmt_old->get_result()->fetch_assoc();
             $stmt_old->close();
+        }
 
+        $oldStatusUpper = strtoupper(trim((string)($old['status'] ?? '')));
+        $newStatusUpper = strtoupper(trim((string)$new['status']));
+        $old_status_was_paid = ($old !== null) && in_array($oldStatusUpper, $paid_statuses, true);
+        $new_status_is_paid  = in_array($newStatusUpper, $paid_statuses, true);
+        $isReversal          = $old_status_was_paid && !$new_status_is_paid;
+
+        if ($isReversal && $revertReason === '') {
+            http_response_code(400);
+            echo json_encode([
+                'success' => false,
+                'message' => 'A reversal reason is required when reverting a Paid payment back to ' . ($new['status'] ?: 'Unpaid') . '.',
+            ]);
+            exit;
+        }
+
+        if ($id > 0 && $old) {
             $diffs = [];
             $labels = [
                 'date' => 'Date', 
@@ -220,85 +258,97 @@ if ($id > 0) {
                 'notes' => 'Notes'
             ];
 
-            // 2. Compare fields and build the specific string format
             foreach ($new as $key => $new_val) {
                 $old_val = $old[$key] ?? '';
-                
-                // Only log if values are actually different
                 if (trim((string)$old_val) !== trim((string)$new_val)) {
-                    // Make "blank" values readable
                     $old_display = ($old_val === '' || $old_val === null) ? 'N/A' : $old_val;
                     $new_display = ($new_val === '' || $new_val === null) ? 'N/A' : $new_val;
-                    
-                    // Format: "Notes from old value to new value"
                     $diffs[] = $labels[$key] . " from $old_display to $new_display";
                 }
             }
 
-            // 3. Construct Final Description
-            $uName = strtoupper($user_name); // ERICA
-            $pName = strtoupper($old['pharmacy_name']); // M & M PHARMACY
+            $uName = strtoupper($user_name);
+            $pName = strtoupper((string)($old['pharmacy_name'] ?? $new['pharmacy_name']));
 
             if (!empty($diffs)) {
-                // Result: ERICA updated M & M PHARMACY: Notes from X to Y, Status from A to B
                 $description = "$uName updated $pName: " . implode(", ", $diffs);
             } else {
                 $description = "$uName saved $pName without changes.";
             }
+            if ($isReversal) {
+                $description .= " | REVERT REASON: {$revertReason}";
+            }
         } else {
-            // Log for NEW records
             $uName = strtoupper($user_name);
             $pName = strtoupper($new['pharmacy_name']);
             $description = "$uName created record for $pName (Inv: " . $new['inv_number'] . ")";
         }
 
-        // 3. Perform the actual Save/Update
-$paid_statuses = ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED'];
-$cancel_statuses = ['CANCELLED', 'CANCELED'];
-$should_update_invoice = false;
-$statusUpperNorm = strtoupper(trim((string)$new['status']));
-if (in_array($statusUpperNorm, array_merge($paid_statuses, $cancel_statuses), true)) {
-    $should_update_invoice = true;
-    // Do NOT overwrite status — keep whatever the user selected
-}
-
-        // Get Customer ID (case-insensitive & trimmed match against active customers)
+        // Get Customer ID & ERP Invoice ID
         $custId = null;
         $cs = $conn->prepare("SELECT customer_id FROM customer WHERE UPPER(TRIM(customer_name)) = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1");
-        $cs->bind_param("s", $new['pharmacy_name']); $cs->execute(); 
-        if ($r = $cs->get_result()->fetch_assoc()) $custId = $r['customer_id'];
+        $cs->bind_param("s", $new['pharmacy_name']);
+        $cs->execute();
+        if ($r = $cs->get_result()->fetch_assoc()) {
+            $custId = (int)$r['customer_id'];
+        }
+        $cs->close();
+
+        $erpInvId = $reqErpInvId > 0 ? $reqErpInvId : (int)($old['erp_invoice_id'] ?? 0);
+        if ($erpInvId <= 0 && $new['inv_number'] !== '' && \Mdash\Database\Connection::tableExists($conn, 'erp_invoices')) {
+            $invRow = $custId
+                ? \Mdash\Database\Connection::fetchOne($conn, 'SELECT erp_invoice_id FROM erp_invoices WHERE customer_id = ? AND UPPER(TRIM(invoice_no)) = ? LIMIT 1', 'is', [$custId, $new['inv_number']])
+                : \Mdash\Database\Connection::fetchOne($conn, 'SELECT erp_invoice_id FROM erp_invoices WHERE UPPER(TRIM(invoice_no)) = ? LIMIT 1', 's', [$new['inv_number']]);
+            if ($invRow) {
+                $erpInvId = (int)$invRow['erp_invoice_id'];
+            }
+        }
+        $erpInvParam = $erpInvId > 0 ? $erpInvId : null;
+
+        $hasPtExt = \Mdash\Database\Connection::columnExists($conn, $table, 'payment_method')
+            && \Mdash\Database\Connection::columnExists($conn, $table, 'revert_reason');
 
         if ($id === 0) {
-            $stmt = $conn->prepare("INSERT INTO $table (date, ccdigit, pharmacy_name, customer_id, inv_number, processed_amount, authorization_form, trans_number, status, email, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
-            $stmt->bind_param("sssisssssss", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $new['trans_number'], $new['status'], $new['email'], $new['notes']);
+            if ($hasPtExt) {
+                $stmt = $conn->prepare("INSERT INTO $table (date, ccdigit, pharmacy_name, customer_id, erp_invoice_id, inv_number, processed_amount, authorization_form, payment_method, trans_number, status, email, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
+                $stmt->bind_param("sssiissssssss", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $erpInvParam, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $paymentMethod, $new['trans_number'], $new['status'], $new['email'], $new['notes']);
+            } else {
+                $stmt = $conn->prepare("INSERT INTO $table (date, ccdigit, pharmacy_name, customer_id, inv_number, processed_amount, authorization_form, trans_number, status, email, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+                $stmt->bind_param("sssisssssss", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $new['trans_number'], $new['status'], $new['email'], $new['notes']);
+            }
         } else {
-            $stmt = $conn->prepare("UPDATE $table SET date=?, ccdigit=?, pharmacy_name=?, customer_id=?, inv_number=?, processed_amount=?, authorization_form=?, trans_number=?, status=?, email=?, notes=? WHERE $primaryKey=?");
-            $stmt->bind_param("sssisssssssi", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $new['trans_number'], $new['status'], $new['email'], $new['notes'], $id);
+            if ($hasPtExt) {
+                if ($isReversal) {
+                    $revReasonShort = mb_substr($revertReason, 0, 255);
+                    $revBy = mb_substr($user_name, 0, 150);
+                    $stmt = $conn->prepare("UPDATE $table SET date=?, ccdigit=?, pharmacy_name=?, customer_id=?, erp_invoice_id=?, inv_number=?, processed_amount=?, authorization_form=?, payment_method=?, trans_number=?, status=?, email=?, notes=?, revert_reason=?, reverted_by=?, reverted_at=NOW() WHERE $primaryKey=?");
+                    $stmt->bind_param("sssiissssssssssi", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $erpInvParam, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $paymentMethod, $new['trans_number'], $new['status'], $new['email'], $new['notes'], $revReasonShort, $revBy, $id);
+                } else {
+                    $stmt = $conn->prepare("UPDATE $table SET date=?, ccdigit=?, pharmacy_name=?, customer_id=?, erp_invoice_id=?, inv_number=?, processed_amount=?, authorization_form=?, payment_method=?, trans_number=?, status=?, email=?, notes=? WHERE $primaryKey=?");
+                    $stmt->bind_param("sssiissssssssi", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $erpInvParam, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $paymentMethod, $new['trans_number'], $new['status'], $new['email'], $new['notes'], $id);
+                }
+            } else {
+                $stmt = $conn->prepare("UPDATE $table SET date=?, ccdigit=?, pharmacy_name=?, customer_id=?, inv_number=?, processed_amount=?, authorization_form=?, trans_number=?, status=?, email=?, notes=? WHERE $primaryKey=?");
+                $stmt->bind_param("sssisssssssi", $new['date'], $new['ccdigit'], $new['pharmacy_name'], $custId, $new['inv_number'], $new['processed_amount'], $new['authorization_form'], $new['trans_number'], $new['status'], $new['email'], $new['notes'], $id);
+            }
         }
 
         if ($stmt->execute()) {
             $final_id = ($id === 0) ? $conn->insert_id : $id;
-            
-            // 4. INSERT INTO LOGS
+
+            // 4. INSERT INTO PROCESS TRACKER LOGS
             $log_stmt = $conn->prepare("INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)");
             $log_stmt->bind_param("is", $final_id, $description);
             $log_stmt->execute();
+            $log_stmt->close();
 
-// ✅ INSERT INTO TRANSACTION TABLE (new records AND edits that become paid)
-            $paid_statuses_for_trans = ['PAID', 'WEBSITE PAID', 'PAYLINK PAID'];
+            // 5. INSERT INTO TRANSACTION TABLE WHEN NEWLY PAID
             $trans_no_clean = trim($new['trans_number']);
-
-            // For EDIT: only insert if status is NEWLY changed to a paid status
-            // For NEW: insert if status is paid and trans_number is valid
-            $old_status_was_paid = isset($old) && in_array($old['status'] ?? '', $paid_statuses_for_trans);
-            $new_status_is_paid  = in_array($new['status'], $paid_statuses_for_trans);
-            $trans_no_valid      = !empty($trans_no_clean) && $trans_no_clean !== '0';
-
+            $trans_no_valid = !empty($trans_no_clean) && $trans_no_clean !== '0';
             $should_insert_trans = $new_status_is_paid && $trans_no_valid && !$old_status_was_paid;
 
             if ($should_insert_trans) {
-                // ✅ Duplicate guard: don't insert if trans_no already exists in transaction table
-                $dup_check = $conn->prepare("SELECT trans_id FROM transaction WHERE UPPER(TRIM(trans_no)) = ? LIMIT 1");
+                $dup_check = $conn->prepare("SELECT trans_id FROM `transaction` WHERE UPPER(TRIM(trans_no)) = ? AND UPPER(TRIM(trans_status)) NOT IN ('VOID', 'DECLINED') LIMIT 1");
                 $dup_check->bind_param("s", $trans_no_clean);
                 $dup_check->execute();
                 $dup_check->store_result();
@@ -307,61 +357,167 @@ if (in_array($statusUpperNorm, array_merge($paid_statuses, $cancel_statuses), tr
 
                 if (!$already_exists) {
                     $trans_user = normalize_upper($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'System');
-                    $trans_stmt = $conn->prepare("
-                        INSERT INTO transaction 
-                            (customer_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, ar_comment)
-                        VALUES 
-                            (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ");
-                    $trans_stmt->bind_param(
-                        "isssssssss",
-                        $custId,                    // customer_id  → resolved from pharmacy_name lookup
-                        $new['date'],               // trans_date   → Date field
-                        $new['inv_number'],         // trans_invoice → Invoice Number field
-                        $new['processed_amount'],   // trans_sales  → Processed Amount
-                        $trans_no_clean,            // trans_no     → Transaction Number field
-                        $new['status'],             // trans_status → Status field
-                        $new['ccdigit'],            // trans_cc     → Last Four Digits field
-                        $trans_user,                // trans_user   → logged-in session user
-                        $new['authorization_form'], // card_used    → Authorized By field
-                        $new['notes']               // ar_comment   → Notes field
-                    );
+                    $hasTxExt = \Mdash\Database\Connection::columnExists($conn, 'transaction', 'proc_trackerid');
+                    if ($hasTxExt) {
+                        $trans_stmt = $conn->prepare("
+                            INSERT INTO `transaction`
+                                (customer_id, proc_trackerid, erp_invoice_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
+                            VALUES
+                                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ");
+                        $trans_stmt->bind_param(
+                            "iiissssssssss",
+                            $custId,
+                            $final_id,
+                            $erpInvParam,
+                            $new['date'],
+                            $new['inv_number'],
+                            $new['processed_amount'],
+                            $trans_no_clean,
+                            $new['status'],
+                            $new['ccdigit'],
+                            $trans_user,
+                            $new['authorization_form'],
+                            $new['pharmacy_name'],
+                            $new['notes']
+                        );
+                    } else {
+                        $trans_stmt = $conn->prepare("
+                            INSERT INTO `transaction`
+                                (customer_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, ar_comment)
+                            VALUES
+                                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ");
+                        $trans_stmt->bind_param(
+                            "isssssssss",
+                            $custId,
+                            $new['date'],
+                            $new['inv_number'],
+                            $new['processed_amount'],
+                            $trans_no_clean,
+                            $new['status'],
+                            $new['ccdigit'],
+                            $trans_user,
+                            $new['authorization_form'],
+                            $new['notes']
+                        );
+                    }
                     $trans_stmt->execute();
                     $trans_stmt->close();
                 }
             }
 
-            // Handle Invoice status updates (Existing logic + OneUp ERP sync)
-if ($should_update_invoice && !empty($new['inv_number'])) {
-    $normProcInv = \Mdash\Services\ErpService::normalizeInvoiceNoKey($new['inv_number']);
-    $rawProcInv = trim((string)$new['inv_number']);
-    $bareProcInv = ltrim($rawProcInv, "# \t");
-    $candList = array_values(array_unique(array_filter([$rawProcInv, $normProcInv, '#' . $normProcInv, $bareProcInv, '#' . $bareProcInv])));
-    if (!empty($candList)) {
-        $ph = implode(', ', array_fill(0, count($candList), '?'));
-        $tStr = 's' . str_repeat('s', count($candList));
-        $paramsList = array_merge([$new['status']], $candList);
+            // 6. REVERSAL FROM PAID -> UNPAID / DECLINED / PENDING: VOID TRANSACTION (PRESERVE HISTORY) + NOTIFY TEAM
+            if ($isReversal) {
+                $targetTxStatus = ($newStatusUpper === 'DECLINED' || $newStatusUpper === 'DECLINE') ? 'DECLINED' : 'VOID';
+                $actorName = $user_name;
+                $voidStamp = "[{$targetTxStatus} " . date('Y-m-d H:i') . " by {$actorName}: {$revertReason}]";
+                $oldTransNo = trim((string)($old['trans_number'] ?? ''));
 
-        $upTracker = $conn->prepare("UPDATE mgp_maintracker SET payment_status = ? WHERE (is_deleted = 0 OR is_deleted IS NULL) AND TRIM(inv_no) IN ({$ph})");
-        if ($upTracker) {
-            $upTracker->bind_param($tStr, ...$paramsList);
-            $upTracker->execute();
-            $upTracker->close();
-        }
-        $upInvoice = $conn->prepare("UPDATE invoice SET status = ? WHERE is_deleted = 0 AND TRIM(invoice_no) IN ({$ph})");
-        if ($upInvoice) {
-            $upInvoice->bind_param($tStr, ...$paramsList);
-            $upInvoice->execute();
-            $upInvoice->close();
-        }
-    }
-    try {
-        \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $new['inv_number'], $new['status'], (int)($custId ?? 0));
-    } catch (\Throwable $e) {
-        error_log('fetch_process_tracker ERP sync skipped: ' . $e->getMessage());
-    }
-}
-            echo json_encode(['success' => true, 'message' => 'Saved and Logged successfully']);
+                $hasTxVoidCols = \Mdash\Database\Connection::columnExists($conn, 'transaction', 'proc_trackerid')
+                    && \Mdash\Database\Connection::columnExists($conn, 'transaction', 'void_reason');
+
+                $matchedTx = [];
+                if ($hasTxVoidCols) {
+                    $matchedTx = \Mdash\Database\Connection::fetchAll(
+                        $conn,
+                        "SELECT trans_id, ar_comment FROM `transaction` WHERE proc_trackerid = ? AND UPPER(TRIM(trans_status)) NOT IN ('VOID', 'DECLINED')",
+                        'i',
+                        [$final_id]
+                    );
+                }
+                if (empty($matchedTx) && $new['inv_number'] !== '') {
+                    $txNumToMatch = ($oldTransNo !== '' && $oldTransNo !== '0') ? $oldTransNo : $trans_no_clean;
+                    if ($txNumToMatch !== '' && $txNumToMatch !== '0') {
+                        $matchedTx = \Mdash\Database\Connection::fetchAll(
+                            $conn,
+                            "SELECT trans_id, ar_comment FROM `transaction` WHERE UPPER(TRIM(trans_invoice)) = ? AND UPPER(TRIM(trans_no)) = ? AND UPPER(TRIM(trans_status)) NOT IN ('VOID', 'DECLINED')",
+                            'ss',
+                            [$new['inv_number'], $txNumToMatch]
+                        );
+                    } elseif ($custId) {
+                        $matchedTx = \Mdash\Database\Connection::fetchAll(
+                            $conn,
+                            "SELECT trans_id, ar_comment FROM `transaction` WHERE customer_id = ? AND UPPER(TRIM(trans_invoice)) = ? AND UPPER(TRIM(trans_status)) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'SUCCESS')",
+                            'is',
+                            [$custId, $new['inv_number']]
+                        );
+                    }
+                }
+
+                foreach ($matchedTx as $mtx) {
+                    $prevComment = trim((string)($mtx['ar_comment'] ?? ''));
+                    $nextComment = mb_substr(trim($prevComment !== '' ? ($prevComment . ' ' . $voidStamp) : $voidStamp), 0, 255);
+                    if ($hasTxVoidCols) {
+                        \Mdash\Database\Connection::execute(
+                            $conn,
+                            "UPDATE `transaction` SET trans_status = ?, ar_comment = ?, void_reason = ?, voided_by = ?, voided_at = NOW() WHERE trans_id = ?",
+                            'ssssi',
+                            [$targetTxStatus, $nextComment, mb_substr($revertReason, 0, 255), mb_substr($actorName, 0, 150), (int)$mtx['trans_id']]
+                        );
+                    } else {
+                        \Mdash\Database\Connection::execute(
+                            $conn,
+                            "UPDATE `transaction` SET trans_status = ?, ar_comment = ? WHERE trans_id = ?",
+                            'ssi',
+                            [$targetTxStatus, $nextComment, (int)$mtx['trans_id']]
+                        );
+                    }
+                }
+
+                \Mdash\Services\AuditLogService::writeActivity(
+                    $conn,
+                    "{$actorName} reverted payment for {$new['pharmacy_name']} (Inv: {$new['inv_number']}) from {$oldStatusUpper} to {$new['status']}. Linked transaction(s) marked {$targetTxStatus}. Reason: {$revertReason}",
+                    'Payment Reversal'
+                );
+
+                \Mdash\Services\AuditLogService::notifyRoles(
+                    $conn,
+                    ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'],
+                    'payment_reverted',
+                    "Payment Reverted to {$new['status']}: {$new['inv_number']}",
+                    "{$actorName} reverted {$new['pharmacy_name']} invoice {$new['inv_number']} from {$oldStatusUpper} to {$new['status']}. Reason: {$revertReason}",
+                    '/trackers?tab=process',
+                    $actorName
+                );
+            } elseif ($new_status_is_paid && !$old_status_was_paid) {
+                \Mdash\Services\AuditLogService::writeActivity(
+                    $conn,
+                    "{$user_name} posted {$new['status']} payment for {$new['pharmacy_name']} (Inv: {$new['inv_number']}, Amount: $" . number_format((float)$new['processed_amount'], 2) . ').',
+                    'Process Tracker'
+                );
+            }
+
+            // 7. BI-DIRECTIONAL SETTLEMENT RECALCULATION ACROSS ONEUP ERP, MAIN TRACKER & LEGACY INVOICES
+            if ($new['inv_number'] !== '' || $erpInvId > 0) {
+                if (in_array($newStatusUpper, ['CANCELLED', 'CANCELED'], true)) {
+                    \Mdash\Services\ErpService::syncInvoiceStatusFromTracker(
+                        $conn,
+                        $new['inv_number'],
+                        $new['status'],
+                        (int)($custId ?? 0),
+                        (int)($erpInvParam ?? 0)
+                    );
+                } else {
+                    \Mdash\Services\InvoiceSyncService::recalculateInvoiceSettlement(
+                        $conn,
+                        $erpInvParam,
+                        null,
+                        $new['inv_number'],
+                        $custId,
+                        $paymentMethod,
+                        $new['date']
+                    );
+                }
+            }
+
+            echo json_encode([
+                'success' => true,
+                'message' => $isReversal
+                    ? "Reverted to {$new['status']}. Transaction marked for audit history and invoice reopened."
+                    : 'Saved and Logged successfully',
+                'reverted' => $isReversal,
+            ]);
         } else {
             echo json_encode(['success' => false, 'message' => $stmt->error]);
         }
