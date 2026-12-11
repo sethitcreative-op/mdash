@@ -102,6 +102,25 @@
     white-space: nowrap;
 }
 
+.mt-page .trk-erp-link {
+    gap: 5px;
+    text-decoration: none;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.mt-page .trk-erp-link:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(79, 70, 229, 0.18);
+    filter: brightness(0.97);
+}
+
+.mt-page .trk-erp-link__icon {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    opacity: 0.85;
+}
+
 /* Credit card chip (ported from .pt-card-chip in process-tracker.css) */
 .mt-page .trk-card-chip {
     display: inline-flex;
