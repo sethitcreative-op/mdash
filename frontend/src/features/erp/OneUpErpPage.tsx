@@ -50,6 +50,7 @@ import { Pagination } from '../../components/Pagination';
 import {
   ErpConvertSoModal,
   ErpCustomerModal,
+  ErpCustomerPickerModal,
   ErpProductModal,
   ErpProductPickerModal,
   ErpVendorModal,
@@ -233,6 +234,7 @@ export const OneUpErpPage: React.FC = () => {
     availableStoreCredits: [],
   });
   const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' | 'quote' | 'inv' }>({ open: false, target: 'so' });
+  const [customerPickerModal, setCustomerPickerModal] = useState<{ open: boolean; target: 'so' | 'quote' }>({ open: false, target: 'so' });
   const [vendorPickerOpen, setVendorPickerOpen] = useState(false);
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [verifyModal, setVerifyModal] = useState<{ open: boolean; so: any | null }>({ open: false, so: null });
@@ -637,6 +639,31 @@ export const OneUpErpPage: React.FC = () => {
   const handleCustomerSelectChange = async (cid: number, force = false) => {
     setSoCustomerId(cid);
     await populateCustomerDefaults(cid, 'so', force);
+  };
+
+  const applyCustomerPick = (c: CustomerRow, target: 'so' | 'quote') => {
+    const cid = Number(c.customer_id);
+    if (!cid) return;
+    setCustomers((prev) =>
+      prev.some((x) => Number(x.customer_id) === cid)
+        ? prev.map((x) => (Number(x.customer_id) === cid ? c : x))
+        : [...prev, c]
+    );
+    const contact = c.customer_contact || '';
+    const addr = c.shipping_address || c.billing_address || '';
+    const terms = c.payment_terms_label || 'NET 30';
+    if (target === 'quote') {
+      setQuoteCustomerId(cid);
+      if (contact) setQuoteRecipient(contact);
+      if (addr) setQuoteAddress(addr);
+      setQuoteTerms(terms);
+    } else {
+      setSoCustomerId(cid);
+      if (contact) setSoRecipient(contact);
+      if (addr) setSoAddress(addr);
+      setSoTerms(terms);
+    }
+    populateCustomerDefaults(cid, target, true);
   };
 
   const applyVendorToPo = (v: ErpVendor) => {
@@ -1908,7 +1935,12 @@ export const OneUpErpPage: React.FC = () => {
                         <div className="erp-label-row">
                           <label className="cust-label">Customer / Lead <span className="cust-req">*</span></label>
                           <div className="erp-inline-links">
-                            <button type="button" onClick={() => setView('customers')} className="erp-inline-link">
+                            <button
+                              type="button"
+                              disabled={quoteLocked}
+                              onClick={() => setCustomerPickerModal({ open: true, target: 'quote' })}
+                              className="erp-inline-link"
+                            >
                               View all Leads and Customers
                             </button>
                             {!quoteLocked && (
@@ -2238,7 +2270,12 @@ export const OneUpErpPage: React.FC = () => {
                       <div className="erp-label-row">
                         <label className="cust-label">Customer <span className="cust-req">*</span></label>
                         <div className="erp-inline-links">
-                          <button type="button" onClick={() => setView('customers')} className="erp-inline-link">
+                          <button
+                            type="button"
+                            disabled={soLocked}
+                            onClick={() => setCustomerPickerModal({ open: true, target: 'so' })}
+                            className="erp-inline-link"
+                          >
                             View all Leads and Customers
                           </button>
                           {!soLocked && (
@@ -4040,6 +4077,28 @@ export const OneUpErpPage: React.FC = () => {
             }}
           />
         )}
+
+        <ErpCustomerPickerModal
+          open={customerPickerModal.open}
+          selectedCustomerId={customerPickerModal.target === 'quote' ? quoteCustomerId : soCustomerId}
+          initialCustomers={customers}
+          onClose={() => setCustomerPickerModal({ open: false, target: 'so' })}
+          onCreateCustomer={() =>
+            setCustModal({
+              open: true,
+              id: 0,
+              ...(customerPickerModal.target === 'quote' ? { pickForQuote: true } : { pickForSo: true }),
+            })
+          }
+          onSelect={(c) => {
+            const isQuoteLocked = !canEditQuotes || quoteStatus === 'Converted';
+            if (customerPickerModal.target === 'quote' && !isQuoteLocked) {
+              applyCustomerPick(c, 'quote');
+            } else if (customerPickerModal.target === 'so' && !soLocked) {
+              applyCustomerPick(c, 'so');
+            }
+          }}
+        />
 
         <ErpProductPickerModal
           open={pickerModal.open}

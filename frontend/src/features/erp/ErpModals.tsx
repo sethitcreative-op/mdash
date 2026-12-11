@@ -1982,3 +1982,206 @@ export const ErpVendorPickerModal: React.FC<{
     </Modal>
   );
 };
+
+// ---------------- View / Select Customer & Lead Picker Modal ----------------
+export const ErpCustomerPickerModal: React.FC<{
+  open: boolean;
+  selectedCustomerId?: number | '';
+  initialCustomers?: CustomerRow[];
+  onClose: () => void;
+  onSelect: (c: CustomerRow) => void;
+  onCreateCustomer?: () => void;
+}> = ({ open, selectedCustomerId = '', initialCustomers = [], onClose, onSelect, onCreateCustomer }) => {
+  const [q, setQ] = useState('');
+  const [stage, setStage] = useState<'All' | 'CUSTOMER' | 'LEAD'>('All');
+  const [rows, setRows] = useState<CustomerRow[]>(initialCustomers);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setQ('');
+    setStage('All');
+    if (initialCustomers.length) {
+      setRows(initialCustomers);
+    }
+  }, [open, initialCustomers]);
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    const t = window.setTimeout(() => {
+      erpService.listCustomers(q, stage)
+        .then((res) => setRows(res?.data || []))
+        .catch(() => {
+          const clean = q.trim().toLowerCase();
+          setRows(
+            initialCustomers.filter((c) => {
+              const cStage = String(c.customer_stage || 'CUSTOMER').toUpperCase();
+              if (stage !== 'All' && cStage !== stage) return false;
+              if (!clean) return true;
+              return `${c.customer_name} ${c.customer_no} ${c.customer_contact || ''} ${c.customer_email || ''} ${c.dba || ''}`
+                .toLowerCase()
+                .includes(clean);
+            })
+          );
+        })
+        .finally(() => setLoading(false));
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [open, q, stage, initialCustomers]);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="View Leads and Customers"
+      subtitle="Select a customer or lead to fill recipient, delivery address, and billing terms"
+      icon={<Users />}
+      tone="indigo"
+      size="lg"
+      footer={
+        <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
+          Close
+        </button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="cust-modal-panel !mt-0 !p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="cust-search flex-1 min-w-[220px]">
+              <Search />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search this list..."
+                aria-label="Search leads and customers"
+                className="cust-input"
+                autoFocus
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="cust-tabs">
+                {(['All', 'CUSTOMER', 'LEAD'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStage(st)}
+                    className={`cust-tab ${stage === st ? 'is-active' : ''}`}
+                  >
+                    {st === 'All' ? 'All' : st === 'CUSTOMER' ? 'Customers' : 'Leads'}
+                  </button>
+                ))}
+              </div>
+              {onCreateCustomer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onCreateCustomer();
+                  }}
+                  className="cust-btn cust-btn--primary cust-btn--sm"
+                >
+                  <Plus />
+                  <span>Create Customer / Lead</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="cust-table-scroll max-h-96 overflow-y-auto erp-scroll-thin">
+          <table className="cust-table">
+            <thead className="sticky top-0 z-10">
+              <tr className="cust-col-row">
+                <th>Name</th>
+                <th>Type</th>
+                <th>Contact</th>
+                <th>Customer Number</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && !rows.length ? (
+                <tr>
+                  <td colSpan={4} className="cust-empty-cell">
+                    <div className="cust-empty-box">Loading leads and customers...</div>
+                  </td>
+                </tr>
+              ) : !rows.length ? (
+                <tr>
+                  <td colSpan={4} className="cust-empty-cell">
+                    <div className="cust-empty-box">No leads or customers found.</div>
+                  </td>
+                </tr>
+              ) : (
+                rows.map((c) => {
+                  const selected = Number(selectedCustomerId) > 0 && Number(selectedCustomerId) === Number(c.customer_id);
+                  const isLead = String(c.customer_stage || 'CUSTOMER').toUpperCase() === 'LEAD';
+                  const addrPreview = c.shipping_address || c.billing_address || '';
+                  return (
+                    <tr
+                      key={c.customer_id}
+                      tabIndex={0}
+                      onClick={() => {
+                        onSelect(c);
+                        onClose();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelect(c);
+                          onClose();
+                        }
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        selected
+                          ? '!bg-blue-600 hover:!bg-blue-700 !text-white'
+                          : 'hover:!bg-blue-50 dark:hover:!bg-blue-950/40'
+                      }`}
+                    >
+                      <td>
+                        <div className={`font-semibold ${selected ? '!text-white' : 'cust-pharm-name'}`}>
+                          {c.customer_name}
+                        </div>
+                        {addrPreview && (
+                          <div className={`text-xs truncate max-w-[280px] ${selected ? 'text-blue-100' : 'cust-sub'}`}>
+                            {addrPreview}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`cust-status-pill ${
+                            selected
+                              ? '!bg-blue-500/40 !text-white !border-blue-300/40'
+                              : isLead
+                                ? 'cust-status-pill--pending'
+                                : 'cust-status-pill--info'
+                          }`}
+                        >
+                          {isLead ? 'Lead' : 'Customer'}
+                        </span>
+                      </td>
+                      <td className={selected ? '!text-white' : 'cust-plain'}>
+                        {c.customer_contact || '—'}
+                      </td>
+                      <td>
+                        <span
+                          className={`cust-no-chip cust-mono ${
+                            selected ? '!bg-blue-500/40 !text-white !border-blue-300/40' : ''
+                          }`}
+                        >
+                          {c.customer_no}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </Modal>
+  );
+};

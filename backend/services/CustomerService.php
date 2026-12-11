@@ -15,7 +15,7 @@ class CustomerService
     public static function listCustomers(mysqli $conn, string $q = '', string $status = 'All', string $rep = 'All', int $page = 1, int $limit = 25, string $stage = 'All'): array
     {
         $page = max(1, $page);
-        $limit = max(1, min(200, $limit));
+        $limit = max(1, min(2500, $limit));
         $offset = ($page - 1) * $limit;
 
         $hasDba = Connection::columnExists($conn, 'customer', 'dba');

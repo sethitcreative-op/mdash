@@ -174,7 +174,7 @@ class ErpService
 
     public static function listCustomers(mysqli $conn, string $q = '', string $stage = 'All'): array
     {
-        $res = CustomerService::listCustomers($conn, $q, 'All', 'All', 1, 200, $stage);
+        $res = CustomerService::listCustomers($conn, $q, 'All', 'All', 1, 2500, $stage);
         return $res['rows'];
     }
 
