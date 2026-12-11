@@ -64,8 +64,9 @@ import {
   canManageQuotes,
   canVerifySalesOrder,
 } from '../../types';
-import type { CustomerRow, ErpLineItem, ErpVendor, ErpView } from '../../types';
+import type { CustomerRow, ErpDocKind, ErpLineItem, ErpVendor, ErpView } from '../../types';
 import { ErpDocPreview } from './ErpDocPreview';
+import { ErpDocumentViewerModal } from './ErpDocumentViewerModal';
 import { ErpCreditMemosView, ErpCustomerStatementView } from './ErpStatementAndCreditView';
 import {
   ErpAccountingSetupView,
@@ -79,6 +80,10 @@ import { ErpPayableReportView } from './ErpPayableReportView';
 import './erp.css';
 
 const ERP_PAGE_SIZE = 20;
+
+function isUploadedLegacyUrl(url?: string | null): boolean {
+  return Boolean(url && String(url).includes('download_invoice.php'));
+}
 
 function getInitials(label?: string | null): string {
   const clean = String(label || '').trim();
@@ -236,6 +241,11 @@ export const OneUpErpPage: React.FC = () => {
   const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' | 'quote' | 'inv' }>({ open: false, target: 'so' });
   const [customerPickerModal, setCustomerPickerModal] = useState<{ open: boolean; target: 'so' | 'quote' }>({ open: false, target: 'so' });
   const [vendorPickerOpen, setVendorPickerOpen] = useState(false);
+  const [docViewer, setDocViewer] = useState<{ open: boolean; docType: ErpDocKind; docId: number }>({
+    open: false,
+    docType: 'inv',
+    docId: 0,
+  });
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [verifyModal, setVerifyModal] = useState<{ open: boolean; so: any | null }>({ open: false, so: null });
   const [verifyNotes, setVerifyNotes] = useState('');
@@ -1811,16 +1821,15 @@ export const OneUpErpPage: React.FC = () => {
                                   <FilePlus2 />
                                 </button>
                               )}
-                              <a
-                                href={erpService.documentPdfUrl('quote', r.quote_id, false)}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                type="button"
+                                onClick={() => setDocViewer({ open: true, docType: 'quote', docId: r.quote_id })}
                                 className="cust-icon-btn"
                                 title="View Quote PDF"
                                 aria-label="View Quote PDF"
                               >
                                 <FileText />
-                              </a>
+                              </button>
                               <a
                                 href={erpService.documentPdfUrl('quote', r.quote_id, true)}
                                 download
@@ -1868,14 +1877,13 @@ export const OneUpErpPage: React.FC = () => {
                 <div className="cust-card-head__right">
                   {quoteId > 0 && (
                     <>
-                      <a
-                        href={erpService.documentPdfUrl('quote', quoteId, false)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => setDocViewer({ open: true, docType: 'quote', docId: quoteId })}
                         className="cust-btn cust-btn--secondary"
                       >
                         <FileText /> View PDF
-                      </a>
+                      </button>
                       <a
                         href={erpService.documentPdfUrl('quote', quoteId, true)}
                         download
@@ -2151,14 +2159,13 @@ export const OneUpErpPage: React.FC = () => {
               <div className="cust-card-head__right">
                 {soHeaderId > 0 && (
                   <>
-                    <a
-                      href={erpService.documentPdfUrl('so', soHeaderId, false)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => setDocViewer({ open: true, docType: 'so', docId: soHeaderId })}
                       className="cust-btn cust-btn--secondary"
                     >
                       <FileText /> View PDF
-                    </a>
+                    </button>
                     <a
                       href={erpService.documentPdfUrl('so', soHeaderId, true)}
                       download
@@ -2616,16 +2623,15 @@ export const OneUpErpPage: React.FC = () => {
                                   <XCircle />
                                 </button>
                               )}
-                              <a
-                                href={erpService.documentPdfUrl('so', r.so_header_id, false)}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                type="button"
+                                onClick={() => setDocViewer({ open: true, docType: 'so', docId: r.so_header_id })}
                                 className="cust-icon-btn"
                                 title="View Sales Order PDF"
                                 aria-label="View Sales Order PDF"
                               >
                                 <FileText />
-                              </a>
+                              </button>
                               <a
                                 href={erpService.documentPdfUrl('so', r.so_header_id, true)}
                                 download
@@ -2833,16 +2839,28 @@ export const OneUpErpPage: React.FC = () => {
                                     <Truck />
                                   </Link>
                                 )}
-                                <a
-                                  href={r.view_url || erpService.documentPdfUrl('inv', r.invoice_id, false)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="cust-icon-btn"
-                                  title="View Invoice PDF"
-                                  aria-label="View Invoice PDF"
-                                >
-                                  <FileText />
-                                </a>
+                                {isUploadedLegacyUrl(r.view_url) ? (
+                                  <a
+                                    href={r.view_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="cust-icon-btn"
+                                    title="View Invoice PDF"
+                                    aria-label="View Invoice PDF"
+                                  >
+                                    <FileText />
+                                  </a>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDocViewer({ open: true, docType: 'inv', docId: r.invoice_id })}
+                                    className="cust-icon-btn"
+                                    title="View Invoice PDF"
+                                    aria-label="View Invoice PDF"
+                                  >
+                                    <FileText />
+                                  </button>
+                                )}
                                 <a
                                   href={r.download_url || erpService.documentPdfUrl('inv', r.invoice_id, true)}
                                   download
@@ -2899,14 +2917,24 @@ export const OneUpErpPage: React.FC = () => {
                   )}
                   {invId > 0 && (
                     <>
-                      <a
-                        href={invViewUrl || erpService.documentPdfUrl('inv', invId, false)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="cust-btn cust-btn--secondary"
-                      >
-                        <FileText /> View PDF
-                      </a>
+                      {isUploadedLegacyUrl(invViewUrl) ? (
+                        <a
+                          href={invViewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="cust-btn cust-btn--secondary"
+                        >
+                          <FileText /> View PDF
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDocViewer({ open: true, docType: 'inv', docId: invId })}
+                          className="cust-btn cust-btn--secondary"
+                        >
+                          <FileText /> View PDF
+                        </button>
+                      )}
                       <a
                         href={invDownloadUrl || erpService.documentPdfUrl('inv', invId, true)}
                         download
@@ -3161,14 +3189,13 @@ export const OneUpErpPage: React.FC = () => {
               <div className="cust-card-head__right">
                 {poId > 0 && (
                   <>
-                    <a
-                      href={erpService.documentPdfUrl('po', poId, false)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => setDocViewer({ open: true, docType: 'po', docId: poId })}
                       className="cust-btn cust-btn--secondary"
                     >
                       <FileText /> View PDF
-                    </a>
+                    </button>
                     <a
                       href={erpService.documentPdfUrl('po', poId, true)}
                       download
@@ -3611,16 +3638,15 @@ export const OneUpErpPage: React.FC = () => {
                                   <ArrowDownToLine />
                                 </button>
                               )}
-                              <a
-                                href={erpService.documentPdfUrl('po', r.po_id, false)}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                type="button"
+                                onClick={() => setDocViewer({ open: true, docType: 'po', docId: r.po_id })}
                                 className="cust-icon-btn"
                                 title="View Purchase Order PDF"
                                 aria-label="View Purchase Order PDF"
                               >
                                 <FileText />
-                              </a>
+                              </button>
                               <a
                                 href={erpService.documentPdfUrl('po', r.po_id, true)}
                                 download
@@ -4124,6 +4150,13 @@ export const OneUpErpPage: React.FC = () => {
           }}
         />
 
+        <ErpDocumentViewerModal
+          open={docViewer.open}
+          docType={docViewer.docType}
+          docId={docViewer.docId}
+          onClose={() => setDocViewer({ open: false, docType: 'inv', docId: 0 })}
+        />
+
         {canConvert && (
           <ErpConvertSoModal
             open={convertModalOpen}
@@ -4147,7 +4180,7 @@ export const OneUpErpPage: React.FC = () => {
           subtitle="Approve this Sales Order before it can be converted to an Invoice, or request changes"
           icon={<ShieldCheck />}
           tone="teal"
-          size="sm"
+          size="md"
           footer={
             <>
               <button

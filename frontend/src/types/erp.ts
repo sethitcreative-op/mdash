@@ -32,6 +32,7 @@ export interface ErpLineItem {
   unit_price: number;
   discount_pct: number;
   line_total?: number;
+  amount?: number;
   location?: string;
 }
 
@@ -56,4 +57,64 @@ export interface ErpProduct {
   unit_cost?: number;
   stock_qty: number;
   default_location?: string;
+}
+
+export type ErpDocKind = 'inv' | 'so' | 'po' | 'quote';
+
+export interface ErpDocCustomization {
+  colorScheme: string;
+  font: 'Arial' | 'Times' | 'Courier';
+  fontSize: 'Small' | 'Medium' | 'Large';
+  fontColor: string;
+  logoPlacement: 'Above' | 'Left';
+  logoWidth: number;
+  logoHeight: number;
+  showCompanyName: boolean;
+  showCompanyAddress: boolean;
+  companyName: string;
+  companyAddress: string;
+  showFooter: boolean;
+  footerText: string;
+  docTitle: string;
+  showTerms: boolean;
+  showAmountDue: boolean;
+  showPaidStamp: boolean;
+  colDescLabel: string;
+  colQtyLabel: string;
+  showQty: boolean;
+  colPriceLabel: string;
+  showUnitPrice: boolean;
+  colUnitLabel: string;
+  showMeasurementUnit: boolean;
+  showProductNumber: boolean;
+  colAmountLabel: string;
+  globalDocNotes: string;
+}
+
+export interface ErpDocumentPayload {
+  docType: ErpDocKind;
+  docId: number;
+  filename: string;
+  title: string;
+  docNumber: string;
+  date: string;
+  terms?: string;
+  totalDue: number;
+  isPaid?: boolean;
+  stampText?: string;
+  recipientEmail?: string;
+  blocks: Array<{
+    label: string;
+    name: string;
+    recipient?: string;
+    address?: string;
+  }>;
+  refLabel?: string;
+  refValue?: string;
+  items: ErpLineItem[];
+  note?: string;
+  subtotal: number;
+  discRate: number;
+  discAmt: number;
+  total: number;
 }

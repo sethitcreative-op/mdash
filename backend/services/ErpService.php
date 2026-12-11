@@ -2488,6 +2488,7 @@ class ErpService
             $out[] = [
                 'description'   => $desc,
                 'sku'           => (string)($it['sku'] ?? ''),
+                'pack_qty'      => max(0.01, (float)($it['pack_qty'] ?? 1)),
                 'qty'           => $qty,
                 'unit_price'    => $price,
                 'discount_pct'  => $disc,
@@ -2507,34 +2508,40 @@ class ErpService
         ];
     }
 
-    public static function generateDocumentPdf(mysqli $conn, string $type, int $id, bool $verifiedOnly = false, array $params = []): array
+    /**
+     * Builds the normalized payload shared between live document previews and FPDF rendering.
+     */
+    private static function buildStructuredDocumentPayload(mysqli $conn, string $cleanType, int $id, bool $verifiedOnly = false): array
     {
-        $cleanType = strtolower(trim($type));
-
         if ($cleanType === 'quote') {
             $doc = self::getQuoteDetail($conn, $id);
             if (!$doc) {
                 throw new \RuntimeException('Quote not found.', 404);
             }
+            $cust = Connection::fetchOne($conn, 'SELECT customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [(int)($doc['customer_id'] ?? 0)]);
             $billing = trim((string)($doc['billing_address'] ?? ''));
             $shipping = trim((string)($doc['shipping_address'] ?? ''));
-            $pdfDoc = array_merge([
-                'title'      => 'QUOTE',
-                'docNumber'  => (string)$doc['quote_code'],
-                'date'       => self::pdfSafeDate($doc['quote_date'] ?? ''),
-                'terms'      => (string)($doc['payment_terms'] ?? ''),
-                'totalDue'   => (float)$doc['total_amount'],
-                'blocks'     => [
+            return array_merge([
+                'docType'        => 'quote',
+                'docId'          => $id,
+                'filename'       => $doc['quote_code'] . '.pdf',
+                'title'          => 'QUOTE',
+                'docNumber'      => (string)$doc['quote_code'],
+                'date'           => self::pdfSafeDate($doc['quote_date'] ?? ''),
+                'terms'          => (string)($doc['payment_terms'] ?? ''),
+                'totalDue'       => (float)$doc['total_amount'],
+                'isPaid'         => false,
+                'stampText'      => '',
+                'recipientEmail' => trim((string)($cust['customer_email'] ?? '')),
+                'blocks'         => [
                     ['label' => 'Billing address', 'name' => (string)($doc['customer_name'] ?? ''), 'recipient' => (string)($doc['recipient_contact'] ?? ''), 'address' => $billing !== '' ? $billing : $shipping],
                     ['label' => 'Shipping address', 'name' => (string)($doc['customer_name'] ?? ''), 'address' => $shipping],
                 ],
-                'refLabel'   => 'Expiry Date',
-                'refValue'   => self::pdfSafeDate($doc['expiry_date'] ?? ''),
-                'items'      => self::docItemsForPdf($doc['items'] ?? []),
-                'note'       => (string)($doc['document_note'] ?? ''),
+                'refLabel'       => 'Expiry Date',
+                'refValue'       => self::pdfSafeDate($doc['expiry_date'] ?? ''),
+                'items'          => self::docItemsForPdf($doc['items'] ?? []),
+                'note'           => (string)($doc['document_note'] ?? ''),
             ], self::docMoneyBlock((float)$doc['subtotal'], (float)($doc['discount_rate'] ?? 0), (float)$doc['discount_amount'], (float)$doc['total_amount']));
-            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
-            return ['filename' => $doc['quote_code'] . '.pdf', 'binary' => $pdf];
         }
 
         if ($cleanType === 'so') {
@@ -2542,25 +2549,30 @@ class ErpService
             if (!$doc) {
                 throw new \RuntimeException('Sales Order not found.', 404);
             }
+            $cust = Connection::fetchOne($conn, 'SELECT customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [(int)($doc['customer_id'] ?? 0)]);
             $billing = trim((string)($doc['billing_address'] ?? ''));
             $shipping = trim((string)($doc['shipping_address'] ?? ''));
-            $pdfDoc = array_merge([
-                'title'      => 'SALES ORDER',
-                'docNumber'  => (string)$doc['so_code'],
-                'date'       => self::pdfSafeDate($doc['order_date'] ?? ''),
-                'terms'      => (string)($doc['payment_terms'] ?? ''),
-                'totalDue'   => (float)$doc['total_amount'],
-                'blocks'     => [
+            return array_merge([
+                'docType'        => 'so',
+                'docId'          => $id,
+                'filename'       => $doc['so_code'] . '.pdf',
+                'title'          => 'SALES ORDER',
+                'docNumber'      => (string)$doc['so_code'],
+                'date'           => self::pdfSafeDate($doc['order_date'] ?? ''),
+                'terms'          => (string)($doc['payment_terms'] ?? ''),
+                'totalDue'       => (float)$doc['total_amount'],
+                'isPaid'         => false,
+                'stampText'      => '',
+                'recipientEmail' => trim((string)($cust['customer_email'] ?? '')),
+                'blocks'         => [
                     ['label' => 'Billing address', 'name' => (string)($doc['customer_name'] ?? ''), 'recipient' => (string)($doc['recipient_contact'] ?? ''), 'address' => $billing !== '' ? $billing : $shipping],
                     ['label' => 'Shipping address', 'name' => (string)($doc['customer_name'] ?? ''), 'address' => $shipping],
                 ],
-                'refLabel'   => 'PO Number',
-                'refValue'   => (string)($doc['po_number'] ?? ''),
-                'items'      => self::docItemsForPdf($doc['items'] ?? []),
-                'note'       => (string)($doc['document_note'] ?? ''),
+                'refLabel'       => 'PO Number',
+                'refValue'       => (string)($doc['po_number'] ?? ''),
+                'items'          => self::docItemsForPdf($doc['items'] ?? []),
+                'note'           => (string)($doc['document_note'] ?? ''),
             ], self::docMoneyBlock((float)$doc['subtotal'], (float)($doc['discount_rate'] ?? 0), (float)$doc['discount_amount'], (float)$doc['total_amount']));
-            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
-            return ['filename' => $doc['so_code'] . '.pdf', 'binary' => $pdf];
         }
 
         if ($cleanType === 'po') {
@@ -2568,22 +2580,27 @@ class ErpService
             if (!$doc) {
                 throw new \RuntimeException('Purchase Order not found.', 404);
             }
-            $pdfDoc = array_merge([
-                'title'      => 'PURCHASE ORDER',
-                'docNumber'  => (string)$doc['po_code'],
-                'date'       => self::pdfSafeDate($doc['po_date'] ?? ''),
-                'terms'      => (string)($doc['payment_terms'] ?? ''),
-                'totalDue'   => (float)$doc['total_amount'],
-                'blocks'     => [
+            $vnd = Connection::fetchOne($conn, 'SELECT email FROM erp_vendors WHERE vendor_id = ? LIMIT 1', 'i', [(int)($doc['vendor_id'] ?? 0)]);
+            return array_merge([
+                'docType'        => 'po',
+                'docId'          => $id,
+                'filename'       => $doc['po_code'] . '.pdf',
+                'title'          => 'PURCHASE ORDER',
+                'docNumber'      => (string)$doc['po_code'],
+                'date'           => self::pdfSafeDate($doc['po_date'] ?? ''),
+                'terms'          => (string)($doc['payment_terms'] ?? ''),
+                'totalDue'       => (float)$doc['total_amount'],
+                'isPaid'         => false,
+                'stampText'      => '',
+                'recipientEmail' => trim((string)($vnd['email'] ?? '')),
+                'blocks'         => [
                     ['label' => 'Vendor', 'name' => (string)($doc['vendor_name'] ?? ''), 'recipient' => (string)($doc['recipient_contact'] ?? ''), 'address' => (string)($doc['vendor_address'] ?? '')],
                 ],
-                'refLabel'   => 'Ref #',
-                'refValue'   => (string)($doc['ref_number'] ?? ''),
-                'items'      => self::docItemsForPdf($doc['items'] ?? []),
-                'note'       => (string)($doc['document_note'] ?? ''),
+                'refLabel'       => 'Ref #',
+                'refValue'       => (string)($doc['ref_number'] ?? ''),
+                'items'          => self::docItemsForPdf($doc['items'] ?? []),
+                'note'           => (string)($doc['document_note'] ?? ''),
             ], self::docMoneyBlock((float)$doc['subtotal'], (float)($doc['discount_rate'] ?? 0), (float)$doc['discount_amount'], (float)$doc['total_amount']));
-            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
-            return ['filename' => $doc['po_code'] . '.pdf', 'binary' => $pdf];
         }
 
         if ($cleanType === 'inv') {
@@ -2591,6 +2608,7 @@ class ErpService
             if (!$inv) {
                 throw new \RuntimeException('Invoice not found.', 404);
             }
+            $cust = Connection::fetchOne($conn, 'SELECT customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [(int)($inv['customer_id'] ?? 0)]);
             $billing = trim((string)($inv['billing_address'] ?? ''));
             $shipping = trim((string)($inv['shipping_address'] ?? ''));
             $dueDate = self::pdfSafeDate($inv['due_date'] ?? '');
@@ -2622,25 +2640,41 @@ class ErpService
             }
             $settlementParts[] = 'Balance Due: $' . number_format($balDue, 2);
             $combinedNote = trim($baseNote !== '' ? ($baseNote . ' | ' . implode(' | ', $settlementParts)) : implode(' | ', $settlementParts));
-            $pdfDoc = array_merge([
-                'title'      => 'INVOICE',
-                'docNumber'  => (string)$inv['invoice_no'],
-                'date'       => self::pdfSafeDate($inv['invoice_date'] ?? ''),
-                'terms'      => (string)($inv['payment_terms'] ?? ''),
-                'totalDue'   => $balDue,
-                'isPaid'     => $isPaid,
-                'stampText'  => $isPaid ? 'PAID' : '',
-                'blocks'     => [
+            return array_merge([
+                'docType'        => 'inv',
+                'docId'          => $id,
+                'filename'       => $inv['invoice_no'] . '.pdf',
+                'title'          => 'INVOICE',
+                'docNumber'      => (string)$inv['invoice_no'],
+                'date'           => self::pdfSafeDate($inv['invoice_date'] ?? ''),
+                'terms'          => (string)($inv['payment_terms'] ?? ''),
+                'totalDue'       => $balDue,
+                'isPaid'         => $isPaid,
+                'stampText'      => $isPaid ? 'PAID' : '',
+                'recipientEmail' => trim((string)($cust['customer_email'] ?? '')),
+                'blocks'         => [
                     ['label' => 'Billing address', 'name' => (string)$inv['customer_name'], 'address' => $billing !== '' ? $billing : $shipping],
                     ['label' => 'Shipping address', 'name' => (string)$inv['customer_name'], 'address' => $shipping],
                 ],
-                'refLabel'   => 'Due Date',
-                'refValue'   => $dueDate . ($srcSo !== '' ? '  |  Source SO: ' . $srcSo : ''),
-                'items'      => self::docItemsForPdf($inv['items'] ?? []),
-                'note'       => $combinedNote,
+                'refLabel'       => 'Due Date',
+                'refValue'       => $dueDate . ($srcSo !== '' ? '  |  Source SO: ' . $srcSo : ''),
+                'items'          => self::docItemsForPdf($inv['items'] ?? []),
+                'note'           => $combinedNote,
             ], self::docMoneyBlock((float)$inv['subtotal'], (float)($inv['discount_rate'] ?? 0), (float)$inv['discount_amount'], (float)$inv['total_amount']));
+        }
+
+        throw new \InvalidArgumentException('Unsupported document type.');
+    }
+
+    public static function generateDocumentPdf(mysqli $conn, string $type, int $id, bool $verifiedOnly = false, array $params = []): array
+    {
+        $cleanType = strtolower(trim($type));
+        if (in_array($cleanType, ['quote', 'so', 'po', 'inv'], true)) {
+            $pdfDoc = self::buildStructuredDocumentPayload($conn, $cleanType, $id, $verifiedOnly);
+            $custRes = self::getDocumentCustomization($conn, $cleanType, $id, false);
+            $pdfDoc['custom'] = $custRes['settings'];
             $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
-            return ['filename' => $inv['invoice_no'] . '.pdf', 'binary' => $pdf];
+            return ['filename' => $pdfDoc['filename'], 'binary' => $pdf];
         }
 
         if ($cleanType === 'statement') {
@@ -2973,5 +3007,292 @@ class ErpService
             $customerId > 0 ? $customerId : null
         );
         return ['changed' => true];
+    }
+
+    private static function ensureDocumentSettingsTable(mysqli $conn): void
+    {
+        if (Connection::tableExists($conn, 'erp_document_settings')) {
+            return;
+        }
+        try {
+            @$conn->query("
+                CREATE TABLE IF NOT EXISTS `erp_document_settings` (
+                    `setting_id` INT AUTO_INCREMENT PRIMARY KEY,
+                    `scope_type` VARCHAR(20) NOT NULL DEFAULT 'document',
+                    `doc_type` VARCHAR(20) NOT NULL,
+                    `doc_id` INT NOT NULL DEFAULT 0,
+                    `settings_json` LONGTEXT NOT NULL,
+                    `updated_by` INT NULL,
+                    `updated_by_name` VARCHAR(150) NULL,
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY `uq_doc_custom_scope` (`scope_type`, `doc_type`, `doc_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+        } catch (\Throwable $e) {
+            // Ignore cleanly if DDL is restricted
+        }
+    }
+
+    public static function defaultDocumentCustomization(string $docType): array
+    {
+        $cleanType = strtolower(trim($docType));
+        $titleMap = [
+            'inv'   => 'INVOICE',
+            'quote' => 'QUOTE',
+            'so'    => 'SALES ORDER',
+            'po'    => 'PURCHASE ORDER',
+        ];
+        return [
+            'colorScheme'         => '#EEEEEE',
+            'font'                => 'Arial',
+            'fontSize'            => 'Medium',
+            'fontColor'           => '#111111',
+            'logoPlacement'       => 'Above',
+            'logoWidth'           => 160,
+            'logoHeight'          => 110,
+            'showCompanyName'     => true,
+            'showCompanyAddress'  => true,
+            'companyName'         => 'Medical General Products, LLC',
+            'companyAddress'      => "7211 Austin Street\nForest Hills NY 11375\nPhone : (888) 803-6975\nFax : (917) 512-6124\nWebsite : www.mgpwholesale.com",
+            'showFooter'          => true,
+            'footerText'          => "PLEASE SEND ALL PAYMENTS TO:\nMedical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\n\nWe also accept Master Card, Visa, Discover and American Express.",
+            'docTitle'            => $titleMap[$cleanType] ?? 'DOCUMENT',
+            'showTerms'           => true,
+            'showAmountDue'       => true,
+            'showPaidStamp'       => true,
+            'colDescLabel'        => 'Item name & description',
+            'colQtyLabel'         => 'Qty.',
+            'showQty'             => true,
+            'colPriceLabel'       => 'Unit price',
+            'showUnitPrice'       => true,
+            'colUnitLabel'        => 'Unit',
+            'showMeasurementUnit' => false,
+            'showProductNumber'   => true,
+            'colAmountLabel'      => 'Amount',
+            'globalDocNotes'      => '',
+        ];
+    }
+
+    private static function sanitizeDocumentCustomization(array $raw, array $base): array
+    {
+        $hex = static function ($val, string $fallback): string {
+            $clean = trim((string)$val);
+            return preg_match('/^#[0-9A-Fa-f]{6}$/', $clean) ? strtoupper($clean) : $fallback;
+        };
+        $bool = static fn($key, bool $fallback): bool => array_key_exists($key, $raw)
+            ? filter_var($raw[$key], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $fallback
+            : $fallback;
+        $str = static fn($key, string $fallback, int $max = 200): string => array_key_exists($key, $raw)
+            ? mb_substr(trim((string)$raw[$key]), 0, $max)
+            : $fallback;
+
+        $font = $str('font', (string)$base['font'], 20);
+        if (!in_array($font, ['Arial', 'Times', 'Courier'], true)) {
+            $font = (string)$base['font'];
+        }
+        $fontSize = $str('fontSize', (string)$base['fontSize'], 20);
+        if (!in_array($fontSize, ['Small', 'Medium', 'Large'], true)) {
+            $fontSize = (string)$base['fontSize'];
+        }
+        $logoPlacement = $str('logoPlacement', (string)$base['logoPlacement'], 20);
+        if (!in_array($logoPlacement, ['Above', 'Left'], true)) {
+            $logoPlacement = (string)$base['logoPlacement'];
+        }
+
+        $logoW = array_key_exists('logoWidth', $raw) ? (int)$raw['logoWidth'] : (int)$base['logoWidth'];
+        $logoH = array_key_exists('logoHeight', $raw) ? (int)$raw['logoHeight'] : (int)$base['logoHeight'];
+
+        return [
+            'colorScheme'         => $hex($raw['colorScheme'] ?? '', (string)$base['colorScheme']),
+            'font'                => $font,
+            'fontSize'            => $fontSize,
+            'fontColor'           => $hex($raw['fontColor'] ?? '', (string)$base['fontColor']),
+            'logoPlacement'       => $logoPlacement,
+            'logoWidth'           => max(40, min(220, $logoW)),
+            'logoHeight'          => max(30, min(160, $logoH)),
+            'showCompanyName'     => $bool('showCompanyName', (bool)$base['showCompanyName']),
+            'showCompanyAddress'  => $bool('showCompanyAddress', (bool)$base['showCompanyAddress']),
+            'companyName'         => $str('companyName', (string)$base['companyName'], 150) ?: (string)$base['companyName'],
+            'companyAddress'      => $str('companyAddress', (string)$base['companyAddress'], 800),
+            'showFooter'          => $bool('showFooter', (bool)$base['showFooter']),
+            'footerText'          => $str('footerText', (string)$base['footerText'], 1000),
+            'docTitle'            => $str('docTitle', (string)$base['docTitle'], 60) ?: (string)$base['docTitle'],
+            'showTerms'           => $bool('showTerms', (bool)$base['showTerms']),
+            'showAmountDue'       => $bool('showAmountDue', (bool)$base['showAmountDue']),
+            'showPaidStamp'       => $bool('showPaidStamp', (bool)$base['showPaidStamp']),
+            'colDescLabel'        => $str('colDescLabel', (string)$base['colDescLabel'], 80) ?: (string)$base['colDescLabel'],
+            'colQtyLabel'         => $str('colQtyLabel', (string)$base['colQtyLabel'], 40) ?: (string)$base['colQtyLabel'],
+            'showQty'             => $bool('showQty', (bool)$base['showQty']),
+            'colPriceLabel'       => $str('colPriceLabel', (string)$base['colPriceLabel'], 40) ?: (string)$base['colPriceLabel'],
+            'showUnitPrice'       => $bool('showUnitPrice', (bool)$base['showUnitPrice']),
+            'colUnitLabel'        => $str('colUnitLabel', (string)$base['colUnitLabel'], 40) ?: (string)$base['colUnitLabel'],
+            'showMeasurementUnit' => $bool('showMeasurementUnit', (bool)$base['showMeasurementUnit']),
+            'showProductNumber'   => $bool('showProductNumber', (bool)$base['showProductNumber']),
+            'colAmountLabel'      => $str('colAmountLabel', (string)$base['colAmountLabel'], 40) ?: (string)$base['colAmountLabel'],
+            'globalDocNotes'      => $str('globalDocNotes', (string)$base['globalDocNotes'], 1500),
+        ];
+    }
+
+    public static function getDocumentCustomization(mysqli $conn, string $docType, int $docId, bool $includeDocument = true, bool $verifiedOnly = false): array
+    {
+        $cleanType = strtolower(trim($docType));
+        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po'], true)) {
+            throw new \InvalidArgumentException('Unsupported document type.');
+        }
+
+        self::ensureDocumentSettingsTable($conn);
+        $defaults = self::defaultDocumentCustomization($cleanType);
+        $merged = $defaults;
+
+        if (Connection::tableExists($conn, 'erp_document_settings')) {
+            $layers = [
+                ['global', 'all', 0],
+                ['doc_type', $cleanType, 0],
+            ];
+            if ($docId > 0) {
+                $layers[] = ['document', $cleanType, $docId];
+            }
+            foreach ($layers as [$scope, $dt, $did]) {
+                $row = Connection::fetchOne(
+                    $conn,
+                    'SELECT settings_json FROM erp_document_settings WHERE scope_type = ? AND doc_type = ? AND doc_id = ? LIMIT 1',
+                    'ssi',
+                    [$scope, $dt, $did]
+                );
+                if ($row && !empty($row['settings_json'])) {
+                    $decoded = json_decode((string)$row['settings_json'], true);
+                    if (is_array($decoded)) {
+                        $merged = self::sanitizeDocumentCustomization($decoded, $merged);
+                    }
+                }
+            }
+        }
+
+        $result = [
+            'settings' => $merged,
+            'defaults' => $defaults,
+        ];
+        if ($includeDocument && $docId > 0) {
+            $result['document'] = self::buildStructuredDocumentPayload($conn, $cleanType, $docId, $verifiedOnly);
+        }
+        return $result;
+    }
+
+    public static function saveDocumentCustomization(mysqli $conn, string $docType, int $docId, array $settings, string $scope = 'document'): array
+    {
+        $cleanType = strtolower(trim($docType));
+        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po'], true)) {
+            throw new \InvalidArgumentException('Unsupported document type.');
+        }
+        self::ensureDocumentSettingsTable($conn);
+        if (!Connection::tableExists($conn, 'erp_document_settings')) {
+            throw new \RuntimeException('Document settings table could not be initialized.');
+        }
+
+        $base = self::defaultDocumentCustomization($cleanType);
+        $cleanSettings = self::sanitizeDocumentCustomization($settings, $base);
+        $json = json_encode($cleanSettings, JSON_UNESCAPED_SLASHES);
+        $uid = (int)($_SESSION['user_id'] ?? 0);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+
+        $cleanScope = in_array($scope, ['global', 'doc_type', 'document'], true) ? $scope : 'document';
+        $saveDocType = ($cleanScope === 'global') ? 'all' : $cleanType;
+        $saveDocId = ($cleanScope === 'document') ? max(0, $docId) : 0;
+
+        Connection::execute(
+            $conn,
+            'INSERT INTO erp_document_settings (scope_type, doc_type, doc_id, settings_json, updated_by, updated_by_name)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE settings_json = VALUES(settings_json), updated_by = VALUES(updated_by), updated_by_name = VALUES(updated_by_name)',
+            'ssisis',
+            [$cleanScope, $saveDocType, $saveDocId, (string)$json, $uid, $actor]
+        );
+
+        AuditLogService::writeActivity($conn, "{$actor} customized PDF layout for {$cleanType} #{$saveDocId}.", 'Document');
+        return self::getDocumentCustomization($conn, $cleanType, $docId, false);
+    }
+
+    public static function resetDocumentCustomization(mysqli $conn, string $docType, int $docId, string $section = 'all'): array
+    {
+        $cleanType = strtolower(trim($docType));
+        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po'], true)) {
+            throw new \InvalidArgumentException('Unsupported document type.');
+        }
+        self::ensureDocumentSettingsTable($conn);
+        $defaults = self::defaultDocumentCustomization($cleanType);
+
+        if (Connection::tableExists($conn, 'erp_document_settings')) {
+            if ($section === 'all') {
+                Connection::execute(
+                    $conn,
+                    'DELETE FROM erp_document_settings WHERE scope_type = ? AND doc_type = ? AND doc_id = ?',
+                    'ssi',
+                    ['document', $cleanType, max(0, $docId)]
+                );
+            } else {
+                $cur = self::getDocumentCustomization($conn, $cleanType, $docId, false)['settings'];
+                $globalKeys = [
+                    'colorScheme', 'font', 'fontSize', 'fontColor', 'logoPlacement',
+                    'logoWidth', 'logoHeight', 'showCompanyName', 'showCompanyAddress',
+                    'companyName', 'companyAddress', 'showFooter', 'footerText',
+                ];
+                $docKeys = [
+                    'docTitle', 'showTerms', 'showAmountDue', 'showPaidStamp',
+                    'colDescLabel', 'colQtyLabel', 'showQty', 'colPriceLabel', 'showUnitPrice',
+                    'colUnitLabel', 'showMeasurementUnit', 'showProductNumber', 'colAmountLabel', 'globalDocNotes',
+                ];
+                $keysToReset = ($section === 'global') ? $globalKeys : $docKeys;
+                foreach ($keysToReset as $k) {
+                    $cur[$k] = $defaults[$k];
+                }
+                self::saveDocumentCustomization($conn, $cleanType, $docId, $cur, 'document');
+            }
+        }
+
+        return self::getDocumentCustomization($conn, $cleanType, $docId, false);
+    }
+
+    public static function emailDocument(mysqli $conn, string $docType, int $docId, string $toEmail, string $subject, string $message, bool $verifiedOnly = false): array
+    {
+        $cleanTo = trim($toEmail);
+        if ($cleanTo === '' || !filter_var($cleanTo, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Please enter a valid recipient email address.');
+        }
+        $pdfRes = self::generateDocumentPdf($conn, $docType, $docId, $verifiedOnly);
+        $emailCfg = function_exists('mdash_email_config')
+            ? mdash_email_config()
+            : ['host' => '', 'port' => 587, 'username' => '', 'password' => ''];
+        if (empty($emailCfg['username']) || empty($emailCfg['password'])) {
+            throw new \RuntimeException('Email service credentials are not configured on the server.');
+        }
+        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+            throw new \RuntimeException('PHPMailer library is not available.');
+        }
+
+        $cleanSubject = str_replace(["\r", "\n"], ' ', mb_substr(trim($subject) ?: ('Medical General Products - ' . $pdfRes['filename']), 0, 200));
+        $bodyText = trim($message) ?: 'Please find the attached document PDF from Medical General Products, LLC.';
+
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        $mail->isSMTP();
+        $mail->Host = (string)$emailCfg['host'];
+        $mail->SMTPAuth = true;
+        $mail->Username = (string)$emailCfg['username'];
+        $mail->Password = (string)$emailCfg['password'];
+        $mail->SMTPSecure = ((int)($emailCfg['port'] ?? 587) === 465)
+            ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+            : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+        $mail->Port = (int)($emailCfg['port'] ?? 587);
+        $mail->Timeout = 20;
+        $mail->setFrom((string)$emailCfg['username'], 'Medical General Products, LLC');
+        $mail->addAddress($cleanTo);
+        $mail->isHTML(true);
+        $mail->Subject = $cleanSubject;
+        $mail->Body = nl2br(htmlspecialchars($bodyText, ENT_QUOTES, 'UTF-8'));
+        $mail->addStringAttachment((string)$pdfRes['binary'], (string)$pdfRes['filename'], 'base64', 'application/pdf');
+        $mail->send();
+
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        AuditLogService::writeActivity($conn, "{$actor} emailed {$pdfRes['filename']} to {$cleanTo}.", 'Document');
+        return ['sent_to' => $cleanTo, 'filename' => $pdfRes['filename']];
     }
 }

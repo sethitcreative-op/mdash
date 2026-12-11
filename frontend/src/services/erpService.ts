@@ -1,6 +1,6 @@
 import { API_ENDPOINTS } from '../config/endpoints';
 import { apiGet, apiPostFormData, apiPostJson } from '../lib/api';
-import type { CustomerRow, ErpProduct, ErpVendor } from '../types';
+import type { CustomerRow, ErpDocCustomization, ErpDocKind, ErpDocumentPayload, ErpProduct, ErpVendor } from '../types';
 
 export const erpService = {
   getSummary: () => apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'summary' }),
@@ -365,4 +365,57 @@ export const erpService = {
 
   documentPdfUrl: (type: 'so' | 'po' | 'inv' | 'quote', id: number, download = false) =>
     `${API_ENDPOINTS.erp.pdf}?type=${type}&id=${id}${download ? '&download=1' : ''}`,
+
+  getDocumentCustomization: (type: ErpDocKind, id: number) =>
+    apiGet<{
+      success: boolean;
+      data: {
+        settings: ErpDocCustomization;
+        defaults: ErpDocCustomization;
+        document?: ErpDocumentPayload;
+      };
+    }>(API_ENDPOINTS.erp.api, { action: 'document_customization', type, id }),
+
+  saveDocumentCustomization: (
+    type: ErpDocKind,
+    id: number,
+    settings: ErpDocCustomization,
+    scope: 'document' | 'doc_type' | 'global' = 'document'
+  ) =>
+    apiPostJson<{
+      success: boolean;
+      message?: string;
+      data: { settings: ErpDocCustomization; defaults: ErpDocCustomization };
+    }>(`${API_ENDPOINTS.erp.api}?action=save_document_customization`, {
+      action: 'save_document_customization',
+      type,
+      id,
+      settings,
+      scope,
+    }),
+
+  resetDocumentCustomization: (type: ErpDocKind, id: number, section: 'global' | 'document' | 'all' = 'all') =>
+    apiPostJson<{
+      success: boolean;
+      message?: string;
+      data: { settings: ErpDocCustomization; defaults: ErpDocCustomization };
+    }>(`${API_ENDPOINTS.erp.api}?action=reset_document_customization`, {
+      action: 'reset_document_customization',
+      type,
+      id,
+      section,
+    }),
+
+  emailDocument: (type: ErpDocKind, id: number, to_email: string, subject: string, message: string) =>
+    apiPostJson<{ success: boolean; message?: string; data?: { sent_to: string; filename: string } }>(
+      `${API_ENDPOINTS.erp.api}?action=email_document`,
+      {
+        action: 'email_document',
+        type,
+        id,
+        to_email,
+        subject,
+        message,
+      }
+    ),
 };

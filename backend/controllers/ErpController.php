@@ -164,6 +164,12 @@ class ErpController extends BaseController
                     case 'balance_sheet_report':
                         RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
                         self::jsonSuccess(AccountingReportsService::getBalanceSheet($conn, (string)($_GET['as_of'] ?? '')));
+                    case 'document_customization':
+                        $cType = strtolower(trim((string)($_GET['type'] ?? 'inv')));
+                        if ($cType === 'po') {
+                            RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                        }
+                        self::jsonSuccess(ErpService::getDocumentCustomization($conn, $cType, (int)($_GET['id'] ?? 0), true, $isAgent));
                     default:
                         self::jsonError('Unsupported ERP GET action.', 400);
                 }
@@ -332,6 +338,52 @@ class ErpController extends BaseController
                     }
                     $fname = ErpService::uploadAttachment($_FILES['file']);
                     self::jsonRaw(['success' => true, 'filename' => $fname]);
+                case 'save_document_customization':
+                    $cType = strtolower(trim((string)($input['type'] ?? 'inv')));
+                    if ($cType === 'po') {
+                        RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    }
+                    self::jsonSuccess(
+                        ErpService::saveDocumentCustomization(
+                            $conn,
+                            $cType,
+                            (int)($input['id'] ?? 0),
+                            is_array($input['settings'] ?? null) ? $input['settings'] : [],
+                            (string)($input['scope'] ?? 'document')
+                        ),
+                        'Document customization saved.'
+                    );
+                case 'reset_document_customization':
+                    $cType = strtolower(trim((string)($input['type'] ?? 'inv')));
+                    if ($cType === 'po') {
+                        RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    }
+                    self::jsonSuccess(
+                        ErpService::resetDocumentCustomization(
+                            $conn,
+                            $cType,
+                            (int)($input['id'] ?? 0),
+                            (string)($input['section'] ?? 'all')
+                        ),
+                        'Document customization reset.'
+                    );
+                case 'email_document':
+                    $cType = strtolower(trim((string)($input['type'] ?? 'inv')));
+                    if ($cType === 'po') {
+                        RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    }
+                    self::jsonSuccess(
+                        ErpService::emailDocument(
+                            $conn,
+                            $cType,
+                            (int)($input['id'] ?? 0),
+                            (string)($input['to_email'] ?? ''),
+                            (string)($input['subject'] ?? ''),
+                            (string)($input['message'] ?? ''),
+                            $isAgent
+                        ),
+                        'Document emailed successfully.'
+                    );
                 default:
                     self::jsonError('Unsupported ERP POST action.', 400);
             }
