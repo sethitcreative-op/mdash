@@ -1808,3 +1808,177 @@ export const ErpConvertSoModal: React.FC<{
     </Modal>
   );
 };
+
+// ---------------- View / Select Vendor Picker Modal ----------------
+export const ErpVendorPickerModal: React.FC<{
+  open: boolean;
+  selectedVendorId?: number | '';
+  initialVendors?: ErpVendor[];
+  onClose: () => void;
+  onSelect: (v: ErpVendor) => void;
+  onCreateVendor?: () => void;
+}> = ({ open, selectedVendorId = '', initialVendors = [], onClose, onSelect, onCreateVendor }) => {
+  const [q, setQ] = useState('');
+  const [rows, setRows] = useState<ErpVendor[]>(initialVendors);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setQ('');
+    if (initialVendors.length) {
+      setRows(initialVendors);
+    }
+  }, [open, initialVendors]);
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    const t = window.setTimeout(() => {
+      erpService.listVendors(q)
+        .then((res) => setRows(res?.data || []))
+        .catch(() => {
+          const clean = q.trim().toLowerCase();
+          setRows(
+            !clean
+              ? initialVendors
+              : initialVendors.filter((v) =>
+                  `${v.vendor_name} ${v.vendor_code} ${v.contact_person || ''} ${v.email || ''}`
+                    .toLowerCase()
+                    .includes(clean)
+                )
+          );
+        })
+        .finally(() => setLoading(false));
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [open, q, initialVendors]);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="View Vendors"
+      subtitle="Select a vendor to fill Purchase Order vendor, address, recipient, and terms"
+      icon={<Building2 />}
+      tone="teal"
+      size="lg"
+      footer={
+        <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
+          Close
+        </button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="cust-modal-panel !mt-0 !p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="cust-search flex-1 min-w-[220px]">
+              <Search />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search this list..."
+                aria-label="Search vendors"
+                className="cust-input"
+                autoFocus
+              />
+            </div>
+            {onCreateVendor && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onCreateVendor();
+                }}
+                className="cust-btn cust-btn--primary cust-btn--sm"
+              >
+                <Plus />
+                <span>Create Vendor</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="cust-table-scroll max-h-96 overflow-y-auto erp-scroll-thin">
+          <table className="cust-table">
+            <thead className="sticky top-0 z-10">
+              <tr className="cust-col-row">
+                <th>Name</th>
+                <th>Contact</th>
+                <th>Terms</th>
+                <th>Vendor Number</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && !rows.length ? (
+                <tr>
+                  <td colSpan={4} className="cust-empty-cell">
+                    <div className="cust-empty-box">Loading vendors...</div>
+                  </td>
+                </tr>
+              ) : !rows.length ? (
+                <tr>
+                  <td colSpan={4} className="cust-empty-cell">
+                    <div className="cust-empty-box">No vendors found.</div>
+                  </td>
+                </tr>
+              ) : (
+                rows.map((v) => {
+                  const selected = Number(selectedVendorId) > 0 && Number(selectedVendorId) === Number(v.vendor_id);
+                  return (
+                    <tr
+                      key={v.vendor_id}
+                      tabIndex={0}
+                      onClick={() => {
+                        onSelect(v);
+                        onClose();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelect(v);
+                          onClose();
+                        }
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        selected
+                          ? '!bg-blue-600 hover:!bg-blue-700 !text-white'
+                          : 'hover:!bg-blue-50 dark:hover:!bg-blue-950/40'
+                      }`}
+                    >
+                      <td>
+                        <div className={`font-semibold ${selected ? '!text-white' : 'cust-pharm-name'}`}>
+                          {v.vendor_name}
+                        </div>
+                        {v.billing_address && (
+                          <div className={`text-xs truncate max-w-[260px] ${selected ? 'text-blue-100' : 'cust-sub'}`}>
+                            {v.billing_address}
+                          </div>
+                        )}
+                      </td>
+                      <td className={selected ? '!text-white' : 'cust-plain'}>
+                        {v.contact_person || '—'}
+                      </td>
+                      <td className={selected ? '!text-blue-100' : 'cust-plain'}>
+                        {v.payment_terms_label || 'Due on receipt'}
+                      </td>
+                      <td>
+                        <span
+                          className={`cust-no-chip cust-mono ${
+                            selected ? '!bg-blue-500/40 !text-white !border-blue-300/40' : ''
+                          }`}
+                        >
+                          {v.vendor_code}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </Modal>
+  );
+};

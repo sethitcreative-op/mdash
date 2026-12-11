@@ -53,6 +53,7 @@ import {
   ErpProductModal,
   ErpProductPickerModal,
   ErpVendorModal,
+  ErpVendorPickerModal,
 } from './ErpModals';
 import { ErpLineItemsEditor } from './ErpLineItemsEditor';
 import {
@@ -232,6 +233,7 @@ export const OneUpErpPage: React.FC = () => {
     availableStoreCredits: [],
   });
   const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' | 'quote' | 'inv' }>({ open: false, target: 'so' });
+  const [vendorPickerOpen, setVendorPickerOpen] = useState(false);
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [verifyModal, setVerifyModal] = useState<{ open: boolean; so: any | null }>({ open: false, so: null });
   const [verifyNotes, setVerifyNotes] = useState('');
@@ -635,6 +637,18 @@ export const OneUpErpPage: React.FC = () => {
   const handleCustomerSelectChange = async (cid: number, force = false) => {
     setSoCustomerId(cid);
     await populateCustomerDefaults(cid, 'so', force);
+  };
+
+  const applyVendorToPo = (v: ErpVendor) => {
+    setPoVendorId(v.vendor_id);
+    setPoAddress(v.billing_address || '');
+    setPoRecipient(v.contact_person || '');
+    setPoTerms(v.payment_terms_label || 'Due on receipt');
+    setVendors((prev) =>
+      prev.some((x) => Number(x.vendor_id) === Number(v.vendor_id))
+        ? prev.map((x) => (Number(x.vendor_id) === Number(v.vendor_id) ? v : x))
+        : [...prev, v]
+    );
   };
 
   const openNewPurchaseOrder = async (presetVendorId?: number) => {
@@ -1085,7 +1099,7 @@ export const OneUpErpPage: React.FC = () => {
                 <Plus /> New <ChevronDown className="w-4 h-4 ml-1" />
               </button>
               {newDropdownOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 py-1">
+                <div className="absolute left-0 mt-2 w-56 max-w-[calc(100vw-3rem)] bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 py-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -3161,11 +3175,17 @@ export const OneUpErpPage: React.FC = () => {
                       <div className="erp-label-row">
                         <label className="cust-label">Vendor <span className="cust-req">*</span></label>
                         <div className="erp-inline-links">
-                          <button type="button" onClick={() => setView('vendors')} className="erp-inline-link">
+                          <button
+                            type="button"
+                            disabled={poLocked}
+                            onClick={() => setVendorPickerOpen(true)}
+                            className="erp-inline-link"
+                          >
                             View all Vendors
                           </button>
                           <button
                             type="button"
+                            disabled={poLocked}
                             onClick={() => setVndModal({ open: true, vendor: null, pickForPo: true })}
                             className="erp-inline-link erp-inline-link--teal"
                           >
@@ -3178,12 +3198,15 @@ export const OneUpErpPage: React.FC = () => {
                         value={poVendorId}
                         onChange={(e) => {
                           const vid = Number(e.target.value);
-                          setPoVendorId(vid || '');
+                          if (!vid) {
+                            setPoVendorId('');
+                            return;
+                          }
                           const v = vendors.find((x) => Number(x.vendor_id) === vid);
                           if (v) {
-                            setPoAddress(v.billing_address || '');
-                            setPoRecipient(v.contact_person || '');
-                            setPoTerms(v.payment_terms_label || 'Due on receipt');
+                            applyVendorToPo(v);
+                          } else {
+                            setPoVendorId(vid);
                           }
                         }}
                         className="cust-select erp-select-full"
@@ -3987,10 +4010,22 @@ export const OneUpErpPage: React.FC = () => {
               loadVendors(vndQ);
               loadSummary();
               if (vndModal.pickForPo && saved?.vendor_id) {
-                setPoVendorId(saved.vendor_id);
-                setPoAddress(saved.billing_address || '');
-                setPoRecipient(saved.contact_person || '');
-                setPoTerms(saved.payment_terms_label || 'Due on receipt');
+                applyVendorToPo(saved);
+              }
+            }}
+          />
+        )}
+
+        {canPurchasing && (
+          <ErpVendorPickerModal
+            open={vendorPickerOpen}
+            selectedVendorId={poVendorId}
+            initialVendors={vendors}
+            onClose={() => setVendorPickerOpen(false)}
+            onCreateVendor={() => setVndModal({ open: true, vendor: null, pickForPo: true })}
+            onSelect={(v) => {
+              if (!poLocked) {
+                applyVendorToPo(v);
               }
             }}
           />
