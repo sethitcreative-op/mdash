@@ -5,6 +5,7 @@ import {
   CreditCard,
   ExternalLink,
   Eye,
+  FileDown,
   FileText,
   MessageSquare,
   MessageSquarePlus,
@@ -821,33 +822,66 @@ export const CustomersPage: React.FC = () => {
                         <th className="cust-right">Total</th>
                         <th>Delivery</th>
                         <th>Assigned</th>
+                        <th className="cust-right">File</th>
                       </tr>
                     </thead>
                     <tbody>
                       {!detailData.sales_orders?.length ? (
                         <tr>
-                          <td colSpan={5} className="cust-empty-cell">
+                          <td colSpan={6} className="cust-empty-cell">
                             <div className="cust-empty-box">No orders found.</div>
                           </td>
                         </tr>
                       ) : (
-                        detailData.sales_orders.map((s: any) => (
-                          <tr key={s.sales_order}>
-                            <td>
-                              <span className="cust-no-chip">{s.order_no}</span>
-                            </td>
-                            <td>{fmtDate(s.sales_date)}</td>
-                            <td className="cust-right cust-num">{fmtMoney(s.total_amount)}</td>
-                            <td>
-                              <StatusBadge status={s.delivery_status} />
-                            </td>
-                            <td>
-                              {s.assigned_to || (
-                                <span className="cust-empty-dash" aria-label="Empty">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))
+                        detailData.sales_orders.map((s: any) => {
+                          const hasOrderFile = Boolean(s.view_url || s.download_url);
+                          return (
+                            <tr key={s.sales_order}>
+                              <td>
+                                <span className="cust-no-chip">{s.order_no}</span>
+                              </td>
+                              <td>{fmtDate(s.sales_date)}</td>
+                              <td className="cust-right cust-num">{fmtMoney(s.total_amount)}</td>
+                              <td>
+                                <StatusBadge status={s.delivery_status} />
+                              </td>
+                              <td>
+                                {s.assigned_to || (
+                                  <span className="cust-empty-dash" aria-label="Empty">—</span>
+                                )}
+                              </td>
+                              <td className="cust-right">
+                                {hasOrderFile ? (
+                                  <div className="cust-row-actions" style={{ justifyContent: 'flex-end' }}>
+                                    <a
+                                      href={s.view_url || s.download_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="cust-link cu-pdf-link"
+                                      title="View Sales Order PDF"
+                                    >
+                                      <span>View</span>
+                                      <ExternalLink />
+                                    </a>
+                                    {s.download_url && (
+                                      <a
+                                        href={s.download_url}
+                                        download
+                                        className="cust-icon-btn cust-icon-btn--teal"
+                                        title="Download Sales Order PDF"
+                                        aria-label={`Download ${s.order_no}`}
+                                      >
+                                        <FileDown />
+                                      </a>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="cust-empty-dash" aria-label="Empty">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -874,33 +908,57 @@ export const CustomersPage: React.FC = () => {
                           </td>
                         </tr>
                       ) : (
-                        detailData.invoices.map((i: any) => (
-                          <tr key={i.invoice_id}>
-                            <td>
-                              <span className="cust-no-chip">{i.invoice_no}</span>
-                            </td>
-                            <td>
-                              <StatusBadge status={i.status} />
-                            </td>
-                            <td>
-                              {i.assigned_to || (
-                                <span className="cust-empty-dash" aria-label="Empty">—</span>
-                              )}
-                            </td>
-                            <td>{fmtDate(i.date_uploaded)}</td>
-                            <td className="cust-right">
-                              <a
-                                href={i.download_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="cust-link cu-pdf-link"
-                              >
-                                <span>PDF</span>
-                                <ExternalLink />
-                              </a>
-                            </td>
-                          </tr>
-                        ))
+                        detailData.invoices.map((i: any) => {
+                          const viewHref = i.view_url || i.download_url;
+                          const dlHref = i.download_url || i.view_url;
+                          return (
+                            <tr key={i.invoice_id}>
+                              <td>
+                                <span className="cust-no-chip">{i.invoice_no}</span>
+                              </td>
+                              <td>
+                                <StatusBadge status={i.status} />
+                              </td>
+                              <td>
+                                {i.assigned_to || (
+                                  <span className="cust-empty-dash" aria-label="Empty">—</span>
+                                )}
+                              </td>
+                              <td>{fmtDate(i.date_uploaded)}</td>
+                              <td className="cust-right">
+                                {viewHref || dlHref ? (
+                                  <div className="cust-row-actions" style={{ justifyContent: 'flex-end' }}>
+                                    {viewHref && (
+                                      <a
+                                        href={viewHref}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="cust-link cu-pdf-link"
+                                        title="View Invoice PDF"
+                                      >
+                                        <span>View</span>
+                                        <ExternalLink />
+                                      </a>
+                                    )}
+                                    {dlHref && (
+                                      <a
+                                        href={dlHref}
+                                        download
+                                        className="cust-icon-btn cust-icon-btn--teal"
+                                        title="Download Invoice PDF"
+                                        aria-label={`Download ${i.invoice_no}`}
+                                      >
+                                        <FileDown />
+                                      </a>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="cust-empty-dash" aria-label="Empty">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>

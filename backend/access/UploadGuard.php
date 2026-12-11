@@ -124,3 +124,140 @@ if (!function_exists('mdash_resolve_safe_path')) {
         return $realFile;
     }
 }
+
+if (!function_exists('mdash_resolve_storage_file')) {
+    /**
+     * Resolve a stored document inside the primary backend/storage subdirectory,
+     * falling back safely to legacy upload directories under public/ or project root.
+     */
+    function mdash_resolve_storage_file(string $primarySubDir, string $fileName, array $legacyRelDirs = []): ?string
+    {
+        if (strpos($fileName, "\0") !== false || strpos($fileName, '..') !== false) {
+            return null;
+        }
+        $cleanName = basename(str_replace('\\', '/', trim($fileName)));
+        if ($cleanName === '' || $cleanName === '.' || $cleanName === '..' || strpos($cleanName, '.') === 0) {
+            return null;
+        }
+
+        $candidateDirs = [];
+        if (function_exists('mdash_storage_path')) {
+            $candidateDirs[] = mdash_storage_path($primarySubDir);
+        }
+
+        $roots = [];
+        if (defined('MDASH_PUBLIC_ROOT')) {
+            $roots[] = MDASH_PUBLIC_ROOT;
+        }
+        if (defined('MDASH_ROOT')) {
+            $roots[] = MDASH_ROOT;
+        }
+
+        foreach ($legacyRelDirs as $relDir) {
+            $cleanRel = trim(str_replace(['\\', '..'], ['/', ''], (string)$relDir), '/');
+            if ($cleanRel === '') {
+                continue;
+            }
+            $osRel = str_replace('/', DIRECTORY_SEPARATOR, $cleanRel);
+            foreach ($roots as $root) {
+                $candidateDirs[] = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $osRel;
+            }
+        }
+
+        $seen = [];
+        foreach ($candidateDirs as $dir) {
+            $realDir = realpath($dir);
+            if ($realDir === false || !is_dir($realDir) || isset($seen[$realDir])) {
+                continue;
+            }
+            $seen[$realDir] = true;
+            $resolved = mdash_resolve_safe_path($realDir, $cleanName);
+            if ($resolved !== null) {
+                return $resolved;
+            }
+        }
+
+        return null;
+    }
+}
+
+if (!function_exists('mdash_detect_stream_mime')) {
+    /**
+     * Detect MIME type for safe document streaming, falling back to magic bytes
+     * when finfo reports generic octet-stream for valid PDFs or images.
+     */
+    function mdash_detect_stream_mime(string $filePath): string
+    {
+        $mime = '';
+        if (class_exists('\finfo')) {
+            $finfo = @new \finfo(FILEINFO_MIME_TYPE);
+            if ($finfo) {
+                $detected = @$finfo->file($filePath);
+                if (is_string($detected)) {
+                    $mime = strtolower(trim(explode(';', $detected)[0]));
+                }
+            }
+        }
+
+        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        $isGeneric = ($mime === '' || in_array($mime, ['application/octet-stream', 'binary/octet-stream', 'text/plain'], true));
+
+        if ($ext === 'pdf' && ($mime === 'application/pdf' || $mime === 'application/x-pdf' || $isGeneric)) {
+            $fh = @fopen($filePath, 'rb');
+            $head = $fh ? (string)fread($fh, 16) : '';
+            if ($fh) {
+                fclose($fh);
+            }
+            if (strpos(ltrim($head), '%PDF-') === 0) {
+                return 'application/pdf';
+            }
+        }
+
+        if ($isGeneric && in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
+            $imgInfo = @getimagesize($filePath);
+            if (is_array($imgInfo) && !empty($imgInfo['mime'])) {
+                return strtolower((string)$imgInfo['mime']);
+            }
+        }
+
+        if ($mime === 'application/x-pdf') {
+            return 'application/pdf';
+        }
+
+        return $mime !== '' ? $mime : 'application/octet-stream';
+    }
+}
+
+if (!function_exists('mdash_stream_safe_file')) {
+    /**
+     * Stream an existing file safely after cleaning active output buffers.
+     */
+    function mdash_stream_safe_file(string $filePath, string $downloadName = '', bool $inline = false): void
+    {
+        $mime = mdash_detect_stream_mime($filePath);
+        $allowedInline = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+        if (!in_array($mime, $allowedInline, true)) {
+            $mime = 'application/octet-stream';
+            $inline = false;
+        }
+
+        $baseName = $downloadName !== '' ? $downloadName : basename($filePath);
+        $safeDownloadName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($baseName));
+        if ($safeDownloadName === '' || $safeDownloadName === '.' || $safeDownloadName === '..') {
+            $safeDownloadName = 'document';
+        }
+        $disposition = $inline ? 'inline' : 'attachment';
+
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Type: ' . $mime);
+        header('Content-Disposition: ' . $disposition . '; filename="' . $safeDownloadName . '"');
+        header('Content-Length: ' . (string)filesize($filePath));
+        header('Cache-Control: private, no-store, max-age=0');
+
+        readfile($filePath);
+    }
+}

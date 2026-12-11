@@ -16,11 +16,12 @@ if (!$conn || $conn->connect_error) {
     exit('Database connection failed.');
 }
 
+$invoiceId = isset($_GET['invoice_id']) ? (int)$_GET['invoice_id'] : 0;
 $invoiceNo = trim((string)($_GET['id'] ?? ''));
 $fileParam = trim((string)($_GET['file'] ?? ''));
 $inline    = isset($_GET['inline']) && $_GET['inline'] === '1';
 
-if ($invoiceNo === '' && $fileParam === '') {
+if ($invoiceId <= 0 && $invoiceNo === '' && $fileParam === '') {
     http_response_code(400);
     exit('Invalid invoice reference provided.');
 }
@@ -31,13 +32,16 @@ if (strlen($invoiceNo) > 100 || strlen($fileParam) > 255) {
 }
 
 try {
-    if ($invoiceNo !== '') {
+    if ($invoiceId > 0) {
+        $stmt = $conn->prepare("SELECT invoice_file FROM invoice WHERE invoice_id = ? AND is_deleted = 0 LIMIT 1");
+        $stmt->bind_param('i', $invoiceId);
+    } elseif ($invoiceNo !== '') {
         $stmt = $conn->prepare("SELECT invoice_file FROM invoice WHERE invoice_no = ? AND is_deleted = 0 ORDER BY invoice_id DESC LIMIT 1");
         $stmt->bind_param('s', $invoiceNo);
     } else {
-        $cleanFileParam = basename($fileParam);
-        $stmt = $conn->prepare("SELECT invoice_file FROM invoice WHERE invoice_file = ? AND is_deleted = 0 LIMIT 1");
-        $stmt->bind_param('s', $cleanFileParam);
+        $cleanFileParam = basename(str_replace('\\', '/', $fileParam));
+        $stmt = $conn->prepare("SELECT invoice_file FROM invoice WHERE (invoice_file = ? OR SUBSTRING_INDEX(REPLACE(invoice_file, '\\\\', '/'), '/', -1) = ?) AND is_deleted = 0 ORDER BY invoice_id DESC LIMIT 1");
+        $stmt->bind_param('ss', $cleanFileParam, $cleanFileParam);
     }
 
     if (!$stmt || !$stmt->execute()) {
@@ -53,37 +57,15 @@ try {
         exit('Invoice not found.');
     }
 
-    $fileName = basename((string)$invoiceData['invoice_file']);
-    $baseDir = mdash_storage_path('invoices');
-    $filePath = mdash_resolve_safe_path($baseDir, $fileName);
+    $fileName = basename(str_replace('\\', '/', (string)$invoiceData['invoice_file']));
+    $filePath = mdash_resolve_storage_file('invoices', $fileName, ['uploads/invoices', 'uploads', 'invoices']);
 
     if ($filePath === null) {
         http_response_code(404);
         exit('Invoice file not found on server.');
     }
 
-    $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $fileType = (string)$finfo->file($filePath);
-    $safeInline = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-    if (!in_array($fileType, $safeInline, true)) {
-        $fileType = 'application/octet-stream';
-        $inline = false;
-    }
-
-    $safeDownloadName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($filePath));
-    $disposition = $inline ? 'inline' : 'attachment';
-
-    header('X-Content-Type-Options: nosniff');
-    header('Content-Type: ' . $fileType);
-    header('Content-Disposition: ' . $disposition . '; filename="' . $safeDownloadName . '"');
-    header('Cache-Control: private, no-store, max-age=0');
-    header('Content-Length: ' . filesize($filePath));
-
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-
-    readfile($filePath);
+    mdash_stream_safe_file($filePath, $fileName, $inline);
     exit;
 } catch (Exception $e) {
     error_log('Error downloading invoice: ' . $e->getMessage());

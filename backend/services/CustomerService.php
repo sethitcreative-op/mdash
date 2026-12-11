@@ -162,7 +162,7 @@ class CustomerService
 
         $salesOrders = [];
         if (Connection::tableExists($conn, 'sales_order')) {
-            $salesOrders = Connection::fetchAll(
+            $soRows = Connection::fetchAll(
                 $conn,
                 'SELECT sales_order, order_no, sales_date, total_amount, payment_status, delivery_status, assigned_to, order_file
                  FROM sales_order
@@ -171,6 +171,13 @@ class CustomerService
                 'i',
                 [$customerId]
             );
+            foreach ($soRows as $sr) {
+                $hasSoFile = trim((string)($sr['order_file'] ?? '')) !== '';
+                $soId = (int)$sr['sales_order'];
+                $sr['view_url'] = $hasSoFile ? '/table_settings/download_sales_order.php?id=' . $soId . '&inline=1' : '';
+                $sr['download_url'] = $hasSoFile ? '/table_settings/download_sales_order.php?id=' . $soId : '';
+                $salesOrders[] = $sr;
+            }
         }
 
         $invoices = [];
@@ -185,7 +192,16 @@ class CustomerService
                 [$customerId]
             );
             foreach ($invRows as $ir) {
-                $ir['download_url'] = '/table_settings/download_invoice.php?file=' . rawurlencode(basename((string)$ir['invoice_file'])) . '&inline=1';
+                $cleanInvFile = basename(str_replace('\\', '/', trim((string)($ir['invoice_file'] ?? ''))));
+                $invId = (int)($ir['invoice_id'] ?? 0);
+                if ($cleanInvFile !== '') {
+                    $baseInvUrl = '/table_settings/download_invoice.php?invoice_id=' . $invId . '&file=' . rawurlencode($cleanInvFile);
+                    $ir['view_url'] = $baseInvUrl . '&inline=1';
+                    $ir['download_url'] = $baseInvUrl;
+                } else {
+                    $ir['view_url'] = '';
+                    $ir['download_url'] = '';
+                }
                 $invoices[] = $ir;
             }
         }

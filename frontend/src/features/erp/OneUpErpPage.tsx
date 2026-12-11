@@ -1601,12 +1601,21 @@ export const OneUpErpPage: React.FC = () => {
                                 </button>
                               )}
                               <a
-                                href={erpService.documentPdfUrl('quote', r.quote_id)}
+                                href={erpService.documentPdfUrl('quote', r.quote_id, false)}
                                 target="_blank"
                                 rel="noreferrer"
+                                className="cust-icon-btn"
+                                title="View Quote PDF"
+                                aria-label="View Quote PDF"
+                              >
+                                <FileText />
+                              </a>
+                              <a
+                                href={erpService.documentPdfUrl('quote', r.quote_id, true)}
+                                download
                                 className="cust-icon-btn cust-icon-btn--teal"
                                 title="Download Quote PDF"
-                                aria-label="PDF"
+                                aria-label="Download Quote PDF"
                               >
                                 <FileDown />
                               </a>
@@ -1647,14 +1656,23 @@ export const OneUpErpPage: React.FC = () => {
                 </div>
                 <div className="cust-card-head__right">
                   {quoteId > 0 && (
-                    <a
-                      href={erpService.documentPdfUrl('quote', quoteId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cust-btn cust-btn--export"
-                    >
-                      <FileDown /> PDF
-                    </a>
+                    <>
+                      <a
+                        href={erpService.documentPdfUrl('quote', quoteId, false)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="cust-btn cust-btn--secondary"
+                      >
+                        <FileText /> View PDF
+                      </a>
+                      <a
+                        href={erpService.documentPdfUrl('quote', quoteId, true)}
+                        download
+                        className="cust-btn cust-btn--export"
+                      >
+                        <FileDown /> Download PDF
+                      </a>
+                    </>
                   )}
                   {canEditQuotes && quoteId > 0 && quoteStatus !== 'Converted' && quoteStatus !== 'Rejected' && quoteStatus !== 'Declined' && (
                     <button
@@ -1808,8 +1826,11 @@ export const OneUpErpPage: React.FC = () => {
                         <span className="erp-attached-pill">
                           <Paperclip className="w-3.5 h-3.5" />
                           Attached:{' '}
-                          <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(quoteAttachFile)}>
+                          <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(quoteAttachFile, false)} title="View attachment">
                             {quoteAttachFile}
+                          </a>
+                          <a className="cust-link" download={quoteAttachFile} href={erpService.attachmentDownloadUrl(quoteAttachFile, true)} title="Download attachment" aria-label="Download attachment" style={{ marginLeft: 4 }}>
+                            <FileDown className="w-3.5 h-3.5" />
                           </a>
                         </span>
                       </div>
@@ -1913,14 +1934,23 @@ export const OneUpErpPage: React.FC = () => {
               </div>
               <div className="cust-card-head__right">
                 {soHeaderId > 0 && (
-                  <a
-                    href={erpService.documentPdfUrl('so', soHeaderId)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="cust-btn cust-btn--export"
-                  >
-                    <FileDown /> PDF
-                  </a>
+                  <>
+                    <a
+                      href={erpService.documentPdfUrl('so', soHeaderId, false)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="cust-btn cust-btn--secondary"
+                    >
+                      <FileText /> View PDF
+                    </a>
+                    <a
+                      href={erpService.documentPdfUrl('so', soHeaderId, true)}
+                      download
+                      className="cust-btn cust-btn--export"
+                    >
+                      <FileDown /> Download PDF
+                    </a>
+                  </>
                 )}
                 {canVerifySo && soHeaderId > 0 && !['Converted', 'Cancelled'].includes(soStatus) && (
                   <button
@@ -2121,8 +2151,11 @@ export const OneUpErpPage: React.FC = () => {
                       <span className="erp-attached-pill">
                         <Paperclip className="w-3.5 h-3.5" />
                         Attached:{' '}
-                        <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(soAttachFile)}>
+                        <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(soAttachFile, false)} title="View attachment">
                           {soAttachFile}
+                        </a>
+                        <a className="cust-link" download={soAttachFile} href={erpService.attachmentDownloadUrl(soAttachFile, true)} title="Download attachment" aria-label="Download attachment" style={{ marginLeft: 4 }}>
+                          <FileDown className="w-3.5 h-3.5" />
                         </a>
                       </span>
                     </div>
@@ -2326,12 +2359,21 @@ export const OneUpErpPage: React.FC = () => {
                                 </button>
                               )}
                               <a
-                                href={erpService.documentPdfUrl('so', r.so_header_id)}
+                                href={erpService.documentPdfUrl('so', r.so_header_id, false)}
                                 target="_blank"
                                 rel="noreferrer"
+                                className="cust-icon-btn"
+                                title="View Sales Order PDF"
+                                aria-label="View Sales Order PDF"
+                              >
+                                <FileText />
+                              </a>
+                              <a
+                                href={erpService.documentPdfUrl('so', r.so_header_id, true)}
+                                download
                                 className="cust-icon-btn cust-icon-btn--teal"
                                 title="Download Sales Order PDF"
-                                aria-label="PDF"
+                                aria-label="Download Sales Order PDF"
                               >
                                 <FileDown />
                               </a>
@@ -2507,12 +2549,21 @@ export const OneUpErpPage: React.FC = () => {
                                   {canConvert ? <Pencil /> : <Eye />}
                                 </button>
                                 <a
-                                  href={r.download_url || erpService.documentPdfUrl('inv', r.invoice_id)}
+                                  href={r.view_url || erpService.documentPdfUrl('inv', r.invoice_id, false)}
                                   target="_blank"
                                   rel="noreferrer"
+                                  className="cust-icon-btn"
+                                  title="View Invoice PDF"
+                                  aria-label="View Invoice PDF"
+                                >
+                                  <FileText />
+                                </a>
+                                <a
+                                  href={r.download_url || erpService.documentPdfUrl('inv', r.invoice_id, true)}
+                                  download
                                   className="cust-icon-btn cust-icon-btn--teal"
                                   title="Download Invoice PDF"
-                                  aria-label="PDF"
+                                  aria-label="Download Invoice PDF"
                                 >
                                   <FileDown />
                                 </a>
@@ -2554,14 +2605,23 @@ export const OneUpErpPage: React.FC = () => {
                 </div>
                 <div className="cust-card-head__right">
                   {invId > 0 && (
-                    <a
-                      href={erpService.documentPdfUrl('inv', invId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cust-btn cust-btn--export"
-                    >
-                      <FileDown /> PDF
-                    </a>
+                    <>
+                      <a
+                        href={erpService.documentPdfUrl('inv', invId, false)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="cust-btn cust-btn--secondary"
+                      >
+                        <FileText /> View PDF
+                      </a>
+                      <a
+                        href={erpService.documentPdfUrl('inv', invId, true)}
+                        download
+                        className="cust-btn cust-btn--export"
+                      >
+                        <FileDown /> Download PDF
+                      </a>
+                    </>
                   )}
                   <button
                     type="button"
@@ -2742,14 +2802,23 @@ export const OneUpErpPage: React.FC = () => {
               </div>
               <div className="cust-card-head__right">
                 {poId > 0 && (
-                  <a
-                    href={erpService.documentPdfUrl('po', poId)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="cust-btn cust-btn--export"
-                  >
-                    <FileDown /> PDF
-                  </a>
+                  <>
+                    <a
+                      href={erpService.documentPdfUrl('po', poId, false)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="cust-btn cust-btn--secondary"
+                    >
+                      <FileText /> View PDF
+                    </a>
+                    <a
+                      href={erpService.documentPdfUrl('po', poId, true)}
+                      download
+                      className="cust-btn cust-btn--export"
+                    >
+                      <FileDown /> Download PDF
+                    </a>
+                  </>
                 )}
                 <button
                   type="button"
@@ -3002,8 +3071,11 @@ export const OneUpErpPage: React.FC = () => {
                       <span className="erp-attached-pill">
                         <Paperclip className="w-3.5 h-3.5" />
                         Attached:{' '}
-                        <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(poAttachFile)}>
+                        <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(poAttachFile, false)} title="View attachment">
                           {poAttachFile}
+                        </a>
+                        <a className="cust-link" download={poAttachFile} href={erpService.attachmentDownloadUrl(poAttachFile, true)} title="Download attachment" aria-label="Download attachment" style={{ marginLeft: 4 }}>
+                          <FileDown className="w-3.5 h-3.5" />
                         </a>
                       </span>
                     </div>
@@ -3166,12 +3238,21 @@ export const OneUpErpPage: React.FC = () => {
                                 </button>
                               )}
                               <a
-                                href={erpService.documentPdfUrl('po', r.po_id)}
+                                href={erpService.documentPdfUrl('po', r.po_id, false)}
                                 target="_blank"
                                 rel="noreferrer"
+                                className="cust-icon-btn"
+                                title="View Purchase Order PDF"
+                                aria-label="View Purchase Order PDF"
+                              >
+                                <FileText />
+                              </a>
+                              <a
+                                href={erpService.documentPdfUrl('po', r.po_id, true)}
+                                download
                                 className="cust-icon-btn cust-icon-btn--teal"
                                 title="Download Purchase Order PDF"
-                                aria-label="PDF"
+                                aria-label="Download Purchase Order PDF"
                               >
                                 <FileDown />
                               </a>

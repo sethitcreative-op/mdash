@@ -131,7 +131,7 @@ class PdfGeneratorService
             throw new \RuntimeException('FPDF library is not available.');
         }
 
-        $safe = static fn($v) => self::escapePdfText((string)$v);
+        $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
         $money = static fn($v) => '$' . number_format((float)$v, 2);
 
         $pdf = new \FPDF('P', 'mm', 'Letter');
@@ -449,13 +449,13 @@ class PdfGeneratorService
         $pdf->SetFont('Helvetica', $bold ? 'B' : '', $size);
         foreach (self::wrapText($pdf, $text, $w) as $line) {
             $pdf->SetXY($x, $y);
-            $pdf->Cell($w, $lineH, self::escapePdfText($line), 0, 0, 'L');
+            $pdf->Cell($w, $lineH, self::sanitizeFpdfText($line), 0, 0, 'L');
             $y += $lineH;
         }
         return $y;
     }
 
-    private static function escapePdfText(string $text): string
+    private static function sanitizeFpdfText(string $text): string
     {
         if (function_exists('iconv')) {
             $converted = @iconv('UTF-8', 'Windows-1252//TRANSLIT//IGNORE', $text);
@@ -463,7 +463,12 @@ class PdfGeneratorService
                 $text = $converted;
             }
         }
-        $text = preg_replace('/[^\x20-\x7E]/', ' ', $text) ?? '';
+        return preg_replace('/[^\x20-\x7E]/', ' ', $text) ?? '';
+    }
+
+    private static function escapePdfText(string $text): string
+    {
+        $text = self::sanitizeFpdfText($text);
         return str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $text);
     }
 }

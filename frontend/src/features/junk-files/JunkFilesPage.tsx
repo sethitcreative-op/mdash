@@ -382,10 +382,23 @@ export const JunkFilesPage: React.FC = () => {
                               title="Inspect file details"
                               aria-label={`Inspect ${f.name}`}
                             >
-                              <Eye />
+                              <Info />
                             </button>
+                            {f.view_url && (
+                              <a
+                                href={f.view_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cust-icon-btn"
+                                title="View file"
+                                aria-label={`View ${f.name}`}
+                              >
+                                <Eye />
+                              </a>
+                            )}
                             <a
                               href={f.download_url}
+                              download={f.name}
                               className="cust-icon-btn cust-icon-btn--teal"
                               title="Download file"
                               aria-label={`Download ${f.name}`}
@@ -427,8 +440,19 @@ export const JunkFilesPage: React.FC = () => {
               >
                 Close
               </button>
+              {inspectFile?.view_url && (
+                <a
+                  href={inspectFile.view_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="cust-btn cust-btn--secondary"
+                >
+                  <Eye />
+                  <span>View File</span>
+                </a>
+              )}
               {inspectFile?.download_url && (
-                <a href={inspectFile.download_url} className="cust-btn cust-btn--primary">
+                <a href={inspectFile.download_url} download={inspectFile.name} className="cust-btn cust-btn--primary">
                   <FileDown />
                   <span>Download File</span>
                 </a>

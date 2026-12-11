@@ -3,6 +3,7 @@ require_once (is_file(dirname(__DIR__) . '/backend/bootstrap/app.php') ? dirname
 require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
 require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
+require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
 require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 
@@ -208,7 +209,8 @@ $action = trim((string)($_REQUEST['action'] ?? 'fetch_report'));
 
 function agingServeSafeDirectoryFile(mysqli $conn, string $baseSubdir, string $rawFile, string $mode, string $notFoundMsg): void
 {
-    $fileName = basename($rawFile);
+    $cleanRaw = str_replace('\\', '/', $rawFile);
+    $fileName = basename($cleanRaw);
     $cleanMode = ($mode === 'download') ? 'download' : 'preview';
 
     if (
@@ -224,48 +226,20 @@ function agingServeSafeDirectoryFile(mysqli $conn, string $baseSubdir, string $r
 
     $cleanSub = trim(str_replace('\\', '/', $baseSubdir), '/');
     $storageMap = [
-        'invoices'                 => mdash_storage_path('invoices'),
-        'uploads/credit_memos'     => mdash_storage_path('credit_memos'),
-        'uploads/incident_reports' => mdash_storage_path('incident_reports'),
+        'invoices'                 => ['invoices', ['uploads/invoices', 'uploads', 'invoices']],
+        'uploads/credit_memos'     => ['credit_memos', ['uploads/credit_memos', 'credit_memos']],
+        'uploads/incident_reports' => ['incident_reports', ['uploads/incident_reports', 'incident_reports']],
     ];
-    $baseDir = isset($storageMap[$cleanSub]) ? realpath($storageMap[$cleanSub]) : realpath(mdash_storage_path($cleanSub));
-    $filePath = $baseDir !== false ? ($baseDir . DIRECTORY_SEPARATOR . $fileName) : '';
-    $resolvedPath = $filePath !== '' ? realpath($filePath) : false;
+    [$primarySubDir, $legacyDirs] = $storageMap[$cleanSub] ?? [$cleanSub, [$cleanSub]];
+    $resolvedPath = mdash_resolve_storage_file($primarySubDir, $fileName, $legacyDirs);
 
-    if (
-        $baseDir === false ||
-        $resolvedPath === false ||
-        strpos($resolvedPath, $baseDir . DIRECTORY_SEPARATOR) !== 0 ||
-        !is_file($resolvedPath)
-    ) {
+    if ($resolvedPath === null) {
         http_response_code(404);
         exit($notFoundMsg);
     }
 
-    $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
-    $mimeMap = [
-        'pdf'  => 'application/pdf',
-        'jpg'  => 'image/jpeg',
-        'jpeg' => 'image/jpeg',
-        'png'  => 'image/png',
-        'gif'  => 'image/gif',
-        'webp' => 'image/webp',
-    ];
-    $contentType = $mimeMap[$ext] ?? 'application/octet-stream';
-    $disposition = ($cleanMode === 'download') ? 'attachment' : 'inline';
-
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-
-    header('Content-Type: ' . $contentType);
-    header('Content-Disposition: ' . $disposition . '; filename="' . str_replace('"', '', $fileName) . '"');
-    header('Content-Length: ' . filesize($resolvedPath));
-    header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: private, max-age=3600');
-
-    readfile($resolvedPath);
     $conn->close();
+    mdash_stream_safe_file($resolvedPath, basename($resolvedPath), $cleanMode !== 'download');
     exit;
 }
 

@@ -29,6 +29,6 @@ export const agingService = {
   exportCsvUrl: (month: string) =>
     `${API_ENDPOINTS.aging.base}?export=csv&month=${encodeURIComponent(month)}`,
 
-  summaryPdfUrl: (month: string) =>
-    `${API_ENDPOINTS.aging.base}?export=summary_pdf&mode=preview&month=${encodeURIComponent(month)}`,
+  summaryPdfUrl: (month: string, mode: 'preview' | 'download' = 'preview') =>
+    `${API_ENDPOINTS.aging.base}?export=summary_pdf&mode=${mode}&month=${encodeURIComponent(month)}`,
 };

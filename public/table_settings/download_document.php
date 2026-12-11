@@ -23,7 +23,8 @@ $id     = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 $file   = trim((string)($_GET['file'] ?? ''));
 $inline = isset($_GET['inline']) && $_GET['inline'] === '1';
 
-$baseDir = null;
+$primarySubDir = null;
+$legacyDirs = [];
 $fileName = null;
 
 if ($type === 'credit_memo' || $type === 'incident_report') {
@@ -45,65 +46,47 @@ if ($type === 'credit_memo' || $type === 'incident_report') {
         exit('Document not found.');
     }
 
-    $fileName = basename((string)$row['fname']);
-    $baseDir = ($type === 'credit_memo')
-        ? (mdash_storage_path('credit_memos'))
-        : (mdash_storage_path('incident_reports'));
+    $fileName = basename(str_replace('\\', '/', (string)$row['fname']));
+    $primarySubDir = ($type === 'credit_memo') ? 'credit_memos' : 'incident_reports';
+    $legacyDirs = ($type === 'credit_memo')
+        ? ['uploads/credit_memos', 'credit_memos']
+        : ['uploads/incident_reports', 'incident_reports'];
 } elseif ($type === 'training') {
     if ($file === '') {
         http_response_code(400);
         exit('Invalid filename.');
     }
-    $fileName = basename($file);
+    $fileName = basename(str_replace('\\', '/', $file));
     if ($fileName === '.htaccess' || strpos($fileName, '.') === 0) {
         http_response_code(403);
         exit('Access denied.');
     }
-    $baseDir = mdash_storage_path('training');
+    $primarySubDir = 'training';
+    $legacyDirs = ['uploads/training', 'training', 'img', 'uploads/img'];
 } elseif ($type === 'junk') {
     require_role(['ADMIN', 'ACCOUNTING']);
     if ($file === '') {
         http_response_code(400);
         exit('Invalid filename.');
     }
-    $fileName = basename($file);
+    $fileName = basename(str_replace('\\', '/', $file));
     if ($fileName === '.htaccess' || strpos($fileName, '.') === 0) {
         http_response_code(403);
         exit('Access denied.');
     }
-    $baseDir = mdash_storage_path('files');
+    $primarySubDir = 'files';
+    $legacyDirs = ['files', 'uploads/files'];
 } else {
     http_response_code(400);
     exit('Unsupported document type.');
 }
 
-$safePath = mdash_resolve_safe_path($baseDir, $fileName);
+$safePath = mdash_resolve_storage_file($primarySubDir, $fileName, $legacyDirs);
 if ($safePath === null) {
     http_response_code(404);
     exit('File not found on server.');
 }
 
-$finfo = new finfo(FILEINFO_MIME_TYPE);
-$mime = (string)$finfo->file($safePath);
-$allowedInlineMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-if (!in_array($mime, $allowedInlineMimes, true)) {
-    $mime = 'application/octet-stream';
-    $inline = false;
-}
-
-$safeDownloadName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($safePath));
-$disposition = $inline ? 'inline' : 'attachment';
-
-header('X-Content-Type-Options: nosniff');
-header('Content-Type: ' . $mime);
-header('Content-Disposition: ' . $disposition . '; filename="' . $safeDownloadName . '"');
-header('Content-Length: ' . filesize($safePath));
-header('Cache-Control: private, no-store, max-age=0');
-
-while (ob_get_level() > 0) {
-    ob_end_clean();
-}
-
-readfile($safePath);
 $conn->close();
+mdash_stream_safe_file($safePath, basename($safePath), $inline);
 exit;

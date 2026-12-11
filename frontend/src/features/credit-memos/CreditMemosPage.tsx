@@ -213,8 +213,8 @@ export const CreditMemosPage: React.FC = () => {
 
   const stats = useMemo(() => {
     const pageBalance = rows.reduce((acc, r) => acc + parseBalance(r.balance_credit), 0);
-    const cmCount = rows.filter((r) => Boolean(r.cm_download_url)).length;
-    const irCount = rows.filter((r) => Boolean(r.ir_download_url)).length;
+    const cmCount = rows.filter((r) => Boolean(r.cm_view_url || r.cm_download_url)).length;
+    const irCount = rows.filter((r) => Boolean(r.ir_view_url || r.ir_download_url)).length;
     return { pageBalance, cmCount, irCount };
   }, [rows]);
 
@@ -420,8 +420,8 @@ export const CreditMemosPage: React.FC = () => {
                   </tr>
                 ) : (
                   rows.map((r, idx) => {
-                    const hasCm = Boolean(r.cm_download_url);
-                    const hasIr = Boolean(r.ir_download_url);
+                    const hasCm = Boolean(r.cm_view_url || r.cm_download_url);
+                    const hasIr = Boolean(r.ir_view_url || r.ir_download_url);
                     return (
                       <tr key={r.creditmemo_id}>
                         <td>
@@ -470,23 +470,25 @@ export const CreditMemosPage: React.FC = () => {
                             <div className="cm-file-pills">
                               {hasCm && (
                                 <a
-                                  href={r.cm_download_url}
+                                  href={r.cm_view_url || r.cm_download_url}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="cm-pdf-pill cm-pdf-pill--cm"
+                                  title="View Credit Memo PDF"
                                 >
-                                  <FileDown />
+                                  <FileText />
                                   <span>CM PDF</span>
                                 </a>
                               )}
                               {hasIr && (
                                 <a
-                                  href={r.ir_download_url}
+                                  href={r.ir_view_url || r.ir_download_url}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="cm-pdf-pill cm-pdf-pill--ir"
+                                  title="View Incident Report PDF"
                                 >
-                                  <FileDown />
+                                  <FileText />
                                   <span>IR PDF</span>
                                 </a>
                               )}
@@ -499,12 +501,22 @@ export const CreditMemosPage: React.FC = () => {
                           <div className="cust-row-actions">
                             {hasCm && (
                               <a
-                                href={r.cm_download_url}
-                                target="_blank"
-                                rel="noreferrer"
+                                href={r.cm_download_url || r.cm_view_url}
+                                download
                                 className="cust-icon-btn cust-icon-btn--teal"
                                 title="Download Credit Memo PDF"
                                 aria-label={`Download CM PDF for ${r.credit_no || r.pharmacy_name}`}
+                              >
+                                <FileDown />
+                              </a>
+                            )}
+                            {hasIr && (
+                              <a
+                                href={r.ir_download_url || r.ir_view_url}
+                                download
+                                className="cust-icon-btn"
+                                title="Download Incident Report PDF"
+                                aria-label={`Download IR PDF for ${r.credit_no || r.pharmacy_name}`}
                               >
                                 <FileDown />
                               </a>

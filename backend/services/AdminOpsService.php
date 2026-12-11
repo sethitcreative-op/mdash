@@ -44,11 +44,19 @@ class AdminOpsService
 
         foreach ($rows as &$r) {
             $id = (int)$r['creditmemo_id'];
-            $r['cm_download_url'] = !empty($r['creditfile'])
+            $hasCm = !empty($r['creditfile']);
+            $hasIr = !empty($r['IRfile']);
+            $r['cm_view_url'] = $hasCm
                 ? '/table_settings/download_document.php?type=credit_memo&id=' . $id . '&inline=1'
                 : '';
-            $r['ir_download_url'] = !empty($r['IRfile'])
+            $r['cm_download_url'] = $hasCm
+                ? '/table_settings/download_document.php?type=credit_memo&id=' . $id
+                : '';
+            $r['ir_view_url'] = $hasIr
                 ? '/table_settings/download_document.php?type=incident_report&id=' . $id . '&inline=1'
+                : '';
+            $r['ir_download_url'] = $hasIr
+                ? '/table_settings/download_document.php?type=incident_report&id=' . $id
                 : '';
         }
         unset($r);

@@ -13,6 +13,7 @@ import {
   ChevronUp,
   ChevronsUpDown,
   Eye,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -572,16 +573,27 @@ export const AgingReportPage: React.FC = () => {
                 {hasActiveFilters && <span className="ar-summary-filtered-pill">Filtered</span>}
               </span>
 
-              <a
-                href={agingService.summaryPdfUrl(month)}
-                target="_blank"
-                rel="noreferrer"
-                className="cust-btn cust-btn--secondary cust-btn--sm"
-                title="Export Summary Report PDF"
-              >
-                <FileText className="ar-pdf-icon" />
-                <span>Summary PDF</span>
-              </a>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <a
+                  href={agingService.summaryPdfUrl(month, 'preview')}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="cust-btn cust-btn--secondary cust-btn--sm"
+                  title="View Summary Report PDF"
+                >
+                  <FileText className="ar-pdf-icon" />
+                  <span>Summary PDF</span>
+                </a>
+                <a
+                  href={agingService.summaryPdfUrl(month, 'download')}
+                  download={`aging_summary_report_${month}.pdf`}
+                  className="cust-icon-btn cust-icon-btn--teal"
+                  title="Download Summary Report PDF"
+                  aria-label="Download Summary Report PDF"
+                >
+                  <FileDown />
+                </a>
+              </div>
             </div>
 
             <div className="ar-summary-table-wrap">

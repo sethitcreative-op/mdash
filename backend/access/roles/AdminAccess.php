@@ -214,11 +214,13 @@ class AdminAccess
                 if (!is_file($full)) {
                     continue;
                 }
+                $baseUrl = '/table_settings/download_document.php?type=junk&file=' . rawurlencode($file);
                 $out[] = [
                     'name'         => $file,
                     'size_bytes'   => (int)@filesize($full),
                     'modified_at'  => date('Y-m-d H:i:s', (int)@filemtime($full)),
-                    'download_url' => '/table_settings/download_document.php?type=junk&file=' . rawurlencode($file) . '&inline=1',
+                    'view_url'     => $baseUrl . '&inline=1',
+                    'download_url' => $baseUrl,
                 ];
             }
         }

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Download,
+  ExternalLink,
   Eye,
   File,
   FileImage,
@@ -112,7 +113,7 @@ export const TrainingPage: React.FC = () => {
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!file) {
-      notify('Please attach an image file (PNG/JPG).', 'warning');
+      notify('Please attach an image or PDF file.', 'warning');
       return;
     }
     setBusy(true);
@@ -412,10 +413,8 @@ export const TrainingPage: React.FC = () => {
                               <Eye />
                             </button>
                             <a
-                              href={it.file_url}
+                              href={it.download_url || it.file_url}
                               download={it.file_name || true}
-                              target="_blank"
-                              rel="noreferrer"
                               className="cust-icon-btn cust-icon-btn--teal"
                               title="Download material"
                               aria-label={`Download ${it.title}`}
@@ -498,21 +497,21 @@ export const TrainingPage: React.FC = () => {
 
           <div>
             <label htmlFor="txUploadFile" className="cust-label">
-              Select Image <span className="cust-req">*</span>
+              Select Image or PDF <span className="cust-req">*</span>
             </label>
             <div className="tx-file-box">
               <input
                 id="txUploadFile"
                 type="file"
                 required
-                accept="image/png,image/jpeg"
+                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                 className="tx-file-input"
               />
               <div className="tx-file-hint">
                 {file
                   ? `Selected: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`
-                  : 'Accepted formats: PNG, JPG, JPEG (max 5 MB)'}
+                  : 'Accepted formats: PNG, JPG, JPEG, WEBP, GIF, PDF (max 10 MB)'}
               </div>
             </div>
           </div>
@@ -539,16 +538,25 @@ export const TrainingPage: React.FC = () => {
               Close
             </button>
             {previewItem && (
-              <a
-                href={previewItem.file_url}
-                download={previewItem.file_name || true}
-                target="_blank"
-                rel="noreferrer"
-                className="cust-btn cust-btn--primary"
-              >
-                <Download />
-                <span>Download</span>
-              </a>
+              <>
+                <a
+                  href={previewItem.file_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="cust-btn cust-btn--secondary"
+                >
+                  <ExternalLink />
+                  <span>Open in New Tab</span>
+                </a>
+                <a
+                  href={previewItem.download_url || previewItem.file_url}
+                  download={previewItem.file_name || true}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Download />
+                  <span>Download</span>
+                </a>
+              </>
             )}
           </>
         }
@@ -570,6 +578,12 @@ export const TrainingPage: React.FC = () => {
                   src={previewItem.file_url}
                   alt={previewItem.title || 'Training material preview'}
                   onError={() => setBrokenImages((prev) => ({ ...prev, [previewItem.id]: true }))}
+                />
+              ) : previewMeta.ext === 'PDF' ? (
+                <iframe
+                  src={previewItem.file_url}
+                  title={previewItem.title || 'Training PDF preview'}
+                  style={{ width: '100%', height: '65vh', border: 'none', borderRadius: 8, background: '#fff' }}
                 />
               ) : (
                 <div className="py-10 flex flex-col items-center gap-3">

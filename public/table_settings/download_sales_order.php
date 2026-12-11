@@ -33,42 +33,22 @@ try {
     }
 
     $row = $result->fetch_assoc();
-    $orderFile = basename((string)$row['order_file']);
-    $orderNo = (string)$row['order_no'];
+    $orderFile = basename(str_replace('\\', '/', (string)($row['order_file'] ?? '')));
+    $orderNo = (string)($row['order_no'] ?? '');
     $stmt->close();
 
-    $baseDir = mdash_storage_path('sales_orders');
-    $filePath = mdash_resolve_safe_path($baseDir, $orderFile);
+    $filePath = mdash_resolve_storage_file('sales_orders', $orderFile, ['uploads/sales_orders', 'uploads', 'sales_orders']);
 
     if ($filePath === null) {
         http_response_code(404);
         exit('File not found on server.');
     }
 
-    $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $contentType = (string)$finfo->file($filePath);
-    $safeInline = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-    if (!in_array($contentType, $safeInline, true)) {
-        $contentType = 'application/octet-stream';
-        $inline = false;
-    }
-
     $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
     $safeOrderNo = preg_replace('/[^a-zA-Z0-9._-]/', '_', $orderNo);
-    $downloadName = 'SalesOrder_' . $safeOrderNo . ($ext !== '' ? '.' . $ext : '');
-    $disposition = $inline ? 'inline' : 'attachment';
+    $downloadName = 'SalesOrder_' . ($safeOrderNo !== '' ? $safeOrderNo : ('order_' . $orderId)) . ($ext !== '' ? '.' . $ext : '');
 
-    header('X-Content-Type-Options: nosniff');
-    header('Content-Type: ' . $contentType);
-    header('Content-Disposition: ' . $disposition . '; filename="' . $downloadName . '"');
-    header('Content-Length: ' . filesize($filePath));
-    header('Cache-Control: private, no-store, max-age=0');
-
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-
-    readfile($filePath);
+    mdash_stream_safe_file($filePath, $downloadName, $inline);
 } catch (Exception $e) {
     error_log('Error downloading sales order: ' . $e->getMessage());
     http_response_code(500);

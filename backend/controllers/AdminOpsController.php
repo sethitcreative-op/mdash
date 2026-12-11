@@ -46,7 +46,7 @@ class AdminOpsController extends BaseController
                     self::requirePost();
                     verify_csrf_token();
                     if (!isset($_FILES['file'])) {
-                        self::jsonError('Please attach an image file.', 400);
+                        self::jsonError('Please attach an image or PDF file.', 400);
                     }
                     $res = AdminOpsService::uploadTraining(
                         $conn,

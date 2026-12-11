@@ -185,9 +185,9 @@ export const erpService = {
   commandSearch: (q: string) =>
     apiGet<{ actions: any[]; records: any[] }>(API_ENDPOINTS.erp.commandSearch, { q }),
 
-  attachmentDownloadUrl: (file: string) =>
-    `${API_ENDPOINTS.erp.api}?action=download_attachment&file=${encodeURIComponent(file)}`,
+  attachmentDownloadUrl: (file: string, download = false) =>
+    `${API_ENDPOINTS.erp.api}?action=download_attachment&file=${encodeURIComponent(file)}${download ? '&download=1' : ''}`,
 
-  documentPdfUrl: (type: 'so' | 'po' | 'inv' | 'quote', id: number) =>
-    `${API_ENDPOINTS.erp.pdf}?type=${type}&id=${id}`,
+  documentPdfUrl: (type: 'so' | 'po' | 'inv' | 'quote', id: number, download = false) =>
+    `${API_ENDPOINTS.erp.pdf}?type=${type}&id=${id}${download ? '&download=1' : ''}`,
 };

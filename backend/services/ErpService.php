@@ -1239,7 +1239,9 @@ class ErpService
             $params
         );
         foreach ($rows as &$r) {
-            $r['download_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . (int)$r['invoice_id'];
+            $invId = (int)$r['invoice_id'];
+            $r['view_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $invId;
+            $r['download_url'] = '/table_settings/erp_so_pdf.php?type=inv&id=' . $invId . '&download=1';
         }
         unset($r);
 
@@ -1255,6 +1257,13 @@ class ErpService
         $hasTerms = Connection::columnExists($conn, 'erp_invoices', 'payment_terms');
         $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
         $hasDiscRate = Connection::columnExists($conn, 'erp_invoices', 'discount_rate');
+        $hasCustBilling = Connection::columnExists($conn, 'customer', 'billing_address');
+        $hasCustShipping = Connection::columnExists($conn, 'customer', 'shipping_address');
+        $hasCustAddr = Connection::columnExists($conn, 'customer', 'address');
+
+        $custFallbackAddr = $hasCustAddr ? 'COALESCE(c.address, "")' : "''";
+        $billingCol = $hasCustBilling ? 'c.billing_address' : "{$custFallbackAddr} AS billing_address";
+        $shippingCol = $hasCustShipping ? 'c.shipping_address' : "{$custFallbackAddr} AS shipping_address";
 
         $extraSelect = implode(', ', [
             $hasIsVerified ? 'i.is_verified' : '1 AS is_verified',
@@ -1266,7 +1275,7 @@ class ErpService
         $inv = Connection::fetchOne(
             $conn,
             "SELECT i.erp_invoice_id AS invoice_id, i.erp_invoice_id, i.invoice_no, i.customer_id,
-                    COALESCE(c.customer_name, 'Unknown') AS customer_name, c.billing_address, c.shipping_address,
+                    COALESCE(c.customer_name, 'Unknown') AS customer_name, {$billingCol}, {$shippingCol},
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
                     so.verified_by_name, so.verified_at

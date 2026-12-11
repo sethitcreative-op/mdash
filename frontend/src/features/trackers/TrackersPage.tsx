@@ -9,6 +9,7 @@ import {
   CreditCard,
   DollarSign,
   Download,
+  Eye,
   FileDown,
   FileSpreadsheet,
   FileText,
@@ -787,6 +788,29 @@ export const TrackersPage: React.FC = () => {
                               >
                                 <History />
                               </button>
+                              {(r.invoice_view_url || r.invoice_download_url) && (
+                                <>
+                                  <a
+                                    href={r.invoice_view_url || r.invoice_download_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="cust-icon-btn"
+                                    title="View invoice PDF"
+                                    aria-label={`View PDF for invoice ${r.inv_no || ''}`}
+                                  >
+                                    <Eye />
+                                  </a>
+                                  <a
+                                    href={r.invoice_download_url || r.invoice_view_url}
+                                    download
+                                    className="cust-icon-btn cust-icon-btn--teal"
+                                    title="Download invoice PDF"
+                                    aria-label={`Download PDF for invoice ${r.inv_no || ''}`}
+                                  >
+                                    <FileDown />
+                                  </a>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
@@ -965,18 +989,31 @@ export const TrackersPage: React.FC = () => {
                             <StatusBadge status={r.delivery_status} />
                           </td>
                           <td className="cust-center">
-                            <div className="cust-row-actions">
-                              <a
-                                href={r.download_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download sales order PDF"
-                                aria-label={`Download PDF for order ${r.order_no || ''}`}
-                              >
-                                <FileDown />
-                              </a>
-                            </div>
+                            {r.view_url || r.download_url ? (
+                              <div className="cust-row-actions">
+                                <a
+                                  href={r.view_url || r.download_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="cust-icon-btn"
+                                  title="View sales order PDF"
+                                  aria-label={`View PDF for order ${r.order_no || ''}`}
+                                >
+                                  <Eye />
+                                </a>
+                                <a
+                                  href={r.download_url || r.view_url}
+                                  download
+                                  className="cust-icon-btn cust-icon-btn--teal"
+                                  title="Download sales order PDF"
+                                  aria-label={`Download PDF for order ${r.order_no || ''}`}
+                                >
+                                  <FileDown />
+                                </a>
+                              </div>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
                           </td>
                         </tr>
                       ))}

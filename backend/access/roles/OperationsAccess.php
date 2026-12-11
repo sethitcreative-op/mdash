@@ -267,13 +267,15 @@ class OperationsAccess
         );
 
         return array_map(static function (array $row) use ($currentUserId, $isAdmin): array {
-            $fname = basename((string)$row['file_name']);
+            $fname = basename(str_replace('\\', '/', (string)$row['file_name']));
+            $baseUrl = '/table_settings/download_document.php?type=training&file=' . rawurlencode($fname);
             return [
                 'id'            => (int)$row['id'],
                 'title'         => (string)$row['title'],
                 'description'   => (string)($row['description'] ?? ''),
                 'file_name'     => $fname,
-                'file_url'      => '/table_settings/download_document.php?type=training&file=' . rawurlencode($fname) . '&inline=1',
+                'file_url'      => $baseUrl . '&inline=1',
+                'download_url'  => $baseUrl,
                 'uploader_name' => (string)$row['uploader_name'],
                 'uploaded_at'   => (string)($row['uploaded_at'] ?? ''),
                 'can_delete'    => $isAdmin || ((int)$row['uploaded_by'] === $currentUserId),
@@ -286,13 +288,13 @@ class OperationsAccess
         AuthGuard::requireAuth(true);
         RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
-        $imgCheck = mdash_validate_image_upload($file, 5 * 1024 * 1024);
-        if (!$imgCheck['ok']) {
-            throw new \InvalidArgumentException($imgCheck['error']);
+        $fileCheck = mdash_validate_attachment_upload($file, 10 * 1024 * 1024);
+        if (!$fileCheck['ok']) {
+            throw new \InvalidArgumentException($fileCheck['error']);
         }
 
         $dir = mdash_storage_path('training');
-        $newFileName = 'trn_' . bin2hex(random_bytes(8)) . '.' . $imgCheck['ext'];
+        $newFileName = 'trn_' . bin2hex(random_bytes(8)) . '.' . $fileCheck['ext'];
         $targetPath = $dir . DIRECTORY_SEPARATOR . $newFileName;
         if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
             throw new \RuntimeException('Failed to store uploaded training file.');

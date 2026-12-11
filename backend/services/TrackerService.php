@@ -66,10 +66,86 @@ class TrackerService
             array_merge($params, [$offset, $limit])
         );
 
+        self::attachTrackerInvoiceUrls($conn, $rows);
+
         return [
             'rows'  => $rows,
             'total' => (int)($countRow['total'] ?? 0),
         ];
+    }
+
+    /**
+     * Resolve view/download invoice PDF URLs for tracker rows when an uploaded file exists.
+     */
+    private static function attachTrackerInvoiceUrls(mysqli $conn, array &$rows): void
+    {
+        if (empty($rows) || !Connection::tableExists($conn, 'invoice')) {
+            return;
+        }
+        $normKey = static function ($invNo): string {
+            $clean = strtoupper(trim(ltrim((string)$invNo, "# \t")));
+            return preg_replace('/\s+/', '', $clean) ?? '';
+        };
+
+        $candidates = [];
+        foreach ($rows as $r) {
+            $raw = trim((string)($r['inv_no'] ?? ''));
+            $norm = $normKey($raw);
+            if ($raw !== '') {
+                $candidates[$raw] = true;
+            }
+            if ($norm !== '') {
+                $candidates[$norm] = true;
+                $candidates['#' . $norm] = true;
+            }
+        }
+        if (empty($candidates)) {
+            return;
+        }
+
+        $list = array_keys($candidates);
+        $placeholders = implode(', ', array_fill(0, count($list), '?'));
+        $types = str_repeat('s', count($list));
+        $invRows = Connection::fetchAll(
+            $conn,
+            "SELECT invoice_id, customerID, invoice_no, invoice_file
+             FROM invoice
+             WHERE is_deleted = 0 AND invoice_file IS NOT NULL AND TRIM(invoice_file) != '' AND invoice_no IN ({$placeholders})
+             ORDER BY invoice_id DESC",
+            $types,
+            $list
+        );
+
+        $byCustAndNo = [];
+        $byNo = [];
+        foreach ($invRows as $ir) {
+            $k = $normKey($ir['invoice_no'] ?? '');
+            if ($k === '') {
+                continue;
+            }
+            $ck = (int)($ir['customerID'] ?? 0) . '|' . $k;
+            if (!isset($byCustAndNo[$ck])) {
+                $byCustAndNo[$ck] = (int)$ir['invoice_id'];
+            }
+            if (!isset($byNo[$k])) {
+                $byNo[$k] = (int)$ir['invoice_id'];
+            }
+        }
+
+        foreach ($rows as &$r) {
+            $k = $normKey($r['inv_no'] ?? '');
+            $ck = (int)($r['customerID'] ?? 0) . '|' . $k;
+            $invId = $byCustAndNo[$ck] ?? ($byNo[$k] ?? 0);
+            if ($invId > 0) {
+                $base = '/table_settings/download_invoice.php?invoice_id=' . $invId;
+                $r['invoice_view_url'] = $base . '&inline=1';
+                $r['invoice_download_url'] = $base;
+            } else {
+                $r['invoice_view_url'] = '';
+                $r['invoice_download_url'] = '';
+            }
+        }
+        unset($r);
     }
 
     public static function fetchProcessTracker(
@@ -181,7 +257,10 @@ class TrackerService
         );
 
         foreach ($rows as &$r) {
-            $r['download_url'] = '/table_settings/download_sales_order.php?id=' . (int)$r['sales_order'] . '&inline=1';
+            $hasFile = trim((string)($r['order_file'] ?? '')) !== '';
+            $soId = (int)$r['sales_order'];
+            $r['view_url'] = $hasFile ? '/table_settings/download_sales_order.php?id=' . $soId . '&inline=1' : '';
+            $r['download_url'] = $hasFile ? '/table_settings/download_sales_order.php?id=' . $soId : '';
         }
         unset($r);
 

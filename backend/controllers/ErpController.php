@@ -32,19 +32,14 @@ class ErpController extends BaseController
             $conn = Connection::getConnection();
 
             if ($action === 'download_attachment') {
-                $file = basename((string)($_GET['file'] ?? ''));
-                $safe = mdash_resolve_safe_path(mdash_storage_path('erp_attachments'), $file);
+                $rawFile = trim((string)($_GET['file'] ?? ''));
+                $safe = mdash_resolve_storage_file('erp_attachments', $rawFile, ['uploads/erp_attachments', 'erp_attachments']);
                 if ($safe === null) {
                     http_response_code(404);
                     exit('Attachment not found.');
                 }
-                $finfo = new \finfo(FILEINFO_MIME_TYPE);
-                $mime = (string)$finfo->file($safe);
-                header('X-Content-Type-Options: nosniff');
-                header('Content-Type: ' . $mime);
-                header('Content-Disposition: inline; filename="' . preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($safe)) . '"');
-                header('Content-Length: ' . filesize($safe));
-                readfile($safe);
+                $download = isset($_GET['download']) && $_GET['download'] === '1';
+                mdash_stream_safe_file($safe, basename($safe), !$download);
                 exit;
             }
 
@@ -244,17 +239,32 @@ class ErpController extends BaseController
         }
 
         $isAgent = (RoleGuard::currentRole() === 'EMPLOYEE');
+        $download = isset($_GET['download']) && $_GET['download'] === '1';
 
         try {
             $conn = Connection::getConnection();
             $doc = ErpService::generateDocumentPdf($conn, $type, $id, $isAgent);
+            $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($doc['filename'] ?? 'document.pdf')));
+            if ($safeName === '' || $safeName === '.' || $safeName === '..') {
+                $safeName = 'document.pdf';
+            }
+            $disposition = $download ? 'attachment' : 'inline';
+
+            while (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
+
+            header('X-Content-Type-Options: nosniff');
             header('Content-Type: application/pdf');
-            header('Content-Disposition: inline; filename="' . $doc['filename'] . '"');
-            header('Content-Length: ' . strlen($doc['binary']));
+            header('Content-Disposition: ' . $disposition . '; filename="' . $safeName . '"');
+            header('Content-Length: ' . (string)strlen($doc['binary']));
             header('Cache-Control: private, no-store, max-age=0');
             echo $doc['binary'];
             exit;
         } catch (\Throwable $e) {
+            while (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
             $code = (int)$e->getCode();
             http_response_code(in_array($code, [403, 404], true) ? $code : 404);
             exit('Unable to render document PDF: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
