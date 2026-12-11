@@ -134,7 +134,50 @@ class PdfGeneratorService
         $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
         $money = static fn($v) => '$' . number_format((float)$v, 2);
 
-        $pdf = new \FPDF('P', 'mm', 'Letter');
+        $pdf = new class('P', 'mm', 'Letter') extends \FPDF {
+            public function startRotation(float $angleDeg, float $cx, float $cy): void
+            {
+                $rad = $angleDeg * M_PI / 180.0;
+                $c = cos($rad);
+                $s = sin($rad);
+                $cxPt = $cx * $this->k;
+                $cyPt = ($this->h - $cy) * $this->k;
+                $this->_out(sprintf(
+                    'q %.5F %.5F %.5F %.5F %.2F %.2F cm 1 0 0 1 %.2F %.2F cm',
+                    $c,
+                    $s,
+                    -$s,
+                    $c,
+                    $cxPt,
+                    $cyPt,
+                    -$cxPt,
+                    -$cyPt
+                ));
+            }
+
+            public function endRotation(): void
+            {
+                $this->_out('Q');
+            }
+
+            public function drawRoundedRect(float $x, float $y, float $w, float $h, float $r): void
+            {
+                $k = $this->k;
+                $hp = $this->h;
+                $arc = 0.55228475 * $r;
+                $pt = static fn(float $ux, float $uy): string => sprintf('%.2F %.2F', $ux * $k, ($hp - $uy) * $k);
+
+                $this->_out($pt($x + $r, $y) . ' m');
+                $this->_out($pt($x + $w - $r, $y) . ' l');
+                $this->_out($pt($x + $w - $r + $arc, $y) . ' ' . $pt($x + $w, $y + $r - $arc) . ' ' . $pt($x + $w, $y + $r) . ' c');
+                $this->_out($pt($x + $w, $y + $h - $r) . ' l');
+                $this->_out($pt($x + $w, $y + $h - $r + $arc) . ' ' . $pt($x + $w - $r + $arc, $y + $h) . ' ' . $pt($x + $w - $r, $y + $h) . ' c');
+                $this->_out($pt($x + $r, $y + $h) . ' l');
+                $this->_out($pt($x + $r - $arc, $y + $h) . ' ' . $pt($x, $y + $h - $r + $arc) . ' ' . $pt($x, $y + $h - $r) . ' c');
+                $this->_out($pt($x, $y + $r) . ' l');
+                $this->_out($pt($x, $y + $r - $arc) . ' ' . $pt($x + $r - $arc, $y) . ' ' . $pt($x + $r, $y) . ' c S');
+            }
+        };
         $M = 14.0;
         $W = 215.9 - (2 * $M); // ~187.9mm usable
         $pdf->SetMargins($M, 14.0, $M);
@@ -158,7 +201,7 @@ class PdfGeneratorService
         $pdf->Cell($W, 8.0, $safe($doc['title'] ?? ''), 0, 0, 'R');
         $pdf->SetFont('Helvetica', '', 10.0);
         $pdf->SetXY($M, 22.0);
-        $pdf->Cell($W, 5.0, '# ' . $safe($doc['docNumber'] ?? ''), 0, 0, 'R');
+        $pdf->Cell($W, 5.0, '# ' . $safe(ltrim((string)($doc['docNumber'] ?? ''), '# ')), 0, 0, 'R');
         $pdf->SetXY($M, 27.0);
         $pdf->Cell($W, 5.0, $safe($doc['date'] ?? ''), 0, 0, 'R');
         if (!empty($doc['terms'])) {
@@ -171,6 +214,34 @@ class PdfGeneratorService
         $pdf->Cell($W * 0.55, 5.0, '', 0, 0, 'R');
         $pdf->SetFont('Helvetica', 'B', 10.0);
         $pdf->Cell($W * 0.45, 5.0, 'Amount due: ' . $money($doc['totalDue'] ?? $doc['total'] ?? 0), 0, 0, 'R');
+
+        $stampText = !empty($doc['isPaid'])
+            ? trim((string)($doc['stampText'] ?? 'PAID'))
+            : trim((string)($doc['stampText'] ?? ''));
+        if ($stampText !== '') {
+            $stampW = 30.0;
+            $stampH = 13.5;
+            $cx = 116.0;
+            $cy = 24.5;
+            $bx = $cx - ($stampW / 2.0);
+            $by = $cy - ($stampH / 2.0);
+
+            $pdf->startRotation(23.0, $cx, $cy);
+            $pdf->SetDrawColor(190, 30, 45);
+            $pdf->SetLineWidth(0.85);
+            $pdf->drawRoundedRect($bx, $by, $stampW, $stampH, 2.3);
+            $pdf->SetLineWidth(0.35);
+            $pdf->drawRoundedRect($bx + 1.15, $by + 1.15, $stampW - 2.3, $stampH - 2.3, 1.4);
+            $pdf->SetFont('Helvetica', 'B', 18.0);
+            $pdf->SetTextColor(190, 30, 45);
+            $pdf->SetXY($bx, $cy - 3.6);
+            $pdf->Cell($stampW, 7.2, $safe(strtoupper($stampText)), 0, 0, 'C');
+            $pdf->endRotation();
+
+            $pdf->SetLineWidth(0.2);
+            $pdf->SetDrawColor(85, 85, 85);
+            $pdf->SetTextColor(17, 17, 17);
+        }
 
         // ---------- Company block ----------
         $y = 46.0;
@@ -289,9 +360,8 @@ class PdfGeneratorService
             $descLines = self::wrapText($pdf, $descText, $descW - 6.0);
             $pdf->SetFont('Helvetica', '', 8.0);
             $skuLines = $sku !== '' ? self::wrapText($pdf, $sku, $descW - 6.0) : [];
-            $lineH = 4.0;
-            $rowH = count($descLines) * 4.1 + count($skuLines) * 3.8 + 3.0;
-            $rowH = max($rowH, 8.0);
+            $rowH = count($descLines) * 4.2 + count($skuLines) * 3.8 + 4.0;
+            $rowH = max($rowH, 9.0);
 
             if ($pdf->GetY() + $rowH > 272.0) {
                 $pdf->AddPage();
@@ -304,11 +374,11 @@ class PdfGeneratorService
             $top = $pdf->GetY();
             $pdf->SetTextColor(17, 17, 17);
             $pdf->SetFont('Helvetica', 'B', 9.0);
-            $ty = $top + 1.8;
+            $ty = $top + 2.0;
             foreach ($descLines as $dl) {
                 $pdf->SetXY($M + 2.0, $ty);
-                $pdf->Cell($descW - 6.0, 4.1, $safe($dl), 0, 0, 'L');
-                $ty += 4.1;
+                $pdf->Cell($descW - 6.0, 4.2, $safe($dl), 0, 0, 'L');
+                $ty += 4.2;
             }
             if (!empty($skuLines)) {
                 $pdf->SetFont('Helvetica', '', 8.0);
@@ -321,16 +391,17 @@ class PdfGeneratorService
                 $pdf->SetTextColor(17, 17, 17);
             }
 
-            $midY = $top + ($rowH / 2.0) + 1.2;
+            // Align Qty / Unit price / Amount on the first line of the item row so values never touch the bottom divider
+            $numY = $top + 2.0;
             $pdf->SetFont('Helvetica', '', 9.0);
             $qty = (float)($it['qty'] ?? 0);
             $qtyStr = rtrim(rtrim(number_format($qty, 2), '0'), '.');
-            $pdf->SetXY($M + $descW, $midY);
-            $pdf->Cell($qtyW, 4.5, $safe($qtyStr), 0, 0, 'R');
-            $pdf->SetXY($M + $descW + $qtyW, $midY);
-            $pdf->Cell($priceW, 4.5, $money($it['unit_price'] ?? 0), 0, 0, 'R');
-            $pdf->SetXY($M + $descW + $qtyW + $priceW, $midY);
-            $pdf->Cell($amtW, 4.5, $money($it['amount'] ?? $it['line_total'] ?? 0), 0, 0, 'R');
+            $pdf->SetXY($M + $descW, $numY);
+            $pdf->Cell($qtyW, 4.2, $safe($qtyStr), 0, 0, 'R');
+            $pdf->SetXY($M + $descW + $qtyW, $numY);
+            $pdf->Cell($priceW, 4.2, $money($it['unit_price'] ?? 0), 0, 0, 'R');
+            $pdf->SetXY($M + $descW + $qtyW + $priceW, $numY);
+            $pdf->Cell($amtW, 4.2, $money($it['amount'] ?? $it['line_total'] ?? 0), 0, 0, 'R');
 
             $pdf->SetY($top + $rowH);
             $pdf->SetDrawColor(221, 221, 221);
@@ -341,12 +412,11 @@ class PdfGeneratorService
         // ---------- Note ----------
         $note = trim((string)($doc['note'] ?? ''));
         if ($note !== '') {
-            $pdf->Ln(3.0);
+            $pdf->Ln(4.0);
             $pdf->SetFont('Helvetica', 'B', 9.0);
             $pdf->SetTextColor(17, 17, 17);
             $pdf->SetX($M);
-            $pdf->Cell($W, 4.5, 'Note:', 0, 0, 'L');
-            $pdf->Ln(4.8);
+            $pdf->Cell($W, 4.5, 'Note:', 0, 1, 'L');
             $pdf->SetFont('Helvetica', '', 9.0);
             foreach (self::wrapText($pdf, $note, $W) as $nl) {
                 $pdf->SetX($M);

@@ -22,6 +22,7 @@ export interface ErpDocPreviewProps {
   discAmt: number;
   total: number;
   note?: string;
+  isPaid?: boolean;
 }
 
 const page: React.CSSProperties = {
@@ -48,7 +49,7 @@ export const ErpDocPreview: React.FC<ErpDocPreviewProps> = (p) => {
     <Modal open={p.open} onClose={p.onClose} title={`${p.docTitle} Preview`} subtitle="Preview of the PDF layout using the current form data" size="xl">
       <div style={{ background: '#6b7280', padding: 16, overflow: 'auto', maxHeight: '70vh' }}>
         <div style={page}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', position: 'relative' }}>
             <svg width="170" height="130" viewBox="0 0 170 130" role="img" aria-label="MGP - Medical General Products">
               <path d="M52 8 C70 2 88 10 86 24 C80 20 70 22 64 32 L48 76 L36 76 L50 38 C40 52 30 66 22 80 L8 80 C22 58 34 34 52 8 Z" fill="#e31b23" />
               <path d="M78 24 C96 30 98 52 86 70 L74 100 L62 100 L76 64 C82 52 80 40 70 34 Z" fill="#e31b23" />
@@ -56,6 +57,36 @@ export const ErpDocPreview: React.FC<ErpDocPreviewProps> = (p) => {
               <text x="8" y="116" fontFamily="Arial Black, Arial, sans-serif" fontWeight="900" fontSize="34" fill="#e31b23">MGP</text>
               <text x="8" y="127" fontFamily="Arial, sans-serif" fontSize="7" fill="#333">MEDICAL GENERAL PRODUCTS</text>
             </svg>
+            {p.isPaid && (
+              <div
+                aria-label="PAID"
+                style={{
+                  position: 'absolute',
+                  left: '46%',
+                  top: 22,
+                  transform: 'translateX(-50%) rotate(-23deg)',
+                  border: '3px solid #be1e2d',
+                  borderRadius: 8,
+                  padding: 3,
+                  pointerEvents: 'none',
+                }}
+              >
+                <div
+                  style={{
+                    border: '1.5px solid #be1e2d',
+                    borderRadius: 5,
+                    padding: '4px 16px',
+                    color: '#be1e2d',
+                    fontWeight: 900,
+                    fontSize: 22,
+                    letterSpacing: 2,
+                    lineHeight: 1,
+                  }}
+                >
+                  PAID
+                </div>
+              </div>
+            )}
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 26, fontWeight: 700 }}>{p.docTitle}</div>
               <div># {p.docNumber}</div>

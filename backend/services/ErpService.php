@@ -1633,6 +1633,7 @@ class ErpService
             ? "COALESCE(NULLIF(TRIM(c.customer_name), ''), NULLIF(TRIM(mt.account_name), ''), 'Unknown')"
             : "COALESCE(NULLIF(TRIM(c.customer_name), ''), 'Unknown')";
         $mtJoinSql = $hasMainTrackerJoin ? 'LEFT JOIN mgp_maintracker mt ON mt.mgptracker_id = i.main_tracker_id' : '';
+        $mtPayStatExpr = $hasMainTrackerJoin ? "COALESCE(mt.payment_status, '') AS tracker_payment_status" : "'' AS tracker_payment_status";
 
         $extraSelect = implode(', ', [
             $hasIsVerified ? 'i.is_verified' : '1 AS is_verified',
@@ -1649,6 +1650,7 @@ class ErpService
                     {$custNameExpr} AS customer_name, {$billingCol}, {$shippingCol},
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
+                    {$mtPayStatExpr},
                     so.verified_by_name, so.verified_at,
                     COALESCE(so.cancel_request_status, '') AS cancel_request_status,
                     COALESCE(so.cancel_request_reason, '') AS cancel_request_reason
@@ -2596,8 +2598,22 @@ class ErpService
             $paidAmt = (float)($inv['amount_paid'] ?? 0);
             $creditAmt = (float)($inv['credit_applied'] ?? 0);
             $balDue = isset($inv['balance_due']) ? (float)$inv['balance_due'] : (float)$inv['total_amount'];
+            $totalAmt = round((float)($inv['total_amount'] ?? 0), 2);
+            $invStatusUpper = strtoupper(trim((string)($inv['status'] ?? '')));
+            $mtStatusUpper = strtoupper(trim((string)($inv['tracker_payment_status'] ?? '')));
+            $paidTriggerSet = ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED', 'COLLECTED'];
+            $isPaid = in_array($invStatusUpper, $paidTriggerSet, true)
+                || in_array($mtStatusUpper, $paidTriggerSet, true)
+                || ($totalAmt > 0.004 && $balDue <= 0.004 && ($paidAmt + $creditAmt) > 0.004 && $invStatusUpper !== 'CANCELLED');
+            if ($isPaid) {
+                $balDue = 0.0;
+                if ($paidAmt <= 0.004 && $creditAmt <= 0.004 && $totalAmt > 0.004) {
+                    $paidAmt = $totalAmt;
+                }
+            }
+            $displayStatus = $isPaid ? 'Paid' : (string)$inv['status'];
             $baseNote = trim((string)($inv['document_note'] ?? ''));
-            $settlementParts = ['Status: ' . (string)$inv['status']];
+            $settlementParts = ['Status: ' . $displayStatus];
             if ($paidAmt > 0.004) {
                 $settlementParts[] = 'Paid: $' . number_format($paidAmt, 2);
             }
@@ -2612,6 +2628,8 @@ class ErpService
                 'date'       => self::pdfSafeDate($inv['invoice_date'] ?? ''),
                 'terms'      => (string)($inv['payment_terms'] ?? ''),
                 'totalDue'   => $balDue,
+                'isPaid'     => $isPaid,
+                'stampText'  => $isPaid ? 'PAID' : '',
                 'blocks'     => [
                     ['label' => 'Billing address', 'name' => (string)$inv['customer_name'], 'address' => $billing !== '' ? $billing : $shipping],
                     ['label' => 'Shipping address', 'name' => (string)$inv['customer_name'], 'address' => $shipping],
