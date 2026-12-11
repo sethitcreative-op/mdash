@@ -459,7 +459,7 @@ class ErpService
         $quoteDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['quote_date'] ?? '')) ? (string)$input['quote_date'] : date('Y-m-d');
         $expiryDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['expiry_date'] ?? '')) ? (string)$input['expiry_date'] : null;
         $terms = trim((string)($input['payment_terms'] ?? 'Due on receipt')) ?: 'Due on receipt';
-        $allowedStatuses = ['Draft', 'Sent', 'Accepted', 'Declined'];
+        $allowedStatuses = ['Draft', 'Sent', 'Accepted', 'Rejected', 'Declined'];
         $status = in_array((string)($input['status'] ?? 'Draft'), $allowedStatuses, true) ? (string)$input['status'] : 'Draft';
         $docNote = trim((string)($input['document_note'] ?? ''));
         $attachFile = basename(trim((string)($input['attachment_file'] ?? '')));
@@ -556,8 +556,8 @@ class ErpService
         if ($quote['status'] === 'Converted') {
             throw new \RuntimeException('Quote has already been converted to a Sales Order.', 409);
         }
-        if ($quote['status'] === 'Declined') {
-            throw new \RuntimeException('Declined quotes cannot be converted to a Sales Order.', 400);
+        if (in_array($quote['status'], ['Rejected', 'Declined'], true)) {
+            throw new \RuntimeException($quote['status'] . ' quotes cannot be converted to a Sales Order.', 400);
         }
 
         $userId = (int)($_SESSION['user_id'] ?? 0);
@@ -1696,7 +1696,7 @@ class ErpService
 
         $allActions = [
             ['id' => 'act_new_so', 'label' => 'New Sales Order', 'category' => 'Sales', 'type' => 'view', 'target' => 'new_sales_order'],
-            ['id' => 'act_new_quote', 'label' => 'New Quote', 'category' => 'Sales', 'type' => 'view', 'target' => 'new_quote', 'hideForAgent' => true],
+            ['id' => 'act_new_quote', 'label' => 'New Quote', 'category' => 'Sales', 'type' => 'view', 'target' => 'new_quote'],
             ['id' => 'act_view_quotes', 'label' => 'View Quotes', 'category' => 'Sales', 'type' => 'view', 'target' => 'quotes'],
             ['id' => 'act_new_po', 'label' => 'New Purchase Order', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'new_purchase_order', 'hideForAgent' => true],
             ['id' => 'act_new_cust', 'label' => 'New Customer / Lead', 'category' => 'Customers', 'type' => 'modal', 'target' => 'new_customer_modal'],

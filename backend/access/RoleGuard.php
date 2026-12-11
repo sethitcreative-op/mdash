@@ -8,7 +8,7 @@ namespace Mdash\Access {
     {
         public const ALL_ROLES = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES', 'EMPLOYEE'];
         public const SALES_VERIFIERS = ['ADMIN', 'ADMIN_SALES'];
-        public const QUOTE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+        public const QUOTE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES', 'EMPLOYEE'];
         public const INVOICE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
         public const PURCHASING_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
         public const CREDIT_MEMO_DELETERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
