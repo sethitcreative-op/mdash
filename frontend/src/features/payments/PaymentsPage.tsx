@@ -174,6 +174,10 @@ export const PaymentsPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [loadPayments]);
 
+  useEffect(() => {
+    ensureCustomersList();
+  }, []);
+
   const ensureCustomersList = async (force = false) => {
     if (!force && customers.length) return;
     const res = await erpService.listCustomers('').catch(() => ({ data: [] }));
@@ -457,8 +461,8 @@ export const PaymentsPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                ensureCustomersList(true);
+              onClick={async () => {
+                await ensureCustomersList(true);
                 setAddOpen(true);
               }}
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
