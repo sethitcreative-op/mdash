@@ -53,31 +53,43 @@
 
 /* ---------- Table Layout & Widths ---------- */
 .pay-page .pay-table {
-    min-width: 920px;
+    min-width: 1200px;
 }
 
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(1) {
-    width: 25%;
+    width: 18%;
 }
 
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(2) {
-    width: 17%;
+    width: 8%;
 }
 
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(3) {
-    width: 19%;
+    width: 14%;
 }
 
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(4) {
-    width: 16%;
+    width: 14%;
 }
 
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(5) {
-    width: 11%;
+    width: 12%;
 }
 
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(6) {
-    width: 12%;
+    width: 14%;
+}
+
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(7) {
+    width: 10%;
+}
+
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(8) {
+    width: 10%;
+}
+
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(9) {
+    width: auto;
 }
 
 .pay-page .pay-table .cust-row-actions {

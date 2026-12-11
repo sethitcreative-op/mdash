@@ -1252,6 +1252,13 @@ textarea.cust-input {
   font-size: 0.75rem;
 }
 
+.cust-text-truncate {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cust-link {
   color: #4F46E5;
   font-weight: 600;
@@ -1501,6 +1508,10 @@ textarea.cust-input {
 
 .cust-icon-btn--teal:hover:not(:disabled) {
   background: linear-gradient(135deg, #34D399 0%, #0EA5A4 100%);
+}
+
+.cust-icon-btn--indigo:hover:not(:disabled) {
+  background: linear-gradient(135deg, #818CF8 0%, #6366F1 100%);
 }
 
 .cust-icon-btn:disabled {

@@ -17,4 +17,5 @@ export interface PaymentRow {
   customer_status: string;
   payment_date?: string;
   can_reveal?: boolean;
+  processed_by?: string;
 }

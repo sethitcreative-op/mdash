@@ -28,4 +28,7 @@ export const paymentService = {
 
   runBulkPasswordResetStep: (action: string, extra: Record<string, string> = {}) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.payments.bulkPasswordReset, { action, ...extra }),
+
+  getChargeHistory: (customerId: number) =>
+    apiGet<{ success: boolean; history: any[] }>(API_ENDPOINTS.payments.chargeHistory, { customer_id: customerId }),
 };

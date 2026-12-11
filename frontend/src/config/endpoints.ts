@@ -22,6 +22,7 @@ export const API_ENDPOINTS = {
     update: '/table_settings/update_payment.php',
     delete: '/table_settings/delete_payment.php',
     bulkPasswordReset: '/table_settings/set_all_passwords.php',
+    chargeHistory: '/table_settings/fetch_charge_history.php',
   },
   trackers: {
     list: '/api/trackers',

@@ -28,6 +28,7 @@ import { useToast } from '../../context/ToastContext';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
+import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerRow, PaymentRow } from '../../types';
 import './payment.css';
 
@@ -146,6 +147,11 @@ export const PaymentsPage: React.FC = () => {
   const [bulkLoginPwd, setBulkLoginPwd] = useState('');
   const [bulkNewPwd, setBulkNewPwd] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  // History modal
+  const [historyPay, setHistoryPay] = useState<PaymentRow | null>(null);
+  const [historyList, setHistoryList] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -342,6 +348,20 @@ export const PaymentsPage: React.FC = () => {
     }
   };
 
+  const openHistory = async (p: PaymentRow) => {
+    setHistoryPay(p);
+    setHistoryList([]);
+    setHistoryLoading(true);
+    try {
+      const res = await paymentService.getChargeHistory(p.customer_id);
+      setHistoryList(res?.history || []);
+    } catch {
+      setHistoryList([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
   // Client-side derived counts from loaded page rows (never invents API fields)
   const pageStats = useMemo(() => {
     let cards = 0;
@@ -421,44 +441,49 @@ export const PaymentsPage: React.FC = () => {
       : `${total.toLocaleString()} ${total === 1 ? 'method' : 'methods'}`;
 
   return (
-    <div className="cust-page pay-page">
-      <div className="cust-inner">
-        {/* Page Header */}
-        <header className="cust-header">
-          <div className="cust-header__titles">
-            <h1 className="cust-title">Payment Vault &amp; Billing Methods</h1>
-            <p className="cust-subtitle">
-              AES-256-GCM encrypted cards/ACH with audited reveal &amp; role permissions
-            </p>
+    <>
+      {/* Header Slot - Portals buttons to top header */}
+      {canModify && (
+        <AppHeaderSlot>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setBulkStep(1);
+                setBulkOtp('');
+                setBulkLoginPwd('');
+                setBulkNewPwd('');
+                setBulkOpen(true);
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" /> Set All Passwords
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                ensureCustomersList();
+                setAddOpen(true);
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Payment Method
+            </button>
           </div>
-          {canModify && (
-            <div className="cust-actions">
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkStep(1);
-                  setBulkOtp('');
-                  setBulkLoginPwd('');
-                  setBulkNewPwd('');
-                  setBulkOpen(true);
-                }}
-                className="cust-btn cust-btn--amber"
-              >
-                <ShieldAlert /> Set All Passwords
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  ensureCustomersList();
-                  setAddOpen(true);
-                }}
-                className="cust-btn cust-btn--primary"
-              >
-                <Plus /> Add Payment Method
-              </button>
+        </AppHeaderSlot>
+      )}
+
+      <div className="cust-page pay-page">
+        <div className="cust-inner">
+          {/* Page Header */}
+          <header className="cust-header">
+            <div className="cust-header__titles">
+              <h1 className="cust-title">Payment Vault &amp; Billing Methods</h1>
+              <p className="cust-subtitle">
+                AES-256-GCM encrypted cards/ACH with audited reveal &amp; role permissions
+              </p>
             </div>
-          )}
-        </header>
+          </header>
 
         {/* Gradient Summary Stat Tiles */}
         <section className="cust-stat-grid" aria-label="Payment vault summary">
@@ -602,9 +627,12 @@ export const PaymentsPage: React.FC = () => {
               <thead>
                 <tr className="cust-col-row">
                   <th scope="col">Customer</th>
+                  <th scope="col">Cus. ID</th>
                   <th scope="col">MOP / Terms</th>
                   <th scope="col">Card / Bank</th>
                   <th scope="col">Masked Account / Exp</th>
+                  <th scope="col">Billing Address</th>
+                  <th scope="col">Processed by</th>
                   <th scope="col">Status</th>
                   <th scope="col" className="cust-right">
                     Actions
@@ -617,6 +645,16 @@ export const PaymentsPage: React.FC = () => {
                       className="cust-col-filter"
                       placeholder="Filter customer..."
                       aria-label="Filter customer column on page"
+                      value={colFilters.customer}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, customer: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter ID..."
+                      aria-label="Filter customer ID column on page"
                       value={colFilters.customer}
                       onChange={(e) => setColFilters((prev) => ({ ...prev, customer: e.target.value }))}
                     />
@@ -655,6 +693,26 @@ export const PaymentsPage: React.FC = () => {
                     <input
                       type="text"
                       className="cust-col-filter"
+                      placeholder="Filter address..."
+                      aria-label="Filter billing address column on page"
+                      value={colFilters.bank}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
+                      placeholder="Filter..."
+                      aria-label="Filter processed by column on page"
+                      value={colFilters.bank}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
+                    />
+                  </th>
+                  <th>
+                    <input
+                      type="text"
+                      className="cust-col-filter"
                       placeholder="Filter status..."
                       aria-label="Filter status column on page"
                       value={colFilters.status}
@@ -670,16 +728,19 @@ export const PaymentsPage: React.FC = () => {
                   Array.from({ length: 5 }).map((_, idx) => (
                     <tr key={`skel-${idx}`} aria-hidden="true">
                       <td><span className="cust-skel-bar" style={{ width: '78%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '40%' }} /></td>
                       <td><span className="cust-skel-bar" style={{ width: '68%' }} /></td>
                       <td><span className="cust-skel-bar" style={{ width: '72%' }} /></td>
                       <td><span className="cust-skel-bar" style={{ width: '64%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '70%' }} /></td>
+                      <td><span className="cust-skel-bar" style={{ width: '50%' }} /></td>
                       <td><span className="cust-skel-bar" style={{ width: '60%' }} /></td>
                       <td><span className="cust-skel-bar" style={{ width: '58%', marginLeft: 'auto' }} /></td>
                     </tr>
                   ))
                 ) : !visibleRows.length ? (
                   <tr>
-                    <td colSpan={6} className="cust-empty-cell">
+                    <td colSpan={9} className="cust-empty-cell">
                       <div className="pay-empty-box">
                         <span className="pay-empty-box__icon" aria-hidden="true">
                           <CreditCard />
@@ -700,6 +761,7 @@ export const PaymentsPage: React.FC = () => {
                     const mopMeta = getMopMeta(p.customer_mop);
                     const avatarTone = Math.abs((p.customer_id || idx) % 7);
                     const holderLabel = p.card_name || p.bank_name;
+                    const billingAddress = p.cc_billing_address || p.bank_billing_address;
 
                     return (
                       <tr key={p.pay_id}>
@@ -712,13 +774,12 @@ export const PaymentsPage: React.FC = () => {
                               <span className="cust-pharm-name" title={p.customer_name}>
                                 {p.customer_name}
                               </span>
-                              {p.customer_no ? (
-                                <span className="cust-sub cust-mono">{p.customer_no}</span>
-                              ) : (
-                                <span className="cust-empty-dash">—</span>
-                              )}
                             </div>
                           </div>
+                        </td>
+
+                        <td>
+                          <span className="cust-mono">{p.customer_no || p.customer_id || '—'}</span>
                         </td>
 
                         <td>
@@ -761,6 +822,20 @@ export const PaymentsPage: React.FC = () => {
                               <span className="pay-exp-sub cust-mono">Exp: {p.expiration}</span>
                             )}
                           </div>
+                        </td>
+
+                        <td>
+                          {billingAddress ? (
+                            <span className="cust-text-truncate" title={billingAddress}>
+                              {billingAddress}
+                            </span>
+                          ) : (
+                            <span className="cust-empty-dash">—</span>
+                          )}
+                        </td>
+
+                        <td>
+                          <span className="cust-empty-dash">—</span>
                         </td>
 
                         <td>
@@ -816,6 +891,15 @@ export const PaymentsPage: React.FC = () => {
                               aria-label={`View notes for ${p.customer_name}`}
                             >
                               <MessageSquare />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openHistory(p)}
+                              className="cust-icon-btn cust-icon-btn--indigo"
+                              title="Charge history"
+                              aria-label={`View charge history for ${p.customer_name}`}
+                            >
+                              <Clock />
                             </button>
                             {canModify && (
                               <button
@@ -1596,6 +1680,64 @@ export const PaymentsPage: React.FC = () => {
           )}
         </div>
       </Modal>
+
+      {/* History Modal */}
+      <Modal
+        open={Boolean(historyPay)}
+        onClose={() => setHistoryPay(null)}
+        title={`Charge History — ${historyPay?.customer_name || ''}`}
+        subtitle="Credit card charge transaction history"
+        icon={<Clock />}
+        tone="indigo"
+        size="md"
+        footer={
+          <button type="button" onClick={() => setHistoryPay(null)} className="cust-btn cust-btn--secondary">
+            Close
+          </button>
+        }
+      >
+        <div>
+          <div className="cust-modal-section-label">Transaction history</div>
+          <div className="cust-notes-box erp-scroll-thin">
+            {historyLoading ? (
+              <div className="pay-note-empty">
+                <span>Loading...</span>
+              </div>
+            ) : !historyList.length ? (
+              <div className="pay-note-empty">
+                <span className="pay-note-empty__icon" aria-hidden="true">
+                  <Clock className="w-5 h-5" />
+                </span>
+                <span>No charge history found.</span>
+              </div>
+            ) : (
+              <table className="cust-table" style={{ fontSize: '0.875rem' }}>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Invoice</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyList.map((h, idx) => (
+                    <tr key={idx}>
+                      <td>{h.date || '—'}</td>
+                      <td>{h.inv_number || '—'}</td>
+                      <td className="cust-mono">{h.processed_amount ? fmtMoney(h.processed_amount) : '—'}</td>
+                      <td>
+                        <StatusBadge status={h.status || 'PENDING'} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
+    </>
   );
 };
