@@ -8,7 +8,6 @@ import {
   Receipt,
   Package,
   PieChart,
-  BookOpen,
   Plus,
   Trash2,
   Upload,
@@ -1258,60 +1257,6 @@ export const OneUpErpPage: React.FC = () => {
               </div>
 
               <div className="cust-card-body">
-                {/* Navigation Sliders/Tabs */}
-                <div className="erp-quick-nav">
-                  <button
-                    type="button"
-                    onClick={() => setView('hub')}
-                    className="erp-quick-nav-tab erp-quick-nav-tab--active"
-                  >
-                    <LayoutGrid />
-                    <span>Dashboard</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setView('customers')}
-                    className="erp-quick-nav-tab"
-                  >
-                    <Users />
-                    <span>Customers</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setView('quotes')}
-                    className="erp-quick-nav-tab"
-                  >
-                    <FileText />
-                    <span>Quotes</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setView('sales_orders')}
-                    className="erp-quick-nav-tab"
-                  >
-                    <FileSpreadsheet />
-                    <span>Sales Orders</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setView('invoices')}
-                    className="erp-quick-nav-tab"
-                  >
-                    <PieChart />
-                    <span>Invoices</span>
-                  </button>
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setView('purchase_orders')}
-                      className="erp-quick-nav-tab"
-                    >
-                      <Receipt />
-                      <span>Purchase Orders</span>
-                    </button>
-                  )}
-                </div>
-
                 {/* Quick Action Cards */}
                 <div className="erp-quick-actions-grid">
                   <button
@@ -1425,7 +1370,7 @@ export const OneUpErpPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="cust-card-head__right">
-                  <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '7 Apps' : '5 Apps'}</span>
+                  <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '6 Apps' : '4 Apps'}</span>
                 </div>
               </div>
 
@@ -1529,19 +1474,6 @@ export const OneUpErpPage: React.FC = () => {
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => navigate('/trackers')}
-                    className="erp-app-tile erp-app-tile--rose"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><BookOpen /></span>
-                    </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Reports</h3>
-                      <p className="erp-app-tile__desc">Main tracker, process tracker &amp; logs</p>
-                    </div>
-                  </button>
                 </div>
               </div>
             </section>

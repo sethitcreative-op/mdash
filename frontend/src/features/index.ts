@@ -1,6 +1,7 @@
 export { LoginPage } from './auth/LoginPage';
 export { DashboardPage } from './dashboard/DashboardPage';
 export { OneUpErpPage } from './erp/OneUpErpPage';
+export { InventoryPage } from './inventory/InventoryPage';
 export {
   ErpCustomerModal,
   ErpVendorModal,

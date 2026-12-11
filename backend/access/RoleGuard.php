@@ -12,6 +12,7 @@ namespace Mdash\Access {
         public const INVOICE_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
         public const PURCHASING_MANAGERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
         public const CREDIT_MEMO_DELETERS = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'];
+        public const INVENTORY_MANAGERS = ['ADMIN', 'ACCOUNTING'];
 
         public static function currentRole(): string
         {

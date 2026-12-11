@@ -151,57 +151,6 @@
     text-align: center;
 }
 
-/* ---------- Quick Action Navigation Sliders ---------- */
-.erp-page .erp-quick-nav {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 20px;
-    padding: 6px;
-    border-radius: 14px;
-    background: var(--cust-surface-muted);
-    border: 1px solid var(--cust-border);
-    overflow-x: auto;
-    scrollbar-width: thin;
-}
-
-.erp-page .erp-quick-nav-tab {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 16px;
-    border-radius: 10px;
-    border: 0;
-    background: transparent;
-    color: var(--cust-muted);
-    font-size: 0.875rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-}
-
-.erp-page .erp-quick-nav-tab svg {
-    width: 18px;
-    height: 18px;
-}
-
-.erp-page .erp-quick-nav-tab:hover {
-    background: rgba(99, 102, 241, 0.08);
-    color: var(--cust-ink-soft);
-}
-
-.dark .erp-page .erp-quick-nav-tab:hover {
-    background: rgba(139, 108, 255, 0.15);
-    color: #e0e7ff;
-}
-
-.erp-page .erp-quick-nav-tab--active {
-    background: linear-gradient(135deg, #7c5cff 0%, #2f6bff 100%);
-    color: #ffffff;
-    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
-}
-
 /* ---------- Quick Action Cards Grid ---------- */
 .erp-page .erp-quick-actions-grid {
     display: grid;

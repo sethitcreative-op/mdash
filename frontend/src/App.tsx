@@ -9,6 +9,7 @@ import {
   CreditMemosPage,
   CustomersPage,
   DashboardPage,
+  InventoryPage,
   JunkFilesPage,
   LoginPage,
   LogsPage,
@@ -49,6 +50,7 @@ export const App: React.FC = () => {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/dashboard" element={<Guard><DashboardPage /></Guard>} />
             <Route path="/erp" element={<Guard><OneUpErpPage /></Guard>} />
+            <Route path="/inventory" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><InventoryPage /></Guard>} />
             <Route path="/customers" element={<Guard><CustomersPage /></Guard>} />
             <Route path="/payments" element={<Guard><PaymentsPage /></Guard>} />
             <Route path="/trackers" element={<Guard><TrackersPage /></Guard>} />

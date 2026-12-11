@@ -270,6 +270,113 @@ class ErpService
         ];
     }
 
+    public static function saveInventoryItem(mysqli $conn, array $input): array
+    {
+        if (!Connection::tableExists($conn, 'products')) {
+            throw new \RuntimeException('Products table not found.');
+        }
+        $hasId = Connection::columnExists($conn, 'products', 'id');
+        $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
+        $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
+        $hasCollection = Connection::columnExists($conn, 'products', 'collection');
+
+        $id = $hasId ? (int)($input['id'] ?? $input['product_id'] ?? 0) : 0;
+        $name = normalize_upper($input['name'] ?? '');
+        if ($name === '') {
+            throw new \InvalidArgumentException('Item name is required.');
+        }
+        $sku = normalize_upper($input['sku'] ?? '');
+        $price = max(0.0, (float)($input['final_price'] ?? 0));
+        $stock = max(0, (int)($input['stock_qty'] ?? 0));
+        $loc = normalize_upper($input['default_location'] ?? 'MAIN WAREHOUSE') ?: 'MAIN WAREHOUSE';
+        $desc = trim((string)($input['description'] ?? ''));
+        $collection = normalize_upper($input['collection'] ?? '') ?: 'GENERAL';
+
+        if ($sku !== '') {
+            $dupWhere = 'sku = ?';
+            $dupTypes = 's';
+            $dupParams = [$sku];
+            if ($id > 0 && $hasId) {
+                $dupWhere .= ' AND id <> ?';
+                $dupTypes .= 'i';
+                $dupParams[] = $id;
+            }
+            $dup = Connection::fetchOne($conn, "SELECT id FROM products WHERE {$dupWhere} LIMIT 1", $dupTypes, $dupParams);
+            if ($dup) {
+                throw new \InvalidArgumentException('SKU is already used by another item.');
+            }
+        }
+
+        if ($id <= 0 || !$hasId) {
+            if ($sku === '') {
+                $sku = 'SKU-' . strtoupper(bin2hex(random_bytes(3)));
+            }
+            $cols = ['name', 'sku', 'description', 'final_price'];
+            $vals = [$name, $sku, $desc, (string)$price];
+            $types = 'ssss';
+            if ($hasCollection) {
+                $cols[] = 'collection';
+                $vals[] = $collection;
+                $types .= 's';
+            }
+            if ($hasStock) {
+                $cols[] = 'stock_qty';
+                $vals[] = $stock;
+                $types .= 'i';
+            }
+            if ($hasLoc) {
+                $cols[] = 'default_location';
+                $vals[] = $loc;
+                $types .= 's';
+            }
+            $placeholders = implode(', ', array_fill(0, count($cols), '?'));
+            $id = (int)Connection::insert($conn, 'INSERT INTO products (' . implode(', ', $cols) . ") VALUES ({$placeholders})", $types, $vals);
+        } else {
+            $sets = ['name = ?', 'description = ?', 'final_price = ?'];
+            $types = 'sss';
+            $params = [$name, $desc, (string)$price];
+            if ($sku !== '') {
+                $sets[] = 'sku = ?';
+                $types .= 's';
+                $params[] = $sku;
+            }
+            if ($hasCollection) {
+                $sets[] = 'collection = ?';
+                $types .= 's';
+                $params[] = $collection;
+            }
+            if ($hasStock) {
+                $sets[] = 'stock_qty = ?';
+                $types .= 'i';
+                $params[] = $stock;
+            }
+            if ($hasLoc) {
+                $sets[] = 'default_location = ?';
+                $types .= 's';
+                $params[] = $loc;
+            }
+            $params[] = $id;
+            $types .= 'i';
+            Connection::execute($conn, 'UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = ?', $types, $params);
+        }
+
+        if ($hasId) {
+            $stockSel = $hasStock ? 'stock_qty' : '0 AS stock_qty';
+            $locSel = $hasLoc ? 'default_location' : "'MAIN WAREHOUSE' AS default_location";
+            $collSel = $hasCollection ? 'collection' : "'GENERAL' AS collection";
+            $row = Connection::fetchOne(
+                $conn,
+                "SELECT id, sku, name, description, {$collSel}, final_price, {$stockSel}, {$locSel} FROM products WHERE id = ? LIMIT 1",
+                'i',
+                [$id]
+            );
+            if ($row) {
+                return $row;
+            }
+        }
+        return ['id' => $id, 'name' => $name, 'sku' => $sku];
+    }
+
     public static function listQuotes(mysqli $conn, string $q = '', string $status = 'All'): array
     {
         if (!Connection::tableExists($conn, 'erp_quotes')) {
@@ -1691,37 +1798,81 @@ class ErpService
         return ['actions' => array_slice($actions, 0, 8), 'records' => $records];
     }
 
+    private static function pdfSafeDate($ymd): string
+    {
+        $raw = trim((string)$ymd);
+        if ($raw === '' || $raw === '--') {
+            return '--';
+        }
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $raw, $m)) {
+            return $m[2] . '/' . $m[3] . '/' . $m[1];
+        }
+        return $raw;
+    }
+
+    private static function docItemsForPdf(array $items): array
+    {
+        $out = [];
+        foreach ($items ?? [] as $it) {
+            $desc = trim((string)($it['description'] ?? ''));
+            if ($desc === '') {
+                continue;
+            }
+            $qty = (float)($it['qty'] ?? 0);
+            $price = (float)($it['unit_price'] ?? 0);
+            $disc = min(100.0, max(0.0, (float)($it['discount_pct'] ?? 0)));
+            $line = isset($it['line_total']) && $it['line_total'] !== '' && $it['line_total'] !== null
+                ? (float)$it['line_total']
+                : round($qty * $price * (1 - $disc / 100), 2);
+            $out[] = [
+                'description'   => $desc,
+                'sku'           => (string)($it['sku'] ?? ''),
+                'qty'           => $qty,
+                'unit_price'    => $price,
+                'discount_pct'  => $disc,
+                'amount'        => $line,
+            ];
+        }
+        return $out;
+    }
+
+    private static function docMoneyBlock(float $subtotal, float $discRate, float $discAmt, float $total): array
+    {
+        return [
+            'subtotal' => $subtotal,
+            'discRate' => $discRate,
+            'discAmt'  => $discAmt,
+            'total'    => $total,
+        ];
+    }
+
     public static function generateDocumentPdf(mysqli $conn, string $type, int $id, bool $verifiedOnly = false): array
     {
         $cleanType = strtolower(trim($type));
+
         if ($cleanType === 'quote') {
             $doc = self::getQuoteDetail($conn, $id);
             if (!$doc) {
                 throw new \RuntimeException('Quote not found.', 404);
             }
-            $meta = [
-                'Customer: ' . ($doc['customer_name'] ?? ''),
-                'Quote Date: ' . ($doc['quote_date'] ?? ''),
-                'Expiry Date: ' . ($doc['expiry_date'] ?: '--'),
-                'Status: ' . ($doc['status'] ?? ''),
-                'Payment Terms: ' . ($doc['payment_terms'] ?? ''),
-                'Address: ' . ($doc['shipping_address'] ?? ''),
-            ];
-            $rows = [];
-            foreach ($doc['items'] ?? [] as $it) {
-                $rows[] = [
-                    mb_substr((string)$it['description'], 0, 36),
-                    (string)$it['qty'],
-                    '$' . number_format((float)$it['unit_price'], 2),
-                    '$' . number_format((float)$it['line_total'], 2),
-                ];
-            }
-            $totals = [
-                'Subtotal: $' . number_format((float)$doc['subtotal'], 2),
-                'Discount: -$' . number_format((float)$doc['discount_amount'], 2),
-                'Total: $' . number_format((float)$doc['total_amount'], 2),
-            ];
-            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('QUOTE - ' . $doc['quote_code'], $meta, ['Description', 'Qty', 'Price', 'Total'], $rows, $totals);
+            $billing = trim((string)($doc['billing_address'] ?? ''));
+            $shipping = trim((string)($doc['shipping_address'] ?? ''));
+            $pdfDoc = array_merge([
+                'title'      => 'QUOTE',
+                'docNumber'  => (string)$doc['quote_code'],
+                'date'       => self::pdfSafeDate($doc['quote_date'] ?? ''),
+                'terms'      => (string)($doc['payment_terms'] ?? ''),
+                'totalDue'   => (float)$doc['total_amount'],
+                'blocks'     => [
+                    ['label' => 'Billing address', 'name' => (string)($doc['customer_name'] ?? ''), 'recipient' => (string)($doc['recipient_contact'] ?? ''), 'address' => $billing !== '' ? $billing : $shipping],
+                    ['label' => 'Shipping address', 'name' => (string)($doc['customer_name'] ?? ''), 'address' => $shipping],
+                ],
+                'refLabel'   => 'Expiry Date',
+                'refValue'   => self::pdfSafeDate($doc['expiry_date'] ?? ''),
+                'items'      => self::docItemsForPdf($doc['items'] ?? []),
+                'note'       => (string)($doc['document_note'] ?? ''),
+            ], self::docMoneyBlock((float)$doc['subtotal'], (float)($doc['discount_rate'] ?? 0), (float)$doc['discount_amount'], (float)$doc['total_amount']));
+            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
             return ['filename' => $doc['quote_code'] . '.pdf', 'binary' => $pdf];
         }
 
@@ -1730,32 +1881,24 @@ class ErpService
             if (!$doc) {
                 throw new \RuntimeException('Sales Order not found.', 404);
             }
-            $meta = [
-                'Customer: ' . ($doc['customer_name'] ?? ''),
-                'Order Date: ' . ($doc['order_date'] ?? ''),
-                'Status: ' . ($doc['status'] ?? ''),
-                'PO #: ' . ($doc['po_number'] ?: '--'),
-                'Payment Terms: ' . ($doc['payment_terms'] ?? ''),
-                'Address: ' . ($doc['shipping_address'] ?? ''),
-            ];
-            if (!empty($doc['verified_by_name'])) {
-                $meta[] = 'Verified By: ' . $doc['verified_by_name'] . (!empty($doc['verified_at']) ? ' (' . $doc['verified_at'] . ')' : '');
-            }
-            $rows = [];
-            foreach ($doc['items'] ?? [] as $it) {
-                $rows[] = [
-                    mb_substr((string)$it['description'], 0, 36),
-                    (string)$it['qty'],
-                    '$' . number_format((float)$it['unit_price'], 2),
-                    '$' . number_format((float)$it['line_total'], 2),
-                ];
-            }
-            $totals = [
-                'Subtotal: $' . number_format((float)$doc['subtotal'], 2),
-                'Discount: -$' . number_format((float)$doc['discount_amount'], 2),
-                'Total: $' . number_format((float)$doc['total_amount'], 2),
-            ];
-            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('SALES ORDER - ' . $doc['so_code'], $meta, ['Description', 'Qty', 'Price', 'Total'], $rows, $totals);
+            $billing = trim((string)($doc['billing_address'] ?? ''));
+            $shipping = trim((string)($doc['shipping_address'] ?? ''));
+            $pdfDoc = array_merge([
+                'title'      => 'SALES ORDER',
+                'docNumber'  => (string)$doc['so_code'],
+                'date'       => self::pdfSafeDate($doc['order_date'] ?? ''),
+                'terms'      => (string)($doc['payment_terms'] ?? ''),
+                'totalDue'   => (float)$doc['total_amount'],
+                'blocks'     => [
+                    ['label' => 'Billing address', 'name' => (string)($doc['customer_name'] ?? ''), 'recipient' => (string)($doc['recipient_contact'] ?? ''), 'address' => $billing !== '' ? $billing : $shipping],
+                    ['label' => 'Shipping address', 'name' => (string)($doc['customer_name'] ?? ''), 'address' => $shipping],
+                ],
+                'refLabel'   => 'PO Number',
+                'refValue'   => (string)($doc['po_number'] ?? ''),
+                'items'      => self::docItemsForPdf($doc['items'] ?? []),
+                'note'       => (string)($doc['document_note'] ?? ''),
+            ], self::docMoneyBlock((float)$doc['subtotal'], (float)($doc['discount_rate'] ?? 0), (float)$doc['discount_amount'], (float)$doc['total_amount']));
+            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
             return ['filename' => $doc['so_code'] . '.pdf', 'binary' => $pdf];
         }
 
@@ -1764,29 +1907,21 @@ class ErpService
             if (!$doc) {
                 throw new \RuntimeException('Purchase Order not found.', 404);
             }
-            $meta = [
-                'Vendor: ' . ($doc['vendor_name'] ?? ''),
-                'PO Date: ' . ($doc['po_date'] ?? ''),
-                'Status: ' . ($doc['status'] ?? ''),
-                'Ref #: ' . ($doc['ref_number'] ?: '--'),
-                'Payment Terms: ' . ($doc['payment_terms'] ?? ''),
-                'Address: ' . ($doc['vendor_address'] ?? ''),
-            ];
-            $rows = [];
-            foreach ($doc['items'] ?? [] as $it) {
-                $rows[] = [
-                    mb_substr((string)$it['description'], 0, 36),
-                    (string)$it['qty'],
-                    '$' . number_format((float)$it['unit_price'], 2),
-                    '$' . number_format((float)$it['line_total'], 2),
-                ];
-            }
-            $totals = [
-                'Subtotal: $' . number_format((float)$doc['subtotal'], 2),
-                'Discount: -$' . number_format((float)$doc['discount_amount'], 2),
-                'Total: $' . number_format((float)$doc['total_amount'], 2),
-            ];
-            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('PURCHASE ORDER - ' . $doc['po_code'], $meta, ['Description', 'Qty', 'Price', 'Total'], $rows, $totals);
+            $pdfDoc = array_merge([
+                'title'      => 'PURCHASE ORDER',
+                'docNumber'  => (string)$doc['po_code'],
+                'date'       => self::pdfSafeDate($doc['po_date'] ?? ''),
+                'terms'      => (string)($doc['payment_terms'] ?? ''),
+                'totalDue'   => (float)$doc['total_amount'],
+                'blocks'     => [
+                    ['label' => 'Vendor', 'name' => (string)($doc['vendor_name'] ?? ''), 'recipient' => (string)($doc['recipient_contact'] ?? ''), 'address' => (string)($doc['vendor_address'] ?? '')],
+                ],
+                'refLabel'   => 'Ref #',
+                'refValue'   => (string)($doc['ref_number'] ?? ''),
+                'items'      => self::docItemsForPdf($doc['items'] ?? []),
+                'note'       => (string)($doc['document_note'] ?? ''),
+            ], self::docMoneyBlock((float)$doc['subtotal'], (float)($doc['discount_rate'] ?? 0), (float)$doc['discount_amount'], (float)$doc['total_amount']));
+            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
             return ['filename' => $doc['po_code'] . '.pdf', 'binary' => $pdf];
         }
 
@@ -1795,29 +1930,26 @@ class ErpService
             if (!$inv) {
                 throw new \RuntimeException('Invoice not found.', 404);
             }
-            $meta = [
-                'Customer: ' . $inv['customer_name'],
-                'Invoice Date: ' . $inv['invoice_date'],
-                'Due Date: ' . ($inv['due_date'] ?: '--'),
-                'Source SO: ' . ($inv['source_so_code'] ?: 'Direct'),
-                'Status: ' . $inv['status'],
-                'Billing Address: ' . ($inv['billing_address'] ?: '--'),
-            ];
-            $rows = [];
-            foreach ($inv['items'] ?? [] as $it) {
-                $rows[] = [
-                    mb_substr((string)$it['description'], 0, 36),
-                    (string)$it['qty'],
-                    '$' . number_format((float)$it['unit_price'], 2),
-                    '$' . number_format((float)$it['line_total'], 2),
-                ];
-            }
-            $totals = [
-                'Subtotal: $' . number_format((float)$inv['subtotal'], 2),
-                'Discount: -$' . number_format((float)$inv['discount_amount'], 2),
-                'Total Due: $' . number_format((float)$inv['total_amount'], 2),
-            ];
-            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('INVOICE - ' . $inv['invoice_no'], $meta, ['Description', 'Qty', 'Price', 'Total'], $rows, $totals);
+            $billing = trim((string)($inv['billing_address'] ?? ''));
+            $shipping = trim((string)($inv['shipping_address'] ?? ''));
+            $dueDate = self::pdfSafeDate($inv['due_date'] ?? '');
+            $srcSo = trim((string)($inv['source_so_code'] ?? ''));
+            $pdfDoc = array_merge([
+                'title'      => 'INVOICE',
+                'docNumber'  => (string)$inv['invoice_no'],
+                'date'       => self::pdfSafeDate($inv['invoice_date'] ?? ''),
+                'terms'      => (string)($inv['payment_terms'] ?? ''),
+                'totalDue'   => (float)$inv['total_amount'],
+                'blocks'     => [
+                    ['label' => 'Billing address', 'name' => (string)$inv['customer_name'], 'address' => $billing !== '' ? $billing : $shipping],
+                    ['label' => 'Shipping address', 'name' => (string)$inv['customer_name'], 'address' => $shipping],
+                ],
+                'refLabel'   => 'Due Date',
+                'refValue'   => $dueDate . ($srcSo !== '' ? '  |  Source SO: ' . $srcSo : ''),
+                'items'      => self::docItemsForPdf($inv['items'] ?? []),
+                'note'       => (string)($inv['document_note'] ?? ''),
+            ], self::docMoneyBlock((float)$inv['subtotal'], (float)($inv['discount_rate'] ?? 0), (float)$inv['discount_amount'], (float)$inv['total_amount']));
+            $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
             return ['filename' => $inv['invoice_no'] . '.pdf', 'binary' => $pdf];
         }
 
