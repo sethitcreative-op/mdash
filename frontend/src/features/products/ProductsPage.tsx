@@ -1,0 +1,163 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, Search, Tag } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { erpService } from '../../services';
+import { canManagePurchasing } from '../../types';
+import type { ErpProduct } from '../../types';
+import { fmtMoney } from '../../lib/format';
+import { Pagination } from '../../components/Pagination';
+import { ErpProductModal } from '../erp/ErpModals';
+
+const PAGE_SIZE = 20;
+
+function getInitials(name?: string | null): string {
+  const clean = String(name || '').trim();
+  if (!clean) return '?';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+}
+
+function avatarToneClass(seed: number | string): string {
+  const n = typeof seed === 'number'
+    ? Math.abs(seed)
+    : Array.from(String(seed)).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  return `cust-avatar--${n % 7}`;
+}
+
+export const ProductsPage: React.FC = () => {
+  const { user } = useAuth();
+  const canPurchasing = canManagePurchasing(user?.role || 'EMPLOYEE');
+  const [products, setProducts] = useState<ErpProduct[]>([]);
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [prodModalOpen, setProdModalOpen] = useState(false);
+
+  const loadProducts = useCallback((qVal = q) => {
+    erpService.listProducts(qVal)
+      .then((res) => setProducts(res?.data || []))
+      .catch(() => { });
+  }, [q]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => loadProducts(q), 250);
+    return () => window.clearTimeout(t);
+  }, [q, loadProducts]);
+
+  const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pageItems = products.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  return (
+    <div className="cust-page">
+      <div className="cust-inner">
+        <header className="cust-header">
+          <div className="cust-header__titles">
+            <h1 className="cust-title">Products</h1>
+            <p className="cust-subtitle">Catalog SKUs, collections, unit pricing, stock quantities &amp; warehouse locations</p>
+          </div>
+          <div className="cust-header__actions">
+            {canPurchasing && (
+              <button
+                type="button"
+                onClick={() => setProdModalOpen(true)}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus /> New Product
+              </button>
+            )}
+          </div>
+        </header>
+
+        <section className="cust-card">
+          <div className="cust-card-head">
+            <div className="cust-card-head__left">
+              <span className="cust-card-icon cust-card-icon--pink"><Tag /></span>
+              <div>
+                <h2 className="cust-card-title">Products Catalog</h2>
+                <p className="cust-card-sub">Catalog SKUs, collections, unit pricing, stock quantities &amp; warehouse locations</p>
+              </div>
+              <span className="cust-count-pill">{products.length} products</span>
+            </div>
+          </div>
+
+          <div className="cust-toolbar">
+            <div className="cust-search">
+              <Search />
+              <input
+                type="text"
+                placeholder="Search SKU or Product..."
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
+                className="cust-input"
+              />
+            </div>
+          </div>
+
+          <div className="cust-table-scroll">
+            <table className="cust-table">
+              <thead>
+                <tr className="cust-col-row">
+                  <th>SKU</th>
+                  <th>Product Name</th>
+                  <th>Collection</th>
+                  <th className="cust-right">Price</th>
+                  <th className="cust-right">Stock</th>
+                  <th>Location</th>
+                </tr>
+              </thead>
+              <tbody>
+                {!pageItems.length ? (
+                  <tr>
+                    <td colSpan={6} className="cust-empty-cell">
+                      <div className="cust-empty-box">No products found.</div>
+                    </td>
+                  </tr>
+                ) : (
+                  pageItems.map((p, idx) => (
+                    <tr key={p.id}>
+                      <td>{p.sku ? <span className="cust-no-chip">{p.sku}</span> : <span className="cust-empty-dash">—</span>}</td>
+                      <td>
+                        <div className="cust-pharm-cell">
+                          <span className={`cust-avatar ${avatarToneClass(p.id ?? idx)}`}>
+                            {getInitials(p.name)}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="cust-pharm-name">{p.name}</span>
+                            {p.description && p.description !== p.name && (
+                              <span className="cust-sub">{p.description}</span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="cust-status-pill cust-status-pill--violet">
+                          {p.collection || 'GENERAL'}
+                        </span>
+                      </td>
+                      <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
+                      <td className="cust-right cust-num">{p.stock_qty}</td>
+                      <td><span className="cust-plain">{p.default_location || 'MAIN WAREHOUSE'}</span></td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <Pagination page={safePage} limit={PAGE_SIZE} total={products.length} onPageChange={setPage} />
+        </section>
+      </div>
+
+      {canPurchasing && (
+        <ErpProductModal
+          open={prodModalOpen}
+          onClose={() => setProdModalOpen(false)}
+          onSaved={() => loadProducts(q)}
+        />
+      )}
+    </div>
+  );
+};

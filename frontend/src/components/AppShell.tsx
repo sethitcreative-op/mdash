@@ -11,7 +11,7 @@ import {
   FileMinus,
   GraduationCap,
   ScrollText,
-  Boxes,
+  Tag,
   UserCog,
   Trash2,
   Bell,
@@ -109,7 +109,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, show: true },
     { to: '/erp', label: 'OneUp ERP', icon: Grid, show: true },
-    { to: '/inventory', label: 'Inventory', icon: Boxes, show: role === 'ADMIN' || role === 'ACCOUNTING' },
+    { to: '/products', label: 'Products', icon: Tag, show: true },
     { to: '/customers', label: 'Customers', icon: Users, show: true },
     { to: '/payments', label: 'Payments', icon: CreditCard, show: true },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },

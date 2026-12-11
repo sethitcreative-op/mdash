@@ -19,7 +19,6 @@ import {
   LayoutGrid,
   Users,
   Building2,
-  Tag,
   Pencil,
   Eye,
   Sparkles,
@@ -53,7 +52,7 @@ import {
   canManageQuotes,
   canVerifySalesOrder,
 } from '../../types';
-import type { CustomerRow, ErpLineItem, ErpProduct, ErpVendor, ErpView } from '../../types';
+import type { CustomerRow, ErpLineItem, ErpVendor, ErpView } from '../../types';
 import { ErpDocPreview } from './ErpDocPreview';
 import './erp.css';
 
@@ -129,13 +128,11 @@ export const OneUpErpPage: React.FC = () => {
   // Master data
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [vendors, setVendors] = useState<ErpVendor[]>([]);
-  const [products, setProducts] = useState<ErpProduct[]>([]);
 
   // Lists & filters
   const [custQ, setCustQ] = useState('');
   const [custStageFilter, setCustStageFilter] = useState('All');
   const [vndQ, setVndQ] = useState('');
-  const [prdQ, setPrdQ] = useState('');
   const [quoteList, setQuoteList] = useState<any[]>([]);
   const [quoteQ, setQuoteQ] = useState('');
   const [quoteStatusFilter, setQuoteStatusFilter] = useState('All');
@@ -160,7 +157,6 @@ export const OneUpErpPage: React.FC = () => {
   const [poPage, setPoPage] = useState(1);
   const [rnPage, setRnPage] = useState(1);
   const [vndPage, setVndPage] = useState(1);
-  const [prdPage, setPrdPage] = useState(1);
 
   // Modals
   const [custModal, setCustModal] = useState<{ open: boolean; id: number; pickForSo?: boolean; pickForQuote?: boolean }>({ open: false, id: 0 });
@@ -273,12 +269,6 @@ export const OneUpErpPage: React.FC = () => {
       .catch(() => { });
   }, [canPurchasing, vndQ]);
 
-  const loadProducts = useCallback((qVal = prdQ) => {
-    erpService.listProducts(qVal)
-      .then((res) => setProducts(res?.data || []))
-      .catch(() => { });
-  }, [prdQ]);
-
   const loadSalesOrders = useCallback(() => {
     erpService.listSalesOrders(soQ, soStatusFilter)
       .then((res) => setSoList(res?.data || []))
@@ -315,7 +305,6 @@ export const OneUpErpPage: React.FC = () => {
       loadCustomers('', 'All');
       loadQuotes();
     } else if (view === 'vendors') loadVendors(vndQ);
-    else if (view === 'products') loadProducts(prdQ);
     else if (view === 'sales_orders') {
       loadCustomers('', 'All');
       loadSalesOrders();
@@ -324,7 +313,12 @@ export const OneUpErpPage: React.FC = () => {
       loadInvoices();
     } else if (view === 'purchase_orders') loadPurchaseOrders();
     else if (view === 'receiving_notes') loadReceivingNotes();
-  }, [view, custQ, custStageFilter, quoteQ, quoteStatusFilter, vndQ, prdQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadProducts, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
+  }, [view, custQ, custStageFilter, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
+
+  // Products moved to its own page — redirect legacy ?view=products links
+  useEffect(() => {
+    if (view === 'products') navigate('/products', { replace: true });
+  }, [view, navigate]);
 
   // Command Search effect
   useEffect(() => {
@@ -933,7 +927,6 @@ export const OneUpErpPage: React.FC = () => {
     { key: 'purchase_orders', label: 'Purchase Orders', hide: !canPurchasing, icon: <Receipt />, count: summary?.open_po_count },
     { key: 'receiving_notes', label: 'Receiving Notes', hide: !canPurchasing, icon: <Package />, count: summary?.pending_rn_count },
     { key: 'vendors', label: 'Vendors', hide: !canPurchasing, icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
-    { key: 'products', label: 'Products', icon: <Tag />, count: products.length > 0 ? products.length : undefined },
   ];
 
   // Derived paginated slices for each table view
@@ -945,7 +938,6 @@ export const OneUpErpPage: React.FC = () => {
   const rnPaged = paginateItems(rnList, rnPage);
   const custPaged = paginateItems(customers, custPage);
   const vndPaged = paginateItems(vendors, vndPage);
-  const prdPaged = paginateItems(products, prdPage);
 
   return (
     <div className="cust-page erp-page">
@@ -3533,97 +3525,6 @@ export const OneUpErpPage: React.FC = () => {
           </section>
         )}
 
-        {/* VIEW: PRODUCTS CATALOG */}
-        {view === 'products' && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--pink"><Tag /></span>
-                <div>
-                  <h2 className="cust-card-title">Products Catalog</h2>
-                  <p className="cust-card-sub">Catalog SKUs, collections, unit pricing, stock quantities &amp; warehouse locations</p>
-                </div>
-                <span className="cust-count-pill">{products.length} products</span>
-              </div>
-              <div className="cust-card-head__right">
-                {canPurchasing && (
-                  <button type="button" onClick={() => setProdModalOpen(true)} className="cust-btn cust-btn--primary">
-                    <Plus /> New Product
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search SKU or Product..."
-                  value={prdQ}
-                  onChange={(e) => {
-                    setPrdQ(e.target.value);
-                    setPrdPage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>SKU</th>
-                    <th>Product Name</th>
-                    <th>Collection</th>
-                    <th className="cust-right">Price</th>
-                    <th className="cust-right">Stock</th>
-                    <th>Location</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!prdPaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={6} className="cust-empty-cell">
-                        <div className="cust-empty-box">No products found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    prdPaged.pageItems.map((p, idx) => (
-                      <tr key={p.id}>
-                        <td>{p.sku ? <span className="cust-no-chip">{p.sku}</span> : <span className="cust-empty-dash">—</span>}</td>
-                        <td>
-                          <div className="cust-pharm-cell">
-                            <span className={`cust-avatar ${avatarToneClass(p.id ?? idx)}`}>
-                              {getInitials(p.name)}
-                            </span>
-                            <div className="min-w-0">
-                              <span className="cust-pharm-name">{p.name}</span>
-                              {p.description && p.description !== p.name && (
-                                <span className="cust-sub">{p.description}</span>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td>
-                          <span className="cust-status-pill cust-status-pill--violet">
-                            {p.collection || 'GENERAL'}
-                          </span>
-                        </td>
-                        <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
-                        <td className="cust-right cust-num">{p.stock_qty}</td>
-                        <td><span className="cust-plain">{p.default_location || 'MAIN WAREHOUSE'}</span></td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={prdPaged.safePage} limit={ERP_PAGE_SIZE} total={products.length} onPageChange={setPrdPage} />
-          </section>
-        )}
-
         {/* Modals */}
         <ErpCustomerModal
           open={custModal.open}
@@ -3664,7 +3565,6 @@ export const OneUpErpPage: React.FC = () => {
             open={prodModalOpen}
             onClose={() => setProdModalOpen(false)}
             onSaved={() => {
-              loadProducts(prdQ);
               loadSummary();
             }}
           />
