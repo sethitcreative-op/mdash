@@ -84,6 +84,15 @@ export const erpService = {
       { action: 'save_product', ...payload }
     ),
 
+  listInventoryItems: (q = '') =>
+    apiGet<{ success: boolean; data: ErpProduct[] }>(API_ENDPOINTS.erp.api, { action: 'inventory_items', q }),
+
+  saveInventoryItem: (payload: Record<string, any>) =>
+    apiPostJson<{ success: boolean; message?: string; data: ErpProduct }>(
+      `${API_ENDPOINTS.erp.api}?action=save_inventory_item`,
+      { action: 'save_inventory_item', ...payload }
+    ),
+
   listSalesOrders: (q = '', status = 'All') =>
     apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'sales_orders', q, status }),
 

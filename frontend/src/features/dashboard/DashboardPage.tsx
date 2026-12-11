@@ -18,6 +18,7 @@ import { dashboardService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
+import { AppHeaderSlot } from '../../components/AppShell';
 import type { DashboardData } from '../../types';
 import './dashboard.css';
 
@@ -223,47 +224,47 @@ export const DashboardPage: React.FC = () => {
         : { left: `${(activeRatio * 100).toFixed(2)}%`, transform: 'translateX(-50%)' };
 
   return (
-    <div className="cust-page rec-page">
-      <div className="cust-inner">
-        {/* Header & Period Controls */}
-        <header className="cust-header">
-          <div className="rec-filter-bar">
-            <div className="rec-filter-group">
-              <span className="rec-filter-label">
-                <Calendar aria-hidden="true" />
-                <span>Period</span>
-              </span>
-              <div className="dash-period-pills" role="group" aria-label="Dashboard period filter">
-                {PERIOD_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setFilterType(opt.value)}
-                    aria-pressed={filterType === opt.value}
-                    className={`dash-period-btn ${filterType === opt.value ? 'dash-period-btn--active' : ''}`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              {filterType === 'month' && (
-                <input
-                  type="month"
-                  value={monthValue}
-                  onChange={(e) => setMonthValue(e.target.value)}
-                  className="rec-month-input"
-                  aria-label="Select month"
-                />
-              )}
+    <>
+      <AppHeaderSlot>
+        <div className="rec-filter-bar">
+          <div className="rec-filter-group">
+            <span className="rec-filter-label">
+              <Calendar aria-hidden="true" />
+              <span>Period</span>
+            </span>
+            <div className="dash-period-pills" role="group" aria-label="Dashboard period filter">
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setFilterType(opt.value)}
+                  aria-pressed={filterType === opt.value}
+                  className={`dash-period-btn ${filterType === opt.value ? 'dash-period-btn--active' : ''}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
+            {filterType === 'month' && (
+              <input
+                type="month"
+                value={monthValue}
+                onChange={(e) => setMonthValue(e.target.value)}
+                className="rec-month-input"
+                aria-label="Select month"
+              />
+            )}
           </div>
-        </header>
+        </div>
+      </AppHeaderSlot>
 
-        {error && (
-          <div className="cust-error-banner dash-error-banner" role="alert">
-            {error}
-          </div>
-        )}
+      <div className="cust-page rec-page">
+        <div className="cust-inner">
+          {error && (
+            <div className="cust-error-banner dash-error-banner" role="alert">
+              {error}
+            </div>
+          )}
 
         {/* Financial & Operations Overview Summary Card */}
         <section className="cust-card rec-section-card" aria-labelledby="dashOverviewTitle">
@@ -1030,7 +1031,8 @@ export const DashboardPage: React.FC = () => {
             </div>
           </form>
         </Modal>
+        </div>
       </div>
-    </div>
+    </>
   );
 };

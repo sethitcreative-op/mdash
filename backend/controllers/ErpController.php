@@ -75,6 +75,9 @@ class ErpController extends BaseController
                         self::jsonSuccess(ErpService::listVendors($conn, (string)($_GET['q'] ?? '')));
                     case 'products':
                         self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));
+                    case 'inventory_items':
+                        RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
+                        self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));
                     case 'sales_orders':
                         self::jsonSuccess(ErpService::listSalesOrders($conn, (string)($_GET['q'] ?? ''), (string)($_GET['status'] ?? 'All')));
                     case 'sales_order_detail':
@@ -145,6 +148,9 @@ class ErpController extends BaseController
                 case 'save_product':
                     RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                     self::jsonSuccess(ErpService::saveProduct($conn, $input), 'Product added.');
+                case 'save_inventory_item':
+                    RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
+                    self::jsonSuccess(ErpService::saveInventoryItem($conn, $input), 'Inventory item saved.');
                 case 'save_sales_order':
                     self::jsonSuccess(ErpService::saveSalesOrder($conn, $input, $role), 'Sales order saved.');
                 case 'submit_sales_order':
