@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -16,6 +16,7 @@ import {
   Landmark,
   Lock,
   MessageSquare,
+  MoreHorizontal,
   Pencil,
   Plus,
   Search,
@@ -44,17 +45,23 @@ import './payment.css';
 
 interface ColumnFilters {
   customer: string;
+  id: string;
   mop: string;
   bank: string;
   account: string;
+  address: string;
+  processedBy: string;
   status: string;
 }
 
 const EMPTY_COL_FILTERS: ColumnFilters = {
   customer: '',
+  id: '',
   mop: '',
   bank: '',
   account: '',
+  address: '',
+  processedBy: '',
   status: '',
 };
 
@@ -98,9 +105,18 @@ function PaymentsPageInner({
 }) {
   const { user } = useAuth();
   const { notify } = useToast();
+  const [searchParams] = useSearchParams();
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => searchParams.get('q') || '');
+
+  useEffect(() => {
+    const qp = searchParams.get('q') || '';
+    if (qp) {
+      setPage(1);
+      setQ(qp);
+    }
+  }, [searchParams]);
   const [status, setStatus] = useState('All');
   const [mop, setMop] = useState('All');
   const [page, setPage] = useState(1);
@@ -178,6 +194,26 @@ function PaymentsPageInner({
     last4: string;
   } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-pay-menu]')) {
+        setOpenMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuId]);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -404,9 +440,12 @@ function PaymentsPageInner({
 
   const hasColFilters = Boolean(
     colFilters.customer.trim() ||
+    colFilters.id.trim() ||
     colFilters.mop.trim() ||
     colFilters.bank.trim() ||
     colFilters.account.trim() ||
+    colFilters.address.trim() ||
+    colFilters.processedBy.trim() ||
     colFilters.status.trim()
   );
 
@@ -416,15 +455,22 @@ function PaymentsPageInner({
   const visibleRows = useMemo(() => {
     if (!hasColFilters) return rows;
     const fCust = colFilters.customer.trim().toLowerCase();
+    const fId = colFilters.id.trim().toLowerCase();
     const fMop = colFilters.mop.trim().toLowerCase();
     const fBank = colFilters.bank.trim().toLowerCase();
     const fAcc = colFilters.account.trim().toLowerCase();
+    const fAddr = colFilters.address.trim().toLowerCase();
+    const fProc = colFilters.processedBy.trim().toLowerCase();
     const fStat = colFilters.status.trim().toLowerCase();
 
     return rows.filter((p) => {
       if (fCust) {
-        const hay = `${p.customer_name || ''} ${p.customer_no || ''}`.toLowerCase();
+        const hay = `${p.customer_name || ''} ${p.customer_email || ''}`.toLowerCase();
         if (!hay.includes(fCust)) return false;
+      }
+      if (fId) {
+        const hay = `${p.customer_no || ''} ${p.customer_id || ''}`.toLowerCase();
+        if (!hay.includes(fId)) return false;
       }
       if (fMop) {
         const hay = `${p.customer_mop || ''} ${p.payment_terms || ''}`.toLowerCase();
@@ -437,6 +483,14 @@ function PaymentsPageInner({
       if (fAcc) {
         const hay = `${p.customer_cc_last4 || ''} ${p.expiration || ''}`.toLowerCase();
         if (!hay.includes(fAcc)) return false;
+      }
+      if (fAddr) {
+        const hay = `${p.cc_billing_address || ''} ${p.bank_billing_address || ''}`.toLowerCase();
+        if (!hay.includes(fAddr)) return false;
+      }
+      if (fProc) {
+        const hay = `${p.processed_by || ''}`.toLowerCase();
+        if (!hay.includes(fProc)) return false;
       }
       if (fStat) {
         const hay = `${p.customer_status || ''}`.toLowerCase();
@@ -508,58 +562,27 @@ function PaymentsPageInner({
 
   return (
     <>
-      {/* Header Slot - Portals buttons to top header */}
+      {/* Header Slot - Compact vault security controls */}
       {canModify && (
         <AppHeaderSlot>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                await ensureCustomersList(false);
-                setImportOpen(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
-            >
-              <Upload className="w-3.5 h-3.5" /> Import CC/ACH
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBulkStep(1);
-                setBulkOtp('');
-                setBulkLoginPwd('');
-                setBulkNewPwd('');
-                setBulkOpen(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" /> Set All Passwords
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await ensureCustomersList(true);
-                setAddOpen(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Payment Method
-            </button>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={openChangeCode}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              className="cust-btn cust-btn--secondary cust-btn--sm"
               title="Change your personal Payment Security Code"
             >
-              <KeyRound className="w-3.5 h-3.5" /> Security Code
+              <KeyRound />
+              <span>Security Code</span>
             </button>
             <button
               type="button"
               onClick={lockVault}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              className="cust-btn cust-btn--amber cust-btn--sm"
               title="Lock Payment Vault"
             >
-              <Lock className="w-3.5 h-3.5" /> Lock
+              <Lock />
+              <span>Lock Vault</span>
             </button>
           </div>
         </AppHeaderSlot>
@@ -575,6 +598,46 @@ function PaymentsPageInner({
                 AES-256-GCM encrypted cards/ACH with audited reveal &amp; role permissions
               </p>
             </div>
+            {canModify && (
+              <div className="cust-header__actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkStep(1);
+                    setBulkOtp('');
+                    setBulkLoginPwd('');
+                    setBulkNewPwd('');
+                    setBulkOpen(true);
+                  }}
+                  className="cust-btn cust-btn--secondary"
+                >
+                  <ShieldAlert />
+                  <span>Set All Passwords</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await ensureCustomersList(false);
+                    setImportOpen(true);
+                  }}
+                  className="cust-btn cust-btn--export"
+                >
+                  <Upload />
+                  <span>Import CC/ACH</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await ensureCustomersList(true);
+                    setAddOpen(true);
+                  }}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Plus />
+                  <span>Add Payment Method</span>
+                </button>
+              </div>
+            )}
           </header>
 
         {/* Gradient Summary Stat Tiles */}
@@ -627,7 +690,7 @@ function PaymentsPageInner({
         </section>
 
         {/* Payment Methods Directory Card */}
-        <section className="cust-card pay-table-card" aria-labelledby="payMethodsTitle">
+        <section className="cust-card cust-card--visible pay-table-card" aria-labelledby="payMethodsTitle">
           <div className="cust-card-head">
             <div className="cust-card-head__left">
               <span className="cust-card-icon cust-card-icon--amber" aria-hidden="true">
@@ -747,8 +810,8 @@ function PaymentsPageInner({
                       className="cust-col-filter"
                       placeholder="Filter ID..."
                       aria-label="Filter customer ID column on page"
-                      value={colFilters.customer}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, customer: e.target.value }))}
+                      value={colFilters.id}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, id: e.target.value }))}
                     />
                   </th>
                   <th>
@@ -787,18 +850,18 @@ function PaymentsPageInner({
                       className="cust-col-filter"
                       placeholder="Filter address..."
                       aria-label="Filter billing address column on page"
-                      value={colFilters.bank}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
+                      value={colFilters.address}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, address: e.target.value }))}
                     />
                   </th>
                   <th>
                     <input
                       type="text"
                       className="cust-col-filter"
-                      placeholder="Filter..."
+                      placeholder="Filter processor..."
                       aria-label="Filter processed by column on page"
-                      value={colFilters.bank}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
+                      value={colFilters.processedBy}
+                      onChange={(e) => setColFilters((prev) => ({ ...prev, processedBy: e.target.value }))}
                     />
                   </th>
                   <th>
@@ -949,52 +1012,18 @@ function PaymentsPageInner({
 
                         <td className="cust-right whitespace-nowrap">
                           <div className="cust-row-actions">
-                            <Link
-                              to={`/payments/customer/${p.customer_id}`}
-                              className="cust-icon-btn"
-                              title="Customer Payment Page"
-                              aria-label={`Open customer payment page for ${p.customer_name}`}
-                            >
-                              <Building2 />
-                            </Link>
                             {canModify && (
                               <>
                                 <button
                                   type="button"
                                   onClick={() => setManualAuthTarget({ customerId: p.customer_id, payId: p.pay_id })}
-                                  className="cust-icon-btn cust-icon-btn--primary"
+                                  className="pay-charge-btn"
                                   title="Manual Authorization & Receipt Email"
                                   aria-label={`Manual authorization for ${p.customer_name}`}
                                 >
-                                  <Send />
+                                  <Send aria-hidden="true" />
+                                  <span>Charge</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setHistoryTarget({
-                                      customerId: p.customer_id,
-                                      customerName: p.customer_name,
-                                      customerEmail: p.customer_email || '',
-                                      payId: p.pay_id,
-                                      last4: p.customer_cc_last4 || '',
-                                    })
-                                  }
-                                  className="cust-icon-btn"
-                                  title="Detailed Charge History & Logs"
-                                  aria-label={`Charge history for ${p.customer_name}`}
-                                >
-                                  <History />
-                                </button>
-                                <a
-                                  href={paymentService.exportAuthFormUrl(p.pay_id)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="cust-icon-btn"
-                                  title="Export CC/ACH Authorization Form PDF"
-                                  aria-label={`Export authorization form for ${p.customer_name}`}
-                                >
-                                  <FileDown />
-                                </a>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1033,26 +1062,95 @@ function PaymentsPageInner({
                                 </button>
                               </>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => openNotes(p)}
-                              className="cust-icon-btn cust-icon-btn--teal"
-                              title="Payment notes"
-                              aria-label={`View notes for ${p.customer_name}`}
-                            >
-                              <MessageSquare />
-                            </button>
-                            {canModify && (
+
+                            <div className="pay-more-wrap" data-pay-menu>
                               <button
                                 type="button"
-                                onClick={() => handleDeletePayment(p)}
-                                className="cust-icon-btn cust-icon-btn--danger"
-                                title="Delete payment method"
-                                aria-label={`Delete payment method for ${p.customer_name}`}
+                                onClick={() => setOpenMenuId((prev) => (prev === p.pay_id ? null : p.pay_id))}
+                                className="cust-icon-btn"
+                                title="More actions"
+                                aria-label={`More actions for ${p.customer_name}`}
+                                aria-expanded={openMenuId === p.pay_id}
+                                aria-haspopup="menu"
                               >
-                                <Trash2 />
+                                <MoreHorizontal />
                               </button>
-                            )}
+                              {openMenuId === p.pay_id && (
+                                <div className="pay-action-menu" role="menu">
+                                  <Link
+                                    to={`/payments/customer/${p.customer_id}`}
+                                    role="menuitem"
+                                    onClick={() => setOpenMenuId(null)}
+                                    className="pay-action-item"
+                                  >
+                                    <Building2 />
+                                    <span>Customer Payment Page</span>
+                                  </Link>
+                                  {canModify && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenMenuId(null);
+                                          setHistoryTarget({
+                                            customerId: p.customer_id,
+                                            customerName: p.customer_name,
+                                            customerEmail: p.customer_email || '',
+                                            payId: p.pay_id,
+                                            last4: p.customer_cc_last4 || '',
+                                          });
+                                        }}
+                                        className="pay-action-item"
+                                      >
+                                        <History />
+                                        <span>Charge History &amp; Logs</span>
+                                      </button>
+                                      <a
+                                        href={paymentService.exportAuthFormUrl(p.pay_id)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        role="menuitem"
+                                        onClick={() => setOpenMenuId(null)}
+                                        className="pay-action-item"
+                                      >
+                                        <FileDown />
+                                        <span>Export Auth Form PDF</span>
+                                      </a>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      openNotes(p);
+                                    }}
+                                    className="pay-action-item"
+                                  >
+                                    <MessageSquare />
+                                    <span>Payment Notes</span>
+                                  </button>
+                                  {canModify && (
+                                    <>
+                                      <div className="pay-action-divider" />
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenMenuId(null);
+                                          handleDeletePayment(p);
+                                        }}
+                                        className="pay-action-item pay-action-item--danger"
+                                      >
+                                        <Trash2 />
+                                        <span>Delete Method</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </td>
                       </tr>

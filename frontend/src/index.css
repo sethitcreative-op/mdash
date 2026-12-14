@@ -1510,8 +1510,62 @@ textarea.cust-input {
   background: linear-gradient(135deg, #34D399 0%, #0EA5A4 100%);
 }
 
-.cust-icon-btn--indigo:hover:not(:disabled) {
+.cust-icon-btn--indigo:hover:not(:disabled),
+.cust-icon-btn--primary:hover:not(:disabled) {
   background: linear-gradient(135deg, #818CF8 0%, #6366F1 100%);
+}
+
+.cust-icon-btn--primary {
+  background: rgba(99, 102, 241, 0.10);
+  border-color: rgba(99, 102, 241, 0.28);
+  color: #4F46E5;
+}
+
+.dark .cust-icon-btn--primary {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(129, 140, 248, 0.34);
+  color: #A5B4FC;
+}
+
+/* Shared password input + eye toggle (works inside modals and standalone security gates) */
+.usr-pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.usr-pw-wrap input {
+  padding-right: 40px;
+}
+
+.usr-pw-eye {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.usr-pw-eye:hover {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.dark .usr-pw-eye {
+  color: #94a3b8;
+}
+
+.dark .usr-pw-eye:hover {
+  background: rgba(124, 92, 255, 0.22);
+  color: #c7d2fe;
 }
 
 .cust-icon-btn:disabled {

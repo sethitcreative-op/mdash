@@ -30,7 +30,6 @@ import {
   Wallet,
   Pencil,
   Eye,
-  Sparkles,
   Paperclip,
   FilePlus2,
   FileText,
@@ -1479,101 +1478,37 @@ export const OneUpErpPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Quick Action Section with Sliders */}
+            {/* Unified ERP Modules & Quick Actions Card */}
             <section className="cust-card">
               <div className="cust-card-head">
                 <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--teal"><Sparkles /></span>
+                  <span className="cust-card-icon cust-card-icon--pink"><LayoutGrid /></span>
                   <div>
-                    <h2 className="cust-card-title">Quick Actions</h2>
-                    <p className="cust-card-sub">Fast access to common ERP operations</p>
+                    <h2 className="cust-card-title">ERP Modules &amp; Quick Actions</h2>
+                    <p className="cust-card-sub">Open a core ERP workspace or jump straight to creating a record</p>
                   </div>
                 </div>
-              </div>
-
-              <div className="cust-card-body">
-                {/* Quick Action Cards */}
-                <div className="erp-quick-actions-grid">
-                  <button
-                    type="button"
-                    onClick={() => setCustModal({ open: true, id: 0 })}
-                    className="erp-quick-action-card erp-quick-action-card--green"
-                  >
-                    <span className="erp-quick-action-icon"><Plus /></span>
-                    <div className="erp-quick-action-content">
-                      <span className="erp-quick-action-title">New Customer / Lead</span>
-                      <span className="erp-quick-action-desc">Add a new customer or lead account</span>
-                    </div>
-                  </button>
-
-                  {canEditQuotes && (
-                    <button
-                      type="button"
-                      onClick={() => openNewQuote()}
-                      className="erp-quick-action-card erp-quick-action-card--teal"
-                    >
-                      <span className="erp-quick-action-icon"><Plus /></span>
-                      <div className="erp-quick-action-content">
-                        <span className="erp-quick-action-title">New Quote</span>
-                        <span className="erp-quick-action-desc">Create a customer quotation</span>
-                      </div>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => openNewSalesOrder()}
-                    className="erp-quick-action-card erp-quick-action-card--blue"
-                  >
-                    <span className="erp-quick-action-icon"><Plus /></span>
-                    <div className="erp-quick-action-content">
-                      <span className="erp-quick-action-title">New Sales Order</span>
-                      <span className="erp-quick-action-desc">Create &amp; submit a sales order</span>
-                    </div>
-                  </button>
-
+                <div className="cust-card-head__right">
                   {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => openNewPurchaseOrder()}
-                      className="erp-quick-action-card erp-quick-action-card--amber"
-                    >
-                      <span className="erp-quick-action-icon"><Plus /></span>
-                      <div className="erp-quick-action-content">
-                        <span className="erp-quick-action-title">New Purchase Order</span>
-                        <span className="erp-quick-action-desc">Create a purchase order</span>
-                      </div>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setVndModal({ open: true, vendor: null })}
+                        className="cust-btn cust-btn--secondary cust-btn--sm"
+                      >
+                        <Plus />
+                        <span>New Vendor</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProdModalOpen(true)}
+                        className="cust-btn cust-btn--secondary cust-btn--sm"
+                      >
+                        <Plus />
+                        <span>New Product</span>
+                      </button>
+                    </>
                   )}
-
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setVndModal({ open: true, vendor: null })}
-                      className="erp-quick-action-card erp-quick-action-card--teal"
-                    >
-                      <span className="erp-quick-action-icon"><Plus /></span>
-                      <div className="erp-quick-action-content">
-                        <span className="erp-quick-action-title">New Vendor</span>
-                        <span className="erp-quick-action-desc">Add a new vendor</span>
-                      </div>
-                    </button>
-                  )}
-
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setProdModalOpen(true)}
-                      className="erp-quick-action-card erp-quick-action-card--violet"
-                    >
-                      <span className="erp-quick-action-icon"><Plus /></span>
-                      <div className="erp-quick-action-content">
-                        <span className="erp-quick-action-title">New Product</span>
-                        <span className="erp-quick-action-desc">Add a new product to catalog</span>
-                      </div>
-                    </button>
-                  )}
-
                   {canConvert && (
                     <button
                       type="button"
@@ -1581,179 +1516,203 @@ export const OneUpErpPage: React.FC = () => {
                         loadCustomers('', 'All');
                         setConvertModalOpen(true);
                       }}
-                      className="erp-quick-action-card erp-quick-action-card--rose"
+                      className="cust-btn cust-btn--secondary cust-btn--sm"
                     >
-                      <span className="erp-quick-action-icon"><RefreshCw /></span>
-                      <div className="erp-quick-action-content">
-                        <span className="erp-quick-action-title">Convert SO to Invoice</span>
-                        <span className="erp-quick-action-desc">Convert verified SO to invoice</span>
-                      </div>
+                      <RefreshCw />
+                      <span>Convert SO</span>
                     </button>
                   )}
-                </div>
-              </div>
-            </section>
-
-            {/* Colored App Tiles Card */}
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--pink"><LayoutGrid /></span>
-                  <div>
-                    <h2 className="cust-card-title">Apps &amp; Modules</h2>
-                    <p className="cust-card-sub">Open a core ERP workspace module or jump to reporting trackers</p>
-                  </div>
-                </div>
-                <div className="cust-card-head__right">
-                  <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '6 Apps' : '4 Apps'}</span>
+                  <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '9 Modules' : '5 Modules'}</span>
                 </div>
               </div>
 
               <div className="cust-card-body">
                 <div className="erp-apps-grid">
-                  <button
-                    type="button"
-                    onClick={() => setView('customers')}
-                    className="erp-app-tile erp-app-tile--green"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><MessageSquare /></span>
-                      <span className="erp-app-tile__badge">{summary?.customers_count ?? 0}</span>
-                    </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Opportunities</h3>
-                      <p className="erp-app-tile__desc">Leads, pharmacies &amp; customer profiles</p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setView('quotes')}
-                    className="erp-app-tile erp-app-tile--teal"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><FileText /></span>
-                      <span className="erp-app-tile__badge">{summary?.open_quotes_count ?? 0}</span>
-                    </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Quotes</h3>
-                      <p className="erp-app-tile__desc">
-                        {canEditQuotes ? 'Create, edit & convert customer quotes' : 'Read-only customer price quotes'}
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setView('sales_orders')}
-                    className="erp-app-tile erp-app-tile--teal"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><FileSpreadsheet /></span>
-                      <span className="erp-app-tile__badge">{summary?.open_so_count ?? 0}</span>
-                    </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Sales Orders</h3>
-                      <p className="erp-app-tile__desc">Sales orders, verification &amp; PDF export</p>
-                    </div>
-                  </button>
-
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setView('purchase_orders')}
-                      className="erp-app-tile erp-app-tile--sky"
-                    >
+                  <div className="erp-app-tile erp-app-tile--green">
+                    <button type="button" onClick={() => setView('customers')} className="erp-app-tile__main">
                       <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><Receipt /></span>
-                        <span className="erp-app-tile__badge">{summary?.open_po_count ?? 0}</span>
+                        <span className="erp-app-tile__icon"><MessageSquare /></span>
+                        <span className="erp-app-tile__badge">{summary?.customers_count ?? 0}</span>
                       </div>
                       <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Purchasing</h3>
-                        <p className="erp-app-tile__desc">Vendor purchase orders &amp; zone pricing</p>
+                        <h3 className="erp-app-tile__title">Opportunities</h3>
+                        <p className="erp-app-tile__desc">Leads, pharmacies &amp; customer profiles</p>
                       </div>
                     </button>
+                    <div className="erp-app-tile__footer">
+                      <span className="erp-app-tile__open">Open directory →</span>
+                      <button
+                        type="button"
+                        onClick={() => setCustModal({ open: true, id: 0 })}
+                        className="erp-app-tile__quick"
+                      >
+                        <Plus /> New Customer
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="erp-app-tile erp-app-tile--teal">
+                    <button type="button" onClick={() => setView('quotes')} className="erp-app-tile__main">
+                      <div className="erp-app-tile__top">
+                        <span className="erp-app-tile__icon"><FileText /></span>
+                        <span className="erp-app-tile__badge">{summary?.open_quotes_count ?? 0}</span>
+                      </div>
+                      <div className="erp-app-tile__body">
+                        <h3 className="erp-app-tile__title">Quotes</h3>
+                        <p className="erp-app-tile__desc">
+                          {canEditQuotes ? 'Create, edit & convert customer quotes' : 'Read-only customer price quotes'}
+                        </p>
+                      </div>
+                    </button>
+                    <div className="erp-app-tile__footer">
+                      <span className="erp-app-tile__open">Open quotes →</span>
+                      {canEditQuotes && (
+                        <button type="button" onClick={() => openNewQuote()} className="erp-app-tile__quick">
+                          <Plus /> New Quote
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="erp-app-tile erp-app-tile--sky">
+                    <button type="button" onClick={() => setView('sales_orders')} className="erp-app-tile__main">
+                      <div className="erp-app-tile__top">
+                        <span className="erp-app-tile__icon"><FileSpreadsheet /></span>
+                        <span className="erp-app-tile__badge">{summary?.open_so_count ?? 0}</span>
+                      </div>
+                      <div className="erp-app-tile__body">
+                        <h3 className="erp-app-tile__title">Sales Orders</h3>
+                        <p className="erp-app-tile__desc">Sales orders, verification &amp; PDF export</p>
+                      </div>
+                    </button>
+                    <div className="erp-app-tile__footer">
+                      <span className="erp-app-tile__open">Open orders →</span>
+                      <button type="button" onClick={() => openNewSalesOrder()} className="erp-app-tile__quick">
+                        <Plus /> New SO
+                      </button>
+                    </div>
+                  </div>
+
+                  {canPurchasing && (
+                    <div className="erp-app-tile erp-app-tile--amber">
+                      <button type="button" onClick={() => setView('purchase_orders')} className="erp-app-tile__main">
+                        <div className="erp-app-tile__top">
+                          <span className="erp-app-tile__icon"><Receipt /></span>
+                          <span className="erp-app-tile__badge">{summary?.open_po_count ?? 0}</span>
+                        </div>
+                        <div className="erp-app-tile__body">
+                          <h3 className="erp-app-tile__title">Purchasing</h3>
+                          <p className="erp-app-tile__desc">Vendor purchase orders &amp; zone pricing</p>
+                        </div>
+                      </button>
+                      <div className="erp-app-tile__footer">
+                        <span className="erp-app-tile__open">Open POs →</span>
+                        <button type="button" onClick={() => openNewPurchaseOrder()} className="erp-app-tile__quick">
+                          <Plus /> New PO
+                        </button>
+                      </div>
+                    </div>
                   )}
 
                   {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setView('receiving_notes')}
-                      className="erp-app-tile erp-app-tile--amber"
-                    >
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><Package /></span>
-                        <span className="erp-app-tile__badge">{summary?.pending_rn_count ?? 0}</span>
+                    <div className="erp-app-tile erp-app-tile--amber">
+                      <button type="button" onClick={() => setView('receiving_notes')} className="erp-app-tile__main">
+                        <div className="erp-app-tile__top">
+                          <span className="erp-app-tile__icon"><Package /></span>
+                          <span className="erp-app-tile__badge">{summary?.pending_rn_count ?? 0}</span>
+                        </div>
+                        <div className="erp-app-tile__body">
+                          <h3 className="erp-app-tile__title">Inventory</h3>
+                          <p className="erp-app-tile__desc">Receiving notes &amp; supplier billing</p>
+                        </div>
+                      </button>
+                      <div className="erp-app-tile__footer">
+                        <span className="erp-app-tile__open">Open receiving →</span>
+                        <button type="button" onClick={() => setView('vendors')} className="erp-app-tile__quick">
+                          Vendors
+                        </button>
                       </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Inventory</h3>
-                        <p className="erp-app-tile__desc">Receiving notes &amp; supplier billing</p>
-                      </div>
-                    </button>
+                    </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setView('invoices')}
-                    className="erp-app-tile erp-app-tile--violet"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><PieChart /></span>
-                      <span className="erp-app-tile__badge">{summary?.unpaid_inv_count ?? 0}</span>
+                  <div className="erp-app-tile erp-app-tile--violet">
+                    <button type="button" onClick={() => setView('invoices')} className="erp-app-tile__main">
+                      <div className="erp-app-tile__top">
+                        <span className="erp-app-tile__icon"><PieChart /></span>
+                        <span className="erp-app-tile__badge">{summary?.unpaid_inv_count ?? 0}</span>
+                      </div>
+                      <div className="erp-app-tile__body">
+                        <h3 className="erp-app-tile__title">Accounting</h3>
+                        <p className="erp-app-tile__desc">
+                          {isAgent ? 'Verified customer invoices (read-only)' : 'Customer invoices & SO conversions'}
+                        </p>
+                      </div>
+                    </button>
+                    <div className="erp-app-tile__footer">
+                      <span className="erp-app-tile__open">Open invoices →</span>
+                      {canConvert && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadCustomers('', 'All');
+                            setConvertModalOpen(true);
+                          }}
+                          className="erp-app-tile__quick"
+                        >
+                          <RefreshCw /> Convert SO
+                        </button>
+                      )}
                     </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Accounting</h3>
-                      <p className="erp-app-tile__desc">
-                        {isAgent ? 'Verified customer invoices (read-only)' : 'Customer invoices & SO conversions'}
-                      </p>
-                    </div>
-                  </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => navigate('/aging')}
-                    className="erp-app-tile erp-app-tile--rose"
-                  >
-                    <div className="erp-app-tile__top">
-                      <span className="erp-app-tile__icon"><BookOpen /></span>
+                  <div className="erp-app-tile erp-app-tile--rose">
+                    <button type="button" onClick={() => navigate('/aging')} className="erp-app-tile__main">
+                      <div className="erp-app-tile__top">
+                        <span className="erp-app-tile__icon"><BookOpen /></span>
+                      </div>
+                      <div className="erp-app-tile__body">
+                        <h3 className="erp-app-tile__title">Sales — Aging Report</h3>
+                        <p className="erp-app-tile__desc">Unified AR aging buckets &amp; period close</p>
+                      </div>
+                    </button>
+                    <div className="erp-app-tile__footer">
+                      <span className="erp-app-tile__open">Open Aging Report →</span>
                     </div>
-                    <div className="erp-app-tile__body">
-                      <h3 className="erp-app-tile__title">Sales — Aging Report</h3>
-                      <p className="erp-app-tile__desc">Unified AR aging buckets &amp; period close</p>
-                    </div>
-                  </button>
+                  </div>
 
                   {canAccounting && (
-                    <button
-                      type="button"
-                      onClick={() => setView('payment_breakdown')}
-                      className="erp-app-tile erp-app-tile--teal"
-                    >
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><CreditCard /></span>
+                    <div className="erp-app-tile erp-app-tile--teal">
+                      <button type="button" onClick={() => setView('payment_breakdown')} className="erp-app-tile__main">
+                        <div className="erp-app-tile__top">
+                          <span className="erp-app-tile__icon"><CreditCard /></span>
+                        </div>
+                        <div className="erp-app-tile__body">
+                          <h3 className="erp-app-tile__title">Accounting Reports</h3>
+                          <p className="erp-app-tile__desc">Payment &amp; Income breakdowns, P&amp;L, Cash Flow &amp; Balance Sheet</p>
+                        </div>
+                      </button>
+                      <div className="erp-app-tile__footer">
+                        <span className="erp-app-tile__open">Open financial reports →</span>
                       </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Accounting Reports</h3>
-                        <p className="erp-app-tile__desc">Payment &amp; Income breakdowns, P&amp;L, Cash Flow &amp; Balance Sheet</p>
-                      </div>
-                    </button>
+                    </div>
                   )}
 
                   {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => setView('payable_report')}
-                      className="erp-app-tile erp-app-tile--amber"
-                    >
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><DollarSign /></span>
-                        <span className="erp-app-tile__badge">{summary?.unpaid_payables_count ?? 0}</span>
+                    <div className="erp-app-tile erp-app-tile--violet">
+                      <button type="button" onClick={() => setView('payable_report')} className="erp-app-tile__main">
+                        <div className="erp-app-tile__top">
+                          <span className="erp-app-tile__icon"><DollarSign /></span>
+                          <span className="erp-app-tile__badge">{summary?.unpaid_payables_count ?? 0}</span>
+                        </div>
+                        <div className="erp-app-tile__body">
+                          <h3 className="erp-app-tile__title">Purchasing — Payable Report</h3>
+                          <p className="erp-app-tile__desc">Vendor bills, due dates, AP aging &amp; paid status</p>
+                        </div>
+                      </button>
+                      <div className="erp-app-tile__footer">
+                        <span className="erp-app-tile__open">Open payable report →</span>
                       </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Purchasing — Payable Report</h3>
-                        <p className="erp-app-tile__desc">Vendor bills, due dates, AP aging &amp; paid status</p>
-                      </div>
-                    </button>
+                    </div>
                   )}
                 </div>
               </div>

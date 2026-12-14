@@ -496,6 +496,16 @@ export const CustomersPage: React.FC = () => {
                           >
                             <Eye />
                           </button>
+                          {canDelete && (
+                            <Link
+                              to={`/payments/customer/${c.customer_id}`}
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="Customer Payment Vault"
+                              aria-label={`Open payment page for ${c.customer_name}`}
+                            >
+                              <CreditCard />
+                            </Link>
+                          )}
                           <button
                             type="button"
                             onClick={() => setEditModal({ open: true, id: c.customer_id })}

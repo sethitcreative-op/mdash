@@ -1206,13 +1206,6 @@
     flex-shrink: 0;
 }
 
-@media (min-width: 1024px) {
-    .ar-page .ar-header__actions,
-    .ar-page .ar-period-bar {
-        display: none;
-    }
-}
-
 @media (max-width: 1640px) {
     .ar-topbar__period {
         gap: 8px;

@@ -493,16 +493,12 @@ export const AgingReportPage: React.FC = () => {
   return (
     <div className="cust-page ar-page">
       <AppHeaderSlot>
-        <div className="cust-scope ar-page ar-header-topbar-wrap hidden lg:flex items-center">
+        <div className="cust-scope ar-page ar-header-topbar-wrap flex items-center">
           <div className="ar-topbar">
-            <div className="ar-topbar__left erp-scroll-thin" aria-label="Monthly Period Controls">
+            <div className="ar-topbar__left erp-scroll-thin" aria-label="Monthly Period Switcher">
               <div className="ar-topbar__period">
                 {renderPeriodControls()}
-                {renderPeriodMeta()}
               </div>
-            </div>
-            <div className="ar-topbar__right">
-              {renderHeaderActions(true)}
             </div>
           </div>
         </div>
@@ -524,9 +520,8 @@ export const AgingReportPage: React.FC = () => {
           </div>
         </header>
 
-        {/* Mobile/Tablet Fallback Monthly Period Bar */}
-        <section className="ar-period-bar" aria-label="Monthly Period Controls">
-          {renderPeriodControls()}
+        {/* Period Status & Lock Bar */}
+        <section className="ar-period-bar" aria-label="Period status and controls">
           {renderPeriodMeta()}
         </section>
 
@@ -586,7 +581,7 @@ export const AgingReportPage: React.FC = () => {
                   title="View Summary Report PDF"
                 >
                   <FileText className="ar-pdf-icon" />
-                  <span>Summary PDF</span>
+                  <span>View PDF</span>
                 </a>
                 <a
                   href={agingService.summaryPdfUrl(month, 'download')}

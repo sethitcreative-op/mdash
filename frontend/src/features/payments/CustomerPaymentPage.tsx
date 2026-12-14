@@ -15,6 +15,7 @@ import {
   Mail,
   MapPin,
   MessageSquare,
+  MoreHorizontal,
   Pencil,
   Phone,
   Plus,
@@ -105,6 +106,28 @@ function CustomerPaymentPageInner({
 
   // Import modal
   const [importOpen, setImportOpen] = useState(false);
+
+  // Row overflow action menu
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-pay-menu]')) {
+        setOpenMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuId]);
 
   const loadCustomersList = useCallback(async () => {
     try {
@@ -343,119 +366,140 @@ function CustomerPaymentPageInner({
   const openInvoices = profile?.open_invoices || [];
 
   return (
-    <div className="pay-page">
+    <>
       {canModify && (
         <AppHeaderSlot>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/payments"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> All Payments
+          <div className="flex items-center gap-2">
+            <Link to="/payments" className="cust-btn cust-btn--secondary cust-btn--sm">
+              <ArrowLeft />
+              <span>All Payments</span>
             </Link>
             <button
               type="button"
-              onClick={() => setImportOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
-            >
-              <Upload className="w-3.5 h-3.5" /> Import CC/ACH
-            </button>
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Payment Method
-            </button>
-            <button
-              type="button"
               onClick={openChangeCode}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              className="cust-btn cust-btn--secondary cust-btn--sm"
               title="Change your personal Payment Security Code"
             >
-              <KeyRound className="w-3.5 h-3.5" /> Security Code
+              <KeyRound />
+              <span>Security Code</span>
             </button>
             <button
               type="button"
               onClick={lockVault}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+              className="cust-btn cust-btn--amber cust-btn--sm"
               title="Lock Payment Vault"
             >
-              <Lock className="w-3.5 h-3.5" /> Lock
+              <Lock />
+              <span>Lock</span>
             </button>
           </div>
         </AppHeaderSlot>
       )}
 
-      {/* Pharmacy Selector & Header Banner */}
-      <div className="cust-panel mb-5">
-        <div className="p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex items-start gap-4 min-w-0">
-            <span className="cust-avatar cust-avatar--0 w-12 h-12 text-base shrink-0">
-              {getInitials(cust?.customer_name || '')}
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-extrabold text-slate-900 dark:text-white truncate">
-                  {loading ? 'Loading customer…' : cust?.customer_name || `Customer #${custId}`}
-                </h2>
-                {cust?.customer_no && (
-                  <span className="cust-badge cust-badge--terms">#{cust.customer_no}</span>
-                )}
-                {cust?.pharmacy_status && <StatusBadge status={cust.pharmacy_status} />}
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <span className="inline-flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-brand-500" />
-                  <strong>Registered Email:</strong>{' '}
-                  {cust?.customer_email ? (
-                    <span className="text-emerald-700 dark:text-emerald-300 font-semibold">{cust.customer_email}</span>
-                  ) : (
-                    <span className="text-amber-600 dark:text-amber-400">No email on file</span>
-                  )}
-                </span>
-                {cust?.customer_phone && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-slate-400" />
-                    {cust.customer_phone}
-                  </span>
-                )}
-                {(cust?.billing_address || cust?.shipping_address) && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    {cust.billing_address || cust.shipping_address}
-                  </span>
-                )}
-              </div>
+      <div className="cust-page pay-page">
+        <div className="cust-inner">
+          <header className="cust-header">
+            <div className="cust-header__titles">
+              <span className="cust-kicker">Payments / Customer Vault</span>
+              <h1 className="cust-title">
+                {loading ? 'Customer Payment Profile' : cust?.customer_name || `Customer #${custId}`}
+              </h1>
+              <p className="cust-subtitle">
+                Saved CC &amp; ACH billing methods, manual authorizations, and audited charge history
+              </p>
             </div>
-          </div>
+            {canModify && (
+              <div className="cust-header__actions">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="cust-btn cust-btn--export"
+                >
+                  <Upload />
+                  <span>Import CC/ACH</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Plus />
+                  <span>Add Payment Method</span>
+                </button>
+              </div>
+            )}
+          </header>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="min-w-[240px]">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                Switch Pharmacy
-              </label>
-              <select
-                value={custId || ''}
-                onChange={(e) => {
-                  const nextId = Number(e.target.value || 0);
-                  if (nextId > 0) navigate(`/payments/customer/${nextId}`);
-                }}
-                className="cust-select w-full"
-              >
-                {customers.length === 0 && cust && (
-                  <option value={cust.customer_id}>{cust.customer_name}</option>
-                )}
-                {customers.map((c) => (
-                  <option key={c.customer_id} value={c.customer_id}>
-                    {c.customer_name} {c.customer_no ? `(#${c.customer_no})` : ''}
-                  </option>
-                ))}
-              </select>
+          {/* Pharmacy Selector & Header Banner */}
+          <section className="cust-card pay-cust-banner">
+            <div className="p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="flex items-start gap-4 min-w-0">
+                <span className="cust-avatar cust-avatar--0 w-12 h-12 text-base shrink-0">
+                  {getInitials(cust?.customer_name || '')}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-extrabold text-slate-900 dark:text-white truncate">
+                      {loading ? 'Loading customer…' : cust?.customer_name || `Customer #${custId}`}
+                    </h2>
+                    {cust?.customer_no && (
+                      <span className="pay-terms-chip">#{cust.customer_no}</span>
+                    )}
+                    {cust?.pharmacy_status && <StatusBadge status={cust.pharmacy_status} />}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-brand-500" />
+                      <strong>Registered Email:</strong>{' '}
+                      {cust?.customer_email ? (
+                        <span className="text-emerald-700 dark:text-emerald-300 font-semibold">{cust.customer_email}</span>
+                      ) : (
+                        <span className="text-amber-600 dark:text-amber-400">No email on file</span>
+                      )}
+                    </span>
+                    {cust?.customer_phone && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-slate-400" />
+                        {cust.customer_phone}
+                      </span>
+                    )}
+                    {(cust?.billing_address || cust?.shipping_address) && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                        {cust.billing_address || cust.shipping_address}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="min-w-[240px]">
+                  <label htmlFor="pay-switch-pharmacy" className="cust-label">
+                    Switch Pharmacy
+                  </label>
+                  <select
+                    id="pay-switch-pharmacy"
+                    value={custId || ''}
+                    onChange={(e) => {
+                      const nextId = Number(e.target.value || 0);
+                      if (nextId > 0) navigate(`/payments/customer/${nextId}`);
+                    }}
+                    className="cust-select w-full"
+                  >
+                    {customers.length === 0 && cust && (
+                      <option value={cust.customer_id}>{cust.customer_name}</option>
+                    )}
+                    {customers.map((c) => (
+                      <option key={c.customer_id} value={c.customer_id}>
+                        {c.customer_name} {c.customer_no ? `(#${c.customer_no})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      </div>
+          </section>
 
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
@@ -517,41 +561,40 @@ function CustomerPaymentPageInner({
       </div>
 
       {/* Tabs */}
-      <div className="cust-panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-1">
+      <section className="cust-card cust-card--visible">
+        <div className="pay-cust-tabs-bar">
+          <div className="cust-tabs" role="tablist" aria-label="Customer payment workspace">
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === 'methods'}
               onClick={() => setTab('methods')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
-                tab === 'methods'
-                  ? 'border-brand-600 text-brand-600 dark:text-brand-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-200'
-              }`}
+              className={`cust-tab ${tab === 'methods' ? 'cust-tab--active' : ''}`}
             >
-              <CreditCard className="w-3.5 h-3.5" /> Saved CC / ACH ({payments.length})
+              <CreditCard />
+              <span>Saved CC / ACH</span>
+              <span className="cust-tab__count">{payments.length}</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === 'manual_auth'}
               onClick={() => setTab('manual_auth')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
-                tab === 'manual_auth'
-                  ? 'border-brand-600 text-brand-600 dark:text-brand-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-200'
-              }`}
+              className={`cust-tab ${tab === 'manual_auth' ? 'cust-tab--active' : ''}`}
             >
-              <Send className="w-3.5 h-3.5" /> Manual Authorization ({openInvoices.length} Open)
+              <Send />
+              <span>Manual Authorization</span>
+              <span className="cust-tab__count">{openInvoices.length}</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === 'history'}
               onClick={() => setTab('history')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
-                tab === 'history'
-                  ? 'border-brand-600 text-brand-600 dark:text-brand-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-200'
-              }`}
+              className={`cust-tab ${tab === 'history' ? 'cust-tab--active' : ''}`}
             >
-              <History className="w-3.5 h-3.5" /> Charge History & Audit Logs
+              <History />
+              <span>Charge History &amp; Audit Logs</span>
             </button>
           </div>
         </div>
@@ -561,7 +604,7 @@ function CustomerPaymentPageInner({
           <div className="cust-table-scroll erp-scroll-thin">
             <table className="cust-table">
               <thead>
-                <tr>
+                <tr className="cust-col-row">
                   <th>Method</th>
                   <th>Account / Cardholder</th>
                   <th>Last 4 / Bank</th>
@@ -574,19 +617,20 @@ function CustomerPaymentPageInner({
               <tbody>
                 {loading && payments.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
-                      Loading payment methods…
+                    <td colSpan={7} className="cust-empty-cell">
+                      <div className="cust-empty-box">Loading payment methods…</div>
                     </td>
                   </tr>
                 ) : payments.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
-                      No payment methods saved for this pharmacy yet.
+                    <td colSpan={7} className="cust-empty-cell">
+                      <div className="cust-empty-box">No payment methods saved for this pharmacy yet.</div>
                     </td>
                   </tr>
                 ) : (
                   payments.map((p) => {
                     const isAch = p.customer_mop === 'ACH';
+                    const menuOpen = openMenuId === p.pay_id;
                     return (
                       <tr key={p.pay_id}>
                         <td>
@@ -622,7 +666,7 @@ function CustomerPaymentPageInner({
                           {isAch ? p.routing_number || '—' : p.expiration || p.exp_ym || '—'}
                         </td>
                         <td>
-                          <span className="cust-badge cust-badge--terms">{p.payment_terms || '—'}</span>
+                          <span className="pay-terms-chip">{p.payment_terms || '—'}</span>
                         </td>
                         <td>
                           <StatusBadge status={p.customer_status} />
@@ -635,28 +679,12 @@ function CustomerPaymentPageInner({
                                 setSelectedPayIdForAuth(p.pay_id);
                                 setTab('manual_auth');
                               }}
-                              className="cust-icon-btn cust-icon-btn--primary"
+                              className="pay-charge-btn"
                               title="Charge with Manual Authorization"
                             >
-                              <Send />
+                              <Send aria-hidden="true" />
+                              <span>Charge</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setHistoryPay(p)}
-                              className="cust-icon-btn"
-                              title="Card charge history & logs"
-                            >
-                              <History />
-                            </button>
-                            <a
-                              href={paymentService.exportAuthFormUrl(p.pay_id)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="cust-icon-btn"
-                              title="Export CC/ACH Authorization Form PDF"
-                            >
-                              <FileDown />
-                            </a>
                             <button
                               type="button"
                               onClick={() => {
@@ -666,6 +694,7 @@ function CustomerPaymentPageInner({
                               }}
                               className="cust-icon-btn"
                               title="Reveal payment credentials"
+                              aria-label="Reveal payment credentials"
                             >
                               <Eye />
                             </button>
@@ -674,25 +703,75 @@ function CustomerPaymentPageInner({
                               onClick={() => openEditModal(p)}
                               className="cust-icon-btn cust-icon-btn--warning"
                               title="Edit payment method"
+                              aria-label="Edit payment method"
                             >
                               <Pencil />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => openNotes(p)}
-                              className="cust-icon-btn cust-icon-btn--teal"
-                              title="Payment notes"
-                            >
-                              <MessageSquare />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePayment(p)}
-                              className="cust-icon-btn cust-icon-btn--danger"
-                              title="Delete payment method"
-                            >
-                              <Trash2 />
-                            </button>
+                            <div className="pay-more-wrap" data-pay-menu>
+                              <button
+                                type="button"
+                                onClick={() => setOpenMenuId((prev) => (prev === p.pay_id ? null : p.pay_id))}
+                                className="cust-icon-btn"
+                                title="More actions"
+                                aria-label="More payment method actions"
+                                aria-expanded={menuOpen}
+                                aria-haspopup="menu"
+                              >
+                                <MoreHorizontal />
+                              </button>
+                              {menuOpen && (
+                                <div className="pay-action-menu" role="menu">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      setHistoryPay(p);
+                                    }}
+                                    className="pay-action-item"
+                                  >
+                                    <History />
+                                    <span>Charge History &amp; Logs</span>
+                                  </button>
+                                  <a
+                                    href={paymentService.exportAuthFormUrl(p.pay_id)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    role="menuitem"
+                                    onClick={() => setOpenMenuId(null)}
+                                    className="pay-action-item"
+                                  >
+                                    <FileDown />
+                                    <span>Export Auth Form PDF</span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      openNotes(p);
+                                    }}
+                                    className="pay-action-item"
+                                  >
+                                    <MessageSquare />
+                                    <span>Payment Notes</span>
+                                  </button>
+                                  <div className="pay-action-divider" />
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      handleDeletePayment(p);
+                                    }}
+                                    className="pay-action-item pay-action-item--danger"
+                                  >
+                                    <Trash2 />
+                                    <span>Delete Method</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </td>
                       </tr>
@@ -731,7 +810,7 @@ function CustomerPaymentPageInner({
             />
           </div>
         )}
-      </div>
+      </section>
 
       {/* Add / Edit Payment Method Modal (includes Export CC/ACH Form PDF) */}
       <Modal
@@ -761,17 +840,17 @@ function CustomerPaymentPageInner({
           </div>
         }
       >
-        <form id="cust-pay-form" onSubmit={handleSaveMethod} className="pay-modal-form space-y-4">
+        <form id="cust-pay-form" onSubmit={handleSaveMethod} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="cust-field">
-              <label>Method of Payment</label>
+            <div>
+              <label className="cust-label">Method of Payment</label>
               <select value={formMop} onChange={(e) => setFormMop(e.target.value)} className="cust-select w-full">
                 <option value="CREDIT CARD">CREDIT CARD</option>
                 <option value="ACH">ACH</option>
               </select>
             </div>
-            <div className="cust-field">
-              <label>Payment Terms</label>
+            <div>
+              <label className="cust-label">Payment Terms</label>
               <select value={formTerms} onChange={(e) => setFormTerms(e.target.value)} className="cust-select w-full">
                 <option value="CC">CC</option>
                 <option value="ACH">ACH</option>
@@ -783,8 +862,8 @@ function CustomerPaymentPageInner({
                 <option value="PREPAID">PREPAID</option>
               </select>
             </div>
-            <div className="cust-field">
-              <label>Status</label>
+            <div>
+              <label className="cust-label">Status</label>
               <select value={formStatus} onChange={(e) => setFormStatus(e.target.value)} className="cust-select w-full">
                 <option value="AVAILABLE">AVAILABLE</option>
                 <option value="EXPIRED">EXPIRED</option>
@@ -796,8 +875,8 @@ function CustomerPaymentPageInner({
 
           {formMop !== 'ACH' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="cust-field">
-                <label>{editingPay ? 'New Card Number (leave blank to keep)' : 'Card Number *'}</label>
+              <div>
+                <label className="cust-label">{editingPay ? 'New Card Number (leave blank to keep)' : 'Card Number *'}</label>
                 <input
                   type="text"
                   value={formCardNum}
@@ -807,8 +886,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div className="cust-field">
-                <label>Cardholder Name</label>
+              <div>
+                <label className="cust-label">Cardholder Name</label>
                 <input
                   type="text"
                   value={formCardName}
@@ -816,8 +895,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div className="cust-field">
-                <label>Expiration (YYYY-MM)</label>
+              <div>
+                <label className="cust-label">Expiration (YYYY-MM)</label>
                 <input
                   type="month"
                   value={formExp}
@@ -825,8 +904,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div className="cust-field">
-                <label>{editingPay ? 'New CVV (optional)' : 'CVV / CVC *'}</label>
+              <div>
+                <label className="cust-label">{editingPay ? 'New CVV (optional)' : 'CVV / CVC *'}</label>
                 <input
                   type="password"
                   value={formCvv}
@@ -840,8 +919,8 @@ function CustomerPaymentPageInner({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="cust-field">
-                <label>{editingPay ? 'New Account Number (leave blank to keep)' : 'Bank Account Number *'}</label>
+              <div>
+                <label className="cust-label">{editingPay ? 'New Account Number (leave blank to keep)' : 'Bank Account Number *'}</label>
                 <input
                   type="text"
                   value={formCardNum}
@@ -850,8 +929,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div className="cust-field">
-                <label>Routing Number</label>
+              <div>
+                <label className="cust-label">Routing Number</label>
                 <input
                   type="text"
                   value={formRouting}
@@ -859,8 +938,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div className="cust-field">
-                <label>Bank Name</label>
+              <div>
+                <label className="cust-label">Bank Name</label>
                 <input
                   type="text"
                   value={formBankName}
@@ -868,8 +947,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div className="cust-field">
-                <label>Name on Bank Account</label>
+              <div>
+                <label className="cust-label">Name on Bank Account</label>
                 <input
                   type="text"
                   value={formNameOnBank}
@@ -880,8 +959,8 @@ function CustomerPaymentPageInner({
             </div>
           )}
 
-          <div className="cust-field">
-            <label>Billing Address</label>
+          <div>
+            <label className="cust-label">Billing Address</label>
             <input
               type="text"
               value={formBillAddr}
@@ -911,8 +990,8 @@ function CustomerPaymentPageInner({
               <ShieldCheck className="w-4 h-4 shrink-0" />
               Enter the card vault password to decrypt and log access.
             </div>
-            <div className="cust-field">
-              <label>Vault Password</label>
+            <div>
+              <label className="cust-label">Vault Password</label>
               <input
                 type="password"
                 value={revealPwd}
@@ -1046,7 +1125,9 @@ function CustomerPaymentPageInner({
           }}
         />
       )}
-    </div>
+        </div>
+      </div>
+    </>
   );
 }
 

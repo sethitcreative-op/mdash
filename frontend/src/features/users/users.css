@@ -128,46 +128,6 @@
     color: #c7d2fe;
 }
 
-.cust-modal .usr-pw-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.cust-modal .usr-pw-wrap input {
-    padding-right: 40px;
-}
-
-.cust-modal .usr-pw-eye {
-    position: absolute;
-    right: 8px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: #64748b;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.cust-modal .usr-pw-eye:hover {
-    background: #eef2ff;
-    color: #4f46e5;
-}
-
-.dark .cust-modal .usr-pw-eye {
-    color: #94a3b8;
-}
-
-.dark .cust-modal .usr-pw-eye:hover {
-    background: rgba(124, 92, 255, 0.22);
-    color: #c7d2fe;
-}
-
 .cust-modal .usr-helper-text {
     margin-top: 5px;
     font-size: 0.74rem;
