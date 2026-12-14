@@ -1,49 +1,51 @@
 <?php
-require_once __DIR__ . '/../config.php';
-require_once MDASH_BACKEND_ROOT . '/access/SessionBootstrap.php';
+require_once (is_file(dirname(__DIR__) . '/backend/bootstrap/app.php') ? dirname(__DIR__) . '/backend/bootstrap/app.php' : dirname(__DIR__, 2) . '/backend/bootstrap/app.php');
+ini_set('display_errors', 0);
+error_reporting(0);
 
-header('Content-Type: application/json');
+require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
+require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 
-$customerId = (int)($_GET['customer_id'] ?? 0);
-
-if ($customerId <= 0) {
-    echo json_encode(['success' => false, 'message' => 'Invalid customer ID']);
-    exit;
-}
+require_role(['ADMIN', 'ACCOUNTING'], true);
+header('Content-Type: application/json; charset=UTF-8');
 
 try {
-    $conn = getDbConnection();
+    $conn = \Mdash\Database\Connection::getConnection();
+    \Mdash\Services\PaymentService::requirePaymentGateUnlocked($conn);
 
-    $stmt = $conn->prepare("
-        SELECT 
-            pt.date,
-            pt.inv_number,
-            pt.processed_amount,
-            pt.status
-        FROM process_tracker pt
-        WHERE pt.customer_id = ?
-        ORDER BY pt.date DESC, pt.proc_trackerid DESC
-        LIMIT 50
-    ");
+    $customerId = (int)($_GET['customer_id'] ?? 0);
+    $payId      = (int)($_GET['pay_id'] ?? 0);
+    $last4      = (string)($_GET['last4'] ?? '');
+    $q          = (string)($_GET['q'] ?? '');
+    $status     = (string)($_GET['status'] ?? 'All');
+    $startDate  = (string)($_GET['start_date'] ?? '');
+    $endDate    = (string)($_GET['end_date'] ?? '');
 
-    $stmt->bind_param('i', $customerId);
-    $stmt->execute();
-    $result = $stmt->get_result();
-
-    $history = [];
-    while ($row = $result->fetch_assoc()) {
-        $history[] = [
-            'date' => $row['date'] ?? null,
-            'inv_number' => $row['inv_number'] ?? null,
-            'processed_amount' => (float)($row['processed_amount'] ?? 0),
-            'status' => $row['status'] ?? 'PENDING',
-        ];
+    if ($customerId <= 0 && $payId <= 0) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Valid customer_id or pay_id is required.']);
+        exit;
     }
 
-    $stmt->close();
-    $conn->close();
+    $data = \Mdash\Services\PaymentService::getDetailedChargeHistory(
+        $conn,
+        $customerId,
+        $payId,
+        $last4,
+        $q,
+        $status,
+        $startDate,
+        $endDate
+    );
 
-    echo json_encode(['success' => true, 'history' => $history]);
-} catch (Exception $e) {
-    echo json_encode(['success' => false, 'message' => 'Error fetching charge history']);
+    echo json_encode([
+        'success'    => true,
+        'history'    => $data['history'],
+        'audit_logs' => $data['audit_logs'],
+        'summary'    => $data['summary'],
+    ]);
+} catch (\Throwable $e) {
+    error_log('fetch_charge_history error: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'Error fetching charge history.']);
 }

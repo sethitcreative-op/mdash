@@ -106,6 +106,104 @@ class PdfGeneratorService
         return $pdf;
     }
 
+    private static function createMgpLetterPdf(): \FPDF
+    {
+        if (!class_exists('FPDF')) {
+            if (function_exists('mdash_load_vendor_autoload')) {
+                mdash_load_vendor_autoload();
+            }
+            if (!class_exists('FPDF') && defined('MDASH_VENDOR_AUTOLOAD') && is_file(MDASH_VENDOR_AUTOLOAD)) {
+                require_once MDASH_VENDOR_AUTOLOAD;
+            }
+        }
+        if (!class_exists('FPDF')) {
+            throw new \RuntimeException('FPDF library is not available.');
+        }
+
+        return new class('P', 'mm', 'Letter') extends \FPDF {
+            public function startRotation(float $angleDeg, float $cx, float $cy): void
+            {
+                $rad = $angleDeg * M_PI / 180.0;
+                $c = cos($rad);
+                $s = sin($rad);
+                $cxPt = $cx * $this->k;
+                $cyPt = ($this->h - $cy) * $this->k;
+                $this->_out(sprintf(
+                    'q %.5F %.5F %.5F %.5F %.2F %.2F cm 1 0 0 1 %.2F %.2F cm',
+                    $c,
+                    $s,
+                    -$s,
+                    $c,
+                    $cxPt,
+                    $cyPt,
+                    -$cxPt,
+                    -$cyPt
+                ));
+            }
+
+            public function endRotation(): void
+            {
+                $this->_out('Q');
+            }
+
+            public function drawMgpVectorLogo(float $x, float $y, float $w, float $h, string $fontName): void
+            {
+                $k = $this->k;
+                $hp = $this->h;
+                $sx = $w / 170.0;
+                $sy = $h / 130.0;
+                $pt = static fn(float $vx, float $vy): string => sprintf('%.2F %.2F', ($x + $vx * $sx) * $k, ($hp - ($y + $vy * $sy)) * $k);
+
+                $this->SetFillColor(227, 27, 35);
+                $this->_out('q 0.890 0.106 0.137 rg');
+                $this->_out($pt(52, 8) . ' m '
+                    . $pt(70, 2) . ' ' . $pt(88, 10) . ' ' . $pt(86, 24) . ' c '
+                    . $pt(80, 20) . ' ' . $pt(70, 22) . ' ' . $pt(64, 32) . ' c '
+                    . $pt(48, 76) . ' l ' . $pt(36, 76) . ' l ' . $pt(50, 38) . ' l '
+                    . $pt(40, 52) . ' ' . $pt(30, 66) . ' ' . $pt(22, 80) . ' c '
+                    . $pt(8, 80) . ' l '
+                    . $pt(22, 58) . ' ' . $pt(34, 34) . ' ' . $pt(52, 8) . ' c f');
+                $this->_out($pt(78, 24) . ' m '
+                    . $pt(96, 30) . ' ' . $pt(98, 52) . ' ' . $pt(86, 70) . ' c '
+                    . $pt(74, 100) . ' l ' . $pt(62, 100) . ' l ' . $pt(76, 64) . ' l '
+                    . $pt(82, 52) . ' ' . $pt(80, 40) . ' ' . $pt(70, 34) . ' c f');
+                $this->_out($pt(96, 20) . ' m '
+                    . $pt(108, 24) . ' ' . $pt(118, 18) . ' ' . $pt(124, 6) . ' c '
+                    . $pt(122, 24) . ' ' . $pt(108, 34) . ' ' . $pt(94, 30) . ' c f Q');
+
+                $mgpFontSize = max(10.0, min(28.0, 22.0 * min($sx, $sy)));
+                $subFontSize = max(4.5, min(8.0, 6.2 * min($sx, $sy)));
+                $this->SetXY($x + 6.0 * $sx, $y + 84.0 * $sy);
+                $this->SetFont($fontName, 'B', $mgpFontSize);
+                $this->SetTextColor(227, 27, 35);
+                $this->Cell($w, max(4.0, 24.0 * $sy), 'MGP', 0, 0, 'L');
+
+                $this->SetXY($x + 6.0 * $sx, $y + 112.0 * $sy);
+                $this->SetFont($fontName, '', $subFontSize);
+                $this->SetTextColor(51, 51, 51);
+                $this->Cell($w + 12.0, max(2.8, 12.0 * $sy), 'MEDICAL GENERAL PRODUCTS', 0, 0, 'L');
+            }
+
+            public function drawRoundedRect(float $x, float $y, float $w, float $h, float $r): void
+            {
+                $k = $this->k;
+                $hp = $this->h;
+                $arc = 0.55228475 * $r;
+                $pt = static fn(float $ux, float $uy): string => sprintf('%.2F %.2F', $ux * $k, ($hp - $uy) * $k);
+
+                $this->_out($pt($x + $r, $y) . ' m');
+                $this->_out($pt($x + $w - $r, $y) . ' l');
+                $this->_out($pt($x + $w - $r + $arc, $y) . ' ' . $pt($x + $w, $y + $r - $arc) . ' ' . $pt($x + $w, $y + $r) . ' c');
+                $this->_out($pt($x + $w, $y + $h - $r) . ' l');
+                $this->_out($pt($x + $w, $y + $h - $r + $arc) . ' ' . $pt($x + $w - $r + $arc, $y + $h) . ' ' . $pt($x + $w - $r, $y + $h) . ' c');
+                $this->_out($pt($x + $r, $y + $h) . ' l');
+                $this->_out($pt($x + $r - $arc, $y + $h) . ' ' . $pt($x, $y + $h - $r + $arc) . ' ' . $pt($x, $y + $h - $r) . ' c');
+                $this->_out($pt($x, $y + $r) . ' l');
+                $this->_out($pt($x, $y + $r - $arc) . ' ' . $pt($x + $r - $arc, $y) . ' ' . $pt($x + $r, $y) . ' c S');
+            }
+        };
+    }
+
     /**
      * Branded letter-format document PDF matching the on-screen ErpDocPreview layout.
      * Used for all papered ERP transactions (Quote, Sales Order, Purchase Order, Invoice).
@@ -119,17 +217,7 @@ class PdfGeneratorService
      */
     public static function buildDocumentPdf(array $doc): string
     {
-        if (!class_exists('FPDF')) {
-            if (function_exists('mdash_load_vendor_autoload')) {
-                mdash_load_vendor_autoload();
-            }
-            if (!class_exists('FPDF') && defined('MDASH_VENDOR_AUTOLOAD') && is_file(MDASH_VENDOR_AUTOLOAD)) {
-                require_once MDASH_VENDOR_AUTOLOAD;
-            }
-        }
-        if (!class_exists('FPDF')) {
-            throw new \RuntimeException('FPDF library is not available.');
-        }
+        $pdf = self::createMgpLetterPdf();
 
         $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
         $money = static fn($v) => '$' . number_format((float)$v, 2);
@@ -186,91 +274,6 @@ class PdfGeneratorService
         $colAmountLabel = trim((string)($custom['colAmountLabel'] ?? 'Amount')) ?: 'Amount';
         $globalDocNotes = trim((string)($custom['globalDocNotes'] ?? ''));
 
-        $pdf = new class('P', 'mm', 'Letter') extends \FPDF {
-            public function startRotation(float $angleDeg, float $cx, float $cy): void
-            {
-                $rad = $angleDeg * M_PI / 180.0;
-                $c = cos($rad);
-                $s = sin($rad);
-                $cxPt = $cx * $this->k;
-                $cyPt = ($this->h - $cy) * $this->k;
-                $this->_out(sprintf(
-                    'q %.5F %.5F %.5F %.5F %.2F %.2F cm 1 0 0 1 %.2F %.2F cm',
-                    $c,
-                    $s,
-                    -$s,
-                    $c,
-                    $cxPt,
-                    $cyPt,
-                    -$cxPt,
-                    -$cyPt
-                ));
-            }
-
-            public function endRotation(): void
-            {
-                $this->_out('Q');
-            }
-
-            public function drawMgpVectorLogo(float $x, float $y, float $w, float $h, string $fontName): void
-            {
-                $k = $this->k;
-                $hp = $this->h;
-                $sx = $w / 170.0;
-                $sy = $h / 130.0;
-                $pt = static fn(float $vx, float $vy): string => sprintf('%.2F %.2F', ($x + $vx * $sx) * $k, ($hp - ($y + $vy * $sy)) * $k);
-
-                $this->SetFillColor(227, 27, 35);
-                $this->_out('q 0.890 0.106 0.137 rg');
-                // Curve 1
-                $this->_out($pt(52, 8) . ' m '
-                    . $pt(70, 2) . ' ' . $pt(88, 10) . ' ' . $pt(86, 24) . ' c '
-                    . $pt(80, 20) . ' ' . $pt(70, 22) . ' ' . $pt(64, 32) . ' c '
-                    . $pt(48, 76) . ' l ' . $pt(36, 76) . ' l ' . $pt(50, 38) . ' l '
-                    . $pt(40, 52) . ' ' . $pt(30, 66) . ' ' . $pt(22, 80) . ' c '
-                    . $pt(8, 80) . ' l '
-                    . $pt(22, 58) . ' ' . $pt(34, 34) . ' ' . $pt(52, 8) . ' c f');
-                // Curve 2
-                $this->_out($pt(78, 24) . ' m '
-                    . $pt(96, 30) . ' ' . $pt(98, 52) . ' ' . $pt(86, 70) . ' c '
-                    . $pt(74, 100) . ' l ' . $pt(62, 100) . ' l ' . $pt(76, 64) . ' l '
-                    . $pt(82, 52) . ' ' . $pt(80, 40) . ' ' . $pt(70, 34) . ' c f');
-                // Curve 3
-                $this->_out($pt(96, 20) . ' m '
-                    . $pt(108, 24) . ' ' . $pt(118, 18) . ' ' . $pt(124, 6) . ' c '
-                    . $pt(122, 24) . ' ' . $pt(108, 34) . ' ' . $pt(94, 30) . ' c f Q');
-
-                $mgpFontSize = max(10.0, min(28.0, 22.0 * min($sx, $sy)));
-                $subFontSize = max(4.5, min(8.0, 6.2 * min($sx, $sy)));
-                $this->SetXY($x + 6.0 * $sx, $y + 84.0 * $sy);
-                $this->SetFont($fontName, 'B', $mgpFontSize);
-                $this->SetTextColor(227, 27, 35);
-                $this->Cell($w, max(4.0, 24.0 * $sy), 'MGP', 0, 0, 'L');
-
-                $this->SetXY($x + 6.0 * $sx, $y + 112.0 * $sy);
-                $this->SetFont($fontName, '', $subFontSize);
-                $this->SetTextColor(51, 51, 51);
-                $this->Cell($w + 12.0, max(2.8, 12.0 * $sy), 'MEDICAL GENERAL PRODUCTS', 0, 0, 'L');
-            }
-
-            public function drawRoundedRect(float $x, float $y, float $w, float $h, float $r): void
-            {
-                $k = $this->k;
-                $hp = $this->h;
-                $arc = 0.55228475 * $r;
-                $pt = static fn(float $ux, float $uy): string => sprintf('%.2F %.2F', $ux * $k, ($hp - $uy) * $k);
-
-                $this->_out($pt($x + $r, $y) . ' m');
-                $this->_out($pt($x + $w - $r, $y) . ' l');
-                $this->_out($pt($x + $w - $r + $arc, $y) . ' ' . $pt($x + $w, $y + $r - $arc) . ' ' . $pt($x + $w, $y + $r) . ' c');
-                $this->_out($pt($x + $w, $y + $h - $r) . ' l');
-                $this->_out($pt($x + $w, $y + $h - $r + $arc) . ' ' . $pt($x + $w - $r + $arc, $y + $h) . ' ' . $pt($x + $w - $r, $y + $h) . ' c');
-                $this->_out($pt($x + $r, $y + $h) . ' l');
-                $this->_out($pt($x + $r - $arc, $y + $h) . ' ' . $pt($x, $y + $h - $r + $arc) . ' ' . $pt($x, $y + $h - $r) . ' c');
-                $this->_out($pt($x, $y + $r) . ' l');
-                $this->_out($pt($x, $y + $r - $arc) . ' ' . $pt($x + $r - $arc, $y) . ' ' . $pt($x + $r, $y) . ' c S');
-            }
-        };
         $M = 14.0;
         $W = 215.9 - (2 * $M); // ~187.9mm usable
         $pdf->SetMargins($M, 14.0, $M);
@@ -729,6 +732,290 @@ class PdfGeneratorService
             $y += $lineH;
         }
         return $y;
+    }
+
+    /**
+     * Branded CC Charge Receipt / Manual Authorization PDF for pharmacy emailing & audit.
+     */
+    public static function buildManualAuthReceiptPdf(array $data): string
+    {
+        $pdf = self::createMgpLetterPdf();
+        $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
+        $money = static fn($v) => '$' . number_format((float)$v, 2);
+
+        $M = 14.0;
+        $W = 215.9 - (2 * $M);
+        $pdf->SetMargins($M, 14.0, $M);
+        $pdf->SetAutoPageBreak(false);
+        $pdf->SetTitle($safe('CC Charge Receipt - ' . ($data['inv_number'] ?? 'Manual Auth')));
+        $pdf->AddPage();
+
+        // Header
+        $pdf->drawMgpVectorLogo($M, 12.0, 36.0, 27.0, 'Helvetica');
+        $pdf->SetXY($M, 13.0);
+        $pdf->SetFont('Helvetica', 'B', 15.0);
+        $pdf->SetTextColor(17, 24, 39);
+        $pdf->Cell($W, 7.0, 'CREDIT CARD CHARGE RECEIPT', 0, 0, 'R');
+        $pdf->SetXY($M, 20.5);
+        $pdf->SetFont('Helvetica', 'B', 10.0);
+        $pdf->SetTextColor(79, 70, 229);
+        $pdf->Cell($W, 5.0, 'MANUAL AUTHORIZATION CONFIRMATION', 0, 0, 'R');
+        $pdf->SetXY($M, 26.5);
+        $pdf->SetFont('Helvetica', '', 9.5);
+        $pdf->SetTextColor(55, 65, 81);
+        $pdf->Cell($W, 4.5, 'Date: ' . $safe($data['date'] ?? date('Y-m-d')), 0, 0, 'R');
+        $pdf->SetXY($M, 31.5);
+        $pdf->Cell($W, 4.5, 'Status: ' . $safe(strtoupper((string)($data['status'] ?? 'PAID'))), 0, 0, 'R');
+
+        $y = 43.0;
+        $pdf->SetFont('Helvetica', 'B', 10.5);
+        $pdf->SetTextColor(17, 24, 39);
+        $pdf->SetXY($M, $y);
+        $pdf->Cell($W, 5.0, 'Medical General Products, LLC', 0, 1, 'L');
+        $pdf->SetFont('Helvetica', '', 8.8);
+        $pdf->SetTextColor(75, 85, 99);
+        $pdf->SetX($M);
+        $pdf->Cell($W, 4.2, '7211 Austin Street, Forest Hills, NY 11375  |  Phone: (888) 803-6975  |  www.mgpwholesale.com', 0, 1, 'L');
+
+        $y = $pdf->GetY() + 5.0;
+
+        // Status stamp when PAID
+        $statusUpper = strtoupper(trim((string)($data['status'] ?? '')));
+        if (in_array($statusUpper, ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'APPROVED'], true)) {
+            $cx = 172.0;
+            $cy = 51.0;
+            $pdf->startRotation(16.0, $cx, $cy);
+            $pdf->SetDrawColor(16, 185, 129);
+            $pdf->SetLineWidth(0.75);
+            $pdf->drawRoundedRect($cx - 18.0, $cy - 6.0, 36.0, 12.0, 2.0);
+            $pdf->SetFont('Helvetica', 'B', 13.0);
+            $pdf->SetTextColor(5, 150, 105);
+            $pdf->SetXY($cx - 18.0, $cy - 3.2);
+            $pdf->Cell(36.0, 6.4, 'APPROVED', 0, 0, 'C');
+            $pdf->endRotation();
+            $pdf->SetLineWidth(0.2);
+        }
+
+        // Section 1: Pharmacy / Customer & Payment Card side-by-side
+        $gap = 6.0;
+        $halfW = ($W - $gap) / 2.0;
+        $yLeft = self::drawKvSection($pdf, $M, $y, $halfW, 'PHARMACY / CUSTOMER DETAILS', [
+            ['Pharmacy Name', (string)($data['customer_name'] ?? '—')],
+            ['Customer No.', (string)($data['customer_no'] ?? '—')],
+            ['Registered Email', (string)($data['customer_email'] ?? '—')],
+            ['Billing Address', (string)($data['billing_address'] ?? '—')],
+        ]);
+        $last4 = trim((string)($data['card_last4'] ?? ''));
+        $masked = $last4 !== '' ? ('**** **** **** ' . $last4) : 'N/A';
+        $yRight = self::drawKvSection($pdf, $M + $halfW + $gap, $y, $halfW, 'PAYMENT METHOD DETAILS', [
+            ['Mode of Payment', (string)($data['payment_method'] ?? 'CREDIT CARD')],
+            ['Cardholder / Account', (string)($data['card_name'] ?? '—')],
+            ['Card / Account #', $masked],
+            ['Expiration', (string)($data['expiration'] ?? '—')],
+        ]);
+        $y = max($yLeft, $yRight) + 6.0;
+
+        // Section 2: Charge Summary Table
+        $pdf->SetFillColor(238, 242, 255);
+        $pdf->SetDrawColor(199, 210, 254);
+        $pdf->SetTextColor(49, 46, 129);
+        $pdf->SetFont('Helvetica', 'B', 9.0);
+        $pdf->Rect($M, $y, $W, 7.5, 'DF');
+        $pdf->SetXY($M + 3.0, $y + 1.8);
+        $pdf->Cell(38.0, 4.0, 'Invoice #', 0, 0, 'L');
+        $pdf->Cell(42.0, 4.0, 'Authorization Code', 0, 0, 'L');
+        $pdf->Cell(42.0, 4.0, 'Transaction #', 0, 0, 'L');
+        $pdf->Cell(34.0, 4.0, 'Authorized By', 0, 0, 'L');
+        $pdf->Cell($W - 162.0, 4.0, 'Amount Charged', 0, 0, 'R');
+        $y += 7.5;
+
+        $pdf->SetDrawColor(203, 213, 225);
+        $pdf->SetTextColor(17, 24, 39);
+        $pdf->SetFont('Helvetica', 'B', 9.5);
+        $pdf->Rect($M, $y, $W, 10.5, 'D');
+        $pdf->SetXY($M + 3.0, $y + 3.0);
+        $pdf->Cell(38.0, 4.5, $safe((string)($data['inv_number'] ?? '—')), 0, 0, 'L');
+        $pdf->SetFont('Helvetica', '', 9.2);
+        $pdf->Cell(42.0, 4.5, $safe((string)($data['auth_code'] ?? '—')), 0, 0, 'L');
+        $pdf->Cell(42.0, 4.5, $safe((string)($data['trans_number'] ?? '—')), 0, 0, 'L');
+        $pdf->Cell(34.0, 4.5, $safe((string)($data['authorized_by'] ?? '—')), 0, 0, 'L');
+        $pdf->SetFont('Helvetica', 'B', 10.5);
+        $pdf->Cell($W - 162.0, 4.5, $money($data['amount'] ?? 0), 0, 0, 'R');
+        $y += 16.0;
+
+        // Notes & Audit metadata
+        $metaY = self::drawKvSection($pdf, $M, $y, $W, 'AUTHORIZATION & PROCESSING NOTES', [
+            ['Processed By', (string)($data['processed_by'] ?? 'Accounting')],
+            ['Record ID', !empty($data['proc_trackerid']) ? ('#' . (int)$data['proc_trackerid']) : '—'],
+            ['Notes', trim((string)($data['notes'] ?? '')) !== '' ? (string)$data['notes'] : 'No additional notes.'],
+        ]);
+        $y = $metaY + 8.0;
+
+        // Footer
+        $footY = max($y, 246.0);
+        $pdf->SetDrawColor(210, 210, 210);
+        $pdf->Line($M, $footY, $M + $W, $footY);
+        $pdf->SetXY($M, $footY + 3.5);
+        $pdf->SetFont('Helvetica', '', 8.2);
+        $pdf->SetTextColor(100, 116, 139);
+        $pdf->MultiCell($W, 4.0, $safe("Thank you for your business!\nFor billing inquiries, contact Medical General Products, LLC at (888) 803-6975."), 0, 'C');
+
+        return (string)$pdf->Output('S');
+    }
+
+    /**
+     * Structured CC / ACH Authorization Form Export PDF (ready for customer sign-off or record keeping).
+     */
+    public static function buildPaymentAuthorizationFormPdf(array $data): string
+    {
+        $pdf = self::createMgpLetterPdf();
+        $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
+
+        $M = 14.0;
+        $W = 215.9 - (2 * $M);
+        $pdf->SetMargins($M, 14.0, $M);
+        $pdf->SetAutoPageBreak(false);
+        $pdf->SetTitle($safe('CC / ACH Authorization Form - ' . ($data['customer_name'] ?? 'Customer')));
+        $pdf->AddPage();
+
+        // Header
+        $pdf->drawMgpVectorLogo($M, 12.0, 34.0, 25.0, 'Helvetica');
+        $pdf->SetXY($M, 13.0);
+        $pdf->SetFont('Helvetica', 'B', 14.5);
+        $pdf->SetTextColor(17, 24, 39);
+        $pdf->Cell($W, 6.5, 'CREDIT CARD / ACH AUTHORIZATION FORM', 0, 0, 'R');
+        $pdf->SetXY($M, 20.0);
+        $pdf->SetFont('Helvetica', '', 9.0);
+        $pdf->SetTextColor(75, 85, 99);
+        $pdf->Cell($W, 4.5, 'Medical General Products, LLC  |  7211 Austin Street, Forest Hills, NY 11375', 0, 0, 'R');
+        $pdf->SetXY($M, 25.0);
+        $pdf->Cell($W, 4.5, 'Phone: (888) 803-6975  |  Fax: (917) 512-6124  |  www.mgpwholesale.com', 0, 0, 'R');
+        $pdf->SetXY($M, 30.0);
+        $pdf->SetFont('Helvetica', 'B', 9.0);
+        $pdf->Cell($W, 4.5, 'Generated: ' . $safe(date('Y-m-d')), 0, 0, 'R');
+
+        $y = 42.0;
+
+        // Pharmacy details
+        $y = self::drawKvSection($pdf, $M, $y, $W, 'PHARMACY / CUSTOMER INFORMATION', [
+            ['Pharmacy Name', (string)($data['customer_name'] ?? '—')],
+            ['Customer No.', (string)($data['customer_no'] ?? '—')],
+            ['Shipping Address', (string)($data['shipping_address'] ?? '—')],
+            ['Phone / Fax', trim(((string)($data['customer_phone'] ?? '')) . (!empty($data['customer_fax']) ? ('  |  Fax: ' . $data['customer_fax']) : '')) ?: '—'],
+            ['Email', (string)($data['customer_email'] ?? '—')],
+            ['Payment Mode / Terms', trim(((string)($data['modeofpayment'] ?? 'CREDIT CARD')) . '  |  Terms: ' . ((string)($data['payment_terms'] ?? 'NET 30')) . '  |  Status: ' . ((string)($data['status'] ?? 'AVAILABLE')))],
+        ]) + 5.0;
+
+        $mop = strtoupper(trim((string)($data['modeofpayment'] ?? 'CREDIT CARD')));
+        if ($mop === 'CREDIT CARD' || !empty($data['cc_num']) || !empty($data['card_name'])) {
+            $ccDisp = trim((string)($data['cc_num'] ?? ''));
+            if ($ccDisp === '' && !empty($data['last4'])) {
+                $ccDisp = '**** **** **** ' . $data['last4'];
+            }
+            $y = self::drawKvSection($pdf, $M, $y, $W, 'CREDIT CARD AUTHORIZATION DETAILS', [
+                ['Name on Card', (string)($data['card_name'] ?? '—')],
+                ['Card Number', $ccDisp !== '' ? $ccDisp : '—'],
+                ['Expiration Date', (string)($data['expiration'] ?? '—')],
+                ['CVV / Security Code', (string)($data['cvv'] ?? '—')],
+                ['Billing Address', (string)($data['cc_billing_address'] ?? '—')],
+            ]) + 5.0;
+        }
+
+        if ($mop !== 'CREDIT CARD' || !empty($data['acc_num']) || !empty($data['bank_name']) || !empty($data['routing_number'])) {
+            $accDisp = trim((string)($data['acc_num'] ?? ''));
+            if ($accDisp === '' && !empty($data['last4']) && $mop !== 'CREDIT CARD') {
+                $accDisp = '****' . $data['last4'];
+            }
+            $y = self::drawKvSection($pdf, $M, $y, $W, 'ACH / BANK ACCOUNT AUTHORIZATION DETAILS', [
+                ['Name on Account', (string)($data['name_on_bank'] ?? '—')],
+                ['Bank Name', (string)($data['bank_name'] ?? '—')],
+                ['Account Number', $accDisp !== '' ? $accDisp : '—'],
+                ['Routing Number', (string)($data['routing_number'] ?? '—')],
+                ['Bank Address', (string)($data['bank_billing_address'] ?? '—')],
+            ]) + 5.0;
+        }
+
+        // Authorization Statement + Signature Block
+        $y = max($y + 2.0, 205.0);
+        if ($y > 225.0) {
+            $y = 225.0;
+        }
+        $pdf->SetDrawColor(203, 213, 225);
+        $pdf->SetFillColor(248, 250, 252);
+        $pdf->Rect($M, $y, $W, 38.0, 'DF');
+        $pdf->SetXY($M + 3.0, $y + 3.0);
+        $pdf->SetFont('Helvetica', 'B', 8.5);
+        $pdf->SetTextColor(30, 41, 59);
+        $pdf->Cell($W - 6.0, 4.0, 'AUTHORIZATION AGREEMENT', 0, 1, 'L');
+        $pdf->SetX($M + 3.0);
+        $pdf->SetFont('Helvetica', '', 8.0);
+        $pdf->SetTextColor(71, 85, 105);
+        $pdf->MultiCell(
+            $W - 6.0,
+            3.6,
+            $safe('I hereby authorize Medical General Products, LLC to charge the credit card or debit the bank account listed above for purchases and open invoices in accordance with the agreed payment terms.'),
+            0,
+            'L'
+        );
+
+        $sigY = $y + 29.0;
+        $pdf->SetDrawColor(100, 116, 139);
+        $pdf->Line($M + 4.0, $sigY, $M + 82.0, $sigY);
+        $pdf->Line($M + 92.0, $sigY, $M + 148.0, $sigY);
+        $pdf->Line($M + 156.0, $sigY, $M + $W - 4.0, $sigY);
+        $pdf->SetFont('Helvetica', '', 7.8);
+        $pdf->SetXY($M + 4.0, $sigY + 1.5);
+        $pdf->Cell(78.0, 3.5, 'Authorized Signature', 0, 0, 'L');
+        $pdf->SetXY($M + 92.0, $sigY + 1.5);
+        $pdf->Cell(56.0, 3.5, 'Printed Name & Title', 0, 0, 'L');
+        $pdf->SetXY($M + 156.0, $sigY + 1.5);
+        $pdf->Cell($W - 160.0, 3.5, 'Date', 0, 0, 'L');
+
+        return (string)$pdf->Output('S');
+    }
+
+    /**
+     * Draw a bordered key-value section box and return the bottom Y coordinate.
+     *
+     * @param array<int, array{0:string, 1:string}> $rows
+     */
+    private static function drawKvSection(\FPDF $pdf, float $x, float $y, float $w, string $title, array $rows): float
+    {
+        $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
+        $pdf->SetFillColor(241, 245, 249);
+        $pdf->SetDrawColor(203, 213, 225);
+        $pdf->Rect($x, $y, $w, 6.5, 'DF');
+        $pdf->SetXY($x + 2.5, $y + 1.4);
+        $pdf->SetFont('Helvetica', 'B', 8.5);
+        $pdf->SetTextColor(30, 41, 59);
+        $pdf->Cell($w - 5.0, 3.8, $safe($title), 0, 0, 'L');
+
+        $curY = $y + 6.5;
+        $labelW = min(44.0, $w * 0.36);
+        $valW = $w - $labelW - 4.0;
+        foreach ($rows as [$lbl, $val]) {
+            $pdf->SetFont('Helvetica', '', 8.4);
+            $valLines = self::wrapText($pdf, trim($val) !== '' ? $val : '—', $valW);
+            $rowH = max(5.6, count($valLines) * 3.8 + 2.0);
+            $pdf->SetDrawColor(226, 232, 240);
+            $pdf->Rect($x, $curY, $w, $rowH, 'D');
+
+            $pdf->SetXY($x + 2.5, $curY + 1.2);
+            $pdf->SetFont('Helvetica', 'B', 8.2);
+            $pdf->SetTextColor(71, 85, 105);
+            $pdf->Cell($labelW - 2.0, 3.6, $safe($lbl . ':'), 0, 0, 'L');
+
+            $pdf->SetFont('Helvetica', '', 8.4);
+            $pdf->SetTextColor(15, 23, 42);
+            $vy = $curY + 1.2;
+            foreach ($valLines as $vl) {
+                $pdf->SetXY($x + $labelW + 1.5, $vy);
+                $pdf->Cell($valW, 3.8, $safe($vl), 0, 0, 'L');
+                $vy += 3.8;
+            }
+            $curY += $rowH;
+        }
+        return $curY;
     }
 
     private static function sanitizeFpdfText(string $text): string

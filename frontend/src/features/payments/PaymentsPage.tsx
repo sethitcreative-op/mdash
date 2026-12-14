@@ -1,15 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  Building2,
   Check,
   CheckCircle2,
   Clock,
   CreditCard,
   DollarSign,
   Eye,
+  FileDown,
+  History,
   Info,
   KeyRound,
   Landmark,
+  Lock,
   MessageSquare,
   Pencil,
   Plus,
@@ -18,6 +23,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Upload,
   Wallet,
   XCircle,
 } from 'lucide-react';
@@ -30,6 +36,10 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerRow, PaymentRow } from '../../types';
+import { PaymentSecurityGate, triggerPaymentGateLockEvent } from './PaymentSecurityGate';
+import { ChargeHistoryModal, ChargeHistoryPanel } from './ChargeHistoryPanel';
+import { ManualAuthModal } from './ManualAuthModal';
+import { ImportPaymentModal } from './ImportPaymentModal';
 import './payment.css';
 
 interface ColumnFilters {
@@ -79,7 +89,13 @@ function getMopMeta(mopRaw?: string): { variant: 'ach' | 'cc' | 'neutral'; icon:
   return { variant: 'neutral', icon: <Wallet aria-hidden="true" /> };
 }
 
-export const PaymentsPage: React.FC = () => {
+function PaymentsPageInner({
+  lockVault,
+  openChangeCode,
+}: {
+  lockVault: () => Promise<void>;
+  openChangeCode: () => void;
+}) {
   const { user } = useAuth();
   const { notify } = useToast();
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
@@ -150,8 +166,18 @@ export const PaymentsPage: React.FC = () => {
 
   // Reveal modal tabs: 'credentials' | 'history'
   const [revealTab, setRevealTab] = useState<'credentials' | 'history'>('credentials');
-  const [chargeHistory, setChargeHistory] = useState<any[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Enhanced modals & export
+  const [importOpen, setImportOpen] = useState(false);
+  const [manualAuthTarget, setManualAuthTarget] = useState<{ customerId: number; payId: number } | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{
+    customerId: number;
+    customerName: string;
+    customerEmail: string;
+    payId: number;
+    last4: string;
+  } | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -163,6 +189,10 @@ export const PaymentsPage: React.FC = () => {
         setTotal(res.data.total || 0);
       }
     } catch (err: any) {
+      if (err?.status === 423) {
+        triggerPaymentGateLockEvent();
+        return;
+      }
       notify(err?.message || 'Unable to load payment records.', 'error');
     } finally {
       setLoading(false);
@@ -195,16 +225,6 @@ export const PaymentsPage: React.FC = () => {
           card: res.card_number || res.ccnum || res.account_number || res.decrypted_value || 'Verified',
           cvv: res.security_code || res.cvv || '',
         });
-        // Load charge history after successful reveal
-        setHistoryLoading(true);
-        try {
-          const historyRes = await paymentService.getChargeHistory(revealPay.customer_id);
-          setChargeHistory(historyRes?.history || []);
-        } catch {
-          setChargeHistory([]);
-        } finally {
-          setHistoryLoading(false);
-        }
       } else {
         notify(res?.message || 'Incorrect verification password.', 'error');
       }
@@ -440,12 +460,68 @@ export const PaymentsPage: React.FC = () => {
       ? `${visibleRows.length} of ${total.toLocaleString()} methods`
       : `${total.toLocaleString()} ${total === 1 ? 'method' : 'methods'}`;
 
+  const handleExportFormFromInput = async (mode: 'add' | 'edit') => {
+    setExportBusy(true);
+    try {
+      if (mode === 'add') {
+        const custObj = customers.find((c) => String(c.customer_id) === String(addCustId));
+        await paymentService.exportAuthFormFromInput({
+          ...(Number(addCustId || 0) > 0 ? { customer_id: Number(addCustId) } : {}),
+          customer_name: custObj?.customer_name || '',
+          customer_no: custObj?.customer_no || '',
+          customer_email: custObj?.customer_email || '',
+          customer_phone: custObj?.customer_phone || '',
+          customer_mop: addMop,
+          payment_terms: addTerms,
+          customer_cc_num: addMop === 'CREDIT CARD' ? addCardNum.trim() : addAccNum.trim(),
+          exp_ym: addExp.trim(),
+          card_name: addCardName.trim(),
+          bank_name: addBankName.trim(),
+          routing_number: addRouting.trim(),
+          name_on_bank: addNameOnBank.trim(),
+          billing_address: addBillAddr.trim(),
+        });
+      } else if (editPay) {
+        await paymentService.exportAuthFormFromInput({
+          customer_id: editPay.customer_id,
+          customer_name: editPay.customer_name,
+          customer_no: editPay.customer_no || '',
+          customer_email: editPay.customer_email || '',
+          customer_mop: editMop,
+          payment_terms: editTerms,
+          customer_cc_num: editCardNum.trim() || (editPay.customer_cc_last4 ? `**** **** **** ${editPay.customer_cc_last4}` : ''),
+          exp_ym: editExp.trim(),
+          card_name: editCardName.trim(),
+          bank_name: editBankName.trim(),
+          routing_number: editRouting.trim(),
+          name_on_bank: editNameOnBank.trim(),
+          billing_address: editBillAddr.trim(),
+        });
+      }
+      notify('CC/ACH Authorization Form PDF exported.', 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Failed to export CC/ACH Authorization Form.', 'error');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
   return (
     <>
       {/* Header Slot - Portals buttons to top header */}
       {canModify && (
         <AppHeaderSlot>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                await ensureCustomersList(false);
+                setImportOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5" /> Import CC/ACH
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -455,7 +531,7 @@ export const PaymentsPage: React.FC = () => {
                 setBulkNewPwd('');
                 setBulkOpen(true);
               }}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
             >
               <ShieldAlert className="w-3.5 h-3.5" /> Set All Passwords
             </button>
@@ -465,9 +541,25 @@ export const PaymentsPage: React.FC = () => {
                 await ensureCustomersList(true);
                 setAddOpen(true);
               }}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
             >
               <Plus className="w-3.5 h-3.5" /> Add Payment Method
+            </button>
+            <button
+              type="button"
+              onClick={openChangeCode}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              title="Change your personal Payment Security Code"
+            >
+              <KeyRound className="w-3.5 h-3.5" /> Security Code
+            </button>
+            <button
+              type="button"
+              onClick={lockVault}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              title="Lock Payment Vault"
+            >
+              <Lock className="w-3.5 h-3.5" /> Lock
             </button>
           </div>
         </AppHeaderSlot>
@@ -771,9 +863,18 @@ export const PaymentsPage: React.FC = () => {
                               {getInitials(p.customer_name)}
                             </span>
                             <div className="min-w-0">
-                              <span className="cust-pharm-name" title={p.customer_name}>
+                              <Link
+                                to={`/payments/customer/${p.customer_id}`}
+                                className="cust-pharm-name hover:text-brand-600 dark:hover:text-brand-400 hover:underline block"
+                                title={`Open payment page for ${p.customer_name}`}
+                              >
                                 {p.customer_name}
-                              </span>
+                              </Link>
+                              {p.customer_email && (
+                                <div className="text-[11px] text-slate-400 truncate max-w-[200px]">
+                                  {p.customer_email}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -835,7 +936,11 @@ export const PaymentsPage: React.FC = () => {
                         </td>
 
                         <td>
-                          <span className="cust-empty-dash">—</span>
+                          {p.processed_by ? (
+                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">{p.processed_by}</span>
+                          ) : (
+                            <span className="cust-empty-dash">—</span>
+                          )}
                         </td>
 
                         <td>
@@ -844,8 +949,52 @@ export const PaymentsPage: React.FC = () => {
 
                         <td className="cust-right whitespace-nowrap">
                           <div className="cust-row-actions">
+                            <Link
+                              to={`/payments/customer/${p.customer_id}`}
+                              className="cust-icon-btn"
+                              title="Customer Payment Page"
+                              aria-label={`Open customer payment page for ${p.customer_name}`}
+                            >
+                              <Building2 />
+                            </Link>
                             {canModify && (
                               <>
+                                <button
+                                  type="button"
+                                  onClick={() => setManualAuthTarget({ customerId: p.customer_id, payId: p.pay_id })}
+                                  className="cust-icon-btn cust-icon-btn--primary"
+                                  title="Manual Authorization & Receipt Email"
+                                  aria-label={`Manual authorization for ${p.customer_name}`}
+                                >
+                                  <Send />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setHistoryTarget({
+                                      customerId: p.customer_id,
+                                      customerName: p.customer_name,
+                                      customerEmail: p.customer_email || '',
+                                      payId: p.pay_id,
+                                      last4: p.customer_cc_last4 || '',
+                                    })
+                                  }
+                                  className="cust-icon-btn"
+                                  title="Detailed Charge History & Logs"
+                                  aria-label={`Charge history for ${p.customer_name}`}
+                                >
+                                  <History />
+                                </button>
+                                <a
+                                  href={paymentService.exportAuthFormUrl(p.pay_id)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="cust-icon-btn"
+                                  title="Export CC/ACH Authorization Form PDF"
+                                  aria-label={`Export authorization form for ${p.customer_name}`}
+                                >
+                                  <FileDown />
+                                </a>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -853,7 +1002,6 @@ export const PaymentsPage: React.FC = () => {
                                     setRevealPwd('');
                                     setRevealedData(null);
                                     setRevealTab('credentials');
-                                    setChargeHistory([]);
                                   }}
                                   className="cust-icon-btn"
                                   title="Reveal payment vault"
@@ -927,7 +1075,6 @@ export const PaymentsPage: React.FC = () => {
           setRevealedData(null);
           setRevealPwd('');
           setRevealTab('credentials');
-          setChargeHistory([]);
         }}
         title={`Reveal Payment Vault — ${revealPay?.customer_name || ''}`}
         subtitle="Audited in sensitive_access_logs & log_entries"
@@ -960,7 +1107,6 @@ export const PaymentsPage: React.FC = () => {
                 setRevealPay(null);
                 setRevealedData(null);
                 setRevealTab('credentials');
-                setChargeHistory([]);
               }}
               className="cust-btn cust-btn--primary"
             >
@@ -1038,47 +1184,14 @@ export const PaymentsPage: React.FC = () => {
               </>
             )}
 
-            {revealTab === 'history' && (
-              <>
-                <div className="cust-modal-section-label">Credit Statement</div>
-                <div className="cust-notes-box erp-scroll-thin">
-                  {historyLoading ? (
-                    <div className="pay-note-empty">
-                      <span>Loading...</span>
-                    </div>
-                  ) : !chargeHistory.length ? (
-                    <div className="pay-note-empty">
-                      <span className="pay-note-empty__icon" aria-hidden="true">
-                        <Clock className="w-5 h-5" />
-                      </span>
-                      <span>No charge history found.</span>
-                    </div>
-                  ) : (
-                    <table className="cust-table" style={{ fontSize: '0.875rem' }}>
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Invoice</th>
-                          <th>Amount</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {chargeHistory.map((h, idx) => (
-                          <tr key={idx}>
-                            <td>{h.date || '—'}</td>
-                            <td>{h.inv_number || '—'}</td>
-                            <td className="cust-mono">{h.processed_amount ? fmtMoney(h.processed_amount) : '—'}</td>
-                            <td>
-                              <StatusBadge status={h.status || 'PENDING'} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </>
+            {revealTab === 'history' && revealPay && (
+              <ChargeHistoryPanel
+                customerId={revealPay.customer_id}
+                payId={revealPay.pay_id}
+                last4={revealPay.customer_cc_last4 || ''}
+                customerEmail={revealPay.customer_email || ''}
+                compact
+              />
             )}
           </div>
         )}
@@ -1154,14 +1267,25 @@ export const PaymentsPage: React.FC = () => {
         tone="indigo"
         size="lg"
         footer={
-          <>
-            <button type="button" onClick={() => setAddOpen(false)} className="cust-btn cust-btn--secondary">
-              Cancel
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => handleExportFormFromInput('add')}
+              disabled={exportBusy}
+              className="cust-btn cust-btn--secondary"
+            >
+              <FileDown className="w-4 h-4" />
+              {exportBusy ? 'Generating PDF…' : 'Export CC/ACH Form PDF'}
             </button>
-            <button type="submit" form="pay-add-form" disabled={addBusy} className="cust-btn cust-btn--primary">
-              <CheckCircle2 /> {addBusy ? 'Saving...' : 'Save Payment Method'}
-            </button>
-          </>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setAddOpen(false)} className="cust-btn cust-btn--secondary">
+                Cancel
+              </button>
+              <button type="submit" form="pay-add-form" disabled={addBusy} className="cust-btn cust-btn--primary">
+                <CheckCircle2 /> {addBusy ? 'Saving...' : 'Save Payment Method'}
+              </button>
+            </div>
+          </div>
         }
       >
         <form id="pay-add-form" onSubmit={handleAddPayment} className="space-y-4">
@@ -1388,14 +1512,25 @@ export const PaymentsPage: React.FC = () => {
         tone="amber"
         size="md"
         footer={
-          <>
-            <button type="button" onClick={() => setEditPay(null)} className="cust-btn cust-btn--secondary">
-              Cancel
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => handleExportFormFromInput('edit')}
+              disabled={exportBusy}
+              className="cust-btn cust-btn--secondary"
+            >
+              <FileDown className="w-4 h-4" />
+              {exportBusy ? 'Generating PDF…' : 'Export CC/ACH Form PDF'}
             </button>
-            <button type="submit" form="pay-edit-form" disabled={addBusy} className="cust-btn cust-btn--primary">
-              <CheckCircle2 /> {addBusy ? 'Saving...' : 'Save'}
-            </button>
-          </>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setEditPay(null)} className="cust-btn cust-btn--secondary">
+                Cancel
+              </button>
+              <button type="submit" form="pay-edit-form" disabled={addBusy} className="cust-btn cust-btn--primary">
+                <CheckCircle2 /> {addBusy ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
         }
       >
         <form id="pay-edit-form" onSubmit={handleEditPayment} className="space-y-4">
@@ -1745,6 +1880,47 @@ export const PaymentsPage: React.FC = () => {
         </div>
       </Modal>
     </div>
+
+    {manualAuthTarget && (
+      <ManualAuthModal
+        open={Boolean(manualAuthTarget)}
+        onClose={() => setManualAuthTarget(null)}
+        customerId={manualAuthTarget.customerId}
+        initialPayId={manualAuthTarget.payId}
+        onSuccess={() => {
+          loadPayments();
+        }}
+      />
+    )}
+
+    {historyTarget && (
+      <ChargeHistoryModal
+        open={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        customerId={historyTarget.customerId}
+        customerName={historyTarget.customerName}
+        customerEmail={historyTarget.customerEmail}
+        payId={historyTarget.payId}
+        last4={historyTarget.last4}
+      />
+    )}
+
+    <ImportPaymentModal
+      open={importOpen}
+      onClose={() => setImportOpen(false)}
+      customers={customers}
+      onImported={() => {
+        loadPayments();
+      }}
+    />
     </>
   );
-};
+}
+
+export const PaymentsPage: React.FC = () => (
+  <PaymentSecurityGate>
+    {({ lockVault, openChangeCode }) => (
+      <PaymentsPageInner lockVault={lockVault} openChangeCode={openChangeCode} />
+    )}
+  </PaymentSecurityGate>
+);

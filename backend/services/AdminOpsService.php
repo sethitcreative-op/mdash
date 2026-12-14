@@ -71,11 +71,18 @@ class AdminOpsService
 
     public static function listUsers(mysqli $conn): array
     {
+        PaymentService::ensurePaymentModuleSchema($conn);
         $hasBlocked = Connection::columnExists($conn, 'user', 'is_blocked');
-        $cols = $hasBlocked
-            ? 'emp_id, emp_name, emp_user, email, emp_type, photo, is_blocked'
-            : 'emp_id, emp_name, emp_user, email, emp_type, photo';
-        $rows = Connection::fetchAll($conn, "SELECT {$cols} FROM user ORDER BY emp_id ASC");
+        $hasPayCode = Connection::columnExists($conn, 'user', 'payment_security_code');
+        $cols = ['emp_id', 'emp_name', 'emp_user', 'email', 'emp_type', 'photo'];
+        if ($hasBlocked) {
+            $cols[] = 'is_blocked';
+        }
+        $cols[] = $hasPayCode
+            ? "(CASE WHEN payment_security_code IS NOT NULL AND payment_security_code != '' THEN 1 ELSE 0 END) AS has_payment_code"
+            : '0 AS has_payment_code';
+        $colSql = implode(', ', $cols);
+        $rows = Connection::fetchAll($conn, "SELECT {$colSql} FROM user ORDER BY emp_id ASC");
         foreach ($rows as &$r) {
             $photo = !empty($r['photo']) ? basename((string)$r['photo']) : 'default.png';
             $r['photo_url'] = '/img/userspic/' . rawurlencode($photo);
