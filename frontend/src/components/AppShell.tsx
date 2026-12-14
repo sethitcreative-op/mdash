@@ -20,8 +20,10 @@ import {
   Menu,
   X,
   ExternalLink,
+  Settings,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCompanySettings } from '../context/CompanySettingsContext';
 import { notificationService } from '../services';
 import { formatRoleLabel } from '../types';
 import type { NotificationItem } from '../types';
@@ -39,6 +41,7 @@ export const AppHeaderSlot: React.FC<{ children: React.ReactNode }> = ({ childre
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, logout } = useAuth();
+  const { settings } = useCompanySettings();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -118,6 +121,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
     { to: '/junk-files', label: 'Junk Files', icon: Trash2, show: role === 'ADMIN' },
+    { to: '/company-settings', label: 'Company Settings', icon: Settings, show: role === 'ADMIN' },
   ].filter((item) => item.show);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -134,11 +138,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <aside className="hidden lg:flex lg:flex-col w-64 bg-white dark:bg-slate-900 border-r border-slate-200/60 dark:border-slate-800/60 sticky top-0 h-screen shadow-[4px_0_24px_-12px_rgba(0,0,0,0.08)] dark:shadow-[4px_0_24px_-12px_rgba(0,0,0,0.4)]">
         <div className="px-5 py-5 border-b border-slate-200/60 dark:border-slate-800/60 flex items-center gap-3 bg-gradient-to-b from-white dark:from-slate-900 to-slate-50/50 dark:to-slate-900/50">
           <div className="relative">
-            <img src="/pics/mgp-clear.png" alt="MGP" className="w-10 h-10 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm" />
+            <img
+              src={settings.logo_url || '/pics/mgp-clear.png'}
+              alt={settings.website_name || settings.company_name || 'Logo'}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+              }}
+              className="w-10 h-10 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm"
+            />
             <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-brand-500 rounded-full border-2 border-white dark:border-slate-900" />
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight">MDash React</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight" title={settings.website_name}>
+              {settings.website_name || 'MDash & OneUp ERP'}
+            </div>
             <div className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 uppercase tracking-widest mt-0.5">{formatRoleLabel(role)} Portal</div>
           </div>
         </div>
@@ -169,13 +182,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
           <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200/60 dark:border-slate-800/60 h-full shadow-2xl flex flex-col z-10">
             <div className="px-5 py-5 border-b border-slate-200/60 dark:border-slate-800/60 flex items-center justify-between bg-gradient-to-b from-white dark:from-slate-900 to-slate-50/50 dark:to-slate-900/50">
-              <div className="flex items-center gap-3">
-                <div className="relative">
-                  <img src="/pics/mgp-clear.png" alt="MGP" className="w-9 h-9 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="relative shrink-0">
+                  <img
+                    src={settings.logo_url || '/pics/mgp-clear.png'}
+                    alt={settings.website_name || settings.company_name || 'Logo'}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                    }}
+                    className="w-9 h-9 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm"
+                  />
                   <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-brand-500 rounded-full border-2 border-white dark:border-slate-900" />
                 </div>
-                <div>
-                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">MDash React</div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight">
+                    {settings.website_name || 'MDash & OneUp ERP'}
+                  </div>
                   <div className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 uppercase tracking-widest mt-0.5">{formatRoleLabel(role)}</div>
                 </div>
               </div>
@@ -312,6 +334,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </div>
                     <ThemeSwitcher variant="segmented" />
                   </div>
+                  {role === 'ADMIN' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        navigate('/company-settings');
+                      }}
+                      className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" /> Company Settings
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

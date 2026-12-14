@@ -19,3 +19,4 @@ export { TrainingPage } from './training/TrainingPage';
 export { LogsPage } from './logs/LogsPage';
 export { UsersPage } from './users/UsersPage';
 export { JunkFilesPage } from './junk-files/JunkFilesPage';
+export { CompanySettingsPage } from './settings/CompanySettingsPage';

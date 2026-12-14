@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
 import { erpService } from '../../services';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
 import type { ErpDocCustomization, ErpDocKind, ErpDocumentPayload } from '../../types';
 import { ErpDocumentSheet } from './ErpDocPreview';
@@ -81,6 +82,8 @@ export const ErpDocumentViewerModal: React.FC<{
   onClose: () => void;
 }> = ({ open, docType, docId, onClose }) => {
   const { notify } = useToast();
+  const { settings: siteCompany } = useCompanySettings();
+  const companyDisplay = (siteCompany.company_name || 'Medical General Products, LLC').trim();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [mode, setMode] = useState<'view' | 'customize'>('view');
@@ -113,9 +116,9 @@ export const ErpDocumentViewerModal: React.FC<{
         if (data.document) {
           setDoc(data.document);
           setEmailTo(data.document.recipientEmail || '');
-          setEmailSubject(`${DOC_LABEL[docType]} #${String(data.document.docNumber || '').replace(/^[#\s]+/, '')} - Medical General Products, LLC`);
+          setEmailSubject(`${DOC_LABEL[docType]} #${String(data.document.docNumber || '').replace(/^[#\s]+/, '')} - ${companyDisplay}`);
           setEmailBody(
-            `Hello,\n\nPlease find attached ${DOC_LABEL[docType]} #${String(data.document.docNumber || '').replace(/^[#\s]+/, '')} from Medical General Products, LLC.\n\nThank you.`
+            `Hello,\n\nPlease find attached ${DOC_LABEL[docType]} #${String(data.document.docNumber || '').replace(/^[#\s]+/, '')} from ${companyDisplay}.\n\nThank you.`
           );
         }
       }
@@ -125,7 +128,7 @@ export const ErpDocumentViewerModal: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [open, docType, docId, notify, onClose]);
+  }, [open, docType, docId, notify, onClose, companyDisplay]);
 
   useEffect(() => {
     if (!open) return;

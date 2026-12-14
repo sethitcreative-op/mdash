@@ -175,10 +175,12 @@ class AuthService
                             $mail->Port       = $smtpPort;
                             $mail->Timeout    = 15;
 
-                            $mail->setFrom($smtpUser, 'MDASH AUTHENTICATION');
+                            $companyCfg = CompanySettingsService::getSettings($conn, true);
+                            $siteBrand = trim((string)($companyCfg['website_name'] ?? '')) ?: 'MDASH';
+                            $mail->setFrom($smtpUser, strtoupper($siteBrand) . ' AUTHENTICATION');
                             $mail->addAddress($adminEmail);
                             $mail->isHTML(true);
-                            $mail->Subject = 'MDASH OTP for ' . $safeSubjectName;
+                            $mail->Subject = $siteBrand . ' OTP for ' . $safeSubjectName;
                             $mail->Body = "
                                 <p><strong>Login Attempt Detected</strong></p>
                                 <p>User: <strong>{$safeEmpUser}</strong> ({$safeEmpName})</p>

@@ -28,11 +28,22 @@
           root.classList.remove('dark');
           root.style.colorScheme = 'light';
         }
+        var cachedBrand = localStorage.getItem('mdash_company_settings');
+        if (cachedBrand) {
+          var parsedBrand = JSON.parse(cachedBrand);
+          if (parsedBrand && parsedBrand.website_name) {
+            document.title = String(parsedBrand.website_name);
+          }
+          if (parsedBrand && parsedBrand.logo_url) {
+            var iconEl = document.querySelector('link[rel="icon"]');
+            if (iconEl) iconEl.setAttribute('href', String(parsedBrand.logo_url));
+          }
+        }
       } catch (e) { }
     })();
   </script>
-  <script type="module" crossorigin src="/assets/index-DqIxZK_L.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-lrmIg3uS.css">
+  <script type="module" crossorigin src="/assets/index-BDNu77Bz.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-8Y0Wf9VQ.css">
 </head>
 
 <body

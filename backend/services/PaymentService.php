@@ -1428,6 +1428,8 @@ class PaymentService
 
         $last4 = trim((string)($row['ccdigit'] ?? $row['customer_cc_last4'] ?? ''));
         $invNo = trim((string)($row['inv_number'] ?? ''));
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
         $binary = PdfGeneratorService::buildManualAuthReceiptPdf([
             'proc_trackerid'  => $procTrackerId,
             'date'            => (string)($row['date'] ?? date('Y-m-d')),
@@ -1447,6 +1449,7 @@ class PaymentService
             'processed_by'    => (string)($row['charged_by_name'] ?? $row['authorization_form'] ?? 'Accounting'),
             'amount'          => (float)($row['processed_amount'] ?? 0),
             'notes'           => (string)($row['notes'] ?? ''),
+            'company'         => $company,
         ]);
 
         $safeInv = preg_replace('/[^A-Za-z0-9_-]/', '_', $invNo !== '' ? $invNo : (string)$procTrackerId);
@@ -1529,6 +1532,10 @@ class PaymentService
                 }
             }
         }
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+
         if ($invoiceAttachment === null && $invNo !== '') {
             $fallbackBinary = PdfGeneratorService::buildSimpleDocumentPdf(
                 'INVOICE #' . $invNo,
@@ -1540,7 +1547,8 @@ class PaymentService
                 ],
                 ['Invoice #', 'Amount Charged', 'Status'],
                 [[$invNo, $amtStr, (string)($row['status'] ?? 'PAID')]],
-                ['Total Paid: ' . $amtStr]
+                ['Total Paid: ' . $amtStr],
+                $company
             );
             $safeInvFile = preg_replace('/[^A-Za-z0-9_-]/', '_', $invNo);
             $invoiceAttachment = [
@@ -1553,7 +1561,7 @@ class PaymentService
             ["\r", "\n"],
             ' ',
             mb_substr(
-                trim($subject) ?: ("Payment Receipt & Invoice" . ($invNo !== '' ? " #{$invNo}" : '') . " - Medical General Products, LLC"),
+                trim($subject) ?: ("Payment Receipt & Invoice" . ($invNo !== '' ? " #{$invNo}" : '') . " - {$companyName}"),
                 0,
                 200
             )
@@ -1565,7 +1573,7 @@ class PaymentService
             . ($transNo !== '' ? "Transaction #: {$transNo}\n" : '')
             . "\nPlease find the attached Credit Card Charge Receipt"
             . ($invoiceAttachment !== null ? ' and Invoice PDF' : '')
-            . ".\n\nThank you for your business,\nMedical General Products, LLC";
+            . ".\n\nThank you for your business,\n{$companyName}";
         $bodyText = trim($message) ?: $defaultBody;
 
         $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
@@ -1580,7 +1588,7 @@ class PaymentService
                 : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
             $mail->Port       = (int)($emailCfg['port'] ?? 587);
             $mail->Timeout    = 20;
-            $mail->setFrom((string)$emailCfg['username'], 'Medical General Products, LLC');
+            $mail->setFrom((string)$emailCfg['username'], $companyName);
             $mail->addAddress($cleanTo);
 
             if ($ccEmails !== '') {
@@ -2368,6 +2376,8 @@ class PaymentService
             }
         }
 
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
         $payload = [
             'customer_name'        => (string)($row['customer_name'] ?? ''),
             'customer_no'          => (string)($row['customer_no'] ?? ''),
@@ -2389,6 +2399,7 @@ class PaymentService
             'acc_num'              => $accNum,
             'routing_number'       => (string)($row['routing_number'] ?? ''),
             'bank_billing_address' => (string)($row['bank_billing_address'] ?? ''),
+            'company'              => $company,
         ];
 
         $binary = PdfGeneratorService::buildPaymentAuthorizationFormPdf($payload);
@@ -2435,6 +2446,8 @@ class PaymentService
             ? substr(preg_replace('/\D+/', '', $ccNum), -4)
             : substr(preg_replace('/\D+/', '', $accNum), -4);
 
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
         $payload = [
             'customer_name'        => (string)($cust['customer_name'] ?? $input['customer_name'] ?? ''),
             'customer_no'          => (string)($cust['customer_no'] ?? ''),
@@ -2456,6 +2469,7 @@ class PaymentService
             'acc_num'              => $accNum,
             'routing_number'       => trim((string)($input['routing_number'] ?? '')),
             'bank_billing_address' => normalize_upper((string)($input['bank_billing_address'] ?? $input['billing_address'] ?? '')),
+            'company'              => $company,
         ];
 
         $binary = PdfGeneratorService::buildPaymentAuthorizationFormPdf($payload);

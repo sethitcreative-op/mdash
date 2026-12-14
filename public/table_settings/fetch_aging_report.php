@@ -76,10 +76,13 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['csv', 'summary_pdf'], 
     }
 
     agingAutoClosePreviousMonthIfDue($conn);
+    $company = \Mdash\Services\CompanySettingsService::getSettings($conn);
+    $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+    $companyTitleUpper = mb_strtoupper($companyName, 'UTF-8');
     $report = agingFetchMonthlyReportFromDb($conn, $month, $today, false, $customReportDate, $customRangeFrom);
     $filteredRows = agingFilterAndSortRows($report['rows'], $_GET);
     $totals = agingComputeGrandTotals($filteredRows);
-    $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate);
+    $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate, $companyTitleUpper);
 
     if ($exportType === 'summary_pdf') {
         require_once MDASH_BACKEND_ROOT . '/services/AgingPdfService.php';
@@ -96,6 +99,9 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['csv', 'summary_pdf'], 
             'date_from'     => $customRangeFrom ?? '',
             'date_to'       => ($customRangeFrom !== null ? ($customReportDate ?? '') : ''),
             'exported_by'   => $actor['name'],
+            'company_name'  => $companyName,
+            'website_name'  => (string)($company['website_name'] ?? 'MDash Portal'),
+            'logo_path'     => \Mdash\Services\CompanySettingsService::getLogoFilePath($conn),
         ]);
 
         while (ob_get_level() > 0) {
@@ -141,7 +147,7 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['csv', 'summary_pdf'], 
         return ($num < -0.004 ? '-$' : '$') . number_format(abs($num), 2);
     };
 
-    fputcsv($out, ['MGP - ACCOUNTS RECEIVABLE / COLLECTION']);
+    fputcsv($out, [$companyTitleUpper . ' - ACCOUNTS RECEIVABLE / COLLECTION']);
     fputcsv($out, [
         $report['month_label'],
         'As of: ' . $report['as_of_date'] . ' (America/New_York)',
@@ -281,6 +287,11 @@ try {
         $month = agingParseMonth($_REQUEST['month'] ?? null) ?? $today->format('Y-m');
         agingAutoClosePreviousMonthIfDue($conn);
         $report = agingFetchMonthlyReportFromDb($conn, $month, $today, true);
+        $company = \Mdash\Services\CompanySettingsService::getSettings($conn);
+        $companyTitleUpper = mb_strtoupper(trim((string)($company['company_name'] ?? '')) ?: 'MEDICAL GENERAL PRODUCTS', 'UTF-8');
+        if (isset($report['summary_report']) && is_array($report['summary_report'])) {
+            $report['summary_report']['company_title'] = $companyTitleUpper;
+        }
 
         $compactRows = array_map(static function ($row) {
             $row['future_invoice_count'] = count($row['future_invoices'] ?? []);
@@ -380,7 +391,9 @@ try {
         $report = agingFetchMonthlyReportFromDb($conn, $month, $today, false, $customReportDate, $customRangeFrom);
         $filteredRows = agingFilterAndSortRows($report['rows'], $_REQUEST);
         $totals = agingComputeGrandTotals($filteredRows);
-        $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate);
+        $company = \Mdash\Services\CompanySettingsService::getSettings($conn);
+        $companyTitleUpper = mb_strtoupper(trim((string)($company['company_name'] ?? '')) ?: 'MEDICAL GENERAL PRODUCTS', 'UTF-8');
+        $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate, $companyTitleUpper);
 
         echo json_encode([
             'success'        => true,

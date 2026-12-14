@@ -36,6 +36,9 @@ switch ($path) {
     case 'erp':
         \Mdash\Controllers\ErpController::handleApi();
         break;
+    case 'company_settings':
+        \Mdash\Controllers\CompanySettingsController::handle();
+        break;
     case 'notifications':
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $action = strtolower(trim((string)($_GET['action'] ?? $_POST['action'] ?? ($method === 'POST' ? 'mark_read' : 'list'))));
@@ -48,6 +51,6 @@ switch ($path) {
     default:
         \Mdash\Controllers\BaseController::jsonSuccess([
             'service' => 'MDash Pure PHP API',
-            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'notifications'],
+            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'company_settings', 'notifications'],
         ]);
 }

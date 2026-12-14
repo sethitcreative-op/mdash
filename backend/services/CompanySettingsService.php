@@ -1,0 +1,562 @@
+<?php
+
+namespace Mdash\Services;
+
+use Mdash\Database\Connection;
+use mysqli;
+
+require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
+
+/**
+ * Pure-PHP Website & Company Settings Service
+ * Stores branding, website name, logo, address, contact, and tax metadata in `system_settings`.
+ */
+class CompanySettingsService
+{
+    private const SETTING_KEY = 'company_settings';
+    private const LOGO_STORAGE_SUBDIR = 'branding';
+
+    private static ?array $requestCache = null;
+
+    private const US_STATE_ABBR = [
+        'ALABAMA' => 'AL', 'ALASKA' => 'AK', 'ARIZONA' => 'AZ', 'ARKANSAS' => 'AR',
+        'CALIFORNIA' => 'CA', 'COLORADO' => 'CO', 'CONNECTICUT' => 'CT', 'DELAWARE' => 'DE',
+        'DISTRICT OF COLUMBIA' => 'DC', 'FLORIDA' => 'FL', 'GEORGIA' => 'GA', 'HAWAII' => 'HI',
+        'IDAHO' => 'ID', 'ILLINOIS' => 'IL', 'INDIANA' => 'IN', 'IOWA' => 'IA',
+        'KANSAS' => 'KS', 'KENTUCKY' => 'KY', 'LOUISIANA' => 'LA', 'MAINE' => 'ME',
+        'MARYLAND' => 'MD', 'MASSACHUSETTS' => 'MA', 'MICHIGAN' => 'MI', 'MINNESOTA' => 'MN',
+        'MISSISSIPPI' => 'MS', 'MISSOURI' => 'MO', 'MONTANA' => 'MT', 'NEBRASKA' => 'NE',
+        'NEVADA' => 'NV', 'NEW HAMPSHIRE' => 'NH', 'NEW JERSEY' => 'NJ', 'NEW MEXICO' => 'NM',
+        'NEW YORK' => 'NY', 'NORTH CAROLINA' => 'NC', 'NORTH DAKOTA' => 'ND', 'OHIO' => 'OH',
+        'OKLAHOMA' => 'OK', 'OREGON' => 'OR', 'PENNSYLVANIA' => 'PA', 'PUERTO RICO' => 'PR',
+        'RHODE ISLAND' => 'RI', 'SOUTH CAROLINA' => 'SC', 'SOUTH DAKOTA' => 'SD', 'TENNESSEE' => 'TN',
+        'TEXAS' => 'TX', 'UTAH' => 'UT', 'VERMONT' => 'VT', 'VIRGINIA' => 'VA',
+        'WASHINGTON' => 'WA', 'WEST VIRGINIA' => 'WV', 'WISCONSIN' => 'WI', 'WYOMING' => 'WY',
+    ];
+
+    public static function defaults(): array
+    {
+        return [
+            'website_name'         => 'MDash & OneUp ERP',
+            'company_name'         => 'Medical General Products, LLC',
+            'address_line1'        => '7211 Austin Street',
+            'address_line2'        => '',
+            'address_line3'        => '',
+            'city'                 => 'Forest Hills',
+            'state'                => 'New York',
+            'zip_code'             => '11375',
+            'country'              => 'United States',
+            'phone'                => '(888) 803-6975',
+            'fax'                  => '(917) 512-6124',
+            'email'                => '',
+            'website'              => 'www.mgpwholesale.com',
+            'ein'                  => '81-2087521',
+            'sales_tax_number'     => '',
+            'incorporation_status' => 'None',
+            'logo_filename'        => '',
+            'logo_updated_at'      => '',
+            'updated_at'           => '',
+        ];
+    }
+
+    public static function clearCache(): void
+    {
+        self::$requestCache = null;
+    }
+
+    public static function ensureSchema(mysqli $conn): void
+    {
+        if (Connection::tableExists($conn, 'system_settings')) {
+            return;
+        }
+        try {
+            @$conn->query("
+                CREATE TABLE IF NOT EXISTS `system_settings` (
+                    `setting_key` VARCHAR(100) NOT NULL PRIMARY KEY,
+                    `setting_value` TEXT NULL,
+                    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+        } catch (\Throwable $e) {
+            // Ignore cleanly if DDL is restricted
+        }
+    }
+
+    public static function getSettings(mysqli $conn, bool $publicOnly = false): array
+    {
+        if (self::$requestCache === null) {
+            $data = self::defaults();
+            if (Connection::tableExists($conn, 'system_settings')) {
+                $row = Connection::fetchOne(
+                    $conn,
+                    'SELECT setting_value, updated_at FROM system_settings WHERE setting_key = ? LIMIT 1',
+                    's',
+                    [self::SETTING_KEY]
+                );
+                if ($row && !empty($row['setting_value'])) {
+                    $decoded = json_decode((string)$row['setting_value'], true);
+                    if (is_array($decoded)) {
+                        $data = self::mergeRaw($decoded, $data);
+                    }
+                    $data['updated_at'] = (string)($row['updated_at'] ?? '');
+                }
+            }
+
+            $logoPath = self::resolveCustomLogoPath((string)($data['logo_filename'] ?? ''));
+            $hasCustomLogo = ($logoPath !== null);
+            if (!$hasCustomLogo) {
+                $data['logo_filename'] = '';
+            }
+            $logoVersion = $hasCustomLogo
+                ? ((string)($data['logo_updated_at'] ?? '') ?: (string)@filemtime($logoPath) ?: '1')
+                : 'default';
+
+            $data['has_custom_logo'] = $hasCustomLogo;
+            $data['logo_version'] = $logoVersion;
+            $data['logo_url'] = $hasCustomLogo
+                ? ('/api/company_settings?action=logo&v=' . rawurlencode($logoVersion))
+                : '/pics/mgp-clear.png';
+            $data['formatted_address'] = self::formatDocumentAddressBlock($data);
+            $data['single_line_address'] = self::formatSingleLineAddress($data);
+
+            self::$requestCache = $data;
+        }
+
+        $full = self::$requestCache;
+        if ($publicOnly) {
+            return [
+                'website_name'    => $full['website_name'],
+                'company_name'    => $full['company_name'],
+                'website'         => $full['website'],
+                'has_custom_logo' => $full['has_custom_logo'],
+                'logo_version'    => $full['logo_version'],
+                'logo_url'        => $full['logo_url'],
+            ];
+        }
+
+        // Never leak server storage filename directly if unnecessary; expose clean fields
+        $out = $full;
+        unset($out['logo_filename']);
+        return $out;
+    }
+
+    public static function getLogoFilePath(mysqli $conn): ?string
+    {
+        if (self::$requestCache === null) {
+            self::getSettings($conn, false);
+        }
+        $fname = (string)(self::$requestCache['logo_filename'] ?? '');
+        return self::resolveCustomLogoPath($fname);
+    }
+
+    public static function getDefaultPublicLogoPath(): ?string
+    {
+        $candidates = [];
+        if (defined('MDASH_PUBLIC_ROOT')) {
+            $candidates[] = rtrim(MDASH_PUBLIC_ROOT, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'pics' . DIRECTORY_SEPARATOR . 'mgp-clear.png';
+        }
+        if (defined('MDASH_ROOT')) {
+            $candidates[] = rtrim(MDASH_ROOT, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'pics' . DIRECTORY_SEPARATOR . 'mgp-clear.png';
+        }
+        foreach ($candidates as $path) {
+            if (@is_file($path)) {
+                return $path;
+            }
+        }
+        return null;
+    }
+
+    public static function saveSettings(mysqli $conn, array $input, ?array $logoFile = null): array
+    {
+        self::ensureSchema($conn);
+        $current = self::getRawStored($conn);
+
+        $str = static function (string $key, int $maxLen, string $fallback) use ($input): string {
+            if (!array_key_exists($key, $input)) {
+                return $fallback;
+            }
+            return mb_substr(trim((string)$input[$key]), 0, $maxLen);
+        };
+
+        $websiteName = $str('website_name', 120, (string)$current['website_name']);
+        if ($websiteName === '') {
+            throw new \InvalidArgumentException('Website Name is required.');
+        }
+        $companyName = $str('company_name', 180, (string)$current['company_name']);
+        if ($companyName === '') {
+            throw new \InvalidArgumentException('Company Name is required.');
+        }
+        $country = $str('country', 100, (string)$current['country']);
+        if ($country === '') {
+            throw new \InvalidArgumentException('Country is required.');
+        }
+
+        $email = $str('email', 160, (string)$current['email']);
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Please enter a valid company email address.');
+        }
+
+        $next = [
+            'website_name'         => $websiteName,
+            'company_name'         => $companyName,
+            'address_line1'        => $str('address_line1', 200, (string)$current['address_line1']),
+            'address_line2'        => $str('address_line2', 200, (string)$current['address_line2']),
+            'address_line3'        => $str('address_line3', 200, (string)$current['address_line3']),
+            'city'                 => $str('city', 120, (string)$current['city']),
+            'state'                => $str('state', 120, (string)$current['state']),
+            'zip_code'             => $str('zip_code', 40, (string)$current['zip_code']),
+            'country'              => $country,
+            'phone'                => $str('phone', 60, (string)$current['phone']),
+            'fax'                  => $str('fax', 60, (string)$current['fax']),
+            'email'                => $email,
+            'website'              => $str('website', 200, (string)$current['website']),
+            'ein'                  => $str('ein', 60, (string)$current['ein']),
+            'sales_tax_number'     => $str('sales_tax_number', 80, (string)$current['sales_tax_number']),
+            'incorporation_status' => $str('incorporation_status', 80, (string)$current['incorporation_status']) ?: 'None',
+            'logo_filename'        => (string)($current['logo_filename'] ?? ''),
+            'logo_updated_at'      => (string)($current['logo_updated_at'] ?? ''),
+        ];
+
+        $removeLogo = filter_var($input['remove_logo'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($removeLogo && (!$logoFile || ($logoFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE)) {
+            self::deleteLogoFile((string)$next['logo_filename']);
+            $next['logo_filename'] = '';
+            $next['logo_updated_at'] = '';
+        }
+
+        if ($logoFile !== null && isset($logoFile['error']) && $logoFile['error'] !== UPLOAD_ERR_NO_FILE) {
+            $newFilename = self::storeUploadedLogo($logoFile);
+            if ($next['logo_filename'] !== '' && $next['logo_filename'] !== $newFilename) {
+                self::deleteLogoFile((string)$next['logo_filename']);
+            }
+            $next['logo_filename'] = $newFilename;
+            $next['logo_updated_at'] = (string)time();
+        }
+
+        if (!Connection::tableExists($conn, 'system_settings')) {
+            throw new \RuntimeException('System settings table could not be initialized.');
+        }
+
+        $json = json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        Connection::execute(
+            $conn,
+            'INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)',
+            'ss',
+            [self::SETTING_KEY, (string)$json]
+        );
+
+        self::clearCache();
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
+        AuditLogService::writeActivity($conn, "{$actor} updated website & company settings ({$websiteName} / {$companyName}).", 'Settings');
+
+        return self::getSettings($conn, false);
+    }
+
+    public static function streamLogo(mysqli $conn): void
+    {
+        $path = self::getLogoFilePath($conn);
+        $isCustom = ($path !== null);
+        if ($path === null) {
+            $path = self::getDefaultPublicLogoPath();
+        }
+        if ($path === null || !is_file($path)) {
+            http_response_code(404);
+            exit('Logo not found.');
+        }
+
+        $mime = mdash_detect_stream_mime($path);
+        if (!in_array($mime, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true)) {
+            $mime = 'image/png';
+        }
+
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+
+        $hasVersion = isset($_GET['v']) && trim((string)$_GET['v']) !== '' && trim((string)$_GET['v']) !== 'default';
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . (string)filesize($path));
+        header('Cache-Control: ' . ($isCustom && $hasVersion ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate'));
+
+        readfile($path);
+        exit;
+    }
+
+    public static function formatCityStateZip(array $settings): string
+    {
+        $city = trim((string)($settings['city'] ?? ''));
+        $state = trim((string)($settings['state'] ?? ''));
+        $zip = trim((string)($settings['zip_code'] ?? ''));
+        $country = trim((string)($settings['country'] ?? ''));
+
+        $stateDisplay = $state;
+        if ($state !== '' && (strcasecmp($country, 'United States') === 0 || $country === '')) {
+            $upperState = strtoupper($state);
+            if (isset(self::US_STATE_ABBR[$upperState])) {
+                $stateDisplay = self::US_STATE_ABBR[$upperState];
+            }
+        }
+
+        $parts = [];
+        if ($city !== '') {
+            $parts[] = $city;
+        }
+        if ($stateDisplay !== '') {
+            $parts[] = $stateDisplay;
+        }
+        $line = implode(($city !== '' && $stateDisplay !== '') ? ', ' : ' ', $parts);
+        if ($zip !== '') {
+            $line = trim($line . ' ' . $zip);
+        }
+        return $line;
+    }
+
+    public static function formatStreetLines(array $settings): array
+    {
+        $lines = [];
+        foreach (['address_line1', 'address_line2', 'address_line3'] as $k) {
+            $v = trim((string)($settings[$k] ?? ''));
+            if ($v !== '') {
+                $lines[] = $v;
+            }
+        }
+        return $lines;
+    }
+
+    public static function formatSingleLineAddress(array $settings): string
+    {
+        $parts = self::formatStreetLines($settings);
+        $csz = self::formatCityStateZip($settings);
+        if ($csz !== '') {
+            $parts[] = $csz;
+        }
+        $country = trim((string)($settings['country'] ?? ''));
+        if ($country !== '' && strcasecmp($country, 'United States') !== 0 && strcasecmp($country, 'USA') !== 0) {
+            $parts[] = $country;
+        }
+        return implode(', ', $parts);
+    }
+
+    public static function formatDocumentAddressBlock(array $settings): string
+    {
+        $lines = self::formatStreetLines($settings);
+        $csz = self::formatCityStateZip($settings);
+        if ($csz !== '') {
+            $lines[] = $csz;
+        }
+        $country = trim((string)($settings['country'] ?? ''));
+        if ($country !== '' && strcasecmp($country, 'United States') !== 0 && strcasecmp($country, 'USA') !== 0) {
+            $lines[] = $country;
+        }
+
+        $phone = trim((string)($settings['phone'] ?? ''));
+        $fax = trim((string)($settings['fax'] ?? ''));
+        $email = trim((string)($settings['email'] ?? ''));
+        $website = trim((string)($settings['website'] ?? ''));
+
+        if ($phone !== '') {
+            $lines[] = 'Phone : ' . $phone;
+        }
+        if ($fax !== '') {
+            $lines[] = 'Fax : ' . $fax;
+        }
+        if ($email !== '') {
+            $lines[] = 'Email : ' . $email;
+        }
+        if ($website !== '') {
+            $lines[] = 'Website : ' . $website;
+        }
+
+        return implode("\n", $lines);
+    }
+
+    public static function formatContactLine(array $settings, bool $includeEmail = false): string
+    {
+        $parts = [];
+        $phone = trim((string)($settings['phone'] ?? ''));
+        $fax = trim((string)($settings['fax'] ?? ''));
+        $email = trim((string)($settings['email'] ?? ''));
+        $website = trim((string)($settings['website'] ?? ''));
+
+        if ($phone !== '') {
+            $parts[] = 'Phone: ' . $phone;
+        }
+        if ($fax !== '') {
+            $parts[] = 'Fax: ' . $fax;
+        }
+        if ($includeEmail && $email !== '') {
+            $parts[] = 'Email: ' . $email;
+        }
+        if ($website !== '') {
+            $parts[] = $website;
+        }
+        return implode('  |  ', $parts);
+    }
+
+    public static function formatDefaultDocumentFooter(array $settings, string $docType): string
+    {
+        $cleanType = strtolower(trim($docType));
+        $companyName = trim((string)($settings['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+        $addrLines = self::formatStreetLines($settings);
+        $csz = self::formatCityStateZip($settings);
+        if ($csz !== '') {
+            $addrLines[] = $csz;
+        }
+        $addrStr = implode("\n", $addrLines);
+
+        if ($cleanType === 'cm') {
+            $head = "Store Credit Memo issued by {$companyName}";
+            return $addrStr !== ''
+                ? "{$head}\n{$addrStr}\nAvailable credit may be applied toward open or future invoices."
+                : "{$head}\nAvailable credit may be applied toward open or future invoices.";
+        }
+
+        $body = $addrStr !== '' ? "{$companyName}\n{$addrStr}" : $companyName;
+        return "PLEASE SEND ALL PAYMENTS TO:\n{$body}\n\nWe also accept Master Card, Visa, Discover and American Express.";
+    }
+
+    private static function getRawStored(mysqli $conn): array
+    {
+        $defaults = self::defaults();
+        if (!Connection::tableExists($conn, 'system_settings')) {
+            return $defaults;
+        }
+        $row = Connection::fetchOne(
+            $conn,
+            'SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1',
+            's',
+            [self::SETTING_KEY]
+        );
+        if ($row && !empty($row['setting_value'])) {
+            $decoded = json_decode((string)$row['setting_value'], true);
+            if (is_array($decoded)) {
+                return self::mergeRaw($decoded, $defaults);
+            }
+        }
+        return $defaults;
+    }
+
+    private static function mergeRaw(array $decoded, array $base): array
+    {
+        $keys = array_keys($base);
+        foreach ($keys as $key) {
+            if ($key === 'updated_at') {
+                continue;
+            }
+            if (array_key_exists($key, $decoded)) {
+                $base[$key] = trim((string)$decoded[$key]);
+            }
+        }
+        if ($base['website_name'] === '') {
+            $base['website_name'] = self::defaults()['website_name'];
+        }
+        if ($base['company_name'] === '') {
+            $base['company_name'] = self::defaults()['company_name'];
+        }
+        if ($base['country'] === '') {
+            $base['country'] = self::defaults()['country'];
+        }
+        if ($base['incorporation_status'] === '') {
+            $base['incorporation_status'] = 'None';
+        }
+        return $base;
+    }
+
+    private static function resolveCustomLogoPath(string $filename): ?string
+    {
+        $clean = basename(trim($filename));
+        if ($clean === '' || $clean === '.' || $clean === '..') {
+            return null;
+        }
+        $dir = mdash_storage_path(self::LOGO_STORAGE_SUBDIR);
+        return mdash_resolve_safe_path($dir, $clean);
+    }
+
+    private static function deleteLogoFile(string $filename): void
+    {
+        $path = self::resolveCustomLogoPath($filename);
+        if ($path !== null && is_file($path)) {
+            @unlink($path);
+        }
+    }
+
+    private static function storeUploadedLogo(array $file): string
+    {
+        $check = mdash_validate_image_upload($file, 5242880);
+        if (empty($check['ok'])) {
+            throw new \InvalidArgumentException((string)($check['error'] ?? 'Invalid logo image file.'));
+        }
+
+        $dir = mdash_storage_path(self::LOGO_STORAGE_SUBDIR);
+        $ext = (string)$check['ext'];
+        $mime = (string)$check['mime'];
+        $token = bin2hex(random_bytes(8));
+
+        // Normalize via GD into a non-interlaced 8-bit PNG (or resized JPEG) so both
+        // browsers and FPDF 1.8 render the logo reliably without interlacing/16-bit errors.
+        if (function_exists('imagecreatefromstring') && function_exists('imagepng')) {
+            $rawBytes = @file_get_contents((string)$file['tmp_name']);
+            $srcImg = ($rawBytes !== false) ? @imagecreatefromstring($rawBytes) : false;
+            if ($srcImg !== false) {
+                if (function_exists('imagepalettetotruecolor') && !imageistruecolor($srcImg)) {
+                    @imagepalettetotruecolor($srcImg);
+                }
+                $srcW = imagesx($srcImg);
+                $srcH = imagesy($srcImg);
+                $maxDim = 1200;
+                $targetImg = $srcImg;
+
+                if ($srcW > $maxDim || $srcH > $maxDim) {
+                    $scale = min($maxDim / max(1, $srcW), $maxDim / max(1, $srcH));
+                    $dstW = max(1, (int)round($srcW * $scale));
+                    $dstH = max(1, (int)round($srcH * $scale));
+                    $resized = imagecreatetruecolor($dstW, $dstH);
+                    if ($resized !== false) {
+                        imagealphablending($resized, false);
+                        imagesavealpha($resized, true);
+                        $transparent = imagecolorallocatealpha($resized, 0, 0, 0, 127);
+                        imagefilledrectangle($resized, 0, 0, $dstW, $dstH, $transparent);
+                        imagecopyresampled($resized, $srcImg, 0, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
+                        $targetImg = $resized;
+                    }
+                }
+
+                // Keep JPEG as JPEG when opaque and small; convert PNG/GIF/WEBP/large images to clean non-interlaced PNG
+                if ($mime === 'image/jpeg' && $targetImg === $srcImg && filesize((string)$file['tmp_name']) <= 1048576) {
+                    imageinterlace($targetImg, 0);
+                    $destName = "company_logo_{$token}.jpg";
+                    $destPath = $dir . DIRECTORY_SEPARATOR . $destName;
+                    $saved = @imagejpeg($targetImg, $destPath, 92);
+                } else {
+                    imagealphablending($targetImg, false);
+                    imagesavealpha($targetImg, true);
+                    imageinterlace($targetImg, 0);
+                    $destName = "company_logo_{$token}.png";
+                    $destPath = $dir . DIRECTORY_SEPARATOR . $destName;
+                    $saved = @imagepng($targetImg, $destPath, 6);
+                }
+
+                if ($targetImg !== $srcImg) {
+                    imagedestroy($targetImg);
+                }
+                imagedestroy($srcImg);
+
+                if (!empty($saved) && is_file($destPath)) {
+                    @chmod($destPath, 0644);
+                    return $destName;
+                }
+            }
+        }
+
+        // Fallback if GD is unavailable
+        $destName = "company_logo_{$token}.{$ext}";
+        $destPath = $dir . DIRECTORY_SEPARATOR . $destName;
+        if (!@move_uploaded_file((string)$file['tmp_name'], $destPath)) {
+            throw new \RuntimeException('Failed to store uploaded logo file.');
+        }
+        @chmod($destPath, 0644);
+        return $destName;
+    }
+}

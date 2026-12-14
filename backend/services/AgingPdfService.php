@@ -167,7 +167,12 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
         $generatedAt = trim((string)preg_replace('/\s*\(America\/New_York\)\s*$/i', '', $generatedAt));
     }
 
-    $companyTitle   = (string)($summary['company_title'] ?? 'MEDICAL GENERAL PRODUCTS');
+    $companyTitle   = trim((string)($summary['company_title'] ?? 'MEDICAL GENERAL PRODUCTS')) ?: 'MEDICAL GENERAL PRODUCTS';
+    $companyName    = trim((string)($meta['company_name'] ?? '')) ?: $companyTitle;
+    $websiteName    = trim((string)($meta['website_name'] ?? '')) ?: 'MDash Portal';
+    $logoPath       = !empty($meta['logo_path']) && is_file((string)$meta['logo_path'])
+        ? (string)$meta['logo_path']
+        : null;
     $totalArLabel   = (string)($summary['total_ar_label'] ?? 'Total AR');
     $currentStr     = agingPdfFmtCurrency($summary['current'] ?? 0.0);
     $days1To30Str   = agingPdfFmtCurrency($summary['days_1_30'] ?? 0.0);
@@ -184,7 +189,7 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     $pdf->SetMargins($marginX, 16.0, $marginX);
     $pdf->SetAutoPageBreak(true, 18.0);
     $pdf->SetTitle(agingPdfSafeText('Aging Summary Report - ' . $monthLabel));
-    $pdf->SetAuthor(agingPdfSafeText($exportedBy !== '' ? $exportedBy : 'MDash Portal'));
+    $pdf->SetAuthor(agingPdfSafeText($exportedBy !== '' ? $exportedBy : $websiteName));
     $pdf->SetSubject(agingPdfSafeText($companyTitle . ' Accounts Receivable Summary'));
     $pdf->AddPage();
 
@@ -192,17 +197,48 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     $pdf->SetFillColor(128, 0, 0);
     $pdf->Rect($marginX, 14.0, $usableW, 1.4, 'F');
 
+    // Optional uploaded company logo (top-right inside header)
+    $headerLogoW = 0.0;
+    $headerLogoH = 0.0;
+    if ($logoPath !== null) {
+        $imgInfo = @getimagesize($logoPath);
+        if (is_array($imgInfo) && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
+            $boxW = 36.0;
+            $boxH = 15.0;
+            $scale = min($boxW / (float)$imgInfo[0], $boxH / (float)$imgInfo[1]);
+            $drawW = max(4.0, round((float)$imgInfo[0] * $scale, 2));
+            $drawH = max(4.0, round((float)$imgInfo[1] * $scale, 2));
+            $ext = strtolower(pathinfo($logoPath, PATHINFO_EXTENSION));
+            $typeMap = ['jpg' => 'JPEG', 'jpeg' => 'JPEG', 'png' => 'PNG', 'gif' => 'GIF'];
+            try {
+                $pdf->Image($logoPath, $marginX + $usableW - $drawW, 18.0, $drawW, $drawH, $typeMap[$ext] ?? '');
+                $headerLogoW = $drawW + 4.0;
+                $headerLogoH = $drawH;
+            } catch (\Throwable $e) {
+                error_log('AgingPdfService logo draw failed: ' . $e->getMessage());
+            }
+        }
+    }
+
     // Document Header
+    $headerTitleW = max(80.0, $usableW - $headerLogoW);
     $pdf->SetY(19.0);
     $pdf->SetFont('Helvetica', 'B', 8.5);
     $pdf->SetTextColor(128, 0, 0);
-    $pdf->Cell($usableW, 4.5, agingPdfSafeText('AGING REPORT  |  SUMMARY REPORT'), 0, 1, 'L');
+    $pdf->Cell($headerTitleW, 4.5, agingPdfSafeText('AGING REPORT  |  SUMMARY REPORT'), 0, 1, 'L');
 
+    $headingPrefix = (stripos($companyName, 'medical general') !== false)
+        ? 'MGP'
+        : mb_strtoupper($companyName, 'UTF-8');
     $pdf->SetFont('Helvetica', 'B', 15.5);
     $pdf->SetTextColor(15, 23, 42);
-    $pdf->Cell($usableW, 7.5, agingPdfSafeText('MGP - ACCOUNTS RECEIVABLE / COLLECTION'), 0, 1, 'L');
+    $pdf->MultiCell($headerTitleW, 7.2, agingPdfSafeText($headingPrefix . ' - ACCOUNTS RECEIVABLE / COLLECTION'), 0, 'L');
 
-    $pdf->Ln(3.5);
+    if ($headerLogoH > 0 && $pdf->GetY() < (18.0 + $headerLogoH + 2.0)) {
+        $pdf->SetY(18.0 + $headerLogoH + 2.0);
+    } else {
+        $pdf->Ln(3.5);
+    }
 
     // Period Metadata Card
     $metaY = $pdf->GetY();
@@ -344,7 +380,7 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     $pdf->Cell(
         $usableW * 0.4,
         4.5,
-        agingPdfSafeText($exportedBy !== '' ? ('Exported by: ' . $exportedBy) : 'MDash Portal'),
+        agingPdfSafeText($exportedBy !== '' ? ('Exported by: ' . $exportedBy) : $websiteName),
         0,
         1,
         'R'

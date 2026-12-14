@@ -3018,6 +3018,7 @@ class ErpService
             $pdfDoc = self::buildStructuredDocumentPayload($conn, $cleanType, $id, $verifiedOnly);
             $custRes = self::getDocumentCustomization($conn, $cleanType, $id, false);
             $pdfDoc['custom'] = $custRes['settings'];
+            $pdfDoc['custom']['logoPath'] = CompanySettingsService::getLogoFilePath($conn);
             $pdf = PdfGeneratorService::buildDocumentPdf($pdfDoc);
             return ['filename' => $pdfDoc['filename'], 'binary' => $pdf];
         }
@@ -3055,7 +3056,9 @@ class ErpService
                 'Available Store Credit: $' . number_format((float)$stmt['available_store_credit'], 2),
             ];
             $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)($c['customer_no'] ?: ('CUST-' . $id)));
-            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('CUSTOMER STATEMENT - ' . ($c['customer_name'] ?? ''), $meta, ['Date', 'Activity / Ref #', 'Charges', 'Payments/CM', 'Balance'], $rows, $totals);
+            $company = CompanySettingsService::getSettings($conn);
+            $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+            $pdf = PdfGeneratorService::buildSimpleDocumentPdf('CUSTOMER STATEMENT - ' . ($c['customer_name'] ?? ''), $meta, ['Date', 'Activity / Ref #', 'Charges', 'Payments/CM', 'Balance'], $rows, $totals, $company);
             return ['filename' => "Statement_{$safeCode}_{$stmt['to_date']}.pdf", 'binary' => $pdf];
         }
 
@@ -3378,7 +3381,7 @@ class ErpService
         }
     }
 
-    public static function defaultDocumentCustomization(string $docType): array
+    public static function defaultDocumentCustomization(string $docType, ?array $company = null): array
     {
         $cleanType = strtolower(trim($docType));
         $titleMap = [
@@ -3388,9 +3391,10 @@ class ErpService
             'po'    => 'PURCHASE ORDER',
             'cm'    => 'CREDIT MEMO',
         ];
-        $defaultFooter = ($cleanType === 'cm')
-            ? "Store Credit Memo issued by Medical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\nAvailable credit may be applied toward open or future invoices."
-            : "PLEASE SEND ALL PAYMENTS TO:\nMedical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\n\nWe also accept Master Card, Visa, Discover and American Express.";
+        $companyData = is_array($company) ? $company : CompanySettingsService::defaults();
+        $companyName = trim((string)($companyData['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+        $companyAddress = CompanySettingsService::formatDocumentAddressBlock($companyData);
+        $defaultFooter = CompanySettingsService::formatDefaultDocumentFooter($companyData, $cleanType);
         return [
             'colorScheme'         => '#EEEEEE',
             'font'                => 'Arial',
@@ -3401,8 +3405,8 @@ class ErpService
             'logoHeight'          => 110,
             'showCompanyName'     => true,
             'showCompanyAddress'  => true,
-            'companyName'         => 'Medical General Products, LLC',
-            'companyAddress'      => "7211 Austin Street\nForest Hills NY 11375\nPhone : (888) 803-6975\nFax : (917) 512-6124\nWebsite : www.mgpwholesale.com",
+            'companyName'         => $companyName,
+            'companyAddress'      => $companyAddress,
             'showFooter'          => true,
             'footerText'          => $defaultFooter,
             'docTitle'            => $titleMap[$cleanType] ?? 'DOCUMENT',
@@ -3490,7 +3494,8 @@ class ErpService
         }
 
         self::ensureDocumentSettingsTable($conn);
-        $defaults = self::defaultDocumentCustomization($cleanType);
+        $company = CompanySettingsService::getSettings($conn);
+        $defaults = self::defaultDocumentCustomization($cleanType, $company);
         $merged = $defaults;
 
         if (Connection::tableExists($conn, 'erp_document_settings')) {
@@ -3538,7 +3543,8 @@ class ErpService
             throw new \RuntimeException('Document settings table could not be initialized.');
         }
 
-        $base = self::defaultDocumentCustomization($cleanType);
+        $company = CompanySettingsService::getSettings($conn);
+        $base = self::defaultDocumentCustomization($cleanType, $company);
         $cleanSettings = self::sanitizeDocumentCustomization($settings, $base);
         $json = json_encode($cleanSettings, JSON_UNESCAPED_SLASHES);
         $uid = (int)($_SESSION['user_id'] ?? 0);
@@ -3568,7 +3574,8 @@ class ErpService
             throw new \InvalidArgumentException('Unsupported document type.');
         }
         self::ensureDocumentSettingsTable($conn);
-        $defaults = self::defaultDocumentCustomization($cleanType);
+        $company = CompanySettingsService::getSettings($conn);
+        $defaults = self::defaultDocumentCustomization($cleanType, $company);
 
         if (Connection::tableExists($conn, 'erp_document_settings')) {
             if ($section === 'all') {
@@ -3618,8 +3625,10 @@ class ErpService
             throw new \RuntimeException('PHPMailer library is not available.');
         }
 
-        $cleanSubject = str_replace(["\r", "\n"], ' ', mb_substr(trim($subject) ?: ('Medical General Products - ' . $pdfRes['filename']), 0, 200));
-        $bodyText = trim($message) ?: 'Please find the attached document PDF from Medical General Products, LLC.';
+        $company = CompanySettingsService::getSettings($conn);
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+        $cleanSubject = str_replace(["\r", "\n"], ' ', mb_substr(trim($subject) ?: ($companyName . ' - ' . $pdfRes['filename']), 0, 200));
+        $bodyText = trim($message) ?: "Please find the attached document PDF from {$companyName}.";
 
         $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
         $mail->isSMTP();
@@ -3632,7 +3641,7 @@ class ErpService
             : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
         $mail->Port = (int)($emailCfg['port'] ?? 587);
         $mail->Timeout = 20;
-        $mail->setFrom((string)$emailCfg['username'], 'Medical General Products, LLC');
+        $mail->setFrom((string)$emailCfg['username'], $companyName);
         $mail->addAddress($cleanTo);
         $mail->isHTML(true);
         $mail->Subject = $cleanSubject;
