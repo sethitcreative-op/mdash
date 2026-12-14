@@ -52,6 +52,8 @@ class AdminOpsService
             $r['cm_download_url'] = $hasCm
                 ? '/table_settings/download_document.php?type=credit_memo&id=' . $id
                 : '';
+            $r['generated_pdf_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id;
+            $r['generated_download_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id . '&download=1';
             $r['ir_view_url'] = $hasIr
                 ? '/table_settings/download_document.php?type=incident_report&id=' . $id . '&inline=1'
                 : '';

@@ -391,7 +391,7 @@ export const erpService = {
   attachmentDownloadUrl: (file: string, download = false) =>
     `${API_ENDPOINTS.erp.api}?action=download_attachment&file=${encodeURIComponent(file)}${download ? '&download=1' : ''}`,
 
-  documentPdfUrl: (type: 'so' | 'po' | 'inv' | 'quote', id: number, download = false) =>
+  documentPdfUrl: (type: 'so' | 'po' | 'inv' | 'quote' | 'cm', id: number, download = false) =>
     `${API_ENDPOINTS.erp.pdf}?type=${type}&id=${id}${download ? '&download=1' : ''}`,
 
   getDocumentCustomization: (type: ErpDocKind, id: number) =>

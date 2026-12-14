@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Upload,
   Wallet,
 } from 'lucide-react';
 import { erpService } from '../../services';
@@ -19,7 +20,10 @@ import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
-import type { CustomerRow } from '../../types';
+import type { CustomerRow, ErpLineItem } from '../../types';
+import { ErpDocumentViewerModal } from './ErpDocumentViewerModal';
+import { ErpLineItemsEditor } from './ErpLineItemsEditor';
+import { ErpProductPickerModal } from './ErpModals';
 
 const CM_REASONS = [
   'Damaged Items',
@@ -280,9 +284,15 @@ export const ErpCreditMemosView: React.FC<{
   const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cmCustId, setCmCustId] = useState<number | ''>('');
+  const [cmRecipient, setCmRecipient] = useState('');
+  const [cmAddress, setCmAddress] = useState('');
+  const [cmTerms, setCmTerms] = useState('Due on receipt');
   const [cmDate, setCmDate] = useState(todayYmd());
   const [cmNo, setCmNo] = useState('');
   const [cmAmt, setCmAmt] = useState('');
+  const [cmDiscRate, setCmDiscRate] = useState(0);
+  const [cmItems, setCmItems] = useState<ErpLineItem[]>([]);
+  const [cmPickerOpen, setCmPickerOpen] = useState(false);
   const [cmReason, setCmReason] = useState(CM_REASONS[0]);
   const [cmNotes, setCmNotes] = useState('');
   const [cmSourceInvType, setCmSourceInvType] = useState<'NONE' | 'ERP_INVOICE' | 'MAIN_TRACKER'>('NONE');
@@ -302,6 +312,9 @@ export const ErpCreditMemosView: React.FC<{
   const [historyCm, setHistoryCm] = useState<any>(null);
   const [revAppId, setRevAppId] = useState<number>(0);
   const [revReason, setRevReason] = useState('');
+
+  // Auto-generated Document Viewer Modal
+  const [cmViewerId, setCmViewerId] = useState<number>(0);
 
   const loadCreditMemos = useCallback(async () => {
     setLoading(true);
@@ -323,14 +336,37 @@ export const ErpCreditMemosView: React.FC<{
     return () => window.clearTimeout(t);
   }, [loadCreditMemos]);
 
+  const validCmItems = cmItems.filter((it) => it.description.trim() !== '');
+  const cmSubtotal = Math.round(
+    validCmItems.reduce(
+      (s, it) => s + (Number(it.qty) || 0) * (Number(it.unit_price) || 0) * (1 - (Number(it.discount_pct) || 0) / 100),
+      0
+    ) * 100
+  ) / 100;
+  const cmDiscAmt = Math.round(cmSubtotal * (Math.min(100, Math.max(0, Number(cmDiscRate) || 0)) / 100) * 100) / 100;
+  const cmItemsTotal = Math.max(0, Math.round((cmSubtotal - cmDiscAmt) * 100) / 100);
+
   const handleCustomerPick = async (cid: number) => {
     setCmCustId(cid || '');
     setCmSourceInvType('NONE');
     setCmSourceInvId(0);
     setCmOpenInvoices([]);
     if (cid > 0) {
-      const res = await erpService.listOpenInvoicesForCredit(cid).catch(() => ({ data: [] }));
-      setCmOpenInvoices(res?.data || []);
+      const [invRes, custRes] = await Promise.all([
+        erpService.listOpenInvoicesForCredit(cid).catch(() => ({ data: [] })),
+        erpService.getCustomerDetail(cid).catch(() => ({ data: null })),
+      ]);
+      setCmOpenInvoices(invRes?.data || []);
+      const c = custRes?.data;
+      if (c) {
+        setCmRecipient(c.customer_contact || c.contacts?.[0]?.contact_name || '');
+        setCmAddress(c.billing_address || c.shipping_address || '');
+        setCmTerms(c.payment_terms_label || 'Due on receipt');
+      }
+    } else {
+      setCmRecipient('');
+      setCmAddress('');
+      setCmTerms('Due on receipt');
     }
   };
 
@@ -340,9 +376,14 @@ export const ErpCreditMemosView: React.FC<{
       notify('Please select a Pharmacy / Customer.', 'warning');
       return;
     }
-    const amt = parseFloat(cmAmt);
+    const amt = validCmItems.length > 0 ? cmItemsTotal : parseFloat(cmAmt);
     if (!Number.isFinite(amt) || amt <= 0) {
-      notify('Credit amount must be greater than $0.00.', 'warning');
+      notify(
+        validCmItems.length > 0
+          ? 'Line items total must be greater than $0.00.'
+          : 'Add product line items or enter a Credit Amount greater than $0.00.',
+        'warning'
+      );
       return;
     }
     setBusy(true);
@@ -354,6 +395,13 @@ export const ErpCreditMemosView: React.FC<{
       fd.append('balance_credit', String(amt));
       fd.append('reason', cmReason);
       fd.append('notes', cmNotes.trim());
+      fd.append('recipient_contact', cmRecipient.trim());
+      fd.append('address', cmAddress.trim());
+      fd.append('payment_terms', cmTerms.trim() || 'Due on receipt');
+      fd.append('discount_rate', String(cmDiscRate || 0));
+      if (validCmItems.length > 0) {
+        fd.append('items', JSON.stringify(validCmItems));
+      }
       if (cmSourceInvType === 'ERP_INVOICE' && cmSourceInvId > 0) {
         fd.append('source_invoice_id', String(cmSourceInvId));
       } else if (cmSourceInvType === 'MAIN_TRACKER' && cmSourceInvId > 0) {
@@ -368,6 +416,11 @@ export const ErpCreditMemosView: React.FC<{
         setCreateOpen(false);
         setCmNo('');
         setCmAmt('');
+        setCmDiscRate(0);
+        setCmItems([]);
+        setCmRecipient('');
+        setCmAddress('');
+        setCmTerms('Due on receipt');
         setCmNotes('');
         setCmPdf(null);
         setIrPdf(null);
@@ -617,9 +670,34 @@ export const ErpCreditMemosView: React.FC<{
                               <History />
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setCmViewerId(Number(cm.creditmemo_id))}
+                            className="cust-icon-btn"
+                            title="View / Customize Credit Memo PDF"
+                            aria-label={`View Credit Memo PDF for ${cm.credit_no || cm.creditmemo_id}`}
+                          >
+                            <FileText />
+                          </button>
+                          <a
+                            href={cm.generated_download_url || erpService.documentPdfUrl('cm', Number(cm.creditmemo_id), true)}
+                            download
+                            className="cust-icon-btn cust-icon-btn--teal"
+                            title="Download Generated Credit Memo PDF"
+                            aria-label={`Download Generated Credit Memo PDF for ${cm.credit_no || cm.creditmemo_id}`}
+                          >
+                            <FileDown />
+                          </a>
                           {cm.cm_download_url && (
-                            <a href={cm.cm_download_url} target="_blank" rel="noreferrer" className="cust-icon-btn" title="View CM PDF">
-                              <FileDown />
+                            <a
+                              href={cm.cm_download_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="View Uploaded CM PDF"
+                              aria-label="View Uploaded CM PDF"
+                            >
+                              <Upload />
                             </a>
                           )}
                           {cm.ir_download_url && (
@@ -643,10 +721,10 @@ export const ErpCreditMemosView: React.FC<{
         open={createOpen}
         onClose={() => !busy && setCreateOpen(false)}
         title="New Credit Memo"
-        subtitle="Link to an Unpaid invoice for instant deduction, or leave unlinked / Paid to hold as Customer Store Credit"
+        subtitle="Add credited products or enter a lump-sum amount; auto-generates a Credit Memo PDF with optional PDF attachment"
         icon={<Wallet />}
         tone="teal"
-        size="lg"
+        size="2xl"
         footer={
           <>
             <button type="button" disabled={busy} onClick={() => setCreateOpen(false)} className="cust-btn cust-btn--secondary">Cancel</button>
@@ -657,77 +735,164 @@ export const ErpCreditMemosView: React.FC<{
         }
       >
         <form id="erp-new-cm-form" onSubmit={handleCreateCm} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="sm:col-span-2">
-              <label className="cust-label">Pharmacy / Customer <span className="cust-req">*</span></label>
-              <select
-                required
-                value={cmCustId}
-                onChange={(e) => handleCustomerPick(Number(e.target.value) || 0)}
-                className="cust-select !w-full"
-              >
-                <option value="">-- Select Pharmacy --</option>
-                {customers.map((c) => (
-                  <option key={c.customer_id} value={c.customer_id}>
-                    {c.display_label || c.customer_name}
-                  </option>
-                ))}
-              </select>
+          <div className="erp-editor-grid">
+            <div className="cust-info-card">
+              <div className="cust-info-card__label">Customer &amp; Recipient Details</div>
+              <div className="erp-field-stack">
+                <div>
+                  <label className="cust-label">Customer <span className="cust-req">*</span></label>
+                  <select
+                    required
+                    value={cmCustId}
+                    onChange={(e) => handleCustomerPick(Number(e.target.value) || 0)}
+                    className="cust-select !w-full"
+                  >
+                    <option value="">-- Select Pharmacy / Customer --</option>
+                    {customers.map((c) => (
+                      <option key={c.customer_id} value={c.customer_id}>
+                        {c.display_label || c.customer_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="cust-label">Recipient</label>
+                  <input type="text" value={cmRecipient} onChange={(e) => setCmRecipient(e.target.value)} placeholder="Contact name" className="cust-input" />
+                </div>
+                <div>
+                  <label className="cust-label">Address</label>
+                  <textarea rows={2} value={cmAddress} onChange={(e) => setCmAddress(e.target.value)} className="cust-input erp-textarea" />
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="cust-label">Date <span className="cust-req">*</span></label>
-              <input type="date" required value={cmDate} onChange={(e) => setCmDate(e.target.value)} className="cust-input" />
+
+            <div className="cust-info-card">
+              <div className="cust-info-card__label">Credit Schedule, Reason &amp; Source Invoice</div>
+              <div className="erp-field-stack">
+                <div className="erp-field-row2">
+                  <div>
+                    <label className="cust-label">Date <span className="cust-req">*</span></label>
+                    <input type="date" required value={cmDate} onChange={(e) => setCmDate(e.target.value)} className="cust-input" />
+                  </div>
+                  <div>
+                    <label className="cust-label">Credit #</label>
+                    <input type="text" placeholder="Auto (CM-*) if blank" value={cmNo} onChange={(e) => setCmNo(e.target.value)} className="cust-input" />
+                  </div>
+                </div>
+                <div className="erp-field-row2">
+                  <div>
+                    <label className="cust-label">Payment Terms</label>
+                    <input type="text" value={cmTerms} onChange={(e) => setCmTerms(e.target.value)} className="cust-input" />
+                  </div>
+                  <div>
+                    <label className="cust-label">Reason <span className="cust-req">*</span></label>
+                    <select value={cmReason} onChange={(e) => setCmReason(e.target.value)} className="cust-select !w-full">
+                      {CM_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="cust-label">Direct Apply to Unpaid Invoice (optional — blank holds as Store Credit)</label>
+                  <select
+                    value={cmSourceInvType === 'NONE' ? '' : `${cmSourceInvType}:${cmSourceInvId}`}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setCmSourceInvType('NONE');
+                        setCmSourceInvId(0);
+                      } else {
+                        const [t, idS] = val.split(':');
+                        setCmSourceInvType(t === 'MAIN_TRACKER' ? 'MAIN_TRACKER' : 'ERP_INVOICE');
+                        setCmSourceInvId(Number(idS) || 0);
+                      }
+                    }}
+                    className="cust-select !w-full"
+                  >
+                    <option value="">Hold as Available Store Credit (Paid order / Wait for next order)</option>
+                    {cmOpenInvoices.map((inv) => (
+                      <option key={`${inv.target_type}:${inv.id}`} value={`${inv.target_type}:${inv.id}`}>
+                        Apply directly to {inv.invoice_no} ({inv.invoice_date}) — Balance Due: {fmtMoney(inv.balance_due)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="cust-label">Credit #</label>
-              <input type="text" placeholder="Auto (CM-*) if blank" value={cmNo} onChange={(e) => setCmNo(e.target.value)} className="cust-input" />
+          </div>
+
+          <ErpLineItemsEditor
+            items={cmItems}
+            onChange={setCmItems}
+            onOpenPicker={() => setCmPickerOpen(true)}
+            addPickerLabel="Add Product or Service"
+            emptyText='No product items added yet. Click "Add Product or Service" to credit specific items, or enter a lump-sum Credit Amount below.'
+          />
+
+          <div className="erp-editor-grid">
+            <div className="cust-info-card erp-field-stack">
+              <div>
+                <label className="cust-label">Document Note / Details</label>
+                <textarea rows={2} value={cmNotes} onChange={(e) => setCmNotes(e.target.value)} placeholder="Damaged lot, shortage details, or compensation note..." className="cust-input erp-textarea" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="cust-label">Credit Memo PDF (optional upload)</label>
+                  <input type="file" accept="application/pdf" onChange={(e) => setCmPdf(e.target.files?.[0] || null)} className="cust-input text-xs" />
+                </div>
+                <div>
+                  <label className="cust-label">Incident Report PDF (optional upload)</label>
+                  <input type="file" accept="application/pdf" onChange={(e) => setIrPdf(e.target.files?.[0] || null)} className="cust-input text-xs" />
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="cust-label">Credit Amount (USD) <span className="cust-req">*</span></label>
-              <input type="number" step="0.01" min="0.01" required placeholder="0.00" value={cmAmt} onChange={(e) => setCmAmt(e.target.value)} className="cust-input" />
-            </div>
-            <div>
-              <label className="cust-label">Reason <span className="cust-req">*</span></label>
-              <select value={cmReason} onChange={(e) => setCmReason(e.target.value)} className="cust-select !w-full">
-                {CM_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="cust-label">Direct Apply to Unpaid Invoice (optional — leave blank to hold as Store Credit)</label>
-              <select
-                value={cmSourceInvType === 'NONE' ? '' : `${cmSourceInvType}:${cmSourceInvId}`}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (!val) {
-                    setCmSourceInvType('NONE');
-                    setCmSourceInvId(0);
-                  } else {
-                    const [t, idS] = val.split(':');
-                    setCmSourceInvType(t === 'MAIN_TRACKER' ? 'MAIN_TRACKER' : 'ERP_INVOICE');
-                    setCmSourceInvId(Number(idS) || 0);
-                  }
-                }}
-                className="cust-select !w-full"
-              >
-                <option value="">Hold as Available Store Credit (Paid order / Wait for next order)</option>
-                {cmOpenInvoices.map((inv) => (
-                  <option key={`${inv.target_type}:${inv.id}`} value={`${inv.target_type}:${inv.id}`}>
-                    Apply directly to {inv.invoice_no} ({inv.invoice_date}) — Balance Due: {fmtMoney(inv.balance_due)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="cust-label">Details / Notes</label>
-              <textarea rows={2} value={cmNotes} onChange={(e) => setCmNotes(e.target.value)} placeholder="Damaged lot, shortage details, or compensation note..." className="cust-input" />
-            </div>
-            <div>
-              <label className="cust-label">Credit Memo PDF (optional)</label>
-              <input type="file" accept="application/pdf" onChange={(e) => setCmPdf(e.target.files?.[0] || null)} className="cust-input text-xs" />
-            </div>
-            <div>
-              <label className="cust-label">Incident Report PDF (optional)</label>
-              <input type="file" accept="application/pdf" onChange={(e) => setIrPdf(e.target.files?.[0] || null)} className="cust-input text-xs" />
+
+            <div className="erp-totals-card">
+              <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Credit Memo Summary</div>
+              {validCmItems.length > 0 ? (
+                <>
+                  <div className="erp-totals-row">
+                    <span>Subtotal</span>
+                    <span className="cust-num">{fmtMoney(cmSubtotal)}</span>
+                  </div>
+                  <div className="erp-totals-row">
+                    <span>Discount Rate (%)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      value={cmDiscRate}
+                      onChange={(e) => setCmDiscRate(parseFloat(e.target.value) || 0)}
+                      className="cust-input cust-input--sm erp-totals-disc-input"
+                    />
+                  </div>
+                  <div className="erp-totals-row">
+                    <span>Discount Amount</span>
+                    <span className="cust-num">-{fmtMoney(cmDiscAmt)}</span>
+                  </div>
+                  <hr className="erp-totals-divider" />
+                  <div className="erp-totals-grand">
+                    <span>Total Credit</span>
+                    <span className="cust-num">{fmtMoney(cmItemsTotal)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  <label className="cust-label">Lump-Sum Credit Amount (USD) <span className="cust-req">*</span></label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="0.00"
+                    value={cmAmt}
+                    onChange={(e) => setCmAmt(e.target.value)}
+                    className="cust-input"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Used when issuing a dollar credit without itemized product rows.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </form>
@@ -874,6 +1039,33 @@ export const ErpCreditMemosView: React.FC<{
           </div>
         )}
       </Modal>
+
+      <ErpProductPickerModal
+        open={cmPickerOpen}
+        canCreateProduct={false}
+        onClose={() => setCmPickerOpen(false)}
+        onOpenNewProduct={() => { }}
+        onSelect={(p) => {
+          const item: ErpLineItem = {
+            product_id: p.id,
+            sku: p.sku || '',
+            description: p.name + (p.description && p.description !== p.name ? ` - ${p.description}` : ''),
+            pack_qty: 1,
+            qty: 1,
+            unit_price: p.final_price || 0,
+            discount_pct: 0,
+            location: p.default_location || 'MAIN WAREHOUSE',
+          };
+          setCmItems((prev) => [...prev, item]);
+        }}
+      />
+
+      <ErpDocumentViewerModal
+        open={cmViewerId > 0}
+        docType="cm"
+        docId={cmViewerId}
+        onClose={() => setCmViewerId(0)}
+      />
     </div>
   );
 };

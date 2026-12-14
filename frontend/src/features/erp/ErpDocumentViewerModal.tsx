@@ -22,6 +22,7 @@ const DOC_LABEL: Record<ErpDocKind, string> = {
   quote: 'Quote',
   so: 'Sales Order',
   po: 'Purchase Order',
+  cm: 'Credit Memo',
 };
 
 const OnOffSwitch: React.FC<{ checked: boolean; onChange: (val: boolean) => void; label?: string }> = ({
@@ -268,6 +269,7 @@ export const ErpDocumentViewerModal: React.FC<{
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_250px] gap-4 items-start">
           <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-4 overflow-y-auto max-h-[75vh] erp-scroll-thin">
             <ErpDocumentSheet
+              docType={doc.docType}
               docTitle={doc.title}
               docNumber={doc.docNumber}
               date={doc.date}
@@ -281,10 +283,14 @@ export const ErpDocumentViewerModal: React.FC<{
               discAmt={doc.discAmt}
               total={doc.total}
               totalDue={doc.totalDue}
+              amountDueLabel={doc.amountDueLabel}
               creditApplied={doc.creditApplied}
               plannedCredit={doc.plannedCredit}
               amountPaid={doc.amountPaid}
               balanceDue={doc.balanceDue}
+              creditIssued={doc.creditIssued}
+              creditUsed={doc.creditUsed}
+              creditRemaining={doc.creditRemaining}
               note={doc.note}
               isPaid={doc.isPaid}
               stampText={doc.stampText}
@@ -365,6 +371,18 @@ export const ErpDocumentViewerModal: React.FC<{
               <span>Download</span>
             </a>
 
+            {doc.uploadedFileUrl && (
+              <a
+                href={doc.uploadedFileUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="cust-btn cust-btn--secondary w-full justify-center"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>View Uploaded File</span>
+              </a>
+            )}
+
             <hr className="border-slate-200 dark:border-slate-800 my-1" />
 
             <button
@@ -394,6 +412,7 @@ export const ErpDocumentViewerModal: React.FC<{
         <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4 items-start">
           <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-4 overflow-y-auto max-h-[73vh] erp-scroll-thin">
             <ErpDocumentSheet
+              docType={doc.docType}
               docTitle={doc.title}
               docNumber={doc.docNumber}
               date={doc.date}
@@ -407,10 +426,14 @@ export const ErpDocumentViewerModal: React.FC<{
               discAmt={doc.discAmt}
               total={doc.total}
               totalDue={doc.totalDue}
+              amountDueLabel={doc.amountDueLabel}
               creditApplied={doc.creditApplied}
               plannedCredit={doc.plannedCredit}
               amountPaid={doc.amountPaid}
               balanceDue={doc.balanceDue}
+              creditIssued={doc.creditIssued}
+              creditUsed={doc.creditUsed}
+              creditRemaining={doc.creditRemaining}
               note={doc.note}
               isPaid={doc.isPaid}
               stampText={doc.stampText}

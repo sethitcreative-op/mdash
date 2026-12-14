@@ -111,6 +111,11 @@ class CreditMemoService
             $r['cm_download_url'] = !empty($r['creditfile'])
                 ? '/table_settings/download_document.php?type=credit_memo&id=' . $id . '&inline=1'
                 : '';
+            $r['cm_uploaded_download_url'] = !empty($r['creditfile'])
+                ? '/table_settings/download_document.php?type=credit_memo&id=' . $id
+                : '';
+            $r['generated_pdf_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id;
+            $r['generated_download_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id . '&download=1';
             $r['ir_download_url'] = !empty($r['IRfile'])
                 ? '/table_settings/download_document.php?type=incident_report&id=' . $id . '&inline=1'
                 : '';
@@ -388,6 +393,47 @@ class CreditMemoService
         return $results;
     }
 
+    private static function ensureCreditMemoItemsSchema(mysqli $conn): void
+    {
+        if (Connection::tableExists($conn, 'credit_memo') && !Connection::columnExists($conn, 'credit_memo', 'subtotal')) {
+            try {
+                @$conn->query(
+                    "ALTER TABLE `credit_memo`
+                     ADD COLUMN `recipient_contact` VARCHAR(150) NULL AFTER `notes`,
+                     ADD COLUMN `address` TEXT NULL AFTER `recipient_contact`,
+                     ADD COLUMN `payment_terms` VARCHAR(100) NULL DEFAULT 'Due on receipt' AFTER `address`,
+                     ADD COLUMN `subtotal` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `payment_terms`,
+                     ADD COLUMN `discount_rate` DECIMAL(6,2) NOT NULL DEFAULT 0.00 AFTER `subtotal`,
+                     ADD COLUMN `discount_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `discount_rate`"
+                );
+            } catch (\Throwable $e) {
+                // Ignore cleanly if DDL is restricted
+            }
+        }
+        if (!Connection::tableExists($conn, 'erp_credit_memo_items')) {
+            try {
+                @$conn->query(
+                    "CREATE TABLE IF NOT EXISTS `erp_credit_memo_items` (
+                        `cm_item_id` INT AUTO_INCREMENT PRIMARY KEY,
+                        `creditmemo_id` INT NOT NULL,
+                        `product_id` INT NULL,
+                        `sku` VARCHAR(60) NULL,
+                        `description` VARCHAR(255) NOT NULL,
+                        `pack_qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+                        `qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+                        `unit_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                        `discount_pct` DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+                        `line_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                        `location` VARCHAR(120) NULL DEFAULT 'MAIN WAREHOUSE',
+                        INDEX `idx_cm_items_cm` (`creditmemo_id`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+            } catch (\Throwable $e) {
+                // Ignore cleanly if DDL is restricted
+            }
+        }
+    }
+
     /**
      * Creates a Credit Memo inside OneUp ERP (with optional PDF & Incident Report upload),
      * auto-applying directly if linked to an Unpaid invoice or holding as Available Store Credit if Paid.
@@ -399,6 +445,7 @@ class CreditMemoService
         ?array $irPdfFile = null
     ): array {
         InvoiceSyncService::ensureAccountingSchema($conn);
+        self::ensureCreditMemoItemsSchema($conn);
 
         $customerId = (int)($input['customer_id'] ?? 0);
         $pharmacyName = trim((string)($input['pharmacy_name'] ?? ''));
@@ -425,13 +472,36 @@ class CreditMemoService
             $creditNo = 'CM-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
         }
 
-        $amount = round(abs((float)str_replace([',', '$', ' '], '', (string)($input['balance_credit'] ?? '0'))), 2);
+        $rawItems = $input['items'] ?? [];
+        if (is_string($rawItems)) {
+            $decoded = json_decode($rawItems, true);
+            $rawItems = is_array($decoded) ? $decoded : [];
+        }
+        $validItems = array_values(array_filter(
+            is_array($rawItems) ? $rawItems : [],
+            static fn($it) => is_array($it) && trim((string)($it['description'] ?? '')) !== ''
+        ));
+
+        $discRate = min(100.0, max(0.0, (float)($input['discount_rate'] ?? 0)));
+        if (!empty($validItems)) {
+            $calc = ErpService::computeTotals($validItems, $discRate);
+            $subtotal = $calc['subtotal'];
+            $discAmt = $calc['discAmt'];
+            $amount = $calc['total'];
+        } else {
+            $amount = round(abs((float)str_replace([',', '$', ' '], '', (string)($input['balance_credit'] ?? '0'))), 2);
+            $subtotal = $amount;
+            $discAmt = 0.0;
+        }
         if ($amount <= 0.0) {
-            throw new \InvalidArgumentException('Credit amount must be greater than zero.');
+            throw new \InvalidArgumentException('Credit amount (or item total) must be greater than zero.');
         }
 
         $reason = trim((string)($input['reason'] ?? 'Damaged Items')) ?: 'Damaged Items';
         $notes = trim((string)($input['notes'] ?? ''));
+        $recipient = mb_substr(trim((string)($input['recipient_contact'] ?? '')), 0, 150);
+        $address = trim((string)($input['address'] ?? ''));
+        $paymentTerms = mb_substr(trim((string)($input['payment_terms'] ?? 'Due on receipt')) ?: 'Due on receipt', 0, 100);
         $sourceInvId = !empty($input['source_invoice_id']) ? (int)$input['source_invoice_id'] : null;
         $sourceMtId = !empty($input['source_main_tracker_id']) ? (int)$input['source_main_tracker_id'] : null;
         $sourceInvNo = trim((string)($input['source_invoice_no'] ?? ''));
@@ -506,6 +576,19 @@ class CreditMemoService
                 'isssdsss',
                 [$customerId, $cmDate, $pharmacyName, $creditNo, $amount, $cmFileName, $actorName, $irFileName]
             );
+        }
+
+        if (Connection::columnExists($conn, 'credit_memo', 'subtotal')) {
+            Connection::execute(
+                $conn,
+                'UPDATE credit_memo SET recipient_contact = ?, address = ?, payment_terms = ?, subtotal = ?, discount_rate = ?, discount_amount = ? WHERE creditmemo_id = ?',
+                'sssdddi',
+                [$recipient !== '' ? $recipient : null, $address !== '' ? $address : null, $paymentTerms, $subtotal, $discRate, $discAmt, $cmId]
+            );
+        }
+
+        if (!empty($validItems) && Connection::tableExists($conn, 'erp_credit_memo_items')) {
+            ErpService::insertDocumentItems($conn, 'erp_credit_memo_items', 'creditmemo_id', $cmId, $validItems);
         }
 
         // Direct link if source invoice is Unpaid; otherwise holds as Available Store Credit
@@ -725,6 +808,104 @@ class CreditMemoService
         AuditLogService::writeActivity($conn, "{$actor} activated Legacy Credit Memo #{$cm['credit_no']} ($" . number_format($total, 2) . ') as Available Store Credit.', 'Credit Memo');
 
         return ['creditmemo_id' => $creditMemoId, 'status' => 'Available', 'remaining_credit' => $total];
+    }
+
+    /**
+     * Fetches full Credit Memo details (customer metadata + applications) for auto-generated PDF & preview.
+     */
+    public static function getCreditMemoDetail(mysqli $conn, int $id): ?array
+    {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        self::ensureCreditMemoItemsSchema($conn);
+        if ($id <= 0 || !Connection::tableExists($conn, 'credit_memo')) {
+            return null;
+        }
+
+        $hasExt = Connection::columnExists($conn, 'credit_memo', 'remaining_credit');
+        $hasLineCols = Connection::columnExists($conn, 'credit_memo', 'subtotal');
+        $hasCustBilling = Connection::tableExists($conn, 'customer') && Connection::columnExists($conn, 'customer', 'billing_address');
+        $hasCustShipping = Connection::tableExists($conn, 'customer') && Connection::columnExists($conn, 'customer', 'shipping_address');
+        $hasCustAddr = Connection::tableExists($conn, 'customer') && Connection::columnExists($conn, 'customer', 'address');
+        $hasCustEmail = Connection::tableExists($conn, 'customer') && Connection::columnExists($conn, 'customer', 'customer_email');
+
+        $custAddrFallback = $hasCustAddr ? 'COALESCE(c.address, "")' : "''";
+        $billingCol = $hasCustBilling ? 'COALESCE(c.billing_address, ' . $custAddrFallback . ')' : $custAddrFallback;
+        $shippingCol = $hasCustShipping ? 'COALESCE(c.shipping_address, ' . $custAddrFallback . ')' : $custAddrFallback;
+        $emailCol = $hasCustEmail ? 'COALESCE(c.customer_email, "")' : "''";
+        $lineExtraCols = $hasLineCols
+            ? ', cm.recipient_contact, cm.address, cm.payment_terms, cm.subtotal, cm.discount_rate, cm.discount_amount'
+            : ", NULL AS recipient_contact, NULL AS address, 'Due on receipt' AS payment_terms, cm.balance_credit AS subtotal, 0.00 AS discount_rate, 0.00 AS discount_amount";
+
+        $cols = $hasExt
+            ? "cm.creditmemo_id, cm.customer_id, cm.source_invoice_id, cm.source_invoice_no, cm.source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, cm.applied_amount, cm.remaining_credit, cm.status, cm.reason, cm.notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at{$lineExtraCols}"
+            : "cm.creditmemo_id, cm.customer_id, NULL AS source_invoice_id, '' AS source_invoice_no, NULL AS source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, 0.00 AS applied_amount, cm.balance_credit AS remaining_credit, 'Legacy' AS status, 'Damaged Items' AS reason, '' AS notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at{$lineExtraCols}";
+
+        $row = Connection::fetchOne(
+            $conn,
+            "SELECT {$cols},
+                    COALESCE(NULLIF(TRIM(c.customer_name), ''), cm.pharmacy_name, 'Unknown') AS customer_name,
+                    {$billingCol} AS billing_address,
+                    {$shippingCol} AS shipping_address,
+                    {$emailCol} AS customer_email
+             FROM credit_memo cm
+             LEFT JOIN customer c ON c.customer_id = cm.customer_id
+             WHERE cm.creditmemo_id = ? LIMIT 1",
+            'i',
+            [$id]
+        );
+        if (!$row) {
+            return null;
+        }
+
+        $row['applications'] = [];
+        if (Connection::tableExists($conn, 'erp_credit_memo_applications')) {
+            $row['applications'] = Connection::fetchAll(
+                $conn,
+                'SELECT * FROM erp_credit_memo_applications WHERE creditmemo_id = ? ORDER BY app_id DESC',
+                'i',
+                [$id]
+            );
+        }
+
+        $row['items'] = [];
+        if (Connection::tableExists($conn, 'erp_credit_memo_items')) {
+            $row['items'] = Connection::fetchAll(
+                $conn,
+                'SELECT * FROM erp_credit_memo_items WHERE creditmemo_id = ? ORDER BY cm_item_id ASC',
+                'i',
+                [$id]
+            );
+        }
+
+        $totalCredit = round((float)($row['balance_credit'] ?? 0), 2);
+        $appliedAmt = 0.0;
+        foreach ($row['applications'] as $app) {
+            if ((int)($app['is_reversed'] ?? 0) === 0) {
+                $appliedAmt = round($appliedAmt + (float)($app['applied_amount'] ?? 0), 2);
+            }
+        }
+        if ($hasExt) {
+            $dbApplied = round((float)($row['applied_amount'] ?? 0), 2);
+            if ($appliedAmt <= 0.004 && $dbApplied > 0.004) {
+                $appliedAmt = $dbApplied;
+            }
+            $remCredit = isset($row['remaining_credit'])
+                ? max(0.0, round((float)$row['remaining_credit'], 2))
+                : max(0.0, round($totalCredit - $appliedAmt, 2));
+        } else {
+            $remCredit = max(0.0, round($totalCredit - $appliedAmt, 2));
+        }
+
+        $row['balance_credit'] = $totalCredit;
+        $row['applied_amount'] = $appliedAmt;
+        $row['remaining_credit'] = $remCredit;
+        $row['cm_download_url'] = !empty($row['creditfile'])
+            ? '/table_settings/download_document.php?type=credit_memo&id=' . $id . '&inline=1'
+            : '';
+        $row['generated_pdf_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id;
+        $row['generated_download_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id . '&download=1';
+
+        return $row;
     }
 
     public static function refreshCreditMemoTotals(mysqli $conn, int $creditMemoId): void

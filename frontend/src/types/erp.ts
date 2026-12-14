@@ -59,7 +59,7 @@ export interface ErpProduct {
   default_location?: string;
 }
 
-export type ErpDocKind = 'inv' | 'so' | 'po' | 'quote';
+export type ErpDocKind = 'inv' | 'so' | 'po' | 'quote' | 'cm';
 
 export interface ErpDocCustomization {
   colorScheme: string;
@@ -117,10 +117,15 @@ export interface ErpDocumentPayload {
   discRate: number;
   discAmt: number;
   total: number;
+  amountDueLabel?: string;
   creditApplied?: number;
   plannedCredit?: number;
   amountPaid?: number;
   balanceDue?: number;
+  creditIssued?: number;
+  creditUsed?: number;
+  creditRemaining?: number;
+  uploadedFileUrl?: string;
   appliedCredits?: Array<{ credit_no: string; amount: number }>;
 }
 

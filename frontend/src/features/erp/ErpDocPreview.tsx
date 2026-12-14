@@ -1,7 +1,7 @@
 import React from 'react';
 import { Modal } from '../../components/Modal';
 import { fmtMoney } from '../../lib/format';
-import type { ErpDocCustomization, ErpLineItem } from '../../types';
+import type { ErpDocCustomization, ErpDocKind, ErpLineItem } from '../../types';
 
 export interface ErpDocBlock {
   label: string;
@@ -11,6 +11,7 @@ export interface ErpDocBlock {
 }
 
 export interface ErpDocSheetProps {
+  docType?: ErpDocKind;
   docTitle: string;
   docNumber: string;
   date: string;
@@ -28,10 +29,14 @@ export interface ErpDocSheetProps {
   discAmt: number;
   total: number;
   totalDue?: number;
+  amountDueLabel?: string;
   creditApplied?: number;
   plannedCredit?: number;
   amountPaid?: number;
   balanceDue?: number;
+  creditIssued?: number;
+  creditUsed?: number;
+  creditRemaining?: number;
   note?: string;
   isPaid?: boolean;
   stampText?: string;
@@ -222,7 +227,8 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
           {showTerms && <div style={{ fontWeight: 700, marginTop: 6 }}>{p.terms}</div>}
           {showAmountDue && (
             <div style={{ marginTop: 4 }}>
-              Amount due: <b>{fmtMoney(p.totalDue ?? p.total)}</b>
+              {p.amountDueLabel || (p.docType === 'cm' ? 'Credit Remaining:' : 'Amount due:')}{' '}
+              <b>{fmtMoney(p.totalDue ?? p.total)}</b>
             </div>
           )}
         </div>
@@ -297,17 +303,69 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
       {globalDocNotes ? <div style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{globalDocNotes}</div> : null}
 
       <div style={{ width: 290, marginLeft: 'auto', marginTop: 18, border: '1px solid #d1d5db' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
-          <span>Subtotal</span>
-          <span>{fmtMoney(p.subtotal)}</span>
-        </div>
-        {p.discAmt > 0 && (
+        {p.docType !== 'cm' && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
+            <span>Subtotal</span>
+            <span>{fmtMoney(p.subtotal)}</span>
+          </div>
+        )}
+        {p.docType !== 'cm' && p.discAmt > 0 && (
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
             <span>Discount ({p.discRate}%)</span>
             <span>-{fmtMoney(p.discAmt)}</span>
           </div>
         )}
         {(() => {
+          if (p.docType === 'cm') {
+            const creditIssued = Number(p.creditIssued ?? p.total ?? 0);
+            const creditUsed = Number(p.creditUsed ?? 0);
+            const creditRemaining = p.creditRemaining !== undefined
+              ? Math.max(0, Number(p.creditRemaining))
+              : Math.max(0, creditIssued - creditUsed);
+            const showSub = p.discAmt > 0 || Math.abs(Number(p.subtotal || 0) - creditIssued) > 0.004;
+            return (
+              <>
+                {showSub && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
+                      <span>Subtotal</span>
+                      <span>{fmtMoney(p.subtotal)}</span>
+                    </div>
+                    {p.discAmt > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
+                        <span>Discount ({p.discRate}%)</span>
+                        <span>-{fmtMoney(p.discAmt)}</span>
+                      </div>
+                    )}
+                  </>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
+                  <span>Total Credit Issued</span>
+                  <span>{fmtMoney(creditIssued)}</span>
+                </div>
+                {creditUsed > 0.004 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', color: '#047857' }}>
+                    <span>Less: Applied to Invoices</span>
+                    <span>-{fmtMoney(creditUsed)}</span>
+                  </div>
+                )}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontWeight: 700,
+                    fontSize: Math.round(basePx * 1.2),
+                    background: scheme,
+                    color: schemeFg,
+                    padding: '6px 8px',
+                  }}
+                >
+                  <span>Credit Remaining</span>
+                  <span>{fmtMoney(creditRemaining)}</span>
+                </div>
+              </>
+            );
+          }
           const creditApplied = Number(p.creditApplied || 0);
           const plannedCredit = Number(p.plannedCredit || 0);
           const amountPaid = Number(p.amountPaid || 0);

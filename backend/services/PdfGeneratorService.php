@@ -299,11 +299,13 @@ class PdfGeneratorService
             $rightY += 6.5;
         }
         if ($showAmountDue) {
+            $amtLabel = trim((string)($doc['amountDueLabel'] ?? ''))
+                ?: ((strtolower((string)($doc['docType'] ?? '')) === 'cm') ? 'Credit Remaining:' : 'Amount due:');
             $pdf->SetFont($baseFont, '', $fs(10.0));
             $pdf->SetXY($M, $rightY);
             $pdf->Cell($W * 0.55, 5.0, '', 0, 0, 'R');
             $pdf->SetFont($baseFont, 'B', $fs(10.0));
-            $pdf->Cell($W * 0.45, 5.0, 'Amount due: ' . $money($doc['totalDue'] ?? $doc['total'] ?? 0), 0, 0, 'R');
+            $pdf->Cell($W * 0.45, 5.0, $safe($amtLabel . ' ' . $money($doc['totalDue'] ?? $doc['total'] ?? 0)), 0, 0, 'R');
             $rightY += 6.0;
         }
 
@@ -341,7 +343,7 @@ class PdfGeneratorService
             ? trim((string)($doc['stampText'] ?? 'PAID'))
             : '';
         if ($stampText !== '') {
-            $stampW = 30.0;
+            $stampW = max(30.0, strlen($stampText) * 4.5 + 9.0);
             $stampH = 13.5;
             $cx = ($logoPlacement === 'Left') ? 172.0 : 116.0;
             $cy = ($logoPlacement === 'Left') ? max(58.0, $rightY + 14.0) : 24.5;
@@ -583,34 +585,56 @@ class PdfGeneratorService
         $plannedCredit = round((float)($doc['plannedCredit'] ?? 0), 2);
         $amountPaid = round((float)($doc['amountPaid'] ?? 0), 2);
         $orderTotal = round((float)($doc['total'] ?? 0), 2);
+        $docTypeLower = strtolower((string)($doc['docType'] ?? ''));
         $hasSettlementRows = ($creditApplied > 0.004 || $amountPaid > 0.004);
         $hasPlannedCredit = ($plannedCredit > 0.004 && !$hasSettlementRows);
 
-        $totalsRows = [
-            ['Subtotal', $money($doc['subtotal'] ?? 0), false],
-        ];
-        if ($discAmt > 0) {
-            $totalsRows[] = ['Discount (' . rtrim(rtrim(number_format($discRate, 2), '0'), '.') . '%)', '-' . $money($discAmt), false];
-        }
-        if ($hasSettlementRows) {
-            $totalsRows[] = ['Invoice Total', $money($orderTotal), false];
-            if ($creditApplied > 0.004) {
-                $totalsRows[] = ['Less: Store Credit Applied', '-' . $money($creditApplied), false];
+        if ($docTypeLower === 'cm') {
+            $cmSubtotal = round((float)($doc['subtotal'] ?? $orderTotal), 2);
+            $creditIssued = round((float)($doc['creditIssued'] ?? $orderTotal), 2);
+            $creditUsed = round((float)($doc['creditUsed'] ?? 0), 2);
+            $creditRemaining = isset($doc['creditRemaining'])
+                ? max(0.0, round((float)$doc['creditRemaining'], 2))
+                : max(0.0, round($creditIssued - $creditUsed, 2));
+            $totalsRows = [];
+            if ($discAmt > 0 || abs($cmSubtotal - $creditIssued) > 0.004) {
+                $totalsRows[] = ['Subtotal', $money($cmSubtotal), false];
+                if ($discAmt > 0) {
+                    $totalsRows[] = ['Discount (' . rtrim(rtrim(number_format($discRate, 2), '0'), '.') . '%)', '-' . $money($discAmt), false];
+                }
             }
-            if ($amountPaid > 0.004) {
-                $totalsRows[] = ['Payments Applied', '-' . $money($amountPaid), false];
+            $totalsRows[] = ['Total Credit Issued', $money($creditIssued), false];
+            if ($creditUsed > 0.004) {
+                $totalsRows[] = ['Less: Applied to Invoices', '-' . $money($creditUsed), false];
             }
-            $balDue = isset($doc['balanceDue'])
-                ? max(0.0, round((float)$doc['balanceDue'], 2))
-                : max(0.0, round($orderTotal - $creditApplied - $amountPaid, 2));
-            $totalsRows[] = ['Balance Due', $money($balDue), true];
-        } elseif ($hasPlannedCredit) {
-            $totalsRows[] = ['Order Total', $money($orderTotal), false];
-            $totalsRows[] = ['Less: Planned Store Credit', '-' . $money($plannedCredit), false];
-            $estBal = max(0.0, round($orderTotal - $plannedCredit, 2));
-            $totalsRows[] = ['Est. Balance Due', $money($estBal), true];
+            $totalsRows[] = ['Credit Remaining', $money($creditRemaining), true];
         } else {
-            $totalsRows[] = ['Total', $money($orderTotal), true];
+            $totalsRows = [
+                ['Subtotal', $money($doc['subtotal'] ?? 0), false],
+            ];
+            if ($discAmt > 0) {
+                $totalsRows[] = ['Discount (' . rtrim(rtrim(number_format($discRate, 2), '0'), '.') . '%)', '-' . $money($discAmt), false];
+            }
+            if ($hasSettlementRows) {
+                $totalsRows[] = ['Invoice Total', $money($orderTotal), false];
+                if ($creditApplied > 0.004) {
+                    $totalsRows[] = ['Less: Store Credit Applied', '-' . $money($creditApplied), false];
+                }
+                if ($amountPaid > 0.004) {
+                    $totalsRows[] = ['Payments Applied', '-' . $money($amountPaid), false];
+                }
+                $balDue = isset($doc['balanceDue'])
+                    ? max(0.0, round((float)$doc['balanceDue'], 2))
+                    : max(0.0, round($orderTotal - $creditApplied - $amountPaid, 2));
+                $totalsRows[] = ['Balance Due', $money($balDue), true];
+            } elseif ($hasPlannedCredit) {
+                $totalsRows[] = ['Order Total', $money($orderTotal), false];
+                $totalsRows[] = ['Less: Planned Store Credit', '-' . $money($plannedCredit), false];
+                $estBal = max(0.0, round($orderTotal - $plannedCredit, 2));
+                $totalsRows[] = ['Est. Balance Due', $money($estBal), true];
+            } else {
+                $totalsRows[] = ['Total', $money($orderTotal), true];
+            }
         }
 
         $estTotH = (count($totalsRows) * 6.0) + 8.0;
@@ -709,6 +733,11 @@ class PdfGeneratorService
 
     private static function sanitizeFpdfText(string $text): string
     {
+        $text = str_replace(
+            ["\xE2\x80\x94", "\xE2\x80\x93", "\xE2\x80\x98", "\xE2\x80\x99", "\xE2\x80\x9C", "\xE2\x80\x9D", "\xE2\x80\xA6"],
+            ['-', '-', "'", "'", '"', '"', '...'],
+            $text
+        );
         if (function_exists('iconv')) {
             $converted = @iconv('UTF-8', 'Windows-1252//TRANSLIT//IGNORE', $text);
             if ($converted !== false) {

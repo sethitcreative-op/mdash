@@ -2907,13 +2907,114 @@ class ErpService
             ], self::docMoneyBlock((float)$inv['subtotal'], (float)($inv['discount_rate'] ?? 0), (float)$inv['discount_amount'], (float)$inv['total_amount']));
         }
 
+        if ($cleanType === 'cm') {
+            $cm = CreditMemoService::getCreditMemoDetail($conn, $id);
+            if (!$cm) {
+                throw new \RuntimeException('Credit Memo not found.', 404);
+            }
+            $creditNo = trim((string)($cm['credit_no'] ?? '')) ?: ('CM-' . $id);
+            $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '_', $creditNo) ?: ('CM-' . $id);
+            $reason = trim((string)($cm['reason'] ?? 'Store Credit')) ?: 'Store Credit';
+            $baseNote = trim((string)($cm['notes'] ?? ''));
+            $sourceInvNo = trim((string)($cm['source_invoice_no'] ?? ''));
+            $status = trim((string)($cm['status'] ?? 'Available')) ?: 'Available';
+            $totalIssued = round((float)($cm['balance_credit'] ?? 0), 2);
+            $appliedAmt = round((float)($cm['applied_amount'] ?? 0), 2);
+            $remainingAmt = round((float)($cm['remaining_credit'] ?? max(0.0, $totalIssued - $appliedAmt)), 2);
+
+            $billing = trim((string)($cm['billing_address'] ?? ''));
+            $shipping = trim((string)($cm['shipping_address'] ?? ''));
+            $customAddr = trim((string)($cm['address'] ?? ''));
+            $addr = $customAddr !== '' ? $customAddr : ($billing !== '' ? $billing : $shipping);
+            $recipient = trim((string)($cm['recipient_contact'] ?? ''));
+            $termsVal = trim((string)($cm['payment_terms'] ?? ''));
+
+            $appSummaries = [];
+            foreach ((array)($cm['applications'] ?? []) as $app) {
+                if ((int)($app['is_reversed'] ?? 0) === 1) {
+                    continue;
+                }
+                $invRef = trim((string)($app['invoice_no'] ?? ''));
+                $amtRef = number_format((float)($app['applied_amount'] ?? 0), 2);
+                $dtRef = !empty($app['applied_at']) ? self::pdfSafeDate((string)$app['applied_at']) : '';
+                $appSummaries[] = trim("{$invRef} (-\${$amtRef}" . ($dtRef !== '' ? " on {$dtRef}" : '') . ')');
+            }
+
+            $noteParts = [];
+            if ($baseNote !== '') {
+                $noteParts[] = $baseNote;
+            }
+            $noteParts[] = 'Status: ' . $status . ' | Total Credit: $' . number_format($totalIssued, 2) . ' | Remaining: $' . number_format($remainingAmt, 2);
+            if (!empty($appSummaries)) {
+                $noteParts[] = 'Applied To: ' . implode(', ', $appSummaries);
+            }
+            $combinedNote = implode("\n", $noteParts);
+
+            $isFullyApplied = (strcasecmp($status, 'Fully Applied') === 0 || ($totalIssued > 0.004 && $remainingAmt <= 0.004 && $appliedAmt > 0.004));
+            $itemDesc = "Credit Memo - {$reason}" . ($sourceInvNo !== '' ? " (Ref Invoice: {$sourceInvNo})" : '');
+            $refLabel = $sourceInvNo !== '' ? 'Source Invoice' : 'Reason';
+            $refValue = $sourceInvNo !== '' ? "{$sourceInvNo}  |  Reason: {$reason}" : $reason;
+
+            $rawItems = is_array($cm['items'] ?? null) ? $cm['items'] : [];
+            $pdfItems = !empty($rawItems)
+                ? self::docItemsForPdf($rawItems)
+                : [[
+                    'sku'          => $sourceInvNo !== '' ? $sourceInvNo : $creditNo,
+                    'description'  => $itemDesc,
+                    'pack_qty'     => 1,
+                    'qty'          => 1,
+                    'unit_price'   => $totalIssued,
+                    'amount'       => $totalIssued,
+                    'discount_pct' => 0,
+                ]];
+
+            $cmDiscRate = round((float)($cm['discount_rate'] ?? 0), 2);
+            $cmDiscAmt = round((float)($cm['discount_amount'] ?? 0), 2);
+            $cmSubtotal = (float)($cm['subtotal'] ?? 0) > 0.004 ? round((float)$cm['subtotal'], 2) : $totalIssued;
+
+            return array_merge([
+                'docType'         => 'cm',
+                'docId'           => $id,
+                'filename'        => $safeCode . '.pdf',
+                'title'           => 'CREDIT MEMO',
+                'docNumber'       => $creditNo,
+                'date'            => self::pdfSafeDate((string)($cm['date'] ?? '')),
+                'terms'           => $termsVal !== '' ? ($termsVal . ' | ' . $status) : $status,
+                'amountDueLabel'  => 'Credit Remaining:',
+                'totalDue'        => $remainingAmt,
+                'creditIssued'    => $totalIssued,
+                'creditUsed'      => $appliedAmt,
+                'creditRemaining' => $remainingAmt,
+                'creditApplied'   => 0.0,
+                'plannedCredit'   => 0.0,
+                'amountPaid'      => 0.0,
+                'balanceDue'      => $remainingAmt,
+                'uploadedFileUrl' => !empty($cm['cm_download_url']) ? (string)$cm['cm_download_url'] : '',
+                'isPaid'          => $isFullyApplied,
+                'stampText'       => $isFullyApplied ? 'APPLIED' : '',
+                'recipientEmail'  => trim((string)($cm['customer_email'] ?? '')),
+                'blocks'          => [
+                    [
+                        'label'     => 'Issued To',
+                        'name'      => (string)($cm['customer_name'] ?? $cm['pharmacy_name'] ?? 'Customer'),
+                        'recipient' => $recipient,
+                        'address'   => $addr,
+                    ],
+                ],
+                'refLabel'        => $refLabel,
+                'refValue'        => $refValue,
+                'items'           => $pdfItems,
+                'note'            => $combinedNote,
+            ], self::docMoneyBlock($cmSubtotal, $cmDiscRate, $cmDiscAmt, $totalIssued));
+        }
+
         throw new \InvalidArgumentException('Unsupported document type.');
     }
 
     public static function generateDocumentPdf(mysqli $conn, string $type, int $id, bool $verifiedOnly = false, array $params = []): array
     {
         $cleanType = strtolower(trim($type));
-        if (in_array($cleanType, ['quote', 'so', 'po', 'inv'], true)) {
+        if (in_array($cleanType, ['quote', 'so', 'po', 'inv', 'cm'], true)) {
             $pdfDoc = self::buildStructuredDocumentPayload($conn, $cleanType, $id, $verifiedOnly);
             $custRes = self::getDocumentCustomization($conn, $cleanType, $id, false);
             $pdfDoc['custom'] = $custRes['settings'];
@@ -2961,7 +3062,7 @@ class ErpService
         throw new \InvalidArgumentException('Unsupported document type.');
     }
 
-    private static function insertDocumentItems(mysqli $conn, string $table, string $fkCol, int $parentId, array $items): void
+    public static function insertDocumentItems(mysqli $conn, string $table, string $fkCol, int $parentId, array $items): void
     {
         foreach ($items as $it) {
             $desc = trim((string)($it['description'] ?? ''));
@@ -3014,7 +3115,7 @@ class ErpService
         }
     }
 
-    private static function computeTotals(array $items, float $discRate): array
+    public static function computeTotals(array $items, float $discRate): array
     {
         $sub = 0.0;
         foreach ($items as $it) {
@@ -3285,7 +3386,11 @@ class ErpService
             'quote' => 'QUOTE',
             'so'    => 'SALES ORDER',
             'po'    => 'PURCHASE ORDER',
+            'cm'    => 'CREDIT MEMO',
         ];
+        $defaultFooter = ($cleanType === 'cm')
+            ? "Store Credit Memo issued by Medical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\nAvailable credit may be applied toward open or future invoices."
+            : "PLEASE SEND ALL PAYMENTS TO:\nMedical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\n\nWe also accept Master Card, Visa, Discover and American Express.";
         return [
             'colorScheme'         => '#EEEEEE',
             'font'                => 'Arial',
@@ -3299,7 +3404,7 @@ class ErpService
             'companyName'         => 'Medical General Products, LLC',
             'companyAddress'      => "7211 Austin Street\nForest Hills NY 11375\nPhone : (888) 803-6975\nFax : (917) 512-6124\nWebsite : www.mgpwholesale.com",
             'showFooter'          => true,
-            'footerText'          => "PLEASE SEND ALL PAYMENTS TO:\nMedical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\n\nWe also accept Master Card, Visa, Discover and American Express.",
+            'footerText'          => $defaultFooter,
             'docTitle'            => $titleMap[$cleanType] ?? 'DOCUMENT',
             'showTerms'           => true,
             'showAmountDue'       => true,
@@ -3380,7 +3485,7 @@ class ErpService
     public static function getDocumentCustomization(mysqli $conn, string $docType, int $docId, bool $includeDocument = true, bool $verifiedOnly = false): array
     {
         $cleanType = strtolower(trim($docType));
-        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po'], true)) {
+        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po', 'cm'], true)) {
             throw new \InvalidArgumentException('Unsupported document type.');
         }
 
@@ -3425,7 +3530,7 @@ class ErpService
     public static function saveDocumentCustomization(mysqli $conn, string $docType, int $docId, array $settings, string $scope = 'document'): array
     {
         $cleanType = strtolower(trim($docType));
-        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po'], true)) {
+        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po', 'cm'], true)) {
             throw new \InvalidArgumentException('Unsupported document type.');
         }
         self::ensureDocumentSettingsTable($conn);
@@ -3459,7 +3564,7 @@ class ErpService
     public static function resetDocumentCustomization(mysqli $conn, string $docType, int $docId, string $section = 'all'): array
     {
         $cleanType = strtolower(trim($docType));
-        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po'], true)) {
+        if (!in_array($cleanType, ['inv', 'quote', 'so', 'po', 'cm'], true)) {
             throw new \InvalidArgumentException('Unsupported document type.');
         }
         self::ensureDocumentSettingsTable($conn);

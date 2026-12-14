@@ -22,6 +22,7 @@ import { useToast } from '../../context/ToastContext';
 import { Pagination } from '../../components/Pagination';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
+import { ErpDocumentViewerModal } from '../erp/ErpDocumentViewerModal';
 import { canDeleteCreditMemo } from '../../types';
 import type { CustomerRow } from '../../types';
 import './credit-memos.css';
@@ -81,6 +82,7 @@ export const CreditMemosPage: React.FC = () => {
 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [cmViewerId, setCmViewerId] = useState<number>(0);
 
   const loadRows = useCallback(async () => {
     setLoading(true);
@@ -466,48 +468,71 @@ export const CreditMemosPage: React.FC = () => {
                           </div>
                         </td>
                         <td>
-                          {hasCm || hasIr ? (
-                            <div className="cm-file-pills">
-                              {hasCm && (
-                                <a
-                                  href={r.cm_view_url || r.cm_download_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="cm-pdf-pill cm-pdf-pill--cm"
-                                  title="View Credit Memo PDF"
-                                >
-                                  <FileText />
-                                  <span>CM PDF</span>
-                                </a>
-                              )}
-                              {hasIr && (
-                                <a
-                                  href={r.ir_view_url || r.ir_download_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="cm-pdf-pill cm-pdf-pill--ir"
-                                  title="View Incident Report PDF"
-                                >
-                                  <FileText />
-                                  <span>IR PDF</span>
-                                </a>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="cust-empty-dash">—</span>
-                          )}
+                          <div className="cm-file-pills">
+                            {hasCm && (
+                              <a
+                                href={r.cm_view_url || r.cm_download_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cm-pdf-pill cm-pdf-pill--cm"
+                                title="View Uploaded Credit Memo PDF"
+                              >
+                                <FileText />
+                                <span>Uploaded CM</span>
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setCmViewerId(Number(r.creditmemo_id))}
+                              className="cm-pdf-pill cm-pdf-pill--cm"
+                              title="View / Customize Auto-Generated Credit Memo PDF"
+                            >
+                              <ReceiptText />
+                              <span>Auto CM PDF</span>
+                            </button>
+                            {hasIr && (
+                              <a
+                                href={r.ir_view_url || r.ir_download_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="cm-pdf-pill cm-pdf-pill--ir"
+                                title="View Incident Report PDF"
+                              >
+                                <FileText />
+                                <span>IR PDF</span>
+                              </a>
+                            )}
+                          </div>
                         </td>
                         <td className="cust-right">
                           <div className="cust-row-actions">
+                            <button
+                              type="button"
+                              onClick={() => setCmViewerId(Number(r.creditmemo_id))}
+                              className="cust-icon-btn"
+                              title="View / Customize Generated Credit Memo PDF"
+                              aria-label={`View generated CM PDF for ${r.credit_no || r.pharmacy_name}`}
+                            >
+                              <FileText />
+                            </button>
+                            <a
+                              href={r.generated_download_url || erpService.documentPdfUrl('cm', Number(r.creditmemo_id), true)}
+                              download
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="Download Generated Credit Memo PDF"
+                              aria-label={`Download generated CM PDF for ${r.credit_no || r.pharmacy_name}`}
+                            >
+                              <FileDown />
+                            </a>
                             {hasCm && (
                               <a
                                 href={r.cm_download_url || r.cm_view_url}
                                 download
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download Credit Memo PDF"
-                                aria-label={`Download CM PDF for ${r.credit_no || r.pharmacy_name}`}
+                                className="cust-icon-btn"
+                                title="Download Uploaded Credit Memo PDF"
+                                aria-label={`Download uploaded CM PDF for ${r.credit_no || r.pharmacy_name}`}
                               >
-                                <FileDown />
+                                <Upload />
                               </a>
                             )}
                             {hasIr && (
@@ -828,6 +853,13 @@ export const CreditMemosPage: React.FC = () => {
             </div>
           )}
         </Modal>
+
+        <ErpDocumentViewerModal
+          open={cmViewerId > 0}
+          docType="cm"
+          docId={cmViewerId}
+          onClose={() => setCmViewerId(0)}
+        />
       </div>
     </div>
   );
