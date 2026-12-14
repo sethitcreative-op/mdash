@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowLeftRight,
   Building2,
@@ -764,8 +765,22 @@ export const CustomersPage: React.FC = () => {
               )}
 
               {detailTab === 'payments' && (
-                <div className="cust-table-scroll erp-scroll-thin">
-                  <table className="cust-table">
+                <div className="space-y-3">
+                  {(user?.role === 'ADMIN' || user?.role === 'ACCOUNTING') && detailId > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Manage saved CC/ACH methods, manual authorizations, and detailed card charge logs on this pharmacy&rsquo;s payment page.
+                      </span>
+                      <Link
+                        to={`/payments/customer/${detailId}`}
+                        className="cust-btn cust-btn--primary !py-1.5 !px-3 !text-xs"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Open Customer Payment Page
+                      </Link>
+                    </div>
+                  )}
+                  <div className="cust-table-scroll erp-scroll-thin">
+                    <table className="cust-table">
                     <thead>
                       <tr className="cust-col-row">
                         <th>MOP</th>
@@ -809,6 +824,7 @@ export const CustomersPage: React.FC = () => {
                       )}
                     </tbody>
                   </table>
+                </div>
                 </div>
               )}
 

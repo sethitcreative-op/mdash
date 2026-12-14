@@ -689,3 +689,307 @@
         transition: none;
     }
 }
+
+/* ==========================================================================
+   Payment Security Gate & Enhanced Payment Module Panels
+   ========================================================================== */
+.pay-gate-wrap {
+    min-height: calc(100vh - 10rem);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem 1rem;
+}
+
+.pay-gate-card {
+    width: 100%;
+    max-width: 460px;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 1rem;
+    padding: 1.75rem;
+    box-shadow: 0 20px 45px -15px rgba(15, 23, 42, 0.14);
+}
+
+.dark .pay-gate-card {
+    background: #0F172A;
+    border-color: #1E293B;
+    box-shadow: 0 20px 45px -15px rgba(0, 0, 0, 0.55);
+}
+
+.pay-gate-icon {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 0.875rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(13, 148, 136, 0.12);
+    color: #0F766E;
+    margin-bottom: 1rem;
+}
+
+.dark .pay-gate-icon {
+    background: rgba(20, 184, 166, 0.16);
+    color: #5EEAD4;
+}
+
+.pay-gate-icon--danger {
+    background: rgba(239, 68, 68, 0.12);
+    color: #DC2626;
+}
+
+.dark .pay-gate-icon--danger {
+    background: rgba(239, 68, 68, 0.2);
+    color: #FCA5A5;
+}
+
+.pay-gate-icon--amber {
+    background: rgba(245, 158, 11, 0.14);
+    color: #D97706;
+}
+
+.dark .pay-gate-icon--amber {
+    background: rgba(245, 158, 11, 0.2);
+    color: #FCD34D;
+}
+
+.pay-gate-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.25rem 0.625rem;
+    border-radius: 9999px;
+    background: #F1F5F9;
+    color: #334155;
+    margin-bottom: 0.625rem;
+}
+
+.dark .pay-gate-badge {
+    background: #1E293B;
+    color: #CBD5E1;
+}
+
+.pay-gate-title {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #0F172A;
+    margin-bottom: 0.375rem;
+}
+
+.dark .pay-gate-title {
+    color: #F8FAFC;
+}
+
+.pay-gate-sub {
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #64748B;
+    margin-bottom: 1.25rem;
+}
+
+.dark .pay-gate-sub {
+    color: #94A3B8;
+}
+
+.pay-mini-stat {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 0.75rem;
+    padding: 0.875rem 1rem;
+}
+
+.dark .pay-mini-stat {
+    background: #0F172A;
+    border-color: #1E293B;
+}
+
+.pay-mini-stat--teal { border-left: 3px solid #0D9488; }
+.pay-mini-stat--indigo { border-left: 3px solid #6366F1; }
+.pay-mini-stat--emerald { border-left: 3px solid #10B981; }
+.pay-mini-stat--amber { border-left: 3px solid #F59E0B; }
+
+.pay-mini-stat__label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748B;
+}
+
+.dark .pay-mini-stat__label {
+    color: #94A3B8;
+}
+
+.pay-mini-stat__value {
+    margin-top: 0.25rem;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #0F172A;
+}
+
+.dark .pay-mini-stat__value {
+    color: #F8FAFC;
+}
+
+.pay-log-expand-row > td {
+    background: #F8FAFC;
+    padding: 0 !important;
+}
+
+.dark .pay-log-expand-row > td {
+    background: rgba(15, 23, 42, 0.65);
+}
+
+.pay-log-expand-box {
+    padding: 0.875rem 1.25rem;
+    border-top: 1px dashed #CBD5E1;
+}
+
+.dark .pay-log-expand-box {
+    border-top-color: #334155;
+}
+
+.pay-log-tx-pill {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    background: rgba(99, 102, 241, 0.08);
+    border: 1px solid rgba(99, 102, 241, 0.22);
+    color: #3730A3;
+}
+
+.dark .pay-log-tx-pill {
+    background: rgba(99, 102, 241, 0.16);
+    border-color: rgba(129, 140, 248, 0.3);
+    color: #C7D2FE;
+}
+
+.pay-log-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 0.75rem;
+    border-left: 2px solid #CBD5E1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+}
+
+.dark .pay-log-timeline {
+    border-left-color: #334155;
+}
+
+.pay-log-timeline__item {
+    position: relative;
+    padding-left: 0.75rem;
+    font-size: 0.78rem;
+}
+
+.pay-log-timeline__dot {
+    position: absolute;
+    left: -1.12rem;
+    top: 0.3rem;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 9999px;
+    background: #0D9488;
+    border: 2px solid #FFFFFF;
+}
+
+.dark .pay-log-timeline__dot {
+    border-color: #0F172A;
+}
+
+.pay-audit-list {
+    max-height: 360px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pay-audit-item {
+    padding: 0.625rem 0.875rem;
+    border-radius: 0.625rem;
+    border: 1px solid #E2E8F0;
+    background: #F8FAFC;
+    font-size: 0.78rem;
+}
+
+.dark .pay-audit-item {
+    background: rgba(15, 23, 42, 0.6);
+    border-color: #1E293B;
+}
+
+.pay-auth-success {
+    padding: 0.875rem 1rem;
+    border-radius: 0.75rem;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.32);
+    color: #065F46;
+}
+
+.dark .pay-auth-success {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(52, 211, 153, 0.35);
+    color: #A7F3D0;
+}
+
+.pay-attach-banner {
+    padding: 0.625rem 0.875rem;
+    border-radius: 0.625rem;
+    background: rgba(13, 148, 136, 0.08);
+    border: 1px solid rgba(13, 148, 136, 0.25);
+    font-size: 0.75rem;
+    color: #0F766E;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dark .pay-attach-banner {
+    background: rgba(20, 184, 166, 0.14);
+    border-color: rgba(45, 212, 191, 0.3);
+    color: #99F6E4;
+}
+
+.pay-import-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 1.5rem 1rem;
+    border-radius: 0.75rem;
+    border: 2px dashed #CBD5E1;
+    background: #F8FAFC;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pay-import-dropzone:hover {
+    border-color: #0D9488;
+    background: rgba(13, 148, 136, 0.05);
+}
+
+.dark .pay-import-dropzone {
+    border-color: #334155;
+    background: rgba(15, 23, 42, 0.5);
+}
+
+.dark .pay-import-dropzone:hover {
+    border-color: #14B8A6;
+    background: rgba(20, 184, 166, 0.1);
+}
+
+.pay-select-full {
+    width: 100%;
+    max-width: 100%;
+}

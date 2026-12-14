@@ -11,6 +11,7 @@ export {
 } from './erp/ErpModals';
 export { CustomersPage } from './customers/CustomersPage';
 export { PaymentsPage } from './payments/PaymentsPage';
+export { CustomerPaymentPage } from './payments/CustomerPaymentPage';
 export { TrackersPage } from './trackers/TrackersPage';
 export { AgingReportPage } from './aging/AgingReportPage';
 export { CreditMemosPage } from './credit-memos/CreditMemosPage';

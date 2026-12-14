@@ -19,12 +19,14 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 verify_csrf_token();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::ensurePaymentModuleSchema($conn);
 
 $emp_name = trim((string)($_POST['emp_name'] ?? ''));
 $emp_user = trim((string)($_POST['emp_user'] ?? ''));
 $email    = strtolower(trim((string)($_POST['email'] ?? '')));
 $emp_type = strtoupper(trim((string)($_POST['emp_type'] ?? '')));
 $password = (string)($_POST['password'] ?? '');
+$paymentSecurityCode = trim((string)($_POST['payment_security_code'] ?? ''));
 
 $allowedRoles = \Mdash\Access\RoleGuard::ALL_ROLES;
 
@@ -36,6 +38,17 @@ if ($emp_name === '' || $emp_user === '' || $email === '' || $emp_type === '' ||
 if (!in_array($emp_type, $allowedRoles, true)) {
     echo json_encode(['success' => false, 'message' => 'Invalid role selected']);
     exit;
+}
+
+if ($paymentSecurityCode !== '') {
+    if (!in_array($emp_type, ['ADMIN', 'ACCOUNTING'], true)) {
+        echo json_encode(['success' => false, 'message' => 'Payment Security Code is only applicable for ADMIN and ACCOUNTING users']);
+        exit;
+    }
+    if (strlen($paymentSecurityCode) < 4 || strlen($paymentSecurityCode) > 32) {
+        echo json_encode(['success' => false, 'message' => 'Payment Security Code must be 4 to 32 characters']);
+        exit;
+    }
 }
 
 if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -95,8 +108,17 @@ if (isset($_FILES['photo']) && $_FILES['photo']['error'] !== UPLOAD_ERR_NO_FILE)
     }
 }
 
-$stmt = $conn->prepare("INSERT INTO user (emp_name, emp_user, email, emp_pass, emp_type, photo) VALUES (?, ?, ?, ?, ?, ?)");
-$stmt->bind_param('ssssss', $emp_name, $emp_user, $email, $hashed_password, $emp_type, $photo_filename);
+$payCodeHash = ($paymentSecurityCode !== '' && in_array($emp_type, ['ADMIN', 'ACCOUNTING'], true))
+    ? password_hash($paymentSecurityCode, PASSWORD_DEFAULT)
+    : null;
+
+if ($payCodeHash !== null && \Mdash\Database\Connection::columnExists($conn, 'user', 'payment_security_code')) {
+    $stmt = $conn->prepare("INSERT INTO user (emp_name, emp_user, email, emp_pass, emp_type, photo, payment_security_code, payment_security_code_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())");
+    $stmt->bind_param('sssssss', $emp_name, $emp_user, $email, $hashed_password, $emp_type, $photo_filename, $payCodeHash);
+} else {
+    $stmt = $conn->prepare("INSERT INTO user (emp_name, emp_user, email, emp_pass, emp_type, photo) VALUES (?, ?, ?, ?, ?, ?)");
+    $stmt->bind_param('ssssss', $emp_name, $emp_user, $email, $hashed_password, $emp_type, $photo_filename);
+}
 
 if ($stmt->execute()) {
     $full_name = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');

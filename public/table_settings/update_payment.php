@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::requirePaymentGateUnlocked($conn);
 require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 
@@ -104,7 +105,7 @@ try {
     $conn->begin_transaction();
 
     $oldStmt = $conn->prepare("
-        SELECT pay_id, customer_mop, payment_terms, customer_status, customer_exp,
+        SELECT pay_id, customer_id, customer_cc_last4, customer_mop, payment_terms, customer_status, customer_exp,
                security_code, security_code_encrypted
         FROM payment
         WHERE pay_id = ?
@@ -243,6 +244,15 @@ try {
         $logStmt->execute();
         $logStmt->close();
     }
+
+    \Mdash\Services\PaymentService::logChargeActivity($conn, [
+        'pay_id'      => $payId,
+        'customer_id' => (int)($oldPayment['customer_id'] ?? 0),
+        'card_last4'  => $ccDigitsOnly !== '' ? substr($ccDigitsOnly, -4) : (string)($oldPayment['customer_cc_last4'] ?? ''),
+        'action_type' => 'METHOD_UPDATED',
+        'status'      => $status,
+        'details'     => $logDescription,
+    ]);
 
     $conn->commit();
 

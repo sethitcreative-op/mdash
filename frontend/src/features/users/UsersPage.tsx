@@ -106,6 +106,10 @@ export const UsersPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [existingPhotoUrl, setExistingPhotoUrl] = useState('');
+  const [paySecCode, setPaySecCode] = useState('');
+  const [showPaySecCode, setShowPaySecCode] = useState(false);
+  const [clearPaySecCode, setClearPaySecCode] = useState(false);
+  const [editingHasPayCode, setEditingHasPayCode] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [resetTarget, setResetTarget] = useState<any | null>(null);
@@ -154,6 +158,10 @@ export const UsersPage: React.FC = () => {
     setShowPassword(false);
     setPhotoFile(null);
     setExistingPhotoUrl(u && hasCustomPhoto(u) ? String(u.photo_url || '') : '');
+    setPaySecCode('');
+    setShowPaySecCode(false);
+    setClearPaySecCode(false);
+    setEditingHasPayCode(Boolean(Number(u?.has_payment_code || 0)));
     setModalOpen(true);
   };
 
@@ -176,6 +184,19 @@ export const UsersPage: React.FC = () => {
       fd.append('emp_type', empType);
       if (password) fd.append('password', password);
       if (photoFile) fd.append('photo', photoFile);
+      if (empType === 'ADMIN' || empType === 'ACCOUNTING') {
+        const trimmedCode = paySecCode.trim();
+        if (trimmedCode !== '') {
+          if (trimmedCode.length < 4 || trimmedCode.length > 32) {
+            notify('Payment security code must be 4 to 32 characters.', 'error');
+            setBusy(false);
+            return;
+          }
+          fd.append('payment_security_code', trimmedCode);
+        } else if (empId > 0 && clearPaySecCode) {
+          fd.append('clear_payment_security_code', '1');
+        }
+      }
 
       const res = await adminOpsService.saveUser(empId, fd);
       if (res?.success || res?.status === 'success') {
@@ -610,7 +631,23 @@ export const UsersPage: React.FC = () => {
                         <td>
                           <span className="cust-email">{u.email}</span>
                         </td>
-                        <td>{renderRolePill(u.emp_type)}</td>
+                        <td>
+                          <div className="flex flex-col items-start gap-1">
+                            {renderRolePill(u.emp_type)}
+                            {(u.emp_type === 'ADMIN' || u.emp_type === 'ACCOUNTING') && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  Number(u.has_payment_code || 0) === 1
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                }`}
+                              >
+                                <KeyRound className="w-2.5 h-2.5" />
+                                {Number(u.has_payment_code || 0) === 1 ? 'Vault Code Set' : 'No Vault Code'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td>
                           <StatusBadge status={isBlocked ? 'INACTIVE' : 'ACTIVE'} />
                         </td>
@@ -832,6 +869,69 @@ export const UsersPage: React.FC = () => {
                     Saving with a new password will immediately replace{' '}
                     <strong>{empName || empUser}</strong>&rsquo;s current login credentials.
                   </div>
+                </div>
+              )}
+
+              {(empType === 'ADMIN' || empType === 'ACCOUNTING') && (
+                <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-700/80">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="cust-label !mb-0 flex items-center gap-1.5" htmlFor="usr-pay-code">
+                      <KeyRound className="w-3.5 h-3.5 text-brand-500" />
+                      Personal Payment Security Code
+                    </label>
+                    {empId > 0 && (
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          editingHasPayCode ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {editingHasPayCode ? 'Currently configured' : 'Not set yet'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="usr-pwd-wrap">
+                    <input
+                      id="usr-pay-code"
+                      type={showPaySecCode ? 'text' : 'password'}
+                      value={paySecCode}
+                      onChange={(e) => {
+                        setPaySecCode(e.target.value);
+                        if (e.target.value) setClearPaySecCode(false);
+                      }}
+                      placeholder={
+                        empId > 0
+                          ? 'Leave blank to keep existing payment code'
+                          : '4–32 characters (or user can set on first entry)'
+                      }
+                      maxLength={32}
+                      disabled={clearPaySecCode}
+                      className="cust-input usr-pwd-input"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPaySecCode((s) => !s)}
+                      className="usr-pwd-toggle"
+                      aria-label={showPaySecCode ? 'Hide payment security code' : 'Show payment security code'}
+                    >
+                      {showPaySecCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <div className="usr-helper-text">
+                    Personal vault gate code required for Admin &amp; Accounting users to enter the Payment Module (4–32 chars).
+                  </div>
+                  {empId > 0 && editingHasPayCode && (
+                    <label className="mt-2 inline-flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={clearPaySecCode}
+                        onChange={(e) => {
+                          setClearPaySecCode(e.target.checked);
+                          if (e.target.checked) setPaySecCode('');
+                        }}
+                      />
+                      Clear existing payment security code (forces user to set a new code)
+                    </label>
+                  )}
                 </div>
               )}
             </div>

@@ -21,6 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 verify_csrf_token();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::requirePaymentGateUnlocked($conn);
 
 $pay_id = $_POST['pay_id'] ?? null;
 
@@ -42,6 +43,8 @@ try {
     $checkStmt = $conn->prepare("
         SELECT 
             pay_id,
+            customer_id,
+            customer_cc_last4,
             customer_mop,
             payment_terms,
             customer_status
@@ -124,6 +127,15 @@ try {
     } else {
         error_log("delete_payment log prepare failed: " . $conn->error);
     }
+
+    \Mdash\Services\PaymentService::logChargeActivity($conn, [
+        'pay_id'      => $pay_id,
+        'customer_id' => (int)($paymentData['customer_id'] ?? 0),
+        'card_last4'  => (string)($paymentData['customer_cc_last4'] ?? ''),
+        'action_type' => 'METHOD_DELETED',
+        'status'      => 'DELETED',
+        'details'     => $logDescription,
+    ]);
 
     $conn->commit();
 

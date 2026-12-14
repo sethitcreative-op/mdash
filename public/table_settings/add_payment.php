@@ -20,6 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf_token();
 
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::requirePaymentGateUnlocked($conn);
 require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 
@@ -303,6 +304,15 @@ try {
             $log_stmt->execute();
             $log_stmt->close();
         }
+
+        \Mdash\Services\PaymentService::logChargeActivity($conn, [
+            'pay_id'      => $last_pay_id,
+            'customer_id' => $customer_id,
+            'card_last4'  => $customer_cc_last4 ?: '',
+            'action_type' => 'METHOD_ADDED',
+            'status'      => $status,
+            'details'     => $log_description,
+        ]);
 
         $success_count++;
     }

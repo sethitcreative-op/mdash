@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 verify_csrf_token();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::ensurePaymentModuleSchema($conn);
 
 $emp_id       = isset($_POST['emp_id']) ? (int)$_POST['emp_id'] : 0;
 $emp_name     = trim((string)($_POST['emp_name'] ?? ''));
@@ -27,6 +28,8 @@ $email        = strtolower(trim((string)($_POST['email'] ?? '')));
 $emp_type     = strtoupper(trim((string)($_POST['emp_type'] ?? '')));
 $password     = (string)($_POST['password'] ?? '');
 $unblock_user = (string)($_POST['unblock_user'] ?? '');
+$paymentSecurityCode = trim((string)($_POST['payment_security_code'] ?? ''));
+$clearPaymentCode = (string)($_POST['clear_payment_security_code'] ?? '') === '1';
 
 $allowedRoles = \Mdash\Access\RoleGuard::ALL_ROLES;
 
@@ -41,6 +44,16 @@ if ($emp_name === '' || $emp_user === '' || $email === '' || $emp_type === '') {
 if (!in_array($emp_type, $allowedRoles, true)) {
     echo json_encode(['success' => false, 'message' => 'Invalid role selected']);
     exit;
+}
+if ($paymentSecurityCode !== '') {
+    if (!in_array($emp_type, ['ADMIN', 'ACCOUNTING'], true)) {
+        echo json_encode(['success' => false, 'message' => 'Payment Security Code is only applicable for ADMIN and ACCOUNTING users']);
+        exit;
+    }
+    if (strlen($paymentSecurityCode) < 4 || strlen($paymentSecurityCode) > 32) {
+        echo json_encode(['success' => false, 'message' => 'Payment Security Code must be 4 to 32 characters']);
+        exit;
+    }
 }
 if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
     echo json_encode(['success' => false, 'message' => 'Invalid email format']);
@@ -130,6 +143,18 @@ try {
         $params[] = 0;
     }
 
+    if (\Mdash\Database\Connection::columnExists($conn, 'user', 'payment_security_code')) {
+        if ($clearPaymentCode || !in_array($emp_type, ['ADMIN', 'ACCOUNTING'], true)) {
+            $updates[] = 'payment_security_code = NULL';
+            $updates[] = 'payment_security_code_updated_at = NULL';
+        } elseif ($paymentSecurityCode !== '') {
+            $updates[] = 'payment_security_code = ?';
+            $types .= 's';
+            $params[] = password_hash($paymentSecurityCode, PASSWORD_DEFAULT);
+            $updates[] = 'payment_security_code_updated_at = NOW()';
+        }
+    }
+
     $types .= 'i';
     $params[] = $emp_id;
 
@@ -160,6 +185,11 @@ try {
     }
     if ($unblock_user === '1') {
         $changes[] = 'account unblocked';
+    }
+    if ($paymentSecurityCode !== '') {
+        $changes[] = 'payment security code updated';
+    } elseif ($clearPaymentCode) {
+        $changes[] = 'payment security code cleared';
     }
     $suffix = !empty($changes) ? ' [' . implode(', ', $changes) . ']' : '';
     $logDesc = "{$actorName} updated user #{$emp_id} ({$emp_user}, role: {$emp_type}){$suffix}";

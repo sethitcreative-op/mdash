@@ -10,28 +10,172 @@ use Mdash\Services\PaymentService;
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 
 /**
- * Pure-PHP Payments Controller (/api/payments.php & /table_settings/check_password.php)
+ * Pure-PHP Payments Controller (/api/payments & /table_settings/check_password.php)
  */
 class PaymentController extends BaseController
 {
     public static function handle(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING'], true);
 
-        $q = (string)($_GET['q'] ?? '');
-        $status = (string)($_GET['status'] ?? 'All');
-        $mop = (string)($_GET['mop'] ?? 'All');
-        $page = (int)($_GET['page'] ?? 1);
-        $limit = (int)($_GET['limit'] ?? 25);
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
+        $action = strtolower(trim((string)($_GET['action'] ?? $input['action'] ?? 'list')));
 
         try {
             $conn = Connection::getConnection();
-            $data = PaymentService::listPayments($conn, $q, $status, $mop, $page, $limit);
-            self::jsonSuccess($data);
+
+            // Security Gate Actions (accessible before unlocking)
+            if ($action === 'security_status' && $method === 'GET') {
+                self::jsonSuccess(PaymentService::getSecurityGateStatus($conn));
+            }
+            if ($action === 'verify_security_code') {
+                self::requirePost();
+                verify_csrf_token();
+                $res = PaymentService::verifySecurityCode($conn, (string)($input['code'] ?? ''));
+                $code = (int)($res['code'] ?? 200);
+                unset($res['code']);
+                self::jsonRaw($res, $code);
+            }
+            if ($action === 'set_security_code') {
+                self::requirePost();
+                verify_csrf_token();
+                $res = PaymentService::setOwnSecurityCode(
+                    $conn,
+                    (string)($input['login_password'] ?? ''),
+                    (string)($input['new_code'] ?? '')
+                );
+                $code = (int)($res['code'] ?? 200);
+                unset($res['code']);
+                self::jsonRaw($res, $code);
+            }
+            if ($action === 'lock_gate') {
+                self::requirePost();
+                verify_csrf_token();
+                PaymentService::lockSecurityGate();
+                self::jsonSuccess(['unlocked' => false], 'Payments vault locked.');
+            }
+
+            // All remaining Payment Module actions require an unlocked personal security gate
+            PaymentService::requirePaymentGateUnlocked($conn);
+
+            if ($method === 'GET') {
+                switch ($action) {
+                    case 'list':
+                        $data = PaymentService::listPayments(
+                            $conn,
+                            (string)($_GET['q'] ?? ''),
+                            (string)($_GET['status'] ?? 'All'),
+                            (string)($_GET['mop'] ?? 'All'),
+                            (int)($_GET['page'] ?? 1),
+                            (int)($_GET['limit'] ?? 25),
+                            (int)($_GET['customer_id'] ?? 0)
+                        );
+                        self::jsonSuccess($data);
+
+                    case 'customer_profile':
+                        $profile = PaymentService::getCustomerPaymentProfile($conn, (int)($_GET['customer_id'] ?? 0));
+                        if (!$profile) {
+                            self::jsonError('Customer not found.', 404);
+                        }
+                        self::jsonSuccess($profile);
+
+                    case 'charge_history':
+                        $data = PaymentService::getDetailedChargeHistory(
+                            $conn,
+                            (int)($_GET['customer_id'] ?? 0),
+                            (int)($_GET['pay_id'] ?? 0),
+                            (string)($_GET['last4'] ?? ''),
+                            (string)($_GET['q'] ?? ''),
+                            (string)($_GET['status'] ?? 'All'),
+                            (string)($_GET['start_date'] ?? ''),
+                            (string)($_GET['end_date'] ?? '')
+                        );
+                        self::jsonSuccess($data);
+
+                    case 'receipt_pdf':
+                        $pdf = PaymentService::buildReceiptPdfForProcessTracker($conn, (int)($_GET['proc_trackerid'] ?? 0));
+                        $download = isset($_GET['download']) && $_GET['download'] === '1';
+                        self::streamPdf($pdf['binary'], $pdf['filename'], $download);
+                        exit;
+
+                    case 'export_auth_form':
+                        $includeFull = isset($_GET['include_full']) && $_GET['include_full'] === '1';
+                        $pdf = PaymentService::buildPaymentAuthFormPdfFromPayId($conn, (int)($_GET['pay_id'] ?? 0), $includeFull);
+                        $download = isset($_GET['download']) && $_GET['download'] === '1';
+                        self::streamPdf($pdf['binary'], $pdf['filename'], $download);
+                        exit;
+
+                    case 'import_template':
+                        $csv = PaymentService::buildImportTemplateCsv();
+                        while (ob_get_level() > 0) {
+                            @ob_end_clean();
+                        }
+                        header('Content-Type: text/csv; charset=UTF-8');
+                        header('Content-Disposition: attachment; filename="cc_ach_import_template.csv"');
+                        header('Content-Length: ' . strlen($csv));
+                        echo $csv;
+                        exit;
+
+                    default:
+                        self::jsonError('Unsupported payment GET action.', 400);
+                }
+            }
+
+            verify_csrf_token();
+
+            switch ($action) {
+                case 'manual_authorization':
+                    $res = PaymentService::processManualAuthorization($conn, $input);
+                    self::jsonSuccess($res, 'Manual authorization processed.');
+
+                case 'resend_receipt_email':
+                    $res = PaymentService::sendChargeReceiptEmail(
+                        $conn,
+                        (int)($input['proc_trackerid'] ?? 0),
+                        (string)($input['recipient_email'] ?? ''),
+                        (string)($input['cc_emails'] ?? ''),
+                        (string)($input['email_subject'] ?? ''),
+                        (string)($input['email_message'] ?? '')
+                    );
+                    self::jsonSuccess($res, 'Receipt and invoice emailed successfully.');
+
+                case 'import_parse':
+                    if (!isset($_FILES['file'])) {
+                        self::jsonError('Please choose a PDF, CSV, or XLSX file to import.', 400);
+                    }
+                    $rows = PaymentService::parseImportFile($conn, $_FILES['file'], (int)($input['customer_id'] ?? 0));
+                    self::jsonSuccess(['rows' => $rows], 'File parsed successfully.');
+
+                case 'import_commit':
+                    $records = is_array($input['records'] ?? null) ? $input['records'] : [];
+                    $res = PaymentService::commitImportedPayments($conn, $records);
+                    self::jsonSuccess($res, "Imported {$res['imported_count']} payment method(s).");
+
+                case 'export_auth_form':
+                    $payId = (int)($input['pay_id'] ?? 0);
+                    $pdf = $payId > 0 && empty($input['ccnum']) && empty($input['acc_num'])
+                        ? PaymentService::buildPaymentAuthFormPdfFromPayId($conn, $payId, !empty($input['include_full']))
+                        : PaymentService::buildPaymentAuthFormPdfFromInput($conn, $input);
+                    self::streamPdf($pdf['binary'], $pdf['filename'], true);
+                    exit;
+
+                default:
+                    self::jsonError('Unsupported payment POST action.', 400);
+            }
+        } catch (\InvalidArgumentException $e) {
+            self::jsonError($e->getMessage(), 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [400, 403, 404, 409, 423, 429], true) ? $code : 500;
+            if ($httpCode >= 500) {
+                error_log('PaymentController error: ' . $e->getMessage());
+            }
+            self::jsonError($e->getMessage() ?: 'Payment operation failed.', $httpCode);
         } catch (\Throwable $e) {
             error_log('PaymentController error: ' . $e->getMessage());
-            self::jsonError('Unable to load payment records.', 500);
+            self::jsonError('Unable to process payment request.', 500);
         }
     }
 
@@ -52,6 +196,7 @@ class PaymentController extends BaseController
 
         try {
             $conn = Connection::getConnection();
+            PaymentService::requirePaymentGateUnlocked($conn);
             $res = PaymentService::revealPayment($conn, $payId, $password);
             $code = (int)($res['code'] ?? 200);
             unset($res['code']);
@@ -60,5 +205,18 @@ class PaymentController extends BaseController
             error_log('PaymentController::handleReveal error: ' . $e->getMessage());
             self::jsonError('Unable to verify vault password.', 500);
         }
+    }
+
+    private static function streamPdf(string $binary, string $filename, bool $download): void
+    {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        $safeName = str_replace(['"', "\r", "\n"], '', $filename);
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: ' . ($download ? 'attachment' : 'inline') . '; filename="' . $safeName . '"');
+        header('Content-Length: ' . strlen($binary));
+        header('Cache-Control: private, max-age=0, must-revalidate');
+        echo $binary;
     }
 }

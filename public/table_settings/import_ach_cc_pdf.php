@@ -19,6 +19,7 @@ verify_csrf_token();
 
 require_once MDASH_VENDOR_AUTOLOAD;
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::requirePaymentGateUnlocked($conn);
 require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 
