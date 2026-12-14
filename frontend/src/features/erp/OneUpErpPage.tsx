@@ -62,6 +62,7 @@ import {
   canManageInvoices,
   canManagePurchasing,
   canManageQuotes,
+  canVerifyInvoicePayment,
   canVerifySalesOrder,
 } from '../../types';
 import type { CustomerRow, ErpDocKind, ErpLineItem, ErpVendor, ErpView, SoCreditPlan } from '../../types';
@@ -130,6 +131,7 @@ export const OneUpErpPage: React.FC = () => {
   const canConvert = canManageInvoices(role);
   const canPurchasing = canManagePurchasing(role);
   const canAccounting = canManageAccounting(role);
+  const canVerifyPaid = canVerifyInvoicePayment(role);
 
   const initialViewParam = (searchParams.get('view') as ErpView) || 'hub';
   const isPurchasingView = (v: ErpView) =>
@@ -227,6 +229,9 @@ export const OneUpErpPage: React.FC = () => {
   const [applyCreditPlan, setApplyCreditPlan] = useState<SoCreditPlan>({ mode: 'use', allocation: 'auto', requested_amount: 0, items: [] });
   const [reverseAppModal, setReverseAppModal] = useState<{ open: boolean; appId: number; creditNo: string; amount: number }>({ open: false, appId: 0, creditNo: '', amount: 0 });
   const [reverseAppReason, setReverseAppReason] = useState('');
+  const [verifyPaidModal, setVerifyPaidModal] = useState<{ open: boolean; invoiceId: number; invoiceNo: string; totalAmount: number; balanceDue: number }>({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+  const [verifyPaidMethod, setVerifyPaidMethod] = useState('Verified Paid');
+  const [verifyPaidNotes, setVerifyPaidNotes] = useState('');
   const [invDetailMeta, setInvDetailMeta] = useState<{
     amountPaid: number;
     creditApplied: number;
@@ -321,12 +326,15 @@ export const OneUpErpPage: React.FC = () => {
   const [invDueDate, setInvDueDate] = useState('');
   const [invTerms, setInvTerms] = useState('Due on receipt');
   const [invStatus, setInvStatus] = useState('Unpaid');
+  const [invOriginalStatus, setInvOriginalStatus] = useState('Unpaid');
   const [invIsVerified, setInvIsVerified] = useState(true);
   const [invDiscRate, setInvDiscRate] = useState(0);
   const [invDocNote, setInvDocNote] = useState('');
   const [invItems, setInvItems] = useState<ErpLineItem[]>([]);
   const [invVerifiedByName, setInvVerifiedByName] = useState('');
   const [invVerifiedAt, setInvVerifiedAt] = useState('');
+  const [invPaymentVerifiedByName, setInvPaymentVerifiedByName] = useState('');
+  const [invPaymentVerifiedAt, setInvPaymentVerifiedAt] = useState('');
   const [invTrackerId, setInvTrackerId] = useState(0);
   const [invTrackerUrl, setInvTrackerUrl] = useState('');
   const [invViewUrl, setInvViewUrl] = useState('');
@@ -655,12 +663,15 @@ export const OneUpErpPage: React.FC = () => {
       setInvDueDate(d.due_date || '');
       setInvTerms(d.payment_terms || 'Due on receipt');
       setInvStatus(d.status || 'Unpaid');
+      setInvOriginalStatus(d.status || 'Unpaid');
       setInvIsVerified(Number(d.is_verified ?? 1) === 1);
       setInvDiscRate(Number(d.discount_rate || 0));
       setInvDocNote(d.document_note || '');
       setInvItems(d.items || []);
       setInvVerifiedByName(d.verified_by_name || '');
       setInvVerifiedAt(d.verified_at || '');
+      setInvPaymentVerifiedByName(d.payment_verified_by_name || '');
+      setInvPaymentVerifiedAt(d.payment_verified_at || '');
       setInvTrackerId(Number(d.tracker_id || 0));
       setInvTrackerUrl(d.tracker_url || '');
       setInvViewUrl(d.view_url || '');
@@ -1002,6 +1013,10 @@ export const OneUpErpPage: React.FC = () => {
   };
 
   const handleSaveInvoice = async () => {
+    if (!canVerifyPaid && (invStatus === 'Paid' || invOriginalStatus === 'Paid')) {
+      notify('Only Accounting and Admin can mark, verify, or modify a Paid invoice.', 'warning');
+      return;
+    }
     if (!invCustomerId) {
       notify('Please select a Customer.', 'warning');
       return;
@@ -1032,6 +1047,34 @@ export const OneUpErpPage: React.FC = () => {
       }
     } catch (err: any) {
       notify(err?.message || 'Unable to save invoice.', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleVerifyInvoicePaid = async () => {
+    if (!canVerifyPaid || verifyPaidModal.invoiceId <= 0) {
+      notify('Only Accounting and Admin can verify an invoice as Paid.', 'warning');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const targetId = verifyPaidModal.invoiceId;
+      const res = await erpService.verifyInvoicePaid(targetId, verifyPaidMethod, verifyPaidNotes);
+      if (res?.success) {
+        notify(res.message || 'Invoice payment verified as Paid.', 'success');
+        setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+        setVerifyPaidMethod('Verified Paid');
+        setVerifyPaidNotes('');
+        loadSummary();
+        if (view === 'edit_invoice' && invId === targetId) {
+          await openInvoiceDetail(targetId, false);
+        } else {
+          loadInvoices();
+        }
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to verify invoice payment.', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -2904,6 +2947,11 @@ export const OneUpErpPage: React.FC = () => {
                             <td className="cust-right cust-num font-semibold">{fmtMoney(balDue)}</td>
                             <td>
                               <StatusBadge status={r.status} />
+                              {r.status === 'Paid' && r.payment_verified_by_name && (
+                                <div className="cust-sub text-emerald-700 dark:text-emerald-300 truncate max-w-[170px]" title={`Verified by ${r.payment_verified_by_name}${r.payment_verified_at ? ' on ' + r.payment_verified_at : ''}`}>
+                                  Verified: {r.payment_verified_by_name}
+                                </div>
+                              )}
                               {r.cancellation_reason && (
                                 <div className="cust-sub text-rose-600 dark:text-rose-400 truncate max-w-[160px]" title={r.cancellation_reason}>
                                   {r.cancellation_reason}
@@ -2919,15 +2967,41 @@ export const OneUpErpPage: React.FC = () => {
                             </td>
                             <td className="cust-right">
                               <div className="cust-row-actions">
-                                <button
-                                  type="button"
-                                  onClick={() => openInvoiceDetail(r.invoice_id)}
-                                  className="cust-icon-btn"
-                                  title={canConvert ? 'Edit Invoice' : 'View Invoice'}
-                                  aria-label={canConvert ? 'Edit' : 'View'}
-                                >
-                                  {canConvert ? <Pencil /> : <Eye />}
-                                </button>
+                                {canVerifyPaid && r.status === 'Unpaid' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVerifyPaidMethod(r.payment_method || 'Verified Paid');
+                                      setVerifyPaidNotes('');
+                                      setVerifyPaidModal({
+                                        open: true,
+                                        invoiceId: Number(r.invoice_id),
+                                        invoiceNo: String(r.invoice_no || ''),
+                                        totalAmount: Number(r.total_amount || 0),
+                                        balanceDue: Number(balDue || 0),
+                                      });
+                                    }}
+                                    className="cust-icon-btn cust-icon-btn--teal"
+                                    title="Verify Payment as Paid (Accounting/Admin)"
+                                    aria-label={`Verify ${r.invoice_no || ''} Paid`}
+                                  >
+                                    <CheckCircle2 />
+                                  </button>
+                                )}
+                                {(() => {
+                                  const canEditRow = canConvert && (canVerifyPaid || r.status !== 'Paid');
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => openInvoiceDetail(r.invoice_id)}
+                                      className="cust-icon-btn"
+                                      title={canEditRow ? 'Edit Invoice' : 'View Invoice'}
+                                      aria-label={canEditRow ? 'Edit' : 'View'}
+                                    >
+                                      {canEditRow ? <Pencil /> : <Eye />}
+                                    </button>
+                                  );
+                                })()}
                                 {Number(r.tracker_id || 0) > 0 && (
                                   <Link
                                     to={r.tracker_url || `/trackers?tab=all&q=${encodeURIComponent(r.invoice_no || '')}`}
@@ -2985,7 +3059,8 @@ export const OneUpErpPage: React.FC = () => {
 
         {/* VIEW: EDIT / VIEW INVOICE */}
         {view === 'edit_invoice' && (() => {
-          const invReadOnly = !canConvert;
+          const invPaymentLocked = !canVerifyPaid && invOriginalStatus === 'Paid';
+          const invReadOnly = !canConvert || invPaymentLocked;
           return (
             <section className="cust-card">
               <div className="cust-card-head">
@@ -2996,9 +3071,11 @@ export const OneUpErpPage: React.FC = () => {
                       {invReadOnly ? `Invoice ${invNo}` : `Edit Invoice ${invNo}`}
                     </h2>
                     <p className="cust-card-sub">
-                      {invReadOnly
-                        ? 'Verified invoice line items, billing terms & payment details (read-only)'
-                        : 'Update invoice dates, line items, discounts & billing status'}
+                      {invPaymentLocked
+                        ? 'Paid invoices are locked — only Accounting and Admin can modify or revert payment status'
+                        : invReadOnly
+                          ? 'Verified invoice line items, billing terms & payment details (read-only)'
+                          : 'Update invoice dates, line items, discounts & billing status'}
                     </p>
                   </div>
                   <span className="cust-no-chip">{invNo}</span>
@@ -3052,6 +3129,26 @@ export const OneUpErpPage: React.FC = () => {
                   </button>
                   {!invReadOnly && (
                     <>
+                      {canVerifyPaid && invId > 0 && invOriginalStatus === 'Unpaid' && (
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => {
+                            setVerifyPaidMethod(invDetailMeta.paymentMethod || 'Verified Paid');
+                            setVerifyPaidNotes('');
+                            setVerifyPaidModal({
+                              open: true,
+                              invoiceId: invId,
+                              invoiceNo: invNo,
+                              totalAmount: Number(invTotals.total || 0),
+                              balanceDue: Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied)),
+                            });
+                          }}
+                          className="cust-btn cust-btn--teal"
+                        >
+                          <CheckCircle2 /> Verify Paid
+                        </button>
+                      )}
                       {invId > 0 && invStatus === 'Unpaid' && Number(invDetailMeta.amountPaid || 0) <= 0.004 && Number(invDetailMeta.creditApplied || 0) <= 0.004 && (
                         <button
                           type="button"
@@ -3078,14 +3175,17 @@ export const OneUpErpPage: React.FC = () => {
               </div>
 
               <div className="cust-card-body erp-editor-stack">
-                {(invReadOnly || invVerifiedByName || invSourceSoCode || invDetailMeta.cancellationReason) && (
+                {(invReadOnly || invVerifiedByName || invPaymentVerifiedByName || invSourceSoCode || invDetailMeta.cancellationReason) && (
                   <div className="cust-info-banner">
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                     <div className="text-sm">
                       {invSourceSoCode && <span>Converted from Sales Order <strong>{invSourceSoCode}</strong>. </span>}
                       {invVerifiedByName && <span>Verified by {invVerifiedByName}{invVerifiedAt ? ` on ${invVerifiedAt}` : ''}. </span>}
+                      {invPaymentVerifiedByName && <span className="font-semibold text-emerald-700 dark:text-emerald-300">Payment verified Paid by {invPaymentVerifiedByName}{invPaymentVerifiedAt ? ` on ${invPaymentVerifiedAt}` : ''}. </span>}
                       {invDetailMeta.cancellationReason && <span className="text-rose-700 dark:text-rose-300 font-semibold">Cancellation Reason: {invDetailMeta.cancellationReason}. </span>}
-                      {invReadOnly && <span>Invoices are read-only for Sales Agents.</span>}
+                      {invPaymentLocked
+                        ? <span>Paid invoices can only be modified or reverted by Accounting or Admin.</span>
+                        : !canConvert && <span>Invoices are read-only for Sales Agents.</span>}
                     </div>
                   </div>
                 )}
@@ -3207,6 +3307,10 @@ export const OneUpErpPage: React.FC = () => {
                             value={invStatus}
                             onChange={(e) => {
                               const next = e.target.value;
+                              if (next === 'Paid' && !canVerifyPaid) {
+                                notify('Only Accounting and Admin can mark or verify an invoice as Paid.', 'warning');
+                                return;
+                              }
                               setInvStatus(next);
                               if (next === 'Draft') setInvIsVerified(false);
                             }}
@@ -3214,9 +3318,14 @@ export const OneUpErpPage: React.FC = () => {
                           >
                             <option value="Draft">Draft</option>
                             <option value="Unpaid">Unpaid</option>
-                            <option value="Paid">Paid</option>
+                            {(canVerifyPaid || invStatus === 'Paid') && (
+                              <option value="Paid" disabled={!canVerifyPaid}>Paid</option>
+                            )}
                             <option value="Cancelled">Cancelled</option>
                           </select>
+                          {!canVerifyPaid && !invReadOnly && (
+                            <div className="cust-sub mt-1">Only Accounting &amp; Admin can mark or verify Paid.</div>
+                          )}
                         </div>
                         <div>
                           <label className="cust-label">Verified for Agents</label>
@@ -4806,6 +4915,76 @@ export const OneUpErpPage: React.FC = () => {
               placeholder="e.g., Customer prefers to hold store credit for next month's order..."
               className="cust-input"
             />
+          </div>
+        </Modal>
+
+        {/* Verify Invoice Paid Modal (Accounting & Admin Only) */}
+        <Modal
+          open={verifyPaidModal.open}
+          onClose={() => !busyAction && setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
+          title={`Verify Invoice Paid — ${verifyPaidModal.invoiceNo}`}
+          subtitle="Confirm full payment verification as Accounting or Admin and sync Main Tracker"
+          icon={<CheckCircle2 />}
+          tone="teal"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={handleVerifyInvoicePaid}
+                className="cust-btn cust-btn--teal"
+              >
+                <CheckCircle2 />
+                <span>{busyAction ? 'Verifying...' : 'Confirm & Mark Paid'}</span>
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div className="cust-info-banner">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <div className="text-sm">
+                Total: <strong>{fmtMoney(verifyPaidModal.totalAmount)}</strong> • Balance Due: <strong>{fmtMoney(verifyPaidModal.balanceDue)}</strong>
+              </div>
+            </div>
+            <div>
+              <label className="cust-label" htmlFor="erp-verify-paid-method">Payment Method</label>
+              <select
+                id="erp-verify-paid-method"
+                value={verifyPaidMethod}
+                onChange={(e) => setVerifyPaidMethod(e.target.value)}
+                className="cust-select erp-select-full"
+              >
+                <option value="Verified Paid">Verified Paid</option>
+                <option value="ACH">ACH</option>
+                <option value="CREDIT CARD">CREDIT CARD</option>
+                <option value="CHEQUE">CHEQUE</option>
+                <option value="ACH CHEQUE">ACH CHEQUE</option>
+                <option value="COD">COD</option>
+                <option value="WEBSITE">WEBSITE</option>
+                <option value="PAYLINK">PAYLINK</option>
+              </select>
+            </div>
+            <div>
+              <label className="cust-label" htmlFor="erp-verify-paid-notes">Verification Notes (Optional)</label>
+              <textarea
+                id="erp-verify-paid-notes"
+                rows={2}
+                value={verifyPaidNotes}
+                onChange={(e) => setVerifyPaidNotes(e.target.value)}
+                placeholder="e.g., Cleared bank deposit / check # verified"
+                className="cust-input"
+              />
+            </div>
           </div>
         </Modal>
       </div>

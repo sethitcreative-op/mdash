@@ -29,9 +29,29 @@ if ($orderNo === '' || $newStatus === '' || strlen($newStatus) > 100) {
     exit;
 }
 
+if (\Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($newStatus) && !\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Only Accounting and Admin can mark a payment status as Paid.']);
+    exit;
+}
+
 try {
-    $stmt = $conn->prepare("UPDATE sales_order SET payment_status = ? WHERE (order_no = ? OR sales_order = ?) AND is_deleted = 0");
     $orderIdInt = ctype_digit($orderNo) ? (int)$orderNo : 0;
+    if (!\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+        $existingSo = \Mdash\Database\Connection::fetchOne(
+            $conn,
+            "SELECT payment_status FROM sales_order WHERE (order_no = ? OR sales_order = ?) AND is_deleted = 0 LIMIT 1",
+            'si',
+            [$orderNo, $orderIdInt]
+        );
+        if ($existingSo && \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus((string)($existingSo['payment_status'] ?? ''))) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Only Accounting and Admin can modify a Paid status.']);
+            exit;
+        }
+    }
+
+    $stmt = $conn->prepare("UPDATE sales_order SET payment_status = ? WHERE (order_no = ? OR sales_order = ?) AND is_deleted = 0");
     $stmt->bind_param('ssi', $newStatus, $orderNo, $orderIdInt);
 
     if ($stmt->execute() && $stmt->affected_rows >= 0) {

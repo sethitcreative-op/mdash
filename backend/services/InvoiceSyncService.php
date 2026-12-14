@@ -2,6 +2,7 @@
 
 namespace Mdash\Services;
 
+use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
 use mysqli;
 
@@ -29,6 +30,32 @@ class InvoiceSyncService
         'PAYLINK PAID',
     ];
 
+    /**
+     * Checks whether a payment/tracker status asserts that payment was collected or verified Paid.
+     */
+    public static function isPaidOrCollectedStatus(string $status): bool
+    {
+        $upper = strtoupper(trim($status));
+        if ($upper === '') {
+            return false;
+        }
+        if (in_array($upper, self::COLLECTED_STATUSES, true)) {
+            return true;
+        }
+        if (in_array($upper, ['COLLECTED', 'SUCCESS'], true)) {
+            return true;
+        }
+        return (bool)preg_match('/\bPAID\b/i', $upper);
+    }
+
+    /**
+     * Alias used across Main Tracker / Legacy Invoice endpoints to identify Paid / Collected statuses.
+     */
+    public static function isTrackerPaidStatus(string $status): bool
+    {
+        return self::isPaidOrCollectedStatus($status);
+    }
+
     private static bool $schemaEnsured = false;
 
     /**
@@ -53,6 +80,9 @@ class InvoiceSyncService
                 ADD COLUMN IF NOT EXISTS `balance_due` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `credit_applied`,
                 ADD COLUMN IF NOT EXISTS `payment_method` VARCHAR(60) NULL AFTER `status`,
                 ADD COLUMN IF NOT EXISTS `paid_at` DATETIME NULL AFTER `payment_method`,
+                ADD COLUMN IF NOT EXISTS `payment_verified_by` INT NULL AFTER `paid_at`,
+                ADD COLUMN IF NOT EXISTS `payment_verified_by_name` VARCHAR(150) NULL AFTER `payment_verified_by`,
+                ADD COLUMN IF NOT EXISTS `payment_verified_at` DATETIME NULL AFTER `payment_verified_by_name`,
                 ADD COLUMN IF NOT EXISTS `cancelled_by` INT NULL AFTER `updated_at`,
                 ADD COLUMN IF NOT EXISTS `cancelled_by_name` VARCHAR(150) NULL AFTER `cancelled_by`,
                 ADD COLUMN IF NOT EXISTS `cancelled_at` DATETIME NULL AFTER `cancelled_by_name`,
@@ -254,19 +284,32 @@ class InvoiceSyncService
 
         $status = (string)($inv['status'] ?? 'Unpaid');
         $totalAmount = round((float)($inv['total_amount'] ?? 0), 2);
-        $amountPaid = Connection::columnExists($conn, 'erp_invoices', 'amount_paid') ? round((float)($inv['amount_paid'] ?? 0), 2) : ($status === 'Paid' ? $totalAmount : 0.0);
+        $hasAmountPaidCol = Connection::columnExists($conn, 'erp_invoices', 'amount_paid');
+        $amountPaid = $hasAmountPaidCol ? round((float)($inv['amount_paid'] ?? 0), 2) : (strcasecmp($status, 'Paid') === 0 ? $totalAmount : 0.0);
         $creditApplied = Connection::columnExists($conn, 'erp_invoices', 'credit_applied') ? round((float)($inv['credit_applied'] ?? 0), 2) : 0.0;
-        $balanceDue = ($status === 'Cancelled')
+        if (strcasecmp($status, 'Paid') === 0 && $totalAmount > 0.004 && ($amountPaid + $creditApplied) <= 0.004) {
+            $amountPaid = $totalAmount;
+        }
+        $balanceDue = (strcasecmp($status, 'Cancelled') === 0 || strcasecmp($status, 'Paid') === 0)
             ? 0.0
             : max(0.0, round($totalAmount - $amountPaid - $creditApplied, 2));
 
         if (Connection::columnExists($conn, 'erp_invoices', 'balance_due')) {
-            Connection::execute(
-                $conn,
-                'UPDATE erp_invoices SET balance_due = ? WHERE erp_invoice_id = ?',
-                'di',
-                [$balanceDue, $erpInvoiceId]
-            );
+            if ($hasAmountPaidCol && strcasecmp($status, 'Paid') === 0) {
+                Connection::execute(
+                    $conn,
+                    'UPDATE erp_invoices SET amount_paid = ?, balance_due = ?, paid_at = COALESCE(paid_at, NOW()) WHERE erp_invoice_id = ?',
+                    'ddi',
+                    [$amountPaid, $balanceDue, $erpInvoiceId]
+                );
+            } else {
+                Connection::execute(
+                    $conn,
+                    'UPDATE erp_invoices SET balance_due = ? WHERE erp_invoice_id = ?',
+                    'di',
+                    [$balanceDue, $erpInvoiceId]
+                );
+            }
         }
 
         if (strcasecmp($status, 'Draft') === 0) {
@@ -690,6 +733,10 @@ class InvoiceSyncService
             $paidAtSql = 'NULL';
             $paidMethodVal = null;
 
+            $hasPayVerifiedCols = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
+            $verifierId = (int)($_SESSION['user_id'] ?? 0);
+            $verifierName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? ''));
+
             if (strcasecmp($currStatus, 'Cancelled') !== 0 && strcasecmp($currStatus, 'Draft') !== 0) {
                 if ($isFullySettled) {
                     $nextStatus = 'Paid';
@@ -698,24 +745,42 @@ class InvoiceSyncService
                         : date('Y-m-d H:i:s');
                     $paidMethodVal = $latestCollectedMethod !== '' ? $latestCollectedMethod : ($creditApplied > 0 && $paidTotal <= 0 ? 'Credit Memo' : ($erpInv['payment_method'] ?? null));
                     if (Connection::columnExists($conn, 'erp_invoices', 'amount_paid')) {
-                        Connection::execute(
-                            $conn,
-                            'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = ?, paid_at = COALESCE(paid_at, ?) WHERE erp_invoice_id = ?',
-                            'dddsssi',
-                            [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $erpInvoiceId]
-                        );
+                        if ($hasPayVerifiedCols && RoleGuard::canVerifyInvoicePayment() && $verifierName !== '') {
+                            Connection::execute(
+                                $conn,
+                                'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = ?, paid_at = COALESCE(paid_at, ?), payment_verified_by = COALESCE(payment_verified_by, ?), payment_verified_by_name = COALESCE(payment_verified_by_name, ?), payment_verified_at = COALESCE(payment_verified_at, NOW()) WHERE erp_invoice_id = ?',
+                                'dddsssisi',
+                                [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $verifierId > 0 ? $verifierId : null, $verifierName, $erpInvoiceId]
+                            );
+                        } else {
+                            Connection::execute(
+                                $conn,
+                                'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = ?, paid_at = COALESCE(paid_at, ?) WHERE erp_invoice_id = ?',
+                                'dddsssi',
+                                [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $erpInvoiceId]
+                            );
+                        }
                     } else {
                         Connection::execute($conn, 'UPDATE erp_invoices SET status = ? WHERE erp_invoice_id = ?', 'si', [$nextStatus, $erpInvoiceId]);
                     }
                 } else {
                     $nextStatus = 'Unpaid';
                     if (Connection::columnExists($conn, 'erp_invoices', 'amount_paid')) {
-                        Connection::execute(
-                            $conn,
-                            'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = NULL, paid_at = NULL WHERE erp_invoice_id = ?',
-                            'dddsi',
-                            [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $erpInvoiceId]
-                        );
+                        if ($hasPayVerifiedCols) {
+                            Connection::execute(
+                                $conn,
+                                'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = NULL, paid_at = NULL, payment_verified_by = NULL, payment_verified_by_name = NULL, payment_verified_at = NULL WHERE erp_invoice_id = ?',
+                                'dddsi',
+                                [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $erpInvoiceId]
+                            );
+                        } else {
+                            Connection::execute(
+                                $conn,
+                                'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = NULL, paid_at = NULL WHERE erp_invoice_id = ?',
+                                'dddsi',
+                                [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $erpInvoiceId]
+                            );
+                        }
                     } else {
                         Connection::execute($conn, 'UPDATE erp_invoices SET status = ? WHERE erp_invoice_id = ?', 'si', [$nextStatus, $erpInvoiceId]);
                     }
@@ -1352,6 +1417,13 @@ class InvoiceSyncService
                     ? round((float)($existingErp['credit_applied'] ?? 0), 2)
                     : 0.0;
                 $state = self::mapTrackerStatusToErpState((string)($mt['payment_status'] ?? ''), $totalAmt, $paid, $cred);
+                $wasPaid = strcasecmp((string)($existingErp['status'] ?? ''), 'Paid') === 0;
+                $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
+                if (($state['status'] === 'Paid' && !$wasPaid && !$canVerifyPaid) || ($wasPaid && $state['status'] !== 'Paid' && !$canVerifyPaid)) {
+                    $state['status'] = (string)($existingErp['status'] ?? 'Unpaid');
+                    $state['amount_paid'] = round((float)($existingErp['amount_paid'] ?? 0), 2);
+                    $state['balance_due'] = round((float)($existingErp['balance_due'] ?? $totalAmt), 2);
+                }
 
                 $rawDate = substr(trim((string)($mt['date'] ?? '')), 0, 10);
                 $invDate = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate) && $rawDate !== '0000-00-00')

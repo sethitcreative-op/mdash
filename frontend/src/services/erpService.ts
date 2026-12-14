@@ -150,6 +150,14 @@ export const erpService = {
       ...payload,
     }),
 
+  verifyInvoicePaid: (erpInvoiceId: number, paymentMethod = '', notes = '') =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=verify_invoice_paid`, {
+      action: 'verify_invoice_paid',
+      erp_invoice_id: erpInvoiceId,
+      payment_method: paymentMethod,
+      notes,
+    }),
+
   listPurchaseOrders: (q = '', status = 'All') =>
     apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'purchase_orders', q, status }),
 

@@ -38,6 +38,7 @@ import { AppHeaderSlot } from '../../components';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
+import { canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
 
@@ -173,8 +174,28 @@ function getDeliveryPillTone(status?: string | null): string {
   return 'info';
 }
 
+function isPaidOrCollectedStatusValue(status?: string | null): boolean {
+  const upper = String(status || '').trim().toUpperCase();
+  if (!upper) return false;
+  const exact = new Set([
+    'PAID',
+    'PAID IN ONE UP',
+    'WEBSITE PAID',
+    'PAYLINK PAID',
+    'COMPLETED',
+    'COLLECTED',
+    'SENT',
+    'WEBSITE',
+    'PAYLINK',
+    'SUCCESS',
+  ]);
+  if (exact.has(upper)) return true;
+  return /\bPAID\b/.test(upper);
+}
+
 export const TrackersPage: React.FC = () => {
   const { user } = useAuth();
+  const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTabState] = useState<TabKey>((searchParams.get('tab') as TabKey) || 'all');
@@ -335,8 +356,24 @@ export const TrackersPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  const mtRowIsPaid = Boolean(
+    mtModal.row &&
+      (isPaidOrCollectedStatusValue(mtModal.row.payment_status) ||
+        String(mtModal.row.erp_invoice_status || '').trim().toUpperCase() === 'PAID')
+  );
+
   const saveMainTracker = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canVerifyPaid) {
+      if (isPaidOrCollectedStatusValue(mtPayStat) && !mtRowIsPaid) {
+        notify('Only Accounting and Admin can mark or verify an invoice as Paid.', 'warning');
+        return;
+      }
+      if (mtRowIsPaid && mtPayStat.trim().toUpperCase() !== String(mtModal.row?.payment_status || '').trim().toUpperCase()) {
+        notify('Only Accounting and Admin can change a Paid invoice payment status.', 'warning');
+        return;
+      }
+    }
     setMtBusy(true);
     try {
       const payload: Record<string, string> = {
@@ -412,11 +449,16 @@ export const TrackersPage: React.FC = () => {
 
   const PAID_STATUS_SET = new Set(['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID']);
   const ptOldWasPaid = Boolean(ptModal.row && PAID_STATUS_SET.has(String(ptModal.row.status || '').trim().toUpperCase()));
+  const ptOldWasCollected = Boolean(ptModal.row && isPaidOrCollectedStatusValue(ptModal.row.status));
   const ptNewIsPaid = PAID_STATUS_SET.has(String(ptStatus || '').trim().toUpperCase());
   const ptRequiresRevertReason = ptOldWasPaid && !ptNewIsPaid;
 
   const saveProcessTracker = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canVerifyPaid && (ptOldWasCollected || isPaidOrCollectedStatusValue(ptStatus))) {
+      notify('Only Accounting and Admin can verify, mark, or modify Paid invoice payments.', 'warning');
+      return;
+    }
     if (ptRequiresRevertReason && !ptRevertReason.trim()) {
       notify('Please enter a reversal reason before changing a Paid entry back to ' + ptStatus + '.', 'warning');
       return;
@@ -634,7 +676,7 @@ export const TrackersPage: React.FC = () => {
                 <span>Export SO CSV</span>
               </a>
             )}
-            {tab === 'transactions' && (
+            {tab === 'transactions' && canVerifyPaid && (
               <button
                 type="button"
                 onClick={() => {
@@ -873,15 +915,17 @@ export const TrackersPage: React.FC = () => {
                                   </a>
                                 </>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
-                                className="cust-icon-btn cust-icon-btn--danger"
-                                title="Delete entry"
-                                aria-label={`Delete invoice ${r.inv_no || ''}`}
-                              >
-                                <Trash2 />
-                              </button>
+                              {(canVerifyPaid || (!isPaidOrCollectedStatusValue(r.payment_status) && String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID')) && (
+                                <button
+                                  type="button"
+                                  onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
+                                  className="cust-icon-btn cust-icon-btn--danger"
+                                  title="Delete entry"
+                                  aria-label={`Delete invoice ${r.inv_no || ''}`}
+                                >
+                                  <Trash2 />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -986,26 +1030,30 @@ export const TrackersPage: React.FC = () => {
                             )}
                           </td>
                           <td className="cust-center">
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                onClick={() => openPtModal(r)}
-                                className="cust-icon-btn"
-                                title="Edit process record"
-                                aria-label={`Edit process record for ${r.pharmacy_name || ''}`}
-                              >
-                                <Pencil />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => deleteProcessTracker(r.proc_trackerid)}
-                                className="cust-icon-btn cust-icon-btn--danger"
-                                title="Delete process record"
-                                aria-label={`Delete process record for ${r.pharmacy_name || ''}`}
-                              >
-                                <Trash2 />
-                              </button>
-                            </div>
+                            {(canVerifyPaid || !isPaidOrCollectedStatusValue(r.status)) ? (
+                              <div className="cust-row-actions">
+                                <button
+                                  type="button"
+                                  onClick={() => openPtModal(r)}
+                                  className="cust-icon-btn"
+                                  title="Edit process record"
+                                  aria-label={`Edit process record for ${r.pharmacy_name || ''}`}
+                                >
+                                  <Pencil />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteProcessTracker(r.proc_trackerid)}
+                                  className="cust-icon-btn cust-icon-btn--danger"
+                                  title="Delete process record"
+                                  aria-label={`Delete process record for ${r.pharmacy_name || ''}`}
+                                >
+                                  <Trash2 />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="cust-sub" title="Verified Paid records are managed by Accounting & Admin">Locked</span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1228,6 +1276,14 @@ export const TrackersPage: React.FC = () => {
                 </div>
               </div>
             )}
+            {mtRowIsPaid && !canVerifyPaid && (
+              <div className="cust-warning-banner mb-3">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  This invoice is marked <strong>Paid</strong>. Payment status, invoice #, and amount can only be changed by Accounting or Admin — you may still update delivery status and notes.
+                </span>
+              </div>
+            )}
             <p className="cust-modal-section-label">Invoice &amp; customer details</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
@@ -1253,6 +1309,7 @@ export const TrackersPage: React.FC = () => {
                   id="mt-inv"
                   type="text"
                   required
+                  disabled={!canVerifyPaid && mtRowIsPaid}
                   placeholder="Enter invoice number"
                   value={mtInv}
                   onChange={(e) => setMtInv(e.target.value)}
@@ -1296,6 +1353,7 @@ export const TrackersPage: React.FC = () => {
                       id="mt-amt"
                       type="number"
                       step="0.01"
+                      disabled={!canVerifyPaid && mtRowIsPaid}
                       value={mtAmt}
                       onChange={(e) => setMtAmt(e.target.value)}
                       className="cust-input"
@@ -1311,24 +1369,28 @@ export const TrackersPage: React.FC = () => {
                     id="mt-pay-stat"
                     type="text"
                     list="mtPayStatList"
-                    placeholder="e.g. PAID, PENDING"
+                    disabled={!canVerifyPaid && mtRowIsPaid}
+                    placeholder={canVerifyPaid ? 'e.g. PAID, PENDING' : 'e.g. PENDING, TO PROCESS'}
                     value={mtPayStat}
                     onChange={(e) => setMtPayStat(e.target.value)}
                     className="cust-input"
                   />
                   <datalist id="mtPayStatList">
-                    <option value="PAID" />
+                    {canVerifyPaid && <option value="PAID" />}
                     <option value="PENDING" />
                     <option value="DECLINE" />
                     <option value="TO PROCESS" />
                     <option value="PAST DUE" />
-                    <option value="WEBSITE" />
+                    {canVerifyPaid && <option value="WEBSITE" />}
                     <option value="WEBSITE ORDER" />
-                    <option value="WEBSITE PAID" />
-                    <option value="PAYLINK" />
-                    <option value="PAYLINK PAID" />
+                    {canVerifyPaid && <option value="WEBSITE PAID" />}
+                    {canVerifyPaid && <option value="PAYLINK" />}
+                    {canVerifyPaid && <option value="PAYLINK PAID" />}
                     <option value="OTHER" />
                   </datalist>
+                  {!canVerifyPaid && (
+                    <div className="cust-sub mt-1">Only Accounting &amp; Admin can mark or verify Paid.</div>
+                  )}
                 </div>
                 <div>
                   <label className="cust-label" htmlFor="mt-del-stat">
@@ -1576,20 +1638,28 @@ export const TrackersPage: React.FC = () => {
                   </label>
                   <select
                     id="pt-status"
+                    disabled={!canVerifyPaid && ptOldWasCollected}
                     value={ptStatus}
                     onChange={(e) => setPtStatus(e.target.value)}
                     className="cust-select trk-select-full"
                   >
                     <option value="Pending">Pending</option>
                     <option value="Unpaid">Unpaid</option>
-                    <option value="PAID">PAID</option>
-                    <option value="PAID IN ONE UP">PAID IN ONE UP</option>
-                    <option value="WEBSITE PAID">WEBSITE PAID</option>
-                    <option value="PAYLINK PAID">PAYLINK PAID</option>
+                    {canVerifyPaid && (
+                      <>
+                        <option value="PAID">PAID</option>
+                        <option value="PAID IN ONE UP">PAID IN ONE UP</option>
+                        <option value="WEBSITE PAID">WEBSITE PAID</option>
+                        <option value="PAYLINK PAID">PAYLINK PAID</option>
+                      </>
+                    )}
                     <option value="DECLINED">DECLINED</option>
                     <option value="PAST DUE">PAST DUE</option>
                     <option value="Cancelled">Cancelled</option>
                   </select>
+                  {!canVerifyPaid && (
+                    <div className="cust-sub mt-1">Only Accounting &amp; Admin can verify Paid payments.</div>
+                  )}
                 </div>
                 <div>
                   <label className="cust-label" htmlFor="pt-method">

@@ -54,6 +54,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         $trackerData = $result->fetch_assoc();
         $checkStmt->close();
+
+        $isPaidTracker = \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus((string)($trackerData['payment_status'] ?? ''));
+        $linkedErpPaid = false;
+        if (\Mdash\Database\Connection::tableExists($conn, 'erp_invoices')) {
+            $hasMainTrackerCol = \Mdash\Database\Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id');
+            if ($hasMainTrackerCol) {
+                $erpCheck = \Mdash\Database\Connection::fetchOne(
+                    $conn,
+                    'SELECT status FROM erp_invoices WHERE main_tracker_id = ? LIMIT 1',
+                    'i',
+                    [$tracker_id]
+                );
+                $linkedErpPaid = ($erpCheck && strcasecmp((string)($erpCheck['status'] ?? ''), 'Paid') === 0);
+            }
+            if (!$linkedErpPaid && trim((string)($trackerData['inv_no'] ?? '')) !== '') {
+                $normInvDel = \Mdash\Services\ErpService::normalizeInvoiceNoKey((string)$trackerData['inv_no']);
+                if ($normInvDel !== '') {
+                    $erpCheck2 = \Mdash\Database\Connection::fetchOne(
+                        $conn,
+                        "SELECT status FROM erp_invoices WHERE REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ? LIMIT 1",
+                        's',
+                        [$normInvDel]
+                    );
+                    $linkedErpPaid = ($erpCheck2 && strcasecmp((string)($erpCheck2['status'] ?? ''), 'Paid') === 0);
+                }
+            }
+        }
+        if (($isPaidTracker || $linkedErpPaid) && !\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+            $conn->rollback();
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'message' => 'Only Accounting and Admin can delete a Paid invoice entry.'
+            ]);
+            exit;
+        }
         
         // Normalize tracker data for EXACT matching
         $t_customerID = $trackerData['customerID'];

@@ -1652,6 +1652,7 @@ class ErpService
         $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
         $hasDiscRate = Connection::columnExists($conn, 'erp_invoices', 'discount_rate');
         $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $hasPayVerified = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
         $hasCancelCols = Connection::columnExists($conn, 'erp_invoices', 'cancellation_reason');
         $hasMainTrackerJoin = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
             && Connection::tableExists($conn, 'mgp_maintracker');
@@ -1710,6 +1711,7 @@ class ErpService
         $extraCols[] = $hasDocNote ? 'i.document_note' : "'' AS document_note";
         $extraCols[] = $hasDiscRate ? 'i.discount_rate' : '0 AS discount_rate';
         $extraCols[] = $hasBalCols ? 'i.amount_paid, i.credit_applied, i.balance_due, i.payment_method, i.paid_at, i.main_tracker_id' : "0.00 AS amount_paid, 0.00 AS credit_applied, CASE WHEN LOWER(i.status)='unpaid' THEN i.total_amount ELSE 0.00 END AS balance_due, NULL AS payment_method, NULL AS paid_at, NULL AS main_tracker_id";
+        $extraCols[] = $hasPayVerified ? 'i.payment_verified_by, i.payment_verified_by_name, i.payment_verified_at' : 'NULL AS payment_verified_by, NULL AS payment_verified_by_name, NULL AS payment_verified_at';
         $extraCols[] = $hasCancelCols ? 'i.cancelled_by_name, i.cancelled_at, i.cancellation_reason' : "NULL AS cancelled_by_name, NULL AS cancelled_at, NULL AS cancellation_reason";
         $extraSelect = implode(', ', $extraCols);
         $custNameExpr = $hasMainTrackerJoin
@@ -1838,6 +1840,7 @@ class ErpService
         $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
         $hasDiscRate = Connection::columnExists($conn, 'erp_invoices', 'discount_rate');
         $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $hasPayVerified = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
         $hasCancelCols = Connection::columnExists($conn, 'erp_invoices', 'cancellation_reason');
         $hasCustBilling = Connection::columnExists($conn, 'customer', 'billing_address');
         $hasCustShipping = Connection::columnExists($conn, 'customer', 'shipping_address');
@@ -1860,6 +1863,7 @@ class ErpService
             $hasDocNote ? 'i.document_note' : "'' AS document_note",
             $hasDiscRate ? 'i.discount_rate' : '0 AS discount_rate',
             $hasBalCols ? 'i.amount_paid, i.credit_applied, i.balance_due, i.payment_method, i.paid_at, i.main_tracker_id' : "0.00 AS amount_paid, 0.00 AS credit_applied, CASE WHEN LOWER(i.status)='unpaid' THEN i.total_amount ELSE 0.00 END AS balance_due, NULL AS payment_method, NULL AS paid_at, NULL AS main_tracker_id",
+            $hasPayVerified ? 'i.payment_verified_by, i.payment_verified_by_name, i.payment_verified_at' : 'NULL AS payment_verified_by, NULL AS payment_verified_by_name, NULL AS payment_verified_at',
             $hasCancelCols ? 'i.cancelled_by_name, i.cancelled_at, i.cancellation_reason' : "NULL AS cancelled_by_name, NULL AS cancelled_at, NULL AS cancellation_reason",
         ]);
 
@@ -2016,9 +2020,18 @@ class ErpService
         $docNote = trim((string)($input['document_note'] ?? ''));
         $isVerified = ($status === 'Draft') ? 0 : (isset($input['is_verified']) ? ((int)$input['is_verified'] ? 1 : 0) : 1);
         $userId = (int)($_SESSION['user_id'] ?? 0);
-        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+        $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
+
+        if ($id <= 0 && $status === 'Paid' && !$canVerifyPaid) {
+            throw new \RuntimeException('Only Accounting and Admin can mark or verify an invoice as Paid.', 403);
+        }
 
         if ($id > 0 && $status === 'Cancelled') {
+            $cancelCheck = Connection::fetchOne($conn, 'SELECT status FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$id]);
+            if ($cancelCheck && strcasecmp((string)($cancelCheck['status'] ?? ''), 'Paid') === 0 && !$canVerifyPaid) {
+                throw new \RuntimeException('Only Accounting and Admin can modify or revert a Paid invoice.', 403);
+            }
             $reason = trim((string)($input['cancellation_reason'] ?? 'Cancelled from Invoice editor'));
             InvoiceSyncService::syncInvoiceCancellation($conn, $id, $reason, ['id' => $userId, 'name' => $actorName]);
             return self::getInvoiceDetail($conn, $id, false) ?: [];
@@ -2026,6 +2039,8 @@ class ErpService
 
         $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
         $hasInvItems = Connection::tableExists($conn, 'erp_invoice_items');
+        $hasBalCol = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $hasPayVerifiedCols = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
         $invNo = '';
 
         $conn->begin_transaction();
@@ -2038,7 +2053,7 @@ class ErpService
                 if ($hasInvExt) {
                     $verifiedAt = $isVerified ? date('Y-m-d H:i:s') : null;
                     $verifiedBy = $isVerified ? $userId : null;
-                    if (Connection::columnExists($conn, 'erp_invoices', 'balance_due')) {
+                    if ($hasBalCol) {
                         $id = Connection::insert(
                             $conn,
                             'INSERT INTO erp_invoices
@@ -2065,6 +2080,24 @@ class ErpService
                                 $userId,
                             ]
                         );
+                        if ($status === 'Paid' && $canVerifyPaid) {
+                            $payMethod = trim((string)($input['payment_method'] ?? '')) ?: 'Verified Paid';
+                            if ($hasPayVerifiedCols) {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE erp_invoices SET payment_method = ?, paid_at = NOW(), payment_verified_by = ?, payment_verified_by_name = ?, payment_verified_at = NOW() WHERE erp_invoice_id = ?',
+                                    'sisi',
+                                    [$payMethod, $userId > 0 ? $userId : null, $actorName, $id]
+                                );
+                            } else {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE erp_invoices SET payment_method = ?, paid_at = NOW() WHERE erp_invoice_id = ?',
+                                    'si',
+                                    [$payMethod, $id]
+                                );
+                            }
+                        }
                     } else {
                         $id = Connection::insert(
                             $conn,
@@ -2101,25 +2134,59 @@ class ErpService
                     );
                 }
             } else {
-                $existing = Connection::fetchOne($conn, 'SELECT invoice_no, is_verified, amount_paid, credit_applied, status FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$id]);
+                $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$id]);
                 if (!$existing) {
                     throw new \RuntimeException('Invoice not found.', 404);
                 }
+                $existingStatus = (string)($existing['status'] ?? 'Unpaid');
+                $wasPaid = strcasecmp($existingStatus, 'Paid') === 0;
+                $becomingPaid = ($status === 'Paid' && !$wasPaid);
+                $leavingPaid = ($wasPaid && $status !== 'Paid');
+
+                if (($becomingPaid || $leavingPaid) && !$canVerifyPaid) {
+                    throw new \RuntimeException('Only Accounting and Admin can mark, verify, or revert a Paid invoice status.', 403);
+                }
+                if ($wasPaid && !$canVerifyPaid) {
+                    throw new \RuntimeException('Paid invoices can only be modified by Accounting or Admin.', 403);
+                }
+
                 $invNo = (string)$existing['invoice_no'];
                 $prevPaid = round((float)($existing['amount_paid'] ?? 0), 2);
                 $prevCred = round((float)($existing['credit_applied'] ?? 0), 2);
+                $nextPaid = $prevPaid;
+
+                if ($leavingPaid && Connection::tableExists($conn, 'process_tracker')) {
+                    $hasPtErpId = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+                    $ptWhere = $hasPtErpId
+                        ? '(erp_invoice_id = ? OR UPPER(TRIM(inv_number)) = ?)'
+                        : 'UPPER(TRIM(inv_number)) = ?';
+                    $ptTypes = $hasPtErpId ? 'is' : 's';
+                    $ptParams = $hasPtErpId ? [$id, strtoupper(trim($invNo))] : [strtoupper(trim($invNo))];
+                    $ptRows = Connection::fetchAll($conn, "SELECT status, processed_amount FROM process_tracker WHERE {$ptWhere}", $ptTypes, $ptParams);
+                    foreach ($ptRows as $ptRow) {
+                        if (InvoiceSyncService::isPaidOrCollectedStatus((string)($ptRow['status'] ?? '')) && (float)($ptRow['processed_amount'] ?? 0) > 0) {
+                            throw new \RuntimeException('This invoice has collected payment entries in Process Tracker. Revert the payment in Process Tracker first.', 409);
+                        }
+                    }
+                    $nextPaid = 0.0;
+                } elseif ($status === 'Paid') {
+                    if ($calc['total'] > 0.004 && ($prevPaid + $prevCred) < ($calc['total'] - 0.004)) {
+                        $nextPaid = max(0.0, round($calc['total'] - $prevCred, 2));
+                    }
+                }
+
                 $nextBal = ($status === 'Cancelled' || $status === 'Paid')
                     ? 0.0
-                    : max(0.0, round($calc['total'] - $prevPaid - $prevCred, 2));
+                    : max(0.0, round($calc['total'] - $nextPaid - $prevCred, 2));
 
                 if ($hasInvExt) {
-                    if (Connection::columnExists($conn, 'erp_invoices', 'balance_due')) {
+                    if ($hasBalCol) {
                         Connection::execute(
                             $conn,
                             'UPDATE erp_invoices
-                             SET customer_id = ?, invoice_date = ?, due_date = ?, payment_terms = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, total_amount = ?, balance_due = ?, status = ?, document_note = ?, is_verified = ?, updated_by = ?
+                             SET customer_id = ?, invoice_date = ?, due_date = ?, payment_terms = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, total_amount = ?, amount_paid = ?, balance_due = ?, status = ?, document_note = ?, is_verified = ?, updated_by = ?
                              WHERE erp_invoice_id = ?',
-                            'isssdddddssiii',
+                            'isssddddddssiii',
                             [
                                 $customerId,
                                 $invoiceDate,
@@ -2129,6 +2196,7 @@ class ErpService
                                 $discRate,
                                 $calc['discAmt'],
                                 $calc['total'],
+                                $nextPaid,
                                 $nextBal,
                                 $status,
                                 $docNote,
@@ -2137,6 +2205,45 @@ class ErpService
                                 $id,
                             ]
                         );
+                        if ($status === 'Paid') {
+                            $payMethod = trim((string)($input['payment_method'] ?? '')) ?: (trim((string)($existing['payment_method'] ?? '')) ?: 'Verified Paid');
+                            if ($hasPayVerifiedCols) {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE erp_invoices
+                                     SET payment_method = ?, paid_at = COALESCE(paid_at, NOW()),
+                                         payment_verified_by = COALESCE(payment_verified_by, ?),
+                                         payment_verified_by_name = COALESCE(payment_verified_by_name, ?),
+                                         payment_verified_at = COALESCE(payment_verified_at, NOW())
+                                     WHERE erp_invoice_id = ?',
+                                    'sisi',
+                                    [$payMethod, $userId > 0 ? $userId : null, $actorName, $id]
+                                );
+                            } else {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE erp_invoices SET payment_method = ?, paid_at = COALESCE(paid_at, NOW()) WHERE erp_invoice_id = ?',
+                                    'si',
+                                    [$payMethod, $id]
+                                );
+                            }
+                        } elseif ($leavingPaid) {
+                            if ($hasPayVerifiedCols) {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE erp_invoices SET payment_method = NULL, paid_at = NULL, payment_verified_by = NULL, payment_verified_by_name = NULL, payment_verified_at = NULL WHERE erp_invoice_id = ?',
+                                    'i',
+                                    [$id]
+                                );
+                            } else {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE erp_invoices SET payment_method = NULL, paid_at = NULL WHERE erp_invoice_id = ?',
+                                    'i',
+                                    [$id]
+                                );
+                            }
+                        }
                     } else {
                         Connection::execute(
                             $conn,
@@ -2187,6 +2294,120 @@ class ErpService
         InvoiceSyncService::syncErpInvoiceToTrackers($conn, $id);
         AuditLogService::writeActivity($conn, "{$actorName} saved Invoice {$invNo} ({$status}, Total: $" . number_format($calc['total'], 2) . ').', 'Invoice');
         return self::getInvoiceDetail($conn, $id, false) ?: [];
+    }
+
+    /**
+     * Strictly reserved for ACCOUNTING and ADMIN to verify and mark an invoice as Paid.
+     */
+    public static function verifyInvoicePaid(
+        mysqli $conn,
+        int $invoiceId,
+        string $paymentMethod = '',
+        string $notes = ''
+    ): array {
+        if (!RoleGuard::canVerifyInvoicePayment()) {
+            throw new \RuntimeException('Only Accounting and Admin can verify an invoice as Paid.', 403);
+        }
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if ($invoiceId <= 0 || !Connection::tableExists($conn, 'erp_invoices')) {
+            throw new \InvalidArgumentException('Invalid Invoice ID.');
+        }
+
+        $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$invoiceId]);
+        if (!$existing) {
+            throw new \RuntimeException('Invoice not found.', 404);
+        }
+
+        $currStatus = (string)($existing['status'] ?? 'Unpaid');
+        if (strcasecmp($currStatus, 'Cancelled') === 0) {
+            throw new \RuntimeException('Cannot verify a Cancelled invoice as Paid.', 409);
+        }
+        if (strcasecmp($currStatus, 'Draft') === 0) {
+            throw new \RuntimeException('Please finalize the Draft invoice to Unpaid before verifying payment as Paid.', 409);
+        }
+
+        $invNo = (string)($existing['invoice_no'] ?? ('INV-' . $invoiceId));
+        $total = round((float)($existing['total_amount'] ?? 0), 2);
+        $currPaid = Connection::columnExists($conn, 'erp_invoices', 'amount_paid') ? round((float)($existing['amount_paid'] ?? 0), 2) : 0.0;
+        $currCred = Connection::columnExists($conn, 'erp_invoices', 'credit_applied') ? round((float)($existing['credit_applied'] ?? 0), 2) : 0.0;
+        $nextPaid = ($total > 0.004 && ($currPaid + $currCred) < ($total - 0.004))
+            ? max(0.0, round($total - $currCred, 2))
+            : $currPaid;
+        if ($total <= 0.004 && $currPaid <= 0.004) {
+            $nextPaid = 0.0;
+        }
+
+        $methodClean = trim($paymentMethod) ?: (trim((string)($existing['payment_method'] ?? '')) ?: 'Verified Paid');
+        $noteClean = trim($notes);
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+
+        $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasBalCol = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $hasPayVerifiedCols = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
+        $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
+
+        $conn->begin_transaction();
+        try {
+            if ($hasBalCol) {
+                Connection::execute(
+                    $conn,
+                    "UPDATE erp_invoices
+                     SET status = 'Paid', amount_paid = ?, balance_due = 0.00, payment_method = ?, paid_at = COALESCE(paid_at, NOW()), updated_by = ?
+                     WHERE erp_invoice_id = ?",
+                    'dsii',
+                    [$nextPaid, $methodClean, $userId, $invoiceId]
+                );
+            } else {
+                Connection::execute(
+                    $conn,
+                    "UPDATE erp_invoices SET status = 'Paid' WHERE erp_invoice_id = ?",
+                    'i',
+                    [$invoiceId]
+                );
+            }
+
+            if ($hasInvExt) {
+                Connection::execute(
+                    $conn,
+                    'UPDATE erp_invoices SET is_verified = 1 WHERE erp_invoice_id = ? AND (is_verified IS NULL OR is_verified = 0)',
+                    'i',
+                    [$invoiceId]
+                );
+            }
+
+            if ($hasPayVerifiedCols) {
+                Connection::execute(
+                    $conn,
+                    'UPDATE erp_invoices
+                     SET payment_verified_by = ?, payment_verified_by_name = ?, payment_verified_at = NOW()
+                     WHERE erp_invoice_id = ?',
+                    'isi',
+                    [$userId > 0 ? $userId : null, $actorName, $invoiceId]
+                );
+            }
+
+            if ($noteClean !== '' && $hasDocNote) {
+                $existingNote = trim((string)($existing['document_note'] ?? ''));
+                $stampNote = '[Payment Verified by ' . $actorName . ' on ' . date('Y-m-d') . ': ' . $noteClean . ']';
+                $combinedNote = $existingNote !== '' ? ($existingNote . "\n" . $stampNote) : $stampNote;
+                Connection::execute($conn, 'UPDATE erp_invoices SET document_note = ? WHERE erp_invoice_id = ?', 'si', [$combinedNote, $invoiceId]);
+            }
+
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invoiceId);
+        AuditLogService::writeActivity(
+            $conn,
+            "{$actorName} verified Invoice {$invNo} payment as Paid" . ($methodClean !== '' ? " ({$methodClean})" : '') . ', Total: $' . number_format($total, 2) . '.',
+            'Invoice'
+        );
+
+        return self::getInvoiceDetail($conn, $invoiceId, false) ?: [];
     }
 
     public static function cancelInvoice(mysqli $conn, int $invoiceId, string $reason): array

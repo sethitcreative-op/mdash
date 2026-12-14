@@ -91,6 +91,28 @@ try {
         throw new Exception("Invoice not found in invoice table");
     }
 
+    $isInvPaid = \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus((string)($invoiceData['status'] ?? ''));
+    if (!$isInvPaid && \Mdash\Database\Connection::tableExists($conn, 'erp_invoices')) {
+        $erpInvCheck = \Mdash\Database\Connection::fetchOne(
+            $conn,
+            "SELECT status FROM erp_invoices WHERE REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(?))), ' ', '') LIMIT 1",
+            's',
+            [$invoiceId]
+        );
+        if ($erpInvCheck && strcasecmp((string)($erpInvCheck['status'] ?? ''), 'Paid') === 0) {
+            $isInvPaid = true;
+        }
+    }
+    if ($isInvPaid && !\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+        $conn->rollback();
+        http_response_code(403);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Only Accounting and Admin can delete a Paid invoice.'
+        ]);
+        exit;
+    }
+
     /*
         Check related tracker row.
         IMPORTANT:
