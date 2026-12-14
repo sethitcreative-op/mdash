@@ -707,11 +707,117 @@ class ErpService
         return self::getSalesOrderDetail($conn, $soId) ?: [];
     }
 
+    private static function ensureSalesOrderCreditColumns(mysqli $conn): void
+    {
+        if (!Connection::tableExists($conn, 'erp_sales_orders')) {
+            return;
+        }
+        if (Connection::columnExists($conn, 'erp_sales_orders', 'credit_choice')) {
+            return;
+        }
+        try {
+            @$conn->query(
+                "ALTER TABLE `erp_sales_orders`
+                 ADD COLUMN `credit_choice` VARCHAR(20) NOT NULL DEFAULT 'decide_later' AFTER `document_note`,
+                 ADD COLUMN `planned_credit_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `credit_choice`,
+                 ADD COLUMN `credit_plan_json` LONGTEXT NULL AFTER `planned_credit_amount`"
+            );
+        } catch (\Throwable $e) {
+            // Ignore cleanly if DDL is restricted
+        }
+    }
+
+    public static function sanitizeSoCreditPlan(array $raw, float $orderTotal): array
+    {
+        $cap = max(0.0, round($orderTotal, 2));
+        $mode = strtolower(trim((string)($raw['mode'] ?? $raw['credit_choice'] ?? 'decide_later')));
+        if (!in_array($mode, ['use', 'none', 'decide_later'], true)) {
+            $mode = 'decide_later';
+        }
+        if ($mode !== 'use') {
+            return [
+                'mode'             => $mode,
+                'allocation'       => 'auto',
+                'requested_amount' => 0.0,
+                'items'            => [],
+            ];
+        }
+
+        $allocation = strtolower(trim((string)($raw['allocation'] ?? 'auto'))) === 'manual' ? 'manual' : 'auto';
+        $cleanItems = [];
+        $seen = [];
+        $manualSum = 0.0;
+
+        if ($allocation === 'manual' && is_array($raw['items'] ?? null)) {
+            foreach ($raw['items'] as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $cmId = (int)($item['creditmemo_id'] ?? 0);
+                $amt = round((float)($item['amount'] ?? 0), 2);
+                if ($cmId <= 0 || $amt <= 0.004 || isset($seen[$cmId])) {
+                    continue;
+                }
+                $seen[$cmId] = true;
+                $cleanItems[] = ['creditmemo_id' => $cmId, 'amount' => $amt];
+                $manualSum = round($manualSum + $amt, 2);
+            }
+        }
+
+        if ($allocation === 'manual' && !empty($cleanItems)) {
+            $requestedAmount = round(min($cap > 0 ? $cap : $manualSum, $manualSum), 2);
+        } else {
+            $allocation = 'auto';
+            $cleanItems = [];
+            $req = round((float)($raw['requested_amount'] ?? $raw['planned_credit_amount'] ?? $raw['amount'] ?? 0), 2);
+            $requestedAmount = round(max(0.0, $cap > 0 ? min($cap, $req) : $req), 2);
+        }
+
+        if ($requestedAmount <= 0.004 && empty($cleanItems)) {
+            return [
+                'mode'             => 'decide_later',
+                'allocation'       => 'auto',
+                'requested_amount' => 0.0,
+                'items'            => [],
+            ];
+        }
+
+        return [
+            'mode'             => 'use',
+            'allocation'       => $allocation,
+            'requested_amount' => $requestedAmount,
+            'items'            => $cleanItems,
+        ];
+    }
+
+    private static function decodeSoCreditPlanRow(array $row): array
+    {
+        $rawJson = trim((string)($row['credit_plan_json'] ?? ''));
+        $decoded = $rawJson !== '' ? json_decode($rawJson, true) : null;
+        if (!is_array($decoded)) {
+            $decoded = [];
+        }
+        $mode = strtolower(trim((string)($row['credit_choice'] ?? ($decoded['mode'] ?? 'decide_later'))));
+        if (!in_array($mode, ['use', 'none', 'decide_later'], true)) {
+            $mode = 'decide_later';
+        }
+        $plannedAmt = round((float)($row['planned_credit_amount'] ?? ($decoded['requested_amount'] ?? 0)), 2);
+        $alloc = strtolower(trim((string)($decoded['allocation'] ?? 'auto'))) === 'manual' ? 'manual' : 'auto';
+        $items = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
+        return [
+            'mode'             => $mode,
+            'allocation'       => $alloc,
+            'requested_amount' => $mode === 'use' ? $plannedAmt : 0.0,
+            'items'            => $mode === 'use' && $alloc === 'manual' ? $items : [],
+        ];
+    }
+
     public static function listSalesOrders(mysqli $conn, string $q = '', string $status = 'All'): array
     {
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
             return [];
         }
+        self::ensureSalesOrderCreditColumns($conn);
         $where = ['1=1'];
         $types = '';
         $params = [];
@@ -747,6 +853,7 @@ class ErpService
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
             return null;
         }
+        self::ensureSalesOrderCreditColumns($conn);
         $hdr = Connection::fetchOne(
             $conn,
             'SELECT so.*, COALESCE(c.customer_name, "") AS customer_name
@@ -760,6 +867,12 @@ class ErpService
             return null;
         }
         $hdr['items'] = Connection::fetchAll($conn, 'SELECT * FROM erp_sales_order_items WHERE so_header_id = ? ORDER BY so_item_id ASC', 'i', [$id]);
+        $hdr['credit_plan'] = self::decodeSoCreditPlanRow($hdr);
+        $hdr['credit_choice'] = $hdr['credit_plan']['mode'];
+        $hdr['planned_credit_amount'] = $hdr['credit_plan']['requested_amount'];
+        $custId = (int)($hdr['customer_id'] ?? 0);
+        $hdr['available_store_credits'] = CreditMemoService::listCustomerAvailableCredits($conn, $custId);
+        $hdr['other_so_credit_reservations'] = CreditMemoService::listCustomerSoCreditReservations($conn, $custId, $id);
         return $hdr;
     }
 
@@ -768,6 +881,7 @@ class ErpService
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
             throw new \RuntimeException('ERP schema is not initialized.');
         }
+        self::ensureSalesOrderCreditColumns($conn);
 
         $role = strtoupper(trim($actorRole));
         $isAgent = ($role === 'EMPLOYEE');
@@ -825,6 +939,14 @@ class ErpService
         }
 
         $hasAuditCols = Connection::columnExists($conn, 'erp_sales_orders', 'submitted_by');
+        $hasCreditPlanCols = Connection::columnExists($conn, 'erp_sales_orders', 'credit_choice');
+        $creditPlanRaw = is_array($input['credit_plan'] ?? null)
+            ? $input['credit_plan']
+            : [
+                'mode'             => $input['credit_choice'] ?? 'decide_later',
+                'requested_amount' => $input['planned_credit_amount'] ?? 0,
+            ];
+        $creditPlan = self::sanitizeSoCreditPlan($creditPlanRaw, (float)$calc['total']);
         $becameSubmitted = ($status === 'Pending Verification') && ($existing === null || $existing['status'] !== 'Pending Verification');
         $becameVerified = ($status === 'Verified') && ($existing === null || $existing['status'] !== 'Verified');
         $soCode = $existing ? (string)$existing['so_code'] : '';
@@ -907,6 +1029,15 @@ class ErpService
             }
 
             self::insertDocumentItems($conn, 'erp_sales_order_items', 'so_header_id', $id, $items);
+            if ($hasCreditPlanCols) {
+                $planJson = json_encode($creditPlan, JSON_UNESCAPED_SLASHES);
+                Connection::execute(
+                    $conn,
+                    'UPDATE erp_sales_orders SET credit_choice = ?, planned_credit_amount = ?, credit_plan_json = ? WHERE so_header_id = ?',
+                    'sdsi',
+                    [$creditPlan['mode'], $creditPlan['requested_amount'], $planJson !== false ? $planJson : null, $id]
+                );
+            }
             $conn->commit();
         } catch (\Throwable $e) {
             $conn->rollback();
@@ -1219,6 +1350,12 @@ class ErpService
         if (!Connection::tableExists($conn, 'erp_sales_orders')) {
             return [];
         }
+        self::ensureSalesOrderCreditColumns($conn);
+        $hasCreditPlan = Connection::columnExists($conn, 'erp_sales_orders', 'credit_choice');
+        $creditSelect = $hasCreditPlan
+            ? ', so.credit_choice, so.planned_credit_amount, so.credit_plan_json'
+            : ", 'decide_later' AS credit_choice, 0.00 AS planned_credit_amount, NULL AS credit_plan_json";
+
         $where = ["so.status = 'Verified'"];
         $types = '';
         $params = [];
@@ -1240,9 +1377,9 @@ class ErpService
         }
 
         $whereSql = 'WHERE ' . implode(' AND ', $where);
-        return Connection::fetchAll(
+        $rows = Connection::fetchAll(
             $conn,
-            "SELECT so.so_header_id, so.so_code, so.order_date, so.total_amount, so.verified_by_name, so.verified_at, COALESCE(c.customer_name, 'Unknown') AS customer_name
+            "SELECT so.so_header_id, so.so_code, so.customer_id, so.order_date, so.total_amount, so.verified_by_name, so.verified_at, COALESCE(c.customer_name, 'Unknown') AS customer_name{$creditSelect}
              FROM erp_sales_orders so
              LEFT JOIN customer c ON so.customer_id = c.customer_id
              {$whereSql}
@@ -1250,13 +1387,43 @@ class ErpService
             $types,
             $params
         );
+
+        $creditsCache = [];
+        $resvCache = [];
+        foreach ($rows as &$r) {
+            $cid = (int)($r['customer_id'] ?? 0);
+            if (!isset($creditsCache[$cid])) {
+                $creditsCache[$cid] = CreditMemoService::listCustomerAvailableCredits($conn, $cid);
+                $resvCache[$cid] = CreditMemoService::listCustomerSoCreditReservations($conn, $cid, 0);
+            }
+            $avail = $creditsCache[$cid];
+            $totalAvail = 0.0;
+            foreach ($avail as $cm) {
+                $totalAvail = round($totalAvail + (float)($cm['remaining_credit'] ?? 0), 2);
+            }
+            $plan = self::decodeSoCreditPlanRow($r);
+            $r['credit_choice'] = $plan['mode'];
+            $r['planned_credit_amount'] = $plan['requested_amount'];
+            $r['credit_plan'] = $plan;
+            $r['available_store_credits'] = $avail;
+            $r['total_available_credit'] = $totalAvail;
+            $r['other_so_reservations'] = array_values(array_filter(
+                $resvCache[$cid],
+                static fn($resv) => (int)$resv['so_header_id'] !== (int)$r['so_header_id']
+            ));
+        }
+        unset($r);
+
+        return $rows;
     }
 
-    public static function convertSalesOrders(mysqli $conn, array $soIds, string $convDate = ''): array
+    public static function convertSalesOrders(mysqli $conn, array $soIds, string $convDate = '', array $creditPlans = []): array
     {
         if (!Connection::tableExists($conn, 'erp_invoices')) {
             throw new \RuntimeException('ERP tables are not initialized.');
         }
+        self::ensureSalesOrderCreditColumns($conn);
+        InvoiceSyncService::ensureAccountingSchema($conn);
         $ids = array_values(array_filter(array_map('intval', $soIds), static fn($v) => $v > 0));
         if (empty($ids)) {
             throw new \InvalidArgumentException('Select at least one verified Sales Order to convert.');
@@ -1267,6 +1434,8 @@ class ErpService
         $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
         $hasInvItems = Connection::tableExists($conn, 'erp_invoice_items');
         $createdInvoices = [];
+        $appliedCredits = [];
+        $creditWarnings = [];
         $notifyQueue = [];
 
         $conn->begin_transaction();
@@ -1380,7 +1549,16 @@ class ErpService
                 $createdInvoices[] = $invNo;
 
                 $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
-                $notifyQueue[] = ['inv_id' => $invId, 'user_id' => $targetUid, 'inv_no' => $invNo, 'so_code' => (string)$so['so_code']];
+                $soSavedPlan = self::decodeSoCreditPlanRow($so);
+                $notifyQueue[] = [
+                    'inv_id'         => $invId,
+                    'user_id'        => $targetUid,
+                    'inv_no'         => $invNo,
+                    'so_id'          => $soId,
+                    'so_code'        => (string)$so['so_code'],
+                    'total_amount'   => $totalAmt,
+                    'so_credit_plan' => $soSavedPlan,
+                ];
             }
             $conn->commit();
         } catch (\Throwable $e) {
@@ -1391,7 +1569,44 @@ class ErpService
         if (!empty($createdInvoices)) {
             AuditLogService::writeActivity($conn, "{$actorName} converted verified Sales Order(s) to Invoice(s): " . implode(', ', $createdInvoices) . '.', 'Invoice');
             foreach ($notifyQueue as $nq) {
-                InvoiceSyncService::syncErpInvoiceToTrackers($conn, (int)$nq['inv_id']);
+                $invId = (int)$nq['inv_id'];
+                $soIdRef = (int)$nq['so_id'];
+                InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invId);
+
+                $overrideRaw = null;
+                if (isset($creditPlans[$soIdRef]) && is_array($creditPlans[$soIdRef])) {
+                    $overrideRaw = $creditPlans[$soIdRef];
+                } elseif (isset($creditPlans[(string)$soIdRef]) && is_array($creditPlans[(string)$soIdRef])) {
+                    $overrideRaw = $creditPlans[(string)$soIdRef];
+                }
+
+                $effectivePlan = $overrideRaw !== null
+                    ? self::sanitizeSoCreditPlan($overrideRaw, (float)$nq['total_amount'])
+                    : $nq['so_credit_plan'];
+
+                if (($effectivePlan['mode'] ?? '') === 'use' && ((float)($effectivePlan['requested_amount'] ?? 0) > 0.004 || !empty($effectivePlan['items']))) {
+                    try {
+                        $cmRes = CreditMemoService::applyMultipleCreditMemos(
+                            $conn,
+                            'ERP_INVOICE',
+                            $invId,
+                            $effectivePlan,
+                            "Applied at SO conversion ({$nq['so_code']})",
+                            'Store Credit Applied'
+                        );
+                        $appliedCredits[] = [
+                            'invoice_id'            => $invId,
+                            'invoice_no'            => (string)$nq['inv_no'],
+                            'so_code'               => (string)$nq['so_code'],
+                            'applied_total'         => (float)$cmRes['applied_total'],
+                            'applications'          => $cmRes['applications'],
+                            'remaining_balance_due' => (float)$cmRes['remaining_balance_due'],
+                        ];
+                    } catch (\Throwable $e) {
+                        $creditWarnings[] = "Invoice {$nq['inv_no']} created, but Store Credit was not applied: " . $e->getMessage();
+                    }
+                }
+
                 if ((int)$nq['user_id'] > 0) {
                     self::notifyUser(
                         $conn,
@@ -1406,7 +1621,11 @@ class ErpService
             }
         }
 
-        return $createdInvoices;
+        return [
+            'invoices'        => $createdInvoices,
+            'applied_credits' => $appliedCredits,
+            'warnings'        => $creditWarnings,
+        ];
     }
 
     public static function listInvoices(mysqli $conn, string $bucket = 'all', string $q = '', bool $verifiedOnly = false): array
@@ -2552,6 +2771,10 @@ class ErpService
             $cust = Connection::fetchOne($conn, 'SELECT customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [(int)($doc['customer_id'] ?? 0)]);
             $billing = trim((string)($doc['billing_address'] ?? ''));
             $shipping = trim((string)($doc['shipping_address'] ?? ''));
+            $plannedCredit = (($doc['credit_choice'] ?? '') === 'use')
+                ? max(0.0, round((float)($doc['planned_credit_amount'] ?? 0), 2))
+                : 0.0;
+            $estBalDue = max(0.0, round((float)$doc['total_amount'] - $plannedCredit, 2));
             return array_merge([
                 'docType'        => 'so',
                 'docId'          => $id,
@@ -2560,7 +2783,11 @@ class ErpService
                 'docNumber'      => (string)$doc['so_code'],
                 'date'           => self::pdfSafeDate($doc['order_date'] ?? ''),
                 'terms'          => (string)($doc['payment_terms'] ?? ''),
-                'totalDue'       => (float)$doc['total_amount'],
+                'totalDue'       => $estBalDue,
+                'plannedCredit'  => $plannedCredit,
+                'creditApplied'  => 0.0,
+                'amountPaid'     => 0.0,
+                'balanceDue'     => $estBalDue,
                 'isPaid'         => false,
                 'stampText'      => '',
                 'recipientEmail' => trim((string)($cust['customer_email'] ?? '')),
@@ -2640,6 +2867,18 @@ class ErpService
             }
             $settlementParts[] = 'Balance Due: $' . number_format($balDue, 2);
             $combinedNote = trim($baseNote !== '' ? ($baseNote . ' | ' . implode(' | ', $settlementParts)) : implode(' | ', $settlementParts));
+
+            $appliedCredits = [];
+            foreach ((array)($inv['credit_applications'] ?? []) as $app) {
+                if ((int)($app['is_reversed'] ?? 0) === 1) {
+                    continue;
+                }
+                $appliedCredits[] = [
+                    'credit_no' => (string)($app['credit_no'] ?? ('CM-' . (int)($app['creditmemo_id'] ?? 0))),
+                    'amount'    => round((float)($app['applied_amount'] ?? 0), 2),
+                ];
+            }
+
             return array_merge([
                 'docType'        => 'inv',
                 'docId'          => $id,
@@ -2649,6 +2888,11 @@ class ErpService
                 'date'           => self::pdfSafeDate($inv['invoice_date'] ?? ''),
                 'terms'          => (string)($inv['payment_terms'] ?? ''),
                 'totalDue'       => $balDue,
+                'creditApplied'  => round($creditAmt, 2),
+                'amountPaid'     => round($paidAmt, 2),
+                'balanceDue'     => round($balDue, 2),
+                'plannedCredit'  => 0.0,
+                'appliedCredits' => $appliedCredits,
                 'isPaid'         => $isPaid,
                 'stampText'      => $isPaid ? 'PAID' : '',
                 'recipientEmail' => trim((string)($cust['customer_email'] ?? '')),

@@ -575,22 +575,50 @@ class PdfGeneratorService
 
         // ---------- Totals box ----------
         $totY = $pdf->GetY() + 5.0;
-        if ($totY + 24.0 > 272.0) {
-            $pdf->AddPage();
-            $pdf->SetXY($M, 16.0);
-            $totY = 20.0;
-        }
-        $totW = 74.0;
+        $totW = 82.0;
         $totX = $M + $W - $totW;
         $discAmt = (float)($doc['discAmt'] ?? 0);
         $discRate = (float)($doc['discRate'] ?? 0);
+        $creditApplied = round((float)($doc['creditApplied'] ?? 0), 2);
+        $plannedCredit = round((float)($doc['plannedCredit'] ?? 0), 2);
+        $amountPaid = round((float)($doc['amountPaid'] ?? 0), 2);
+        $orderTotal = round((float)($doc['total'] ?? 0), 2);
+        $hasSettlementRows = ($creditApplied > 0.004 || $amountPaid > 0.004);
+        $hasPlannedCredit = ($plannedCredit > 0.004 && !$hasSettlementRows);
+
         $totalsRows = [
             ['Subtotal', $money($doc['subtotal'] ?? 0), false],
         ];
         if ($discAmt > 0) {
             $totalsRows[] = ['Discount (' . rtrim(rtrim(number_format($discRate, 2), '0'), '.') . '%)', '-' . $money($discAmt), false];
         }
-        $totalsRows[] = ['Total', $money($doc['total'] ?? 0), true];
+        if ($hasSettlementRows) {
+            $totalsRows[] = ['Invoice Total', $money($orderTotal), false];
+            if ($creditApplied > 0.004) {
+                $totalsRows[] = ['Less: Store Credit Applied', '-' . $money($creditApplied), false];
+            }
+            if ($amountPaid > 0.004) {
+                $totalsRows[] = ['Payments Applied', '-' . $money($amountPaid), false];
+            }
+            $balDue = isset($doc['balanceDue'])
+                ? max(0.0, round((float)$doc['balanceDue'], 2))
+                : max(0.0, round($orderTotal - $creditApplied - $amountPaid, 2));
+            $totalsRows[] = ['Balance Due', $money($balDue), true];
+        } elseif ($hasPlannedCredit) {
+            $totalsRows[] = ['Order Total', $money($orderTotal), false];
+            $totalsRows[] = ['Less: Planned Store Credit', '-' . $money($plannedCredit), false];
+            $estBal = max(0.0, round($orderTotal - $plannedCredit, 2));
+            $totalsRows[] = ['Est. Balance Due', $money($estBal), true];
+        } else {
+            $totalsRows[] = ['Total', $money($orderTotal), true];
+        }
+
+        $estTotH = (count($totalsRows) * 6.0) + 8.0;
+        if ($totY + $estTotH > 266.0) {
+            $pdf->AddPage();
+            $pdf->SetXY($M, 16.0);
+            $totY = 20.0;
+        }
 
         $pdf->SetDrawColor(200, 200, 200);
         $pdf->SetLineWidth(0.2);
@@ -606,7 +634,7 @@ class PdfGeneratorService
             }
             $pdf->SetXY($totX + 3.0, $ty + 1.2);
             $pdf->SetFont($baseFont, $grand ? 'B' : '', $grand ? $fs(10.0) : $fs(9.0));
-            $pdf->Cell($totW * 0.55, 4.5, $safe($lbl), 0, 0, 'L');
+            $pdf->Cell($totW * 0.62, 4.5, $safe($lbl), 0, 0, 'L');
             $pdf->SetXY($totX + 3.0, $ty + 1.2);
             $pdf->Cell($totW - 6.0, 4.5, $safe($val), 0, 0, 'R');
             $ty += $h;

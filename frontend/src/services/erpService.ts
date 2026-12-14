@@ -122,11 +122,16 @@ export const erpService = {
   listConvertibleSalesOrders: (params: { after: string; before: string; customer_id: string }) =>
     apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'convertible_so', ...params }),
 
-  convertSalesOrders: (soIds: number[], conversionDate: string) =>
+  convertSalesOrders: (
+    soIds: number[],
+    conversionDate: string,
+    creditPlans?: Record<string, any>
+  ) =>
     apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=convert_sales_orders`, {
       action: 'convert_sales_orders',
       so_ids: soIds,
       conversion_date: conversionDate,
+      credit_plans: creditPlans || {},
     }),
 
   listInvoices: (bucket: string, q = '') =>
@@ -227,6 +232,13 @@ export const erpService = {
       customer_id: customerId,
     }),
 
+  getCustomerCreditContext: (customerId: number, excludeSoId = 0) =>
+    apiGet<{ success: boolean; data: { credits: any[]; reservations: any[] } }>(API_ENDPOINTS.erp.api, {
+      action: 'customer_credit_context',
+      customer_id: customerId,
+      exclude_so_id: excludeSoId || '',
+    }),
+
   saveCreditMemo: (formData: FormData) => {
     if (!formData.has('action')) {
       formData.append('action', 'save_credit_memo');
@@ -244,6 +256,22 @@ export const erpService = {
   }) =>
     apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=apply_credit_memo`, {
       action: 'apply_credit_memo',
+      ...payload,
+    }),
+
+  applyCreditPlan: (payload: {
+    target_type: 'ERP_INVOICE' | 'MAIN_TRACKER';
+    target_id: number;
+    plan: {
+      allocation: 'auto' | 'manual';
+      requested_amount: number;
+      items?: Array<{ creditmemo_id: number; amount: number }>;
+    };
+    notes?: string;
+    application_type?: string;
+  }) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=apply_credit_plan`, {
+      action: 'apply_credit_plan',
       ...payload,
     }),
 

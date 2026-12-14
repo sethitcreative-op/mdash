@@ -117,4 +117,24 @@ export interface ErpDocumentPayload {
   discRate: number;
   discAmt: number;
   total: number;
+  creditApplied?: number;
+  plannedCredit?: number;
+  amountPaid?: number;
+  balanceDue?: number;
+  appliedCredits?: Array<{ credit_no: string; amount: number }>;
+}
+
+export type SoCreditMode = 'use' | 'none' | 'decide_later';
+
+export interface SoCreditPlanItem {
+  creditmemo_id: number;
+  credit_no?: string;
+  amount: number;
+}
+
+export interface SoCreditPlan {
+  mode: SoCreditMode;
+  allocation: 'auto' | 'manual';
+  requested_amount: number;
+  items: SoCreditPlanItem[];
 }

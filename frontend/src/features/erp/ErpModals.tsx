@@ -33,7 +33,8 @@ import { fmtMoney, todayYmd } from '../../lib/format';
 import type { MapsProvider, ParsedGoogleAddress } from '../../lib/googleMaps';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import type { CustomerRow, ErpProduct, ErpVendor } from '../../types';
+import type { CustomerRow, ErpProduct, ErpVendor, SoCreditPlan } from '../../types';
+import { ErpCreditPlanSelector, computeCreditPlanPreview, round2 } from './ErpCreditPlanSelector';
 
 // ---------------- Customer / Contact Modal ----------------
 interface CustContact {
@@ -1575,6 +1576,7 @@ export const ErpConvertSoModal: React.FC<{
   const [convDate, setConvDate] = useState(todayYmd());
   const [rows, setRows] = useState<any[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [creditPlans, setCreditPlans] = useState<Record<number, SoCreditPlan>>({});
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -1586,8 +1588,28 @@ export const ErpConvertSoModal: React.FC<{
         before,
         customer_id: customerId,
       });
-      setRows(res?.data || []);
+      const list = res?.data || [];
+      setRows(list);
       setSelectedIds([]);
+      const seeded: Record<number, SoCreditPlan> = {};
+      list.forEach((r: any) => {
+        const soId = Number(r.so_header_id);
+        const totalAvail = Number(r.total_available_credit || 0);
+        const soTot = Number(r.total_amount || 0);
+        const rawPlan = r.credit_plan || {};
+        const mode = r.credit_choice === 'use' || rawPlan.mode === 'use'
+          ? 'use'
+          : (r.credit_choice === 'none' || rawPlan.mode === 'none' ? 'none' : 'decide_later');
+        const cap = round2(Math.min(soTot, totalAvail));
+        const reqAmt = round2(Math.min(cap, Math.max(0, Number(rawPlan.requested_amount ?? r.planned_credit_amount ?? 0))));
+        seeded[soId] = {
+          mode: mode === 'use' && totalAvail > 0.004 && reqAmt > 0.004 ? 'use' : (mode === 'use' ? 'decide_later' : mode),
+          allocation: rawPlan.allocation === 'manual' ? 'manual' : 'auto',
+          requested_amount: reqAmt,
+          items: Array.isArray(rawPlan.items) ? rawPlan.items : [],
+        };
+      });
+      setCreditPlans(seeded);
     } catch (err: any) {
       notify(err?.message || 'Unable to load convertible sales orders.', 'error');
     } finally {
@@ -1612,11 +1634,31 @@ export const ErpConvertSoModal: React.FC<{
       notify('Select at least one Sales Order to convert.', 'warning');
       return;
     }
+    const plansPayload: Record<string, SoCreditPlan> = {};
+    selectedIds.forEach((soId) => {
+      if (creditPlans[soId]) {
+        plansPayload[String(soId)] = creditPlans[soId];
+      }
+    });
     setSubmitting(true);
     try {
-      const res = await erpService.convertSalesOrders(selectedIds, convDate || todayYmd());
+      const res = await erpService.convertSalesOrders(selectedIds, convDate || todayYmd(), plansPayload);
       if (res?.success) {
-        notify(res.message || 'Sales Orders converted to Invoices.', 'success');
+        const appliedCount = Array.isArray(res?.data?.applied_credits) ? res.data.applied_credits.length : 0;
+        const appliedTotal = (res?.data?.applied_credits || []).reduce(
+          (s: number, a: any) => s + Number(a.applied_total || 0),
+          0
+        );
+        const warnings: string[] = Array.isArray(res?.data?.warnings) ? res.data.warnings : [];
+        if (appliedCount > 0) {
+          notify(
+            `Converted ${selectedIds.length} Sales Order(s) and applied ${fmtMoney(appliedTotal)} in Store Credit.`,
+            'success'
+          );
+        } else {
+          notify(res.message || 'Sales Orders converted to Invoices.', 'success');
+        }
+        warnings.forEach((w) => notify(w, 'warning'));
         onConverted();
         onClose();
       }
@@ -1719,29 +1761,34 @@ export const ErpConvertSoModal: React.FC<{
                 <th>Customer</th>
                 <th>Code</th>
                 <th>Verified By</th>
+                <th>Store Credit</th>
                 <th className="cust-right">Total</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="cust-empty-cell">
+                  <td colSpan={7} className="cust-empty-cell">
                     <div className="cust-empty-box">Loading verified Sales Orders...</div>
                   </td>
                 </tr>
               ) : !rows.length ? (
                 <tr>
-                  <td colSpan={6} className="cust-empty-cell">
+                  <td colSpan={7} className="cust-empty-cell">
                     <div className="cust-empty-box">No verified Sales Orders match filters.</div>
                   </td>
                 </tr>
               ) : (
                 rows.map((r) => {
-                  const checked = selectedIds.includes(Number(r.so_header_id));
+                  const soId = Number(r.so_header_id);
+                  const checked = selectedIds.includes(soId);
+                  const availTotal = Number(r.total_available_credit || 0);
+                  const plan = creditPlans[soId] || { mode: 'decide_later', allocation: 'auto', requested_amount: 0, items: [] };
+                  const preview = computeCreditPlanPreview(r.available_store_credits || [], Number(r.total_amount || 0), plan);
                   return (
                     <tr
                       key={r.so_header_id}
-                      onClick={() => toggleId(Number(r.so_header_id))}
+                      onClick={() => toggleId(soId)}
                       className={`cursor-pointer ${checked ? 'cust-row--green' : ''}`}
                     >
                       <td className="cust-center">
@@ -1760,6 +1807,25 @@ export const ErpConvertSoModal: React.FC<{
                         <span className="cust-no-chip cust-mono">{r.so_code}</span>
                       </td>
                       <td className="cust-plain">{r.verified_by_name || 'Verified'}</td>
+                      <td>
+                        {availTotal > 0.004 ? (
+                          preview.appliedAmount > 0.004 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Apply -{fmtMoney(preview.appliedAmount)} (of {fmtMoney(availTotal)})
+                            </span>
+                          ) : r.credit_choice === 'none' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              Saved CM ({fmtMoney(availTotal)})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              Avail: {fmtMoney(availTotal)}
+                            </span>
+                          )
+                        ) : (
+                          <span className="cust-empty-dash">—</span>
+                        )}
+                      </td>
                       <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
                     </tr>
                   );
@@ -1768,6 +1834,86 @@ export const ErpConvertSoModal: React.FC<{
             </tbody>
           </table>
         </div>
+
+        {rows.some((r) => selectedIds.includes(Number(r.so_header_id)) && Number(r.total_available_credit || 0) > 0.004) && (
+          <div className="cust-modal-panel !mt-0 space-y-3 max-h-80 overflow-y-auto erp-scroll-thin">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="cust-modal-section-label !mb-0">Store Credit Choices for Selected Orders</p>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Choose whether to apply Credit Memos now or hold them for future orders
+              </span>
+            </div>
+            {rows
+              .filter((r) => selectedIds.includes(Number(r.so_header_id)) && Number(r.total_available_credit || 0) > 0.004)
+              .map((r) => {
+                const soId = Number(r.so_header_id);
+                const availCredits = r.available_store_credits || [];
+                const totalAvail = Number(r.total_available_credit || 0);
+                const orderTot = Number(r.total_amount || 0);
+                const plan = creditPlans[soId] || { mode: 'decide_later', allocation: 'auto', requested_amount: 0, items: [] };
+                const applyChecked = plan.mode === 'use';
+                return (
+                  <div key={soId} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="cust-no-chip cust-mono">{r.so_code}</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">{r.customer_name}</span>
+                        <span className="text-slate-500 dark:text-slate-400">Order Total: {fmtMoney(orderTot)}</span>
+                        {r.credit_choice === 'use' && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium">
+                            Customer requested CM on SO ({fmtMoney(r.planned_credit_amount)})
+                          </span>
+                        )}
+                        {r.credit_choice === 'none' && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
+                            Customer opted to save CM for later
+                          </span>
+                        )}
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer text-slate-800 dark:text-slate-100">
+                        <input
+                          type="checkbox"
+                          checked={applyChecked}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            setCreditPlans((prev) => ({
+                              ...prev,
+                              [soId]: nextChecked
+                                ? {
+                                    mode: 'use',
+                                    allocation: plan.allocation || 'auto',
+                                    requested_amount:
+                                      plan.requested_amount > 0
+                                        ? Math.min(round2(Math.min(orderTot, totalAvail)), plan.requested_amount)
+                                        : round2(Math.min(orderTot, totalAvail)),
+                                    items: plan.items || [],
+                                  }
+                                : { mode: 'none', allocation: 'auto', requested_amount: 0, items: [] },
+                            }));
+                          }}
+                          className="w-4 h-4 rounded"
+                        />
+                        <span>Apply Store Credit on Conversion</span>
+                      </label>
+                    </div>
+
+                    {applyChecked && (
+                      <ErpCreditPlanSelector
+                        credits={availCredits}
+                        orderTotal={orderTot}
+                        plan={plan}
+                        modeVariant="apply"
+                        reservations={r.other_so_reservations || []}
+                        compact
+                        onChange={(nextPlan) => setCreditPlans((prev) => ({ ...prev, [soId]: nextPlan }))}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        )}
 
         <div className="cust-modal-panel !mt-0 !p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">

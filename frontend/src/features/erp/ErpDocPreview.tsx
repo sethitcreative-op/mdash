@@ -28,6 +28,10 @@ export interface ErpDocSheetProps {
   discAmt: number;
   total: number;
   totalDue?: number;
+  creditApplied?: number;
+  plannedCredit?: number;
+  amountPaid?: number;
+  balanceDue?: number;
   note?: string;
   isPaid?: boolean;
   stampText?: string;
@@ -292,7 +296,7 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
 
       {globalDocNotes ? <div style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{globalDocNotes}</div> : null}
 
-      <div style={{ width: 260, marginLeft: 'auto', marginTop: 18, border: '1px solid #d1d5db' }}>
+      <div style={{ width: 290, marginLeft: 'auto', marginTop: 18, border: '1px solid #d1d5db' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
           <span>Subtotal</span>
           <span>{fmtMoney(p.subtotal)}</span>
@@ -303,20 +307,97 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
             <span>-{fmtMoney(p.discAmt)}</span>
           </div>
         )}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            fontWeight: 700,
-            fontSize: Math.round(basePx * 1.2),
-            background: scheme,
-            color: schemeFg,
-            padding: '6px 8px',
-          }}
-        >
-          <span>Total</span>
-          <span>{fmtMoney(p.total)}</span>
-        </div>
+        {(() => {
+          const creditApplied = Number(p.creditApplied || 0);
+          const plannedCredit = Number(p.plannedCredit || 0);
+          const amountPaid = Number(p.amountPaid || 0);
+          const hasSettlement = creditApplied > 0.004 || amountPaid > 0.004;
+          const hasPlanned = plannedCredit > 0.004 && !hasSettlement;
+          const balDue = p.balanceDue !== undefined
+            ? Math.max(0, Number(p.balanceDue))
+            : Math.max(0, Number(p.total || 0) - creditApplied - amountPaid);
+          const estBal = Math.max(0, Number(p.total || 0) - plannedCredit);
+          if (hasSettlement) {
+            return (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
+                  <span>Invoice Total</span>
+                  <span>{fmtMoney(p.total)}</span>
+                </div>
+                {creditApplied > 0.004 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', color: '#047857' }}>
+                    <span>Less: Store Credit Applied</span>
+                    <span>-{fmtMoney(creditApplied)}</span>
+                  </div>
+                )}
+                {amountPaid > 0.004 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', color: '#047857' }}>
+                    <span>Payments Applied</span>
+                    <span>-{fmtMoney(amountPaid)}</span>
+                  </div>
+                )}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontWeight: 700,
+                    fontSize: Math.round(basePx * 1.2),
+                    background: scheme,
+                    color: schemeFg,
+                    padding: '6px 8px',
+                  }}
+                >
+                  <span>Balance Due</span>
+                  <span>{fmtMoney(balDue)}</span>
+                </div>
+              </>
+            );
+          }
+          if (hasPlanned) {
+            return (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
+                  <span>Order Total</span>
+                  <span>{fmtMoney(p.total)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', color: '#047857' }}>
+                  <span>Less: Planned Store Credit</span>
+                  <span>-{fmtMoney(plannedCredit)}</span>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontWeight: 700,
+                    fontSize: Math.round(basePx * 1.2),
+                    background: scheme,
+                    color: schemeFg,
+                    padding: '6px 8px',
+                  }}
+                >
+                  <span>Est. Balance Due</span>
+                  <span>{fmtMoney(estBal)}</span>
+                </div>
+              </>
+            );
+          }
+          return (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontWeight: 700,
+                fontSize: Math.round(basePx * 1.2),
+                background: scheme,
+                color: schemeFg,
+                padding: '6px 8px',
+              }}
+            >
+              <span>Total</span>
+              <span>{fmtMoney(p.total)}</span>
+            </div>
+          );
+        })()}
       </div>
 
       {showFooter && footerText.trim() && (

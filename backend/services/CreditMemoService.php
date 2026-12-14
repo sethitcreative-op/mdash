@@ -164,6 +164,182 @@ class CreditMemoService
     }
 
     /**
+     * Returns open/verified Sales Orders for the same customer that have already earmarked store credit
+     * (soft awareness so staff don't accidentally over-promise the same credit twice).
+     */
+    public static function listCustomerSoCreditReservations(mysqli $conn, int $customerId, int $excludeSoId = 0): array
+    {
+        if (
+            $customerId <= 0
+            || !Connection::tableExists($conn, 'erp_sales_orders')
+            || !Connection::columnExists($conn, 'erp_sales_orders', 'credit_choice')
+        ) {
+            return [];
+        }
+
+        return Connection::fetchAll(
+            $conn,
+            "SELECT so_header_id, so_code, order_date, total_amount, status, credit_choice, planned_credit_amount
+             FROM erp_sales_orders
+             WHERE customer_id = ?
+               AND so_header_id <> ?
+               AND status NOT IN ('Converted', 'Cancelled')
+               AND credit_choice = 'use'
+               AND planned_credit_amount > 0.004
+             ORDER BY order_date DESC, so_header_id DESC",
+            'ii',
+            [$customerId, $excludeSoId]
+        );
+    }
+
+    /**
+     * Pure allocation calculator supporting combined FIFO ("auto") across multiple CMs
+     * or explicit per-CM partial amounts ("manual"), safely capped at order/invoice cap.
+     */
+    public static function allocateCreditAmounts(
+        array $availableCredits,
+        float $maxApplicableTotal,
+        string $allocationMode = 'auto',
+        float $requestedTotal = 0.0,
+        array $manualItems = []
+    ): array {
+        $cap = max(0.0, round($maxApplicableTotal, 2));
+        $totalAvail = 0.0;
+        $byId = [];
+        foreach ($availableCredits as $cm) {
+            $rem = max(0.0, round((float)($cm['remaining_credit'] ?? 0), 2));
+            if ($rem <= 0.004) {
+                continue;
+            }
+            $id = (int)($cm['creditmemo_id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            $totalAvail = round($totalAvail + $rem, 2);
+            $byId[$id] = [
+                'creditmemo_id'    => $id,
+                'credit_no'        => (string)($cm['credit_no'] ?? ('CM-' . $id)),
+                'remaining_credit' => $rem,
+            ];
+        }
+
+        $allocations = [];
+        $appliedTotal = 0.0;
+
+        if ($allocationMode === 'manual' && !empty($manualItems)) {
+            $capLeft = $cap;
+            $seen = [];
+            foreach ($manualItems as $item) {
+                $id = (int)($item['creditmemo_id'] ?? 0);
+                $want = max(0.0, round((float)($item['amount'] ?? 0), 2));
+                if ($id <= 0 || $want <= 0.004 || isset($seen[$id]) || !isset($byId[$id]) || $capLeft <= 0.004) {
+                    continue;
+                }
+                $seen[$id] = true;
+                $take = min($want, $byId[$id]['remaining_credit'], $capLeft);
+                if ($take > 0.004) {
+                    $allocations[] = [
+                        'creditmemo_id' => $id,
+                        'credit_no'     => $byId[$id]['credit_no'],
+                        'amount'        => round($take, 2),
+                    ];
+                    $appliedTotal = round($appliedTotal + $take, 2);
+                    $capLeft = round($capLeft - $take, 2);
+                }
+            }
+            $desired = $requestedTotal > 0 ? min($cap, round($requestedTotal, 2)) : $appliedTotal;
+        } else {
+            $desired = $requestedTotal > 0 ? min($cap, round($requestedTotal, 2)) : min($cap, $totalAvail);
+            $need = $desired;
+            foreach ($byId as $id => $cm) {
+                if ($need <= 0.004) {
+                    break;
+                }
+                $take = min($need, $cm['remaining_credit']);
+                if ($take > 0.004) {
+                    $allocations[] = [
+                        'creditmemo_id' => $id,
+                        'credit_no'     => $cm['credit_no'],
+                        'amount'        => round($take, 2),
+                    ];
+                    $appliedTotal = round($appliedTotal + $take, 2);
+                    $need = round($need - $take, 2);
+                }
+            }
+        }
+
+        return [
+            'allocations'         => $allocations,
+            'applied_total'       => round($appliedTotal, 2),
+            'total_available'     => round($totalAvail, 2),
+            'remaining_after'     => max(0.0, round($totalAvail - $appliedTotal, 2)),
+            'unfulfilled_amount'  => max(0.0, round(($desired ?? $appliedTotal) - $appliedTotal, 2)),
+        ];
+    }
+
+    /**
+     * Applies one or more available Credit Memos against an unpaid invoice using either
+     * combined FIFO total or explicit per-CM selection.
+     */
+    public static function applyMultipleCreditMemos(
+        mysqli $conn,
+        string $targetType,
+        int $targetId,
+        array $plan,
+        string $notes = '',
+        string $applicationType = 'Store Credit Applied'
+    ): array {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        $cleanType = strtoupper(trim($targetType)) === 'MAIN_TRACKER' ? 'MAIN_TRACKER' : 'ERP_INVOICE';
+        $targetInfo = self::getTargetInvoiceMeta($conn, $cleanType, $targetId);
+        if (!$targetInfo) {
+            throw new \RuntimeException('Target invoice not found.', 404);
+        }
+        if ($targetInfo['balance_due'] <= 0.004 || strcasecmp($targetInfo['status'], 'Cancelled') === 0 || strcasecmp($targetInfo['status'], 'Draft') === 0) {
+            throw new \RuntimeException('Target invoice has no unpaid balance available for credit application.', 409);
+        }
+
+        $available = self::listCustomerAvailableCredits($conn, (int)$targetInfo['customer_id']);
+        $allocMode = ((string)($plan['allocation'] ?? 'auto') === 'manual') ? 'manual' : 'auto';
+        $reqAmt = round((float)($plan['requested_amount'] ?? $plan['amount'] ?? 0), 2);
+        $manualItems = is_array($plan['items'] ?? null) ? $plan['items'] : [];
+
+        $calc = self::allocateCreditAmounts($available, (float)$targetInfo['balance_due'], $allocMode, $reqAmt, $manualItems);
+        if (empty($calc['allocations']) || $calc['applied_total'] <= 0.004) {
+            throw new \InvalidArgumentException('No eligible available Store Credit amount was selected to apply.');
+        }
+
+        $applications = [];
+        $appliedTotal = 0.0;
+        foreach ($calc['allocations'] as $alloc) {
+            $res = self::applyCreditMemo(
+                $conn,
+                (int)$alloc['creditmemo_id'],
+                $cleanType,
+                $targetId,
+                (float)$alloc['amount'],
+                $notes,
+                $applicationType
+            );
+            $applications[] = [
+                'app_id'         => (int)$res['app_id'],
+                'creditmemo_id'  => (int)$alloc['creditmemo_id'],
+                'credit_no'      => (string)$alloc['credit_no'],
+                'applied_amount' => (float)$res['applied_amount'],
+            ];
+            $appliedTotal = round($appliedTotal + (float)$res['applied_amount'], 2);
+        }
+
+        return [
+            'applied_total'         => $appliedTotal,
+            'applications'          => $applications,
+            'unfulfilled_amount'    => $calc['unfulfilled_amount'],
+            'invoice_no'            => (string)$targetInfo['invoice_no'],
+            'remaining_balance_due' => max(0.0, round((float)$targetInfo['balance_due'] - $appliedTotal, 2)),
+        ];
+    }
+
+    /**
      * Lists unpaid invoices (OneUp ERP + non-ERP Main Tracker) eligible to receive a Credit Memo.
      */
     public static function listCustomerOpenInvoicesForCredit(mysqli $conn, int $customerId): array

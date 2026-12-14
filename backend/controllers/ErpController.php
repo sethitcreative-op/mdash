@@ -126,8 +126,14 @@ class ErpController extends BaseController
                         RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         self::jsonSuccess(CreditMemoService::listCustomerOpenInvoicesForCredit($conn, (int)($_GET['customer_id'] ?? 0)));
                     case 'customer_available_credits':
-                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         self::jsonSuccess(CreditMemoService::listCustomerAvailableCredits($conn, (int)($_GET['customer_id'] ?? 0)));
+                    case 'customer_credit_context':
+                        $ctxCid = (int)($_GET['customer_id'] ?? 0);
+                        $excludeSo = (int)($_GET['exclude_so_id'] ?? 0);
+                        self::jsonSuccess([
+                            'credits'      => CreditMemoService::listCustomerAvailableCredits($conn, $ctxCid),
+                            'reservations' => CreditMemoService::listCustomerSoCreditReservations($conn, $ctxCid, $excludeSo),
+                        ]);
                     case 'customer_statement':
                         self::jsonSuccess(AccountingReportsService::getCustomerStatement(
                             $conn,
@@ -221,8 +227,17 @@ class ErpController extends BaseController
                     self::jsonSuccess($res, $msg);
                 case 'convert_sales_orders':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
-                    $created = ErpService::convertSalesOrders($conn, (array)($input['so_ids'] ?? []), (string)($input['conversion_date'] ?? ''));
-                    self::jsonSuccess(['invoices' => $created], 'Verified Sales Orders converted to Invoices.');
+                    $convRes = ErpService::convertSalesOrders(
+                        $conn,
+                        (array)($input['so_ids'] ?? []),
+                        (string)($input['conversion_date'] ?? ''),
+                        is_array($input['credit_plans'] ?? null) ? $input['credit_plans'] : []
+                    );
+                    $msg = 'Verified Sales Orders converted to Invoices.';
+                    if (!empty($convRes['applied_credits'])) {
+                        $msg = 'Verified Sales Orders converted to Invoices and selected Store Credits applied.';
+                    }
+                    self::jsonSuccess($convRes, $msg);
                 case 'save_invoice':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     self::jsonSuccess(ErpService::saveInvoice($conn, $input), 'Invoice saved.');
@@ -301,6 +316,20 @@ class ErpController extends BaseController
                             (string)($input['application_type'] ?? 'Store Credit Applied')
                         ),
                         'Credit Memo applied to invoice.'
+                    );
+                case 'apply_credit_plan':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    $planRaw = is_array($input['plan'] ?? null) ? $input['plan'] : $input;
+                    self::jsonSuccess(
+                        CreditMemoService::applyMultipleCreditMemos(
+                            $conn,
+                            (string)($input['target_type'] ?? 'ERP_INVOICE'),
+                            (int)($input['target_id'] ?? 0),
+                            $planRaw,
+                            (string)($input['notes'] ?? ''),
+                            (string)($input['application_type'] ?? 'Store Credit Applied')
+                        ),
+                        'Customer Store Credit applied to invoice.'
                     );
                 case 'reverse_credit_app':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);

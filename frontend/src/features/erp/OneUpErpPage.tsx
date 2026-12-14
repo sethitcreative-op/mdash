@@ -13,6 +13,7 @@ import {
   Upload,
   FileDown,
   RefreshCw,
+  RotateCcw,
   CheckCircle2,
   ArrowDownToLine,
   AlertTriangle,
@@ -64,9 +65,16 @@ import {
   canManageQuotes,
   canVerifySalesOrder,
 } from '../../types';
-import type { CustomerRow, ErpDocKind, ErpLineItem, ErpVendor, ErpView } from '../../types';
+import type { CustomerRow, ErpDocKind, ErpLineItem, ErpVendor, ErpView, SoCreditPlan } from '../../types';
 import { ErpDocPreview } from './ErpDocPreview';
 import { ErpDocumentViewerModal } from './ErpDocumentViewerModal';
+import {
+  type AvailableCreditRow,
+  ErpCreditPlanSelector,
+  type SoCreditReservationRow,
+  computeCreditPlanPreview,
+  round2,
+} from './ErpCreditPlanSelector';
 import { ErpCreditMemosView, ErpCustomerStatementView } from './ErpStatementAndCreditView';
 import {
   ErpAccountingSetupView,
@@ -216,9 +224,10 @@ export const OneUpErpPage: React.FC = () => {
   const [cancelInvReason, setCancelInvReason] = useState('');
   const [soCancelReqModal, setSoCancelReqModal] = useState<{ open: boolean; soId: number; soCode: string; mode: 'request' | 'respond' }>({ open: false, soId: 0, soCode: '', mode: 'request' });
   const [soCancelReqReason, setSoCancelReqReason] = useState('');
-  const [applyCreditModal, setApplyCreditModal] = useState<{ open: boolean; creditMemoId: number; creditNo: string; maxAmount: number }>({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 });
-  const [applyCreditAmt, setApplyCreditAmt] = useState('');
-  const [applyCreditNotes, setApplyCreditNotes] = useState('');
+  const [applyCreditModal, setApplyCreditModal] = useState<{ open: boolean; notes: string }>({ open: false, notes: '' });
+  const [applyCreditPlan, setApplyCreditPlan] = useState<SoCreditPlan>({ mode: 'use', allocation: 'auto', requested_amount: 0, items: [] });
+  const [reverseAppModal, setReverseAppModal] = useState<{ open: boolean; appId: number; creditNo: string; amount: number }>({ open: false, appId: 0, creditNo: '', amount: 0 });
+  const [reverseAppReason, setReverseAppReason] = useState('');
   const [invDetailMeta, setInvDetailMeta] = useState<{
     amountPaid: number;
     creditApplied: number;
@@ -295,6 +304,14 @@ export const OneUpErpPage: React.FC = () => {
   const [soVerifiedByName, setSoVerifiedByName] = useState('');
   const [soVerifiedAt, setSoVerifiedAt] = useState('');
   const [soVerificationNotes, setSoVerificationNotes] = useState('');
+  const [soCreditPlan, setSoCreditPlan] = useState<SoCreditPlan>({
+    mode: 'decide_later',
+    allocation: 'auto',
+    requested_amount: 0,
+    items: [],
+  });
+  const [soAvailableCredits, setSoAvailableCredits] = useState<AvailableCreditRow[]>([]);
+  const [soOtherReservations, setSoOtherReservations] = useState<SoCreditReservationRow[]>([]);
 
   // Invoice Editor / Viewer State
   const [invId, setInvId] = useState(0);
@@ -446,8 +463,27 @@ export const OneUpErpPage: React.FC = () => {
   }, [newDropdownOpen]);
 
   // Helpers to open Quote / SO / Invoice / PO Editors
+  const loadSoCreditContext = useCallback(async (cid: number, excludeSoId = 0) => {
+    if (!cid) {
+      setSoAvailableCredits([]);
+      setSoOtherReservations([]);
+      return;
+    }
+    try {
+      const res = await erpService.getCustomerCreditContext(cid, excludeSoId);
+      setSoAvailableCredits(res?.data?.credits || []);
+      setSoOtherReservations(res?.data?.reservations || []);
+    } catch {
+      setSoAvailableCredits([]);
+      setSoOtherReservations([]);
+    }
+  }, []);
+
   const populateCustomerDefaults = async (cid: number, target: 'so' | 'quote' | 'inv', force = false) => {
     if (!cid) return;
+    if (target === 'so') {
+      loadSoCreditContext(cid, soHeaderId);
+    }
     try {
       const res = await erpService.getCustomerDetail(cid);
       const d = res?.data;
@@ -546,8 +582,13 @@ export const OneUpErpPage: React.FC = () => {
     setSoVerifiedByName('');
     setSoVerifiedAt('');
     setSoVerificationNotes('');
+    setSoCreditPlan({ mode: 'decide_later', allocation: 'auto', requested_amount: 0, items: [] });
+    setSoAvailableCredits([]);
+    setSoOtherReservations([]);
     setView('new_sales_order');
-    if (presetCustId) populateCustomerDefaults(presetCustId, 'so', true);
+    if (presetCustId) {
+      populateCustomerDefaults(presetCustId, 'so', true);
+    }
   };
 
   const openEditSalesOrder = async (id: number) => {
@@ -580,6 +621,16 @@ export const OneUpErpPage: React.FC = () => {
       setSoVerifiedByName(d.verified_by_name || '');
       setSoVerifiedAt(d.verified_at || '');
       setSoVerificationNotes(d.verification_notes || '');
+      setSoCreditPlan(
+        d.credit_plan || {
+          mode: d.credit_choice || 'decide_later',
+          allocation: 'auto',
+          requested_amount: Number(d.planned_credit_amount || 0),
+          items: [],
+        }
+      );
+      setSoAvailableCredits(d.available_store_credits || []);
+      setSoOtherReservations(d.other_so_credit_reservations || []);
       setView('new_sales_order');
     } catch (err: any) {
       notify(err?.message || 'Unable to load sales order.', 'error');
@@ -647,7 +698,16 @@ export const OneUpErpPage: React.FC = () => {
   }, [searchParams, invId, openInvoiceDetail, setView]);
 
   const handleCustomerSelectChange = async (cid: number, force = false) => {
+    const changed = Number(cid) !== Number(soCustomerId);
     setSoCustomerId(cid);
+    if (!cid || changed) {
+      setSoCreditPlan({ mode: 'decide_later', allocation: 'auto', requested_amount: 0, items: [] });
+    }
+    if (!cid) {
+      setSoAvailableCredits([]);
+      setSoOtherReservations([]);
+      return;
+    }
     await populateCustomerDefaults(cid, 'so', force);
   };
 
@@ -668,6 +728,9 @@ export const OneUpErpPage: React.FC = () => {
       if (addr) setQuoteAddress(addr);
       setQuoteTerms(terms);
     } else {
+      if (cid !== Number(soCustomerId)) {
+        setSoCreditPlan({ mode: 'decide_later', allocation: 'auto', requested_amount: 0, items: [] });
+      }
       setSoCustomerId(cid);
       if (contact) setSoRecipient(contact);
       if (addr) setSoAddress(addr);
@@ -846,6 +909,12 @@ export const OneUpErpPage: React.FC = () => {
       notify('Please add at least one product line item.', 'warning');
       return;
     }
+    const soTotalCalc = validItems.reduce(
+      (s, it) => s + (Number(it.qty) || 0) * (Number(it.unit_price) || 0) * (1 - (Number(it.discount_pct) || 0) / 100),
+      0
+    );
+    const netSoTot = round2(soTotalCalc * (1 - (Number(soDiscRate) || 0) / 100));
+    const soCreditPrev = computeCreditPlanPreview(soAvailableCredits, netSoTot, soCreditPlan);
     setBusyAction(true);
     try {
       const res = await erpService.saveSalesOrder({
@@ -861,6 +930,12 @@ export const OneUpErpPage: React.FC = () => {
         discount_rate: soDiscRate,
         document_note: soDocNote,
         attachment_file: soAttachFile,
+        credit_choice: soCreditPlan.mode,
+        planned_credit_amount: soCreditPlan.mode === 'use' ? soCreditPrev.appliedAmount : 0,
+        credit_plan:
+          soCreditPlan.mode === 'use'
+            ? { ...soCreditPlan, requested_amount: soCreditPrev.appliedAmount }
+            : { mode: soCreditPlan.mode, allocation: 'auto', requested_amount: 0, items: [] },
         items: validItems,
       });
       if (res?.success) {
@@ -1782,7 +1857,19 @@ export const OneUpErpPage: React.FC = () => {
                             </div>
                           </td>
                           <td className="cust-right cust-num">{r.item_count}</td>
-                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                          <td className="cust-right cust-num">
+                            <div>{fmtMoney(r.total_amount)}</div>
+                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
+                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
+                              </div>
+                            )}
+                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Save CM for later
+                              </div>
+                            )}
+                          </td>
                           <td>
                             <StatusBadge status={r.status} />
                             {r.cancel_request_status === 'Pending' && (
@@ -2115,6 +2202,7 @@ export const OneUpErpPage: React.FC = () => {
           discRate={soDiscRate}
           discAmt={soTotals.discAmt}
           total={soTotals.total}
+          plannedCredit={computeCreditPlanPreview(soAvailableCredits, soTotals.total, soCreditPlan).appliedAmount}
           note={soDocNote}
         />
       )}
@@ -2373,6 +2461,18 @@ export const OneUpErpPage: React.FC = () => {
                 onOpenPicker={() => setPickerModal({ open: true, target: 'so' })}
               />
 
+              {(soAvailableCredits.length > 0 || soCreditPlan.mode === 'use') && (
+                <ErpCreditPlanSelector
+                  credits={soAvailableCredits}
+                  orderTotal={soTotals.total}
+                  plan={soCreditPlan}
+                  onChange={setSoCreditPlan}
+                  readOnly={soLocked}
+                  modeVariant="so"
+                  reservations={soOtherReservations}
+                />
+              )}
+
               <div className="erp-editor-grid">
                 <div className="cust-info-card erp-field-stack">
                   <div>
@@ -2430,6 +2530,22 @@ export const OneUpErpPage: React.FC = () => {
                     <span>Total</span>
                     <span className="cust-num">{fmtMoney(soTotals.total)}</span>
                   </div>
+                  {(() => {
+                    const prev = computeCreditPlanPreview(soAvailableCredits, soTotals.total, soCreditPlan);
+                    if (prev.appliedAmount <= 0.004) return null;
+                    return (
+                      <>
+                        <div className="erp-totals-row text-emerald-700 dark:text-emerald-300">
+                          <span>Planned Store Credit (Upon Invoicing)</span>
+                          <span className="cust-num">-{fmtMoney(prev.appliedAmount)}</span>
+                        </div>
+                        <div className="erp-totals-row font-semibold text-indigo-700 dark:text-indigo-300">
+                          <span>Estimated Balance Due</span>
+                          <span className="cust-num">{fmtMoney(prev.estimatedBalanceDue)}</span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -2542,7 +2658,19 @@ export const OneUpErpPage: React.FC = () => {
                           </td>
                           <td>{r.po_number ? <span className="cust-mono">{r.po_number}</span> : <span className="cust-empty-dash">—</span>}</td>
                           <td className="cust-right cust-num">{r.item_count}</td>
-                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                          <td className="cust-right cust-num">
+                            <div>{fmtMoney(r.total_amount)}</div>
+                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
+                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
+                              </div>
+                            )}
+                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Save CM for later
+                              </div>
+                            )}
+                          </td>
                           <td>
                             <StatusBadge status={r.status} />
                             {r.cancel_request_status === 'Pending' && (
@@ -2798,7 +2926,19 @@ export const OneUpErpPage: React.FC = () => {
                             </td>
                             <td><span className="cust-plain">{r.invoice_date || '—'}</span></td>
                             <td><span className="cust-plain">{r.due_date || '—'}</span></td>
-                            <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                            <td className="cust-right cust-num">
+                            <div>{fmtMoney(r.total_amount)}</div>
+                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
+                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
+                              </div>
+                            )}
+                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Save CM for later
+                              </div>
+                            )}
+                          </td>
                             <td className="cust-right cust-num text-emerald-700 dark:text-emerald-300">
                               {settled > 0.004 ? fmtMoney(settled) : '—'}
                             </td>
@@ -2996,23 +3136,55 @@ export const OneUpErpPage: React.FC = () => {
                     <Wallet className="w-4 h-4 shrink-0 mt-0.5" />
                     <div className="flex flex-wrap items-center justify-between gap-2 w-full text-sm">
                       <span>
-                        This pharmacy has <strong>{invDetailMeta.availableStoreCredits.length} Available Store Credit(s)</strong> waiting from previous paid orders!
+                        This pharmacy has{' '}
+                        <strong>
+                          {fmtMoney(invDetailMeta.availableStoreCredits.reduce((s: number, cm: any) => s + Number(cm.remaining_credit || 0), 0))} Available Store Credit
+                        </strong>{' '}
+                        across {invDetailMeta.availableStoreCredits.length} Credit Memo(s)!
                       </span>
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const totalAvail = invDetailMeta.availableStoreCredits.reduce(
+                              (s: number, cm: any) => s + Number(cm.remaining_credit || 0),
+                              0
+                            );
+                            const balDue = Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied));
+                            const defAmt = round2(Math.min(totalAvail, balDue));
+                            setApplyCreditPlan({
+                              mode: 'use',
+                              allocation: 'auto',
+                              requested_amount: defAmt,
+                              items: [],
+                            });
+                            setApplyCreditModal({ open: true, notes: `Applied to ${invNo}` });
+                          }}
+                          className="cust-btn cust-btn--primary cust-btn--sm"
+                        >
+                          <Wallet />
+                          <span>Apply Store Credit (Combine / Custom)</span>
+                        </button>
                         {invDetailMeta.availableStoreCredits.map((cm: any) => (
                           <button
                             key={cm.creditmemo_id}
                             type="button"
                             onClick={() => {
-                              const defAmt = Math.min(Number(cm.remaining_credit || 0), Number(invDetailMeta.balanceDue || 0));
-                              setApplyCreditAmt(defAmt.toFixed(2));
-                              setApplyCreditNotes(`Applied to ${invNo}`);
-                              setApplyCreditModal({
-                                open: true,
-                                creditMemoId: Number(cm.creditmemo_id),
-                                creditNo: String(cm.credit_no || `CM-${cm.creditmemo_id}`),
-                                maxAmount: defAmt,
+                              const balDue = Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied));
+                              const defAmt = round2(Math.min(Number(cm.remaining_credit || 0), balDue));
+                              setApplyCreditPlan({
+                                mode: 'use',
+                                allocation: 'manual',
+                                requested_amount: defAmt,
+                                items: [
+                                  {
+                                    creditmemo_id: Number(cm.creditmemo_id),
+                                    credit_no: String(cm.credit_no || `CM-${cm.creditmemo_id}`),
+                                    amount: defAmt,
+                                  },
+                                ],
                               });
+                              setApplyCreditModal({ open: true, notes: `Applied to ${invNo}` });
                             }}
                             className="cust-btn cust-btn--secondary cust-btn--sm"
                           >
@@ -3166,6 +3338,80 @@ export const OneUpErpPage: React.FC = () => {
                     )}
                   </div>
                 </div>
+
+                {invId > 0 && invDetailMeta.creditApplications.length > 0 && (
+                  <div className="cust-info-card space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="cust-info-card__label !mb-0">Applied Credit Memos on {invNo}</div>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Reverse an application anytime if the customer decides to save credit for a future order
+                      </span>
+                    </div>
+                    <div className="cust-table-scroll">
+                      <table className="cust-table">
+                        <thead>
+                          <tr className="cust-col-row">
+                            <th>Credit #</th>
+                            <th>Reason</th>
+                            <th>Applied On</th>
+                            <th>Applied By</th>
+                            <th>Notes</th>
+                            <th className="cust-right">Amount</th>
+                            <th>Status</th>
+                            {!invReadOnly && <th className="cust-right">Action</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {invDetailMeta.creditApplications.map((app: any) => {
+                            const reversed = Number(app.is_reversed || 0) === 1;
+                            return (
+                              <tr key={app.app_id} className={reversed ? 'opacity-60' : ''}>
+                                <td><span className="cust-no-chip cust-mono">{app.credit_no || `CM-${app.creditmemo_id}`}</span></td>
+                                <td className="cust-plain">{app.reason || 'Store Credit'}</td>
+                                <td className="cust-plain">{app.applied_at || '—'}</td>
+                                <td className="cust-plain">{app.applied_by_name || '—'}</td>
+                                <td className="cust-plain">
+                                  {app.notes || '—'}
+                                  {reversed && app.reverse_reason && (
+                                    <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                                      Reversed: {app.reverse_reason}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="cust-right cust-num">{fmtMoney(app.applied_amount)}</td>
+                                <td><StatusBadge status={reversed ? 'Reversed' : 'Applied'} /></td>
+                                {!invReadOnly && (
+                                  <td className="cust-right">
+                                    {!reversed ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReverseAppReason('Customer decided to save Credit Memo for another order');
+                                          setReverseAppModal({
+                                            open: true,
+                                            appId: Number(app.app_id),
+                                            creditNo: String(app.credit_no || `CM-${app.creditmemo_id}`),
+                                            amount: Number(app.applied_amount || 0),
+                                          });
+                                        }}
+                                        className="cust-btn cust-btn--secondary cust-btn--sm"
+                                      >
+                                        <RotateCcw />
+                                        <span>Reverse</span>
+                                      </button>
+                                    ) : (
+                                      <span className="cust-empty-dash">—</span>
+                                    )}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           );
@@ -3595,7 +3841,19 @@ export const OneUpErpPage: React.FC = () => {
                             </div>
                           </td>
                           <td>{r.ref_number ? <span className="cust-plain">{r.ref_number}</span> : <span className="cust-empty-dash">—</span>}</td>
-                          <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
+                          <td className="cust-right cust-num">
+                            <div>{fmtMoney(r.total_amount)}</div>
+                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
+                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
+                              </div>
+                            )}
+                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Save CM for later
+                              </div>
+                            )}
+                          </td>
                           <td>
                             <StatusBadge status={r.status} />
                             {r.cancel_request_status === 'Pending' && (
@@ -4458,36 +4716,41 @@ export const OneUpErpPage: React.FC = () => {
         {/* Apply Store Credit to Open Invoice Modal */}
         <Modal
           open={applyCreditModal.open}
-          onClose={() => !busyAction && setApplyCreditModal({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 })}
-          title={`Apply Store Credit ${applyCreditModal.creditNo} -> ${invNo}`}
+          onClose={() => !busyAction && setApplyCreditModal({ open: false, notes: '' })}
+          title={`Apply Customer Store Credit -> ${invNo}`}
+          subtitle="Apply combined Store Credit oldest-first or pick specific Credit Memo(s) and custom partial amounts"
           icon={<Wallet />}
           tone="teal"
-          size="sm"
+          size="lg"
           footer={
             <>
-              <button type="button" disabled={busyAction} onClick={() => setApplyCreditModal({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 })} className="cust-btn cust-btn--secondary">Cancel</button>
+              <button type="button" disabled={busyAction} onClick={() => setApplyCreditModal({ open: false, notes: '' })} className="cust-btn cust-btn--secondary">Cancel</button>
               <button
                 type="button"
                 disabled={busyAction}
                 onClick={async () => {
-                  const amt = parseFloat(applyCreditAmt) || 0;
-                  if (amt <= 0) {
-                    notify('Enter a valid amount.', 'warning');
+                  const invBal = Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied));
+                  const prev = computeCreditPlanPreview(invDetailMeta.availableStoreCredits, invBal, applyCreditPlan);
+                  if (prev.appliedAmount <= 0.004) {
+                    notify('Select at least one Credit Memo or enter a valid amount to apply.', 'warning');
                     return;
                   }
                   setBusyAction(true);
                   try {
-                    const res = await erpService.applyCreditMemo({
-                      creditmemo_id: applyCreditModal.creditMemoId,
+                    const res = await erpService.applyCreditPlan({
                       target_type: 'ERP_INVOICE',
                       target_id: invId,
-                      amount: amt,
-                      notes: applyCreditNotes,
+                      plan: {
+                        allocation: applyCreditPlan.allocation,
+                        requested_amount: prev.appliedAmount,
+                        items: applyCreditPlan.items,
+                      },
+                      notes: applyCreditModal.notes,
                       application_type: 'Store Credit Applied',
                     });
                     if (res?.success) {
-                      notify('Customer Store Credit applied to invoice.', 'success');
-                      setApplyCreditModal({ open: false, creditMemoId: 0, creditNo: '', maxAmount: 0 });
+                      notify(`Applied ${fmtMoney(res?.data?.applied_total ?? prev.appliedAmount)} in Store Credit to ${invNo}.`, 'success');
+                      setApplyCreditModal({ open: false, notes: '' });
                       loadSummary();
                       openInvoiceDetail(invId);
                     }
@@ -4499,20 +4762,91 @@ export const OneUpErpPage: React.FC = () => {
                 }}
                 className="cust-btn cust-btn--primary"
               >
-                Apply Credit
+                <Wallet />
+                <span>{busyAction ? 'Applying...' : 'Apply Store Credit'}</span>
               </button>
             </>
           }
         >
           <div className="space-y-3">
+            <ErpCreditPlanSelector
+              credits={invDetailMeta.availableStoreCredits}
+              orderTotal={Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied))}
+              plan={applyCreditPlan}
+              onChange={setApplyCreditPlan}
+              modeVariant="apply"
+            />
             <div>
-              <label className="cust-label">Amount to Apply (Max: {fmtMoney(applyCreditModal.maxAmount)})</label>
-              <input type="number" step="0.01" min="0.01" value={applyCreditAmt} onChange={(e) => setApplyCreditAmt(e.target.value)} className="cust-input" />
+              <label className="cust-label">Application Notes</label>
+              <input
+                type="text"
+                value={applyCreditModal.notes}
+                onChange={(e) => setApplyCreditModal((prev) => ({ ...prev, notes: e.target.value }))}
+                className="cust-input"
+              />
             </div>
-            <div>
-              <label className="cust-label">Notes</label>
-              <input type="text" value={applyCreditNotes} onChange={(e) => setApplyCreditNotes(e.target.value)} className="cust-input" />
-            </div>
+          </div>
+        </Modal>
+
+        {/* Reverse Applied Credit Memo on Invoice Modal */}
+        <Modal
+          open={reverseAppModal.open}
+          onClose={() => !busyAction && setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 })}
+          title={`Reverse ${reverseAppModal.creditNo} from ${invNo}`}
+          subtitle="Restores the applied credit back to Available Store Credit and reopens the Invoice balance"
+          icon={<RotateCcw />}
+          tone="amber"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 })}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={async () => {
+                  if (!reverseAppReason.trim()) {
+                    notify('Reversal reason is required.', 'warning');
+                    return;
+                  }
+                  setBusyAction(true);
+                  try {
+                    const res = await erpService.reverseCreditApp(reverseAppModal.appId, reverseAppReason.trim());
+                    if (res?.success) {
+                      notify(`Reversed ${fmtMoney(reverseAppModal.amount)} back to ${reverseAppModal.creditNo}.`, 'success');
+                      setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 });
+                      loadSummary();
+                      openInvoiceDetail(invId);
+                    }
+                  } catch (err: any) {
+                    notify(err?.message || 'Unable to reverse Credit Memo.', 'error');
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="cust-btn cust-btn--amber"
+              >
+                <RotateCcw />
+                <span>{busyAction ? 'Reversing...' : `Reverse ${fmtMoney(reverseAppModal.amount)}`}</span>
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <label className="cust-label">Reversal Reason <span className="cust-req">*</span></label>
+            <textarea
+              rows={3}
+              value={reverseAppReason}
+              onChange={(e) => setReverseAppReason(e.target.value)}
+              placeholder="e.g., Customer prefers to hold store credit for next month's order..."
+              className="cust-input"
+            />
           </div>
         </Modal>
       </div>

@@ -281,6 +281,10 @@ export const ErpDocumentViewerModal: React.FC<{
               discAmt={doc.discAmt}
               total={doc.total}
               totalDue={doc.totalDue}
+              creditApplied={doc.creditApplied}
+              plannedCredit={doc.plannedCredit}
+              amountPaid={doc.amountPaid}
+              balanceDue={doc.balanceDue}
               note={doc.note}
               isPaid={doc.isPaid}
               stampText={doc.stampText}
@@ -403,6 +407,10 @@ export const ErpDocumentViewerModal: React.FC<{
               discAmt={doc.discAmt}
               total={doc.total}
               totalDue={doc.totalDue}
+              creditApplied={doc.creditApplied}
+              plannedCredit={doc.plannedCredit}
+              amountPaid={doc.amountPaid}
+              balanceDue={doc.balanceDue}
               note={doc.note}
               isPaid={doc.isPaid}
               stampText={doc.stampText}
