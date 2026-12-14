@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftRight,
   Building2,
@@ -53,9 +54,18 @@ function getInitials(name?: string | null): string {
 export const CustomersPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
+  const [searchParams] = useSearchParams();
   const canDelete = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => searchParams.get('q') || '');
+
+  useEffect(() => {
+    const qp = searchParams.get('q') || '';
+    if (qp) {
+      setPage(1);
+      setQ(qp);
+    }
+  }, [searchParams]);
   const [status, setStatus] = useState('All');
   const [stage, setStage] = useState('All');
   const [rep, setRep] = useState('All');

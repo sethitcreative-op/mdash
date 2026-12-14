@@ -417,7 +417,7 @@ export const OneUpErpPage: React.FC = () => {
       loadInvoices();
     } else if (view === 'purchase_orders') loadPurchaseOrders();
     else if (view === 'receiving_notes') loadReceivingNotes();
-    else if (view === 'customer_statement' || view === 'credit_memos') {
+    else if (view === 'customer_statement' || view === 'credit_memos' || view === 'new_quote' || view === 'new_sales_order') {
       loadCustomers('', 'All');
     }
   }, [view, custQ, custStageFilter, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);

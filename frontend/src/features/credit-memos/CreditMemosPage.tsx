@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   DollarSign,
@@ -62,8 +63,9 @@ function parseBalance(val: unknown): number {
 export const CreditMemosPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canDelete = canDeleteCreditMemo(user?.role);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [page, setPage] = useState(1);
   const limit = 25;
   const [rows, setRows] = useState<any[]>([]);
@@ -153,6 +155,21 @@ export const CreditMemosPage: React.FC = () => {
     }
     setUploadOpen(true);
   };
+
+  useEffect(() => {
+    const qp = searchParams.get('q') || '';
+    if (qp) {
+      setPage(1);
+      setQ(qp);
+    }
+    if (searchParams.get('action') === 'upload') {
+      openUploadModal();
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const openEditModal = (r: any) => {
     if (!customers.length) {

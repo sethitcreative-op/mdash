@@ -1,24 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  DollarSign,
-  TrendingUp,
-  Target,
-  FileMinus,
-  ShoppingCart,
-  Clock,
-  Users,
-  Edit3,
+  Activity,
   ArrowRight,
   BarChart3,
   Building2,
   Calendar,
+  ClipboardList,
+  Clock,
+  DollarSign,
+  Edit3,
+  FileMinus,
+  Plus,
+  RefreshCw,
+  ShoppingCart,
+  Target,
+  TrendingUp,
+  Upload,
+  Users,
+  X,
 } from 'lucide-react';
 import { dashboardService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { AppHeaderSlot } from '../../components/AppShell';
+import { canManageAccounting } from '../../types';
 import type { DashboardData } from '../../types';
 import './dashboard.css';
 
@@ -90,8 +98,35 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
+function getSlotDateRange(
+  startDateStr: string | undefined,
+  filterType: 'today' | 'week' | 'month' | 'year',
+  slotIdx: number,
+): { start: string; end: string } | null {
+  if (!startDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(startDateStr)) return null;
+  const [y, m, d] = startDateStr.split('-').map(Number);
+  if (filterType === 'year') {
+    const monthNum = slotIdx + 1;
+    if (monthNum < 1 || monthNum > 12) return null;
+    const mm = String(monthNum).padStart(2, '0');
+    const lastDay = new Date(Date.UTC(y, monthNum, 0)).getUTCDate();
+    return {
+      start: `${y}-${mm}-01`,
+      end: `${y}-${mm}-${String(lastDay).padStart(2, '0')}`,
+    };
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d + slotIdx));
+  const ymd = dt.toISOString().slice(0, 10);
+  return { start: ymd, end: ymd };
+}
+
 export const DashboardPage: React.FC = () => {
+  const { user } = useAuth();
   const { notify } = useToast();
+  const role = user?.role || 'EMPLOYEE';
+  const canAccounting = canManageAccounting(role);
+  const canPayments = role === 'ADMIN' || role === 'ACCOUNTING';
+
   const [filterType, setFilterType] = useState<'today' | 'week' | 'month' | 'year'>('month');
   const [monthValue, setMonthValue] = useState(currentMonthYm());
   const [data, setData] = useState<DashboardData | null>(null);
@@ -102,6 +137,23 @@ export const DashboardPage: React.FC = () => {
   const [goalInput, setGoalInput] = useState('');
   const [savingGoal, setSavingGoal] = useState(false);
   const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
+  const [pinnedSlot, setPinnedSlot] = useState<number | null>(null);
+  const [hoveredOrderSlot, setHoveredOrderSlot] = useState<number | null>(null);
+
+  useEffect(() => {
+    setPinnedSlot(null);
+    setHoveredSlot(null);
+    setHoveredOrderSlot(null);
+  }, [filterType, monthValue]);
+
+  useEffect(() => {
+    if (pinnedSlot === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPinnedSlot(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pinnedSlot]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -139,6 +191,21 @@ export const DashboardPage: React.FC = () => {
     }
   };
 
+  // Normalized metrics & derived non-duplicate KPIs
+  const totalSales = Math.max(0, Number(data?.total_sales || 0));
+  const totalOrders = Math.max(0, Number(data?.total_orders || 0));
+  const totalCollection = Math.max(0, Number(data?.total_collection || 0));
+  const uncollectedAmount = Math.max(0, Number(data?.uncollected_amount || 0));
+  const salesGoal = Math.max(0, Number(data?.sales_goal || 0));
+  const goalRemaining = Math.max(0, Number(data?.goal_remaining || 0));
+  const cmAmount = Math.max(0, Number(data?.credit_memo_amount || 0));
+  const cmCount = Math.max(0, Number(data?.credit_memo_count || 0));
+
+  const netRealizedSales = totalSales - cmAmount;
+  const netRetentionPct = totalSales > 0 ? Math.min(100, Math.max(0, (netRealizedSales / totalSales) * 100)) : 0;
+  const avgOrderValue = totalOrders > 0 ? totalSales / totalOrders : 0;
+  const goalExceededBy = salesGoal > 0 && totalSales > salesGoal ? totalSales - salesGoal : 0;
+
   // KPI meter widths
   const goalPctVal = Math.max(0, Number(data?.goal_percent || 0));
   const collPctVal = Math.max(0, Number(data?.collection_percent || 0));
@@ -147,16 +214,17 @@ export const DashboardPage: React.FC = () => {
   const collBarPct = Math.min(100, collPctVal);
   const cmBarPct = Math.min(100, cmPctVal);
 
-  // Period badge text
+  // Period badge text (exact query window)
   const periodLabel = data
-    ? filterType === 'month'
-      ? data.selected_month || monthValue
+    ? data.start_date === data.end_date
+      ? data.start_date
       : `${data.start_date} to ${data.end_date}`
     : 'Loading...';
 
   // Sales vs Collections SVG Chart geometry
   const chartLabels = data?.chart_labels || [];
   const salesTrend = (data?.sales_trend || []).map((v) => Math.max(0, Number(v) || 0));
+  const ordersTrend = (data?.orders_trend || []).map((v) => Math.max(0, Number(v) || 0));
   const collectionTrend = (data?.collection_trend || []).map((v) => Math.max(0, Number(v) || 0));
   const rawMaxChart = Math.max(0, ...salesTrend, ...collectionTrend);
   const yMax = niceScaleMax(rawMaxChart);
@@ -176,12 +244,33 @@ export const DashboardPage: React.FC = () => {
 
   let peakIdx = -1;
   let peakCombined = 0;
+  let peakSalesIdx = -1;
+  let peakSalesVal = 0;
+  let peakOrderIdx = -1;
+  let maxOrdersCount = 0;
+  let activeOrderBuckets = 0;
   for (let i = 0; i < slotCount; i++) {
-    const combined = salesTrend[i] + collectionTrend[i];
-    if (combined > peakCombined) {
-      peakCombined = combined;
+    const sVal = salesTrend[i] || 0;
+    const cVal = collectionTrend[i] || 0;
+    const oVal = ordersTrend[i] || 0;
+    if (sVal + cVal > peakCombined) {
+      peakCombined = sVal + cVal;
       peakIdx = i;
     }
+    if (sVal > peakSalesVal) {
+      peakSalesVal = sVal;
+      peakSalesIdx = i;
+    }
+    if (oVal > maxOrdersCount) {
+      maxOrdersCount = oVal;
+      peakOrderIdx = i;
+    }
+    if (oVal > 0 || sVal > 0) {
+      activeOrderBuckets += 1;
+    }
+  }
+  if (peakSalesIdx === -1 && peakOrderIdx >= 0) {
+    peakSalesIdx = peakOrderIdx;
   }
 
   const salesPoints = chartLabels.map((_, idx) => {
@@ -201,20 +290,33 @@ export const DashboardPage: React.FC = () => {
   const minLabelPx = Math.max(36, maxLabelLen * 7.2 + 12);
   const labelStep = Math.max(1, Math.ceil(minLabelPx / Math.max(1, slotW)));
 
-  // Dual-ring Radial SVG Gauge geometry (Goal Attainment outer + Collection Ratio inner)
-  const outerR = 62;
-  const outerCirc = 2 * Math.PI * outerR;
-  const outerDashOffset = outerCirc * (1 - Math.min(100, goalPctVal) / 100);
-  const innerR = 44;
-  const innerCirc = 2 * Math.PI * innerR;
-  const innerDashOffset = innerCirc * (1 - Math.min(100, collPctVal) / 100);
+  // Order Activity mini-chart geometry & top account concentration
+  const ordersSvgW = 320;
+  const ordersSvgH = 74;
+  const ordersPadX = 4;
+  const ordersPadTop = 8;
+  const ordersPadBottom = 6;
+  const ordersPlotW = ordersSvgW - ordersPadX * 2;
+  const ordersPlotH = ordersSvgH - ordersPadTop - ordersPadBottom;
+  const ordersBaseY = ordersPadTop + ordersPlotH;
+  const ordersSlotW = slotCount > 0 ? ordersPlotW / slotCount : ordersPlotW;
+  const ordersBarW = Math.min(18, Math.max(4, ordersSlotW * 0.62));
+  const activeOrderSlot =
+    hoveredOrderSlot !== null && hoveredOrderSlot >= 0 && hoveredOrderSlot < slotCount ? hoveredOrderSlot : null;
+
+  const topPharmacies = data?.top_pharmacies || [];
+  const top3Pharmacies = topPharmacies.slice(0, 3);
+  const top3Sales = top3Pharmacies.reduce((sum, item) => sum + Math.max(0, Number(item.sales) || 0), 0);
+  const top3SharePct = totalSales > 0 ? Math.min(100, (top3Sales / totalSales) * 100) : 0;
 
   // Credit Memos by Pharmacy ranked proportions
   const cmItems = [...(data?.pharmacy_cm_breakdown || [])].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
   const maxCmAmount = Math.max(1, ...cmItems.map((item) => Math.max(0, Number(item.amount) || 0)));
 
   // Active tooltip positioning for Sales vs Collections SVG
-  const activeSlot = hoveredSlot !== null && hoveredSlot >= 0 && hoveredSlot < slotCount ? hoveredSlot : null;
+  const rawActiveSlot = pinnedSlot !== null ? pinnedSlot : hoveredSlot;
+  const activeSlot = rawActiveSlot !== null && rawActiveSlot >= 0 && rawActiveSlot < slotCount ? rawActiveSlot : null;
+  const activeSlotRange = activeSlot !== null ? getSlotDateRange(data?.start_date, filterType, activeSlot) : null;
   const activeRatio = activeSlot !== null ? (activeSlot + 0.5) / Math.max(1, slotCount) : 0.5;
   const tooltipStyle: React.CSSProperties =
     activeRatio < 0.2
@@ -223,14 +325,19 @@ export const DashboardPage: React.FC = () => {
         ? { right: '10px' }
         : { left: `${(activeRatio * 100).toFixed(2)}%`, transform: 'translateX(-50%)' };
 
+  const openGoalModal = () => {
+    setGoalInput(String(data?.sales_goal ?? 1350000));
+    setGoalOpen(true);
+  };
+
   return (
     <>
       <AppHeaderSlot>
-        <div className="rec-filter-bar">
+        <div className="rec-filter-bar erp-scroll-thin">
           <div className="rec-filter-group">
             <span className="rec-filter-label">
               <Calendar aria-hidden="true" />
-              <span>Period</span>
+              <span className="hidden sm:inline">Period</span>
             </span>
             <div className="dash-period-pills" role="group" aria-label="Dashboard period filter">
               {PERIOD_OPTIONS.map((opt) => (
@@ -260,6 +367,41 @@ export const DashboardPage: React.FC = () => {
 
       <div className="cust-page rec-page">
         <div className="cust-inner">
+          <header className="cust-header">
+            <div className="cust-header__titles">
+              <div className="dash-title-row">
+                <h1 className="cust-title">Dashboard</h1>
+                <span className="cust-count-pill rec-period-pill">{periodLabel}</span>
+              </div>
+              <p className="cust-subtitle">
+                Real-time billed sales, processed collections, credit memos &amp; live work queues
+              </p>
+            </div>
+            <div className="cust-header__actions">
+              <button
+                type="button"
+                onClick={loadData}
+                disabled={loading}
+                className="cust-btn cust-btn--secondary"
+              >
+                <RefreshCw className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+                <span>Refresh</span>
+              </button>
+              <Link to="/aging" className="cust-btn cust-btn--secondary">
+                <BarChart3 aria-hidden="true" />
+                <span>Aging Report</span>
+              </Link>
+              <Link to="/trackers?action=new" className="cust-btn cust-btn--secondary">
+                <Plus aria-hidden="true" />
+                <span>Add Tracker</span>
+              </Link>
+              <Link to="/erp?view=new_sales_order" className="cust-btn cust-btn--primary">
+                <Plus aria-hidden="true" />
+                <span>New Sales Order</span>
+              </Link>
+            </div>
+          </header>
+
           {error && (
             <div className="cust-error-banner dash-error-banner" role="alert">
               {error}
@@ -278,11 +420,26 @@ export const DashboardPage: React.FC = () => {
                   Financial &amp; Operations Overview
                 </h2>
                 <p className="cust-card-sub rec-section-sub">
-                  Real-time billed sales, processed collections, goal pacing, and credit memos
+                  Period performance, recovery pacing, target progress &amp; credit impact
                 </p>
               </div>
             </div>
-            <span className="cust-count-pill rec-period-pill">{periodLabel}</span>
+            <div className="rec-section-head__actions">
+              <button
+                type="button"
+                onClick={openGoalModal}
+                className="cust-btn cust-btn--secondary cust-btn--sm"
+              >
+                <Edit3 aria-hidden="true" />
+                <span>Edit Period Goal</span>
+              </button>
+              {canPayments && (
+                <Link to="/payments" className="cust-btn cust-btn--secondary cust-btn--sm">
+                  <span>Payments Vault</span>
+                  <ArrowRight aria-hidden="true" />
+                </Link>
+              )}
+            </div>
           </div>
 
           <div className="fin-kpi-grid">
@@ -297,21 +454,28 @@ export const DashboardPage: React.FC = () => {
                   <DollarSign />
                 </span>
               </div>
-              <p className="fin-kpi-value">{loading ? '—' : fmtMoney(data?.total_sales)}</p>
-              <p className="fin-kpi-caption">{data?.total_orders ?? 0} orders recorded</p>
+              <p className="fin-kpi-value">{loading ? '—' : fmtMoney(totalSales)}</p>
+              <p className="fin-kpi-caption">
+                {totalOrders} {totalOrders === 1 ? 'order' : 'orders'} recorded
+              </p>
               <div
                 className="fin-progress fin-progress--blue"
                 role="progressbar"
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={Math.round(goalBarPct)}
-                aria-label="Total sales against period goal"
+                aria-valuenow={Math.round(netRetentionPct)}
+                aria-label="Net sales retention after credit memos"
               >
-                <span className="fin-progress__fill fin-progress__fill--blue" style={{ width: `${goalBarPct}%` }} />
+                <span className="fin-progress__fill fin-progress__fill--blue" style={{ width: `${netRetentionPct}%` }} />
               </div>
               <div className="fin-kpi-footer">
-                <span>Goal: {fmtMoney(data?.sales_goal)}</span>
-                <span className="fin-kpi-pct fin-kpi-pct--blue">{fmtPct(data?.goal_percent)} of goal</span>
+                <span>
+                  Net: <strong className="dash-kpi-strong">{loading ? '—' : fmtMoney(netRealizedSales)}</strong>
+                </span>
+                <Link to="/trackers" className="dash-kpi-action dash-kpi-action--blue">
+                  <span>View orders</span>
+                  <ArrowRight aria-hidden="true" />
+                </Link>
               </div>
             </article>
 
@@ -326,9 +490,9 @@ export const DashboardPage: React.FC = () => {
                   <TrendingUp />
                 </span>
               </div>
-              <p className="fin-kpi-value dash-kpi-value--teal">{loading ? '—' : fmtMoney(data?.total_collection)}</p>
+              <p className="fin-kpi-value dash-kpi-value--teal">{loading ? '—' : fmtMoney(totalCollection)}</p>
               <p className="fin-kpi-caption">
-                {fmtPct(data?.collection_percent)} collected • Uncollected {fmtMoney(data?.uncollected_amount)}
+                {fmtPct(data?.collection_percent)} of period sales recovered
               </p>
               <div
                 className="fin-progress fin-progress--teal"
@@ -341,8 +505,13 @@ export const DashboardPage: React.FC = () => {
                 <span className="fin-progress__fill fin-progress__fill--teal" style={{ width: `${collBarPct}%` }} />
               </div>
               <div className="fin-kpi-footer">
-                <span>Uncollected: {fmtMoney(data?.uncollected_amount)}</span>
-                <span className="fin-kpi-pct fin-kpi-pct--teal">{fmtPct(data?.collection_percent)} collected</span>
+                <span>
+                  Uncollected: <strong className="dash-kpi-strong">{loading ? '—' : fmtMoney(uncollectedAmount)}</strong>
+                </span>
+                <Link to="/trackers?tab=open" className="dash-kpi-action dash-kpi-action--teal">
+                  <span>Follow up</span>
+                  <ArrowRight aria-hidden="true" />
+                </Link>
               </div>
             </article>
 
@@ -357,9 +526,13 @@ export const DashboardPage: React.FC = () => {
                   <Target />
                 </span>
               </div>
-              <p className="fin-kpi-value">{loading ? '—' : fmtMoney(data?.sales_goal)}</p>
+              <p className="fin-kpi-value">{loading ? '—' : fmtMoney(salesGoal)}</p>
               <p className="fin-kpi-caption">
-                {fmtPct(data?.goal_percent)} achieved • {fmtMoney(data?.goal_remaining)} left
+                {loading
+                  ? 'Loading target progress...'
+                  : goalExceededBy > 0
+                    ? `Target exceeded by ${fmtMoney(goalExceededBy)}`
+                    : `${fmtMoney(goalRemaining)} remaining to target`}
               </p>
               <div
                 className="fin-progress fin-progress--hero"
@@ -372,13 +545,10 @@ export const DashboardPage: React.FC = () => {
                 <span className="fin-progress__fill fin-progress__fill--hero" style={{ width: `${goalBarPct}%` }} />
               </div>
               <div className="fin-kpi-footer">
-                <span className="fin-kpi-pct fin-kpi-pct--hero">{fmtPct(data?.goal_percent)}</span>
+                <span className="fin-kpi-pct fin-kpi-pct--hero">{fmtPct(data?.goal_percent)} achieved</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setGoalInput(String(data?.sales_goal ?? 1350000));
-                    setGoalOpen(true);
-                  }}
+                  onClick={openGoalModal}
                   className="rec-goal-edit-btn"
                   title="Edit Goal"
                 >
@@ -399,9 +569,9 @@ export const DashboardPage: React.FC = () => {
                   <FileMinus />
                 </span>
               </div>
-              <p className="fin-kpi-value dash-kpi-value--amber">{loading ? '—' : fmtMoney(data?.credit_memo_amount)}</p>
+              <p className="fin-kpi-value dash-kpi-value--amber">{loading ? '—' : fmtMoney(cmAmount)}</p>
               <p className="fin-kpi-caption">
-                {data?.credit_memo_count ?? 0} memos ({fmtPct(data?.credit_memo_percent)} of sales)
+                {cmCount} {cmCount === 1 ? 'memo' : 'memos'} issued in period
               </p>
               <div
                 className="fin-progress fin-progress--amber"
@@ -413,13 +583,18 @@ export const DashboardPage: React.FC = () => {
               >
                 <span
                   className="fin-progress__fill fin-progress__fill--amber"
-                  data-has-value={(data?.credit_memo_amount ?? 0) > 0 ? 'true' : 'false'}
+                  data-has-value={cmAmount > 0 ? 'true' : 'false'}
                   style={{ width: `${cmBarPct}%` }}
                 />
               </div>
               <div className="fin-kpi-footer">
-                <span>Issued: {data?.credit_memo_count ?? 0} memos</span>
-                <span className="fin-kpi-pct fin-kpi-pct--amber">{fmtPct(data?.credit_memo_percent)} of sales</span>
+                <span>
+                  Share: <strong className="dash-kpi-strong">{fmtPct(data?.credit_memo_percent)}</strong>
+                </span>
+                <Link to="/credit-memos" className="dash-kpi-action dash-kpi-action--amber">
+                  <span>Manage</span>
+                  <ArrowRight aria-hidden="true" />
+                </Link>
               </div>
             </article>
           </div>
@@ -444,7 +619,7 @@ export const DashboardPage: React.FC = () => {
             </div>
             <div className="dash-ops-card__meta">
               <span>Awaiting payment settlement</span>
-              <span>Open tracker</span>
+              <span className="dash-ops-cta dash-ops-cta--amber">Open tracker →</span>
             </div>
           </Link>
 
@@ -465,7 +640,7 @@ export const DashboardPage: React.FC = () => {
             </div>
             <div className="dash-ops-card__meta">
               <span>Orders queued for processing</span>
-              <span>View queue</span>
+              <span className="dash-ops-cta dash-ops-cta--blue">Process queue →</span>
             </div>
           </Link>
 
@@ -486,7 +661,7 @@ export const DashboardPage: React.FC = () => {
             </div>
             <div className="dash-ops-card__meta">
               <span>Active customer accounts</span>
-              <span>Directory</span>
+              <span className="dash-ops-cta dash-ops-cta--teal">View directory →</span>
             </div>
           </Link>
         </section>
@@ -502,7 +677,7 @@ export const DashboardPage: React.FC = () => {
                 </span>
                 <div>
                   <h3>Sales vs Collections Trend</h3>
-                  <p className="rec-card-sub">Billed sales compared against processed collections across the period</p>
+                  <p className="rec-card-sub">Billed sales compared against processed collections (click a bar to pin &amp; inspect)</p>
                 </div>
               </div>
               <div className="rec-card-head__right">
@@ -516,8 +691,11 @@ export const DashboardPage: React.FC = () => {
                     Collections
                   </span>
                 </div>
-                <Link to="/erp" className="cust-btn cust-btn--ghost cust-btn--sm">
-                  <span>Open OneUp ERP</span>
+                <Link
+                  to={canAccounting ? '/erp?view=payment_breakdown' : '/trackers'}
+                  className="cust-btn cust-btn--secondary cust-btn--sm"
+                >
+                  <span>{canAccounting ? 'Payment Breakdown' : 'View Tracker'}</span>
                   <ArrowRight aria-hidden="true" />
                 </Link>
               </div>
@@ -531,8 +709,25 @@ export const DashboardPage: React.FC = () => {
               ) : (
                 <>
                   {activeSlot !== null && (
-                    <div className="svp-tooltip" style={tooltipStyle} role="tooltip">
-                      <div className="svp-tooltip__day">{chartLabels[activeSlot]}</div>
+                    <div
+                      className={`svp-tooltip ${pinnedSlot !== null ? 'svp-tooltip--pinned' : ''}`}
+                      style={tooltipStyle}
+                      role="dialog"
+                      aria-label={`Details for ${chartLabels[activeSlot]}`}
+                    >
+                      <div className="svp-tooltip__day">
+                        <span>{chartLabels[activeSlot]}</span>
+                        {pinnedSlot !== null && (
+                          <button
+                            type="button"
+                            onClick={() => setPinnedSlot(null)}
+                            className="svp-tooltip__close"
+                            aria-label="Close chart tooltip"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                       <div className="svp-tooltip__row">
                         <span className="svp-tooltip__left">
                           <span className="svp-tooltip__dot svp-tooltip__dot--sales" aria-hidden="true" />
@@ -547,6 +742,22 @@ export const DashboardPage: React.FC = () => {
                         </span>
                         <span className="svp-tooltip__val">{fmtMoney(collectionTrend[activeSlot] || 0)}</span>
                       </div>
+                      <div className="svp-tooltip__row">
+                        <span className="svp-tooltip__left">
+                          <span className="svp-tooltip__dot svp-tooltip__dot--orders" aria-hidden="true" />
+                          Orders
+                        </span>
+                        <span className="svp-tooltip__val">{ordersTrend[activeSlot] || 0}</span>
+                      </div>
+                      {activeSlotRange && (
+                        <Link
+                          to={`/trackers?start_date=${activeSlotRange.start}&end_date=${activeSlotRange.end}`}
+                          className="svp-tooltip__action"
+                        >
+                          <span>Inspect tracker entries</span>
+                          <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                        </Link>
+                      )}
                     </div>
                   )}
 
@@ -727,7 +938,7 @@ export const DashboardPage: React.FC = () => {
                             onMouseEnter={() => setHoveredSlot(idx)}
                             onFocus={() => setHoveredSlot(idx)}
                             onBlur={() => setHoveredSlot(null)}
-                            onClick={() => setHoveredSlot(idx)}
+                            onClick={() => setPinnedSlot((prev) => (prev === idx ? null : idx))}
                           />
                         </g>
                       );
@@ -738,109 +949,153 @@ export const DashboardPage: React.FC = () => {
             </div>
           </article>
 
-          {/* 2. Goal Attainment & Collection Ratio (Emerald Card) */}
+          {/* 2. Order Activity & Pace (Emerald Card — non-duplicate benchmarks) */}
           <article className="rec-card rec-card--emerald dash-span-4">
             <div className="rec-card-head">
               <div className="rec-card-head__left">
                 <span className="rec-icon-chip rec-icon-chip--emerald" aria-hidden="true">
-                  <Target />
+                  <Activity />
                 </span>
                 <div>
-                  <h3>Goal Attainment &amp; Collection Ratio</h3>
-                  <p className="rec-card-sub">Target completion &amp; payment recovery</p>
+                  <h3>Order Activity &amp; Pace</h3>
+                  <p className="rec-card-sub">Order volume distribution &amp; unit benchmarks</p>
                 </div>
               </div>
-              <span className="rec-badge rec-badge--emerald">Target</span>
+              <div className="rec-card-head__right">
+                <span className="rec-badge rec-badge--emerald">
+                  {activeOrderBuckets} active {filterType === 'year' ? (activeOrderBuckets === 1 ? 'mo' : 'mos') : (activeOrderBuckets === 1 ? 'day' : 'days')}
+                </span>
+                <Link to="/erp?view=sales_orders" className="cust-btn cust-btn--secondary cust-btn--sm">
+                  <span>Sales Orders</span>
+                  <ArrowRight aria-hidden="true" />
+                </Link>
+              </div>
             </div>
 
-            <div className="rec-donut-layout">
-              <div className="dash-gauge-box">
-                <svg
-                  viewBox="0 0 160 160"
-                  className="dash-gauge-svg"
-                  role="img"
-                  aria-label={`Goal attainment ${fmtPct(data?.goal_percent)}, Collection ratio ${fmtPct(data?.collection_percent)}`}
-                >
-                  <defs>
-                    <linearGradient id="dashGoalGaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#34D399" />
-                      <stop offset="100%" stopColor="#0EA5A4" />
-                    </linearGradient>
-                    <linearGradient id="dashCollGaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#2DD4BF" />
-                      <stop offset="100%" stopColor="#2F6BFF" />
-                    </linearGradient>
-                  </defs>
+            <div className="dash-activity-layout">
+              <div className="dash-orders-chart-box" onMouseLeave={() => setHoveredOrderSlot(null)}>
+                <div className="dash-orders-chart-head">
+                  <span className="dash-orders-chart-title">Order volume trend</span>
+                  <span className="dash-orders-chart-readout">
+                    {activeOrderSlot !== null
+                      ? `${chartLabels[activeOrderSlot]} · ${ordersTrend[activeOrderSlot] || 0} ${(ordersTrend[activeOrderSlot] || 0) === 1 ? 'order' : 'orders'}`
+                      : peakOrderIdx >= 0
+                        ? `Peak: ${chartLabels[peakOrderIdx]} (${maxOrdersCount})`
+                        : 'No orders'}
+                  </span>
+                </div>
 
-                  {/* Outer Ring: Goal Attainment */}
-                  <circle cx="80" cy="80" r={outerR} fill="none" stroke="var(--rec-track)" strokeWidth="13" />
-                  <circle
-                    cx="80"
-                    cy="80"
-                    r={outerR}
-                    fill="none"
-                    stroke="url(#dashGoalGaugeGrad)"
-                    strokeWidth="13"
-                    strokeDasharray={outerCirc}
-                    strokeDashoffset={outerDashOffset}
-                    strokeLinecap={goalPctVal > 0 ? 'round' : 'butt'}
-                    strokeOpacity={goalPctVal > 0 ? 1 : 0}
-                    transform="rotate(-90 80 80)"
-                  />
-
-                  {/* Inner Ring: Collection Ratio */}
-                  <circle cx="80" cy="80" r={innerR} fill="none" stroke="var(--rec-track)" strokeWidth="10" />
-                  <circle
-                    cx="80"
-                    cy="80"
-                    r={innerR}
-                    fill="none"
-                    stroke="url(#dashCollGaugeGrad)"
-                    strokeWidth="10"
-                    strokeDasharray={innerCirc}
-                    strokeDashoffset={innerDashOffset}
-                    strokeLinecap={collPctVal > 0 ? 'round' : 'butt'}
-                    strokeOpacity={collPctVal > 0 ? 1 : 0}
-                    transform="rotate(-90 80 80)"
-                  />
-
-                  <text x="80" y="77" textAnchor="middle" className="dash-gauge-pct">
-                    {fmtPct(data?.goal_percent)}
-                  </text>
-                  <text x="80" y="94" textAnchor="middle" className="dash-gauge-sub">
-                    of goal
-                  </text>
-                </svg>
+                {slotCount === 0 || maxOrdersCount === 0 ? (
+                  <div className="dash-orders-empty">
+                    {loading ? 'Loading order volume...' : 'No order volume recorded for this period.'}
+                  </div>
+                ) : (
+                  <svg
+                    viewBox={`0 0 ${ordersSvgW} ${ordersSvgH}`}
+                    className="dash-orders-svg"
+                    role="img"
+                    aria-label="Order volume distribution across the period"
+                  >
+                    <defs>
+                      <linearGradient id="dashOrdersBarGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#34D399" />
+                        <stop offset="100%" stopColor="#0EA5A4" />
+                      </linearGradient>
+                    </defs>
+                    <line
+                      x1={ordersPadX}
+                      y1={ordersBaseY}
+                      x2={ordersSvgW - ordersPadX}
+                      y2={ordersBaseY}
+                      stroke="var(--rec-baseline)"
+                      strokeWidth="1"
+                      strokeDasharray="2 3"
+                    />
+                    {chartLabels.map((lbl, idx) => {
+                      const cnt = ordersTrend[idx] || 0;
+                      const barH = cnt > 0 ? Math.max(4, (cnt / maxOrdersCount) * ordersPlotH) : 0;
+                      const cx = ordersPadX + (idx + 0.5) * ordersSlotW;
+                      const bx = cx - ordersBarW / 2;
+                      const by = ordersBaseY - barH;
+                      const isActive = activeOrderSlot === idx;
+                      const isPeak = idx === peakOrderIdx;
+                      return (
+                        <g key={`${lbl}-ord-${idx}`}>
+                          {barH > 0 && (
+                            <rect
+                              x={bx}
+                              y={by}
+                              width={ordersBarW}
+                              height={barH}
+                              rx={Math.min(4, ordersBarW / 2)}
+                              fill="url(#dashOrdersBarGrad)"
+                              opacity={
+                                activeOrderSlot !== null
+                                  ? isActive
+                                    ? 1
+                                    : 0.42
+                                  : isPeak
+                                    ? 1
+                                    : 0.78
+                              }
+                            />
+                          )}
+                          <rect
+                            x={ordersPadX + idx * ordersSlotW}
+                            y={0}
+                            width={ordersSlotW}
+                            height={ordersSvgH}
+                            className="dash-orders-hit"
+                            tabIndex={0}
+                            aria-label={`${lbl}: ${cnt} ${cnt === 1 ? 'order' : 'orders'}`}
+                            onMouseEnter={() => setHoveredOrderSlot(idx)}
+                            onFocus={() => setHoveredOrderSlot(idx)}
+                            onBlur={() => setHoveredOrderSlot(null)}
+                            onClick={() => setHoveredOrderSlot((prev) => (prev === idx ? null : idx))}
+                          />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
               </div>
 
               <div className="rec-breakdown">
                 <div className="rec-breakdown-tile rec-breakdown-tile--green">
                   <span className="rec-breakdown-label">
                     <span className="rec-dot rec-dot--goal" aria-hidden="true" />
-                    Goal Attainment
+                    Avg Order Value
                   </span>
-                  <span className="rec-breakdown-val">{fmtPct(data?.goal_percent)}</span>
-                  <span className="dash-breakdown-hint">
-                    {fmtMoney(data?.total_sales)} / {fmtMoney(data?.sales_goal)}
-                  </span>
+                  <span className="rec-breakdown-val">{loading ? '—' : fmtMoney(avgOrderValue)}</span>
+                  <span className="dash-breakdown-hint">Mean billed amount per order</span>
                 </div>
 
                 <div className="rec-breakdown-tile rec-breakdown-tile--teal">
                   <span className="rec-breakdown-label">
                     <span className="rec-dot rec-dot--net" aria-hidden="true" />
-                    Collection Ratio
+                    Peak Sales {filterType === 'year' ? 'Month' : 'Day'}
                   </span>
-                  <span className="rec-breakdown-val">{fmtPct(data?.collection_percent)}</span>
-                  <span className="dash-breakdown-hint">{fmtMoney(data?.total_collection)} collected</span>
+                  <span className="rec-breakdown-val">
+                    {loading ? '—' : peakSalesIdx >= 0 ? chartLabels[peakSalesIdx] : '—'}
+                  </span>
+                  <span className="dash-breakdown-hint">
+                    {peakSalesIdx >= 0
+                      ? `${fmtMoney(salesTrend[peakSalesIdx] || 0)} · ${ordersTrend[peakSalesIdx] || 0} ${(ordersTrend[peakSalesIdx] || 0) === 1 ? 'order' : 'orders'}`
+                      : 'No sales recorded in period'}
+                  </span>
                 </div>
 
                 <div className="rec-breakdown-tile rec-breakdown-tile--gray">
                   <span className="rec-breakdown-label">
                     <span className="rec-dot rec-dot--muted" aria-hidden="true" />
-                    Remaining / Uncollected
+                    Top 3 Account Share
                   </span>
-                  <span className="rec-breakdown-val">{fmtMoney(data?.goal_remaining)}</span>
-                  <span className="dash-breakdown-hint">Uncollected: {fmtMoney(data?.uncollected_amount)}</span>
+                  <span className="rec-breakdown-val">{loading ? '—' : fmtPct(top3SharePct)}</span>
+                  <span className="dash-breakdown-hint">
+                    {top3Pharmacies.length > 0
+                      ? `${fmtMoney(top3Sales)} across top ${top3Pharmacies.length} ${top3Pharmacies.length === 1 ? 'account' : 'accounts'}`
+                      : 'No account activity'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -855,10 +1110,18 @@ export const DashboardPage: React.FC = () => {
                 </span>
                 <div>
                   <h3>Credit Memos by Pharmacy</h3>
-                  <p className="rec-card-sub">Ranked by credit memo balance</p>
+                  <p className="rec-card-sub">Top 5 accounts ranked by credit memo balance</p>
                 </div>
               </div>
-              <span className="rec-badge rec-badge--amber">{cmItems.length} accounts</span>
+              <div className="rec-card-head__right">
+                {cmItems.length > 0 && (
+                  <span className="rec-badge rec-badge--amber">{cmItems.length} shown</span>
+                )}
+                <Link to="/credit-memos" className="cust-btn cust-btn--secondary cust-btn--sm">
+                  <span>View All</span>
+                  <ArrowRight aria-hidden="true" />
+                </Link>
+              </div>
             </div>
 
             <div className="dash-cm-body">
@@ -880,6 +1143,10 @@ export const DashboardPage: React.FC = () => {
                   </div>
                   <p className="rec-pharm-empty__title">No credit memos recorded in this period.</p>
                   <p className="rec-pharm-empty__sub">Pharmacies with issued credit memos will rank here.</p>
+                  <Link to="/credit-memos?action=upload" className="cust-btn cust-btn--amber cust-btn--sm mt-3">
+                    <Upload aria-hidden="true" />
+                    <span>Upload Credit Memo</span>
+                  </Link>
                 </div>
               ) : (
                 <ul className="dash-cm-list" aria-label="Credit memos ranked by pharmacy">
@@ -887,21 +1154,26 @@ export const DashboardPage: React.FC = () => {
                     const amount = Math.max(0, Number(p.amount) || 0);
                     const pctWidth = Math.max(4, Math.min(100, (amount / maxCmAmount) * 100));
                     return (
-                      <li key={`${p.name}-${idx}`} className={`dash-cm-row ${idx === 0 ? 'dash-cm-row--top' : ''}`}>
-                        <span className="dash-cm-rank" aria-hidden="true">
-                          {idx + 1}
-                        </span>
-                        <div className="dash-cm-main">
-                          <div className="dash-cm-top">
-                            <span className="dash-cm-name" title={p.name}>
-                              {p.name}
-                            </span>
-                            <span className="dash-cm-val">{fmtMoney(amount)}</span>
+                      <li key={`${p.name}-${idx}`}>
+                        <Link
+                          to={`/credit-memos?q=${encodeURIComponent(p.name)}`}
+                          className={`dash-cm-row ${idx === 0 ? 'dash-cm-row--top' : ''}`}
+                          title={`Open credit memos for ${p.name}`}
+                        >
+                          <span className="dash-cm-rank" aria-hidden="true">
+                            {idx + 1}
+                          </span>
+                          <div className="dash-cm-main">
+                            <div className="dash-cm-top">
+                              <span className="dash-cm-name">{p.name}</span>
+                              <span className="dash-cm-val">{fmtMoney(amount)}</span>
+                            </div>
+                            <div className="dash-cm-track" aria-hidden="true">
+                              <span className="dash-cm-bar" style={{ width: `${pctWidth.toFixed(1)}%` }} />
+                            </div>
                           </div>
-                          <div className="dash-cm-track" aria-hidden="true">
-                            <span className="dash-cm-bar" style={{ width: `${pctWidth.toFixed(1)}%` }} />
-                          </div>
-                        </div>
+                          <ArrowRight className="dash-cm-arrow" aria-hidden="true" />
+                        </Link>
                       </li>
                     );
                   })}
@@ -923,8 +1195,8 @@ export const DashboardPage: React.FC = () => {
                 </div>
               </div>
               <div className="cust-card-head__right">
-                <Link to="/trackers" className="cust-btn cust-btn--ghost cust-btn--sm">
-                  <span>View Main Tracker</span>
+                <Link to="/customers" className="cust-btn cust-btn--secondary cust-btn--sm">
+                  <span>All Customers</span>
                   <ArrowRight aria-hidden="true" />
                 </Link>
               </div>
@@ -938,38 +1210,68 @@ export const DashboardPage: React.FC = () => {
                     <th>Account / Pharmacy</th>
                     <th className="cust-right">Orders</th>
                     <th className="cust-right">Total Sales</th>
+                    <th className="cust-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {!data?.top_pharmacies?.length ? (
                     <tr>
-                      <td colSpan={4} className="cust-empty-cell">
+                      <td colSpan={5} className="cust-empty-cell">
                         <div className="cust-empty-box">No tracker activity in the selected period.</div>
                       </td>
                     </tr>
                   ) : (
-                    data.top_pharmacies.map((t, idx) => (
-                      <tr key={`${t.name}-${idx}`}>
-                        <td className="cust-num">
-                          <span className="cust-no-chip">{idx + 1}</span>
-                        </td>
-                        <td>
-                          <div className="cust-pharm-cell">
-                            <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
-                              {getInitials(t.name)}
-                            </span>
-                            <div className="min-w-0">
-                              <span className="cust-pharm-name">{t.name}</span>
-                              <span className="cust-sub">
-                                {t.order_count} {t.order_count === 1 ? 'order' : 'orders'} billed
+                    data.top_pharmacies.map((t, idx) => {
+                      const acctSharePct = totalSales > 0 ? (Math.max(0, Number(t.sales) || 0) / totalSales) * 100 : 0;
+                      return (
+                        <tr key={`${t.name}-${idx}`}>
+                          <td className="cust-num">
+                            <span className="cust-no-chip">{idx + 1}</span>
+                          </td>
+                          <td>
+                            <div className="cust-pharm-cell">
+                              <span className={`cust-avatar cust-avatar--${idx % 7}`} aria-hidden="true">
+                                {getInitials(t.name)}
                               </span>
+                              <div className="min-w-0">
+                                <Link
+                                  to={`/trackers?q=${encodeURIComponent(t.name)}`}
+                                  className="cust-pharm-name dash-account-link"
+                                  title={`View tracker entries for ${t.name}`}
+                                >
+                                  {t.name}
+                                </Link>
+                                <span className="cust-sub">
+                                  {fmtPct(acctSharePct)} of period sales
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td className="cust-right cust-num">{t.order_count}</td>
-                        <td className="cust-right cust-num dash-sales-cell">{fmtMoney(t.sales)}</td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="cust-right cust-num">{t.order_count}</td>
+                          <td className="cust-right cust-num dash-sales-cell">{fmtMoney(t.sales)}</td>
+                          <td className="cust-center">
+                            <div className="cust-row-actions">
+                              <Link
+                                to={`/trackers?q=${encodeURIComponent(t.name)}`}
+                                className="cust-icon-btn"
+                                title={`View tracker entries for ${t.name}`}
+                                aria-label={`View tracker entries for ${t.name}`}
+                              >
+                                <ClipboardList />
+                              </Link>
+                              <Link
+                                to={`/customers?q=${encodeURIComponent(t.name)}`}
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title={`Open ${t.name} in Customer Directory`}
+                                aria-label={`Open ${t.name} in Customer Directory`}
+                              >
+                                <Users />
+                              </Link>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

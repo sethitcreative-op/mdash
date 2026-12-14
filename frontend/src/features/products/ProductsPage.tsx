@@ -76,7 +76,7 @@ export const ProductsPage: React.FC = () => {
               <span className="cust-card-icon cust-card-icon--pink"><Tag /></span>
               <div>
                 <h2 className="cust-card-title">Products Catalog</h2>
-                <p className="cust-card-sub">Catalog SKUs, collections, unit pricing, stock quantities &amp; warehouse locations</p>
+                <p className="cust-card-sub">Search inventory, compare cost vs. price, and manage warehouse stock</p>
               </div>
               <span className="cust-count-pill">{products.length} products</span>
             </div>

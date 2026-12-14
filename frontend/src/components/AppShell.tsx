@@ -41,7 +41,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [themeOpen, setThemeOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwdOpen, setPwdOpen] = useState(false);
@@ -231,19 +230,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           <div ref={headerMenuRef} className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Theme Switcher */}
-            <ThemeSwitcher
-              variant="menu"
-              open={themeOpen}
-              onOpenChange={(next) => {
-                setThemeOpen(next);
-                if (next) {
-                  setNotifOpen(false);
-                  setProfileOpen(false);
-                }
-              }}
-            />
-
             {/* Notifications */}
             <div className="relative">
               <button
@@ -251,7 +237,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 onClick={() => {
                   setNotifOpen((v) => !v);
                   setProfileOpen(false);
-                  setThemeOpen(false);
                 }}
                 className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 aria-label="Notifications"
@@ -302,7 +287,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 onClick={() => {
                   setProfileOpen((v) => !v);
                   setNotifOpen(false);
-                  setThemeOpen(false);
                 }}
                 className="flex items-center gap-2 pl-2 pr-3 py-1 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
               >

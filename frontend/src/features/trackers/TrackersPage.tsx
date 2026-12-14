@@ -186,10 +186,14 @@ export const TrackersPage: React.FC = () => {
   };
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
+  const [startDate, setStartDate] = useState(() => searchParams.get('start_date') || '');
+  const [endDate, setEndDate] = useState(() => searchParams.get('end_date') || '');
 
   useEffect(() => {
     const qp = searchParams.get('q') || '';
     const tp = searchParams.get('tab') as TabKey | null;
+    const sd = searchParams.get('start_date') || '';
+    const ed = searchParams.get('end_date') || '';
     if (tp && TABS_ORDER.includes(tp) && tp !== tab) {
       setTabState(tp);
     }
@@ -197,10 +201,13 @@ export const TrackersPage: React.FC = () => {
       setPage(1);
       setQ(qp);
     }
+    if (sd || ed) {
+      setPage(1);
+      setStartDate(sd);
+      setEndDate(ed);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
   const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'unpaid' | 'processed'>('all');
   const [page, setPage] = useState(1);
   const limit = 25;
@@ -317,6 +324,16 @@ export const TrackersPage: React.FC = () => {
     setMtDelStat(r?.delivery_status || '');
     setMtNotes(r?.notes || '');
   };
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'new') {
+      openMtModal(null);
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const saveMainTracker = async (e: React.FormEvent) => {
     e.preventDefault();
