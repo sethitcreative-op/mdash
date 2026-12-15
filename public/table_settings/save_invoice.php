@@ -183,6 +183,8 @@ $notes       = mb_substr($notes, 0, 255);
 $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 $actor = $_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User';
 
+$canVerifyPaid = \Mdash\Access\RoleGuard::canVerifyInvoicePayment();
+
 // Release the PHP session lock immediately so concurrent AJAX requests
 // (e.g. uploading invoice and sales order at the same time, or polling
 // endpoints like get_unread_count) are not serialized behind this upload.
@@ -215,6 +217,10 @@ if ($statusUpper === 'OTHER') {
     $status = in_array($statusUpper, $allowedStatuses, true)
         ? $statusUpper
         : '';
+}
+
+if (\Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($status) && !$canVerifyPaid) {
+    json_fail('Only Accounting and Admin can upload or verify an invoice as Paid.', 403);
 }
 
 $file = $_FILES['invoice_file'];

@@ -703,7 +703,8 @@ function agingComputeSummaryReport(
     array $grandTotals,
     string $reportMonth,
     ?string $rangeStartDate = null,
-    ?string $rangeEndDate = null
+    ?string $rangeEndDate = null,
+    string $companyTitle = 'MEDICAL GENERAL PRODUCTS'
 ): array {
     $validMonth = agingParseMonth($reportMonth) ?? agingGetToday()->format('Y-m');
     $tz = new DateTimeZone(AGING_TIMEZONE);
@@ -736,8 +737,10 @@ function agingComputeSummaryReport(
     $arBalance   = round($totalAr - $collections, 2);
     $ratePct     = ($totalAr > 0.004) ? round(($collections / $totalAr) * 100, 2) : 0.00;
 
+    $cleanCompanyTitle = trim($companyTitle) !== '' ? mb_strtoupper(trim($companyTitle), 'UTF-8') : 'MEDICAL GENERAL PRODUCTS';
+
     return [
-        'company_title'       => 'MEDICAL GENERAL PRODUCTS',
+        'company_title'       => $cleanCompanyTitle,
         'month'               => $validMonth,
         'month_short'         => $monthShort,
         'total_ar_label'      => $totalArLabel,

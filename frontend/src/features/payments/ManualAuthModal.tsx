@@ -11,6 +11,7 @@ import {
 import { paymentService } from '../../services';
 import { fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { triggerPaymentGateLockEvent } from './PaymentSecurityGate';
@@ -42,6 +43,7 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
   onBusyChange,
 }) => {
   const { user } = useAuth();
+  const { settings: siteCompany } = useCompanySettings();
   const { notify } = useToast();
 
   const [payId, setPayId] = useState<number>(initialPayId || payments[0]?.pay_id || 0);
@@ -419,7 +421,7 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
                     type="text"
                     value={emailSubject}
                     onChange={(e) => setEmailSubject(e.target.value)}
-                    placeholder="Defaults to: Payment Receipt & Invoice #... - Medical General Products, LLC"
+                    placeholder={`Defaults to: Payment Receipt & Invoice #... - ${siteCompany.company_name || 'Medical General Products, LLC'}`}
                     className="cust-input"
                   />
                 </div>

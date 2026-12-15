@@ -1,5 +1,6 @@
 import React from 'react';
 import { Modal } from '../../components/Modal';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { fmtMoney } from '../../lib/format';
 import type { ErpDocCustomization, ErpDocKind, ErpLineItem } from '../../types';
 
@@ -70,6 +71,7 @@ const FONT_SIZE_MAP: Record<string, number> = {
 };
 
 export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
+  const { settings: siteCompany } = useCompanySettings();
   const c = p.custom || {};
   const scheme = /^#[0-9a-fA-F]{6}$/.test(c.colorScheme || '') ? (c.colorScheme as string) : '#EEEEEE';
   const schemeFg = isDarkHexColor(scheme) ? '#FFFFFF' : '#111111';
@@ -81,16 +83,30 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
   const logoW = Math.max(40, Math.min(220, Number(c.logoWidth ?? 160)));
   const logoH = Math.max(30, Math.min(160, Number(c.logoHeight ?? 110)));
 
+  const defaultCompanyName = (siteCompany.company_name || 'Medical General Products, LLC').trim();
+  const defaultCompanyAddress =
+    siteCompany.formatted_address ||
+    '7211 Austin Street\nForest Hills NY 11375\nPhone : (888) 803-6975\nFax : (917) 512-6124\nWebsite : www.mgpwholesale.com';
+  const defaultPaymentAddr = [
+    defaultCompanyName,
+    siteCompany.address_line1,
+    siteCompany.address_line2,
+    siteCompany.address_line3,
+    [siteCompany.city, siteCompany.state, siteCompany.zip_code].filter(Boolean).join(', '),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const defaultFooterText =
+    p.docType === 'cm'
+      ? `Store Credit Memo issued by ${defaultPaymentAddr || defaultCompanyName}\nAvailable credit may be applied toward open or future invoices.`
+      : `PLEASE SEND ALL PAYMENTS TO:\n${defaultPaymentAddr || defaultCompanyName}\n\nWe also accept Master Card, Visa, Discover and American Express.`;
+
   const showCompanyName = c.showCompanyName !== false;
   const showCompanyAddress = c.showCompanyAddress !== false;
-  const companyName = (c.companyName || 'Medical General Products, LLC').trim();
-  const companyAddress =
-    c.companyAddress ??
-    '7211 Austin Street\nForest Hills NY 11375\nPhone : (888) 803-6975\nFax : (917) 512-6124\nWebsite : www.mgpwholesale.com';
+  const companyName = (c.companyName || defaultCompanyName).trim();
+  const companyAddress = c.companyAddress ?? defaultCompanyAddress;
   const showFooter = c.showFooter !== false;
-  const footerText =
-    c.footerText ??
-    'PLEASE SEND ALL PAYMENTS TO:\nMedical General Products, LLC\n72-11 Austin Street - #140\nForest Hills, NY 11375\n\nWe also accept Master Card, Visa, Discover and American Express.';
+  const footerText = c.footerText ?? defaultFooterText;
 
   const displayTitle = (c.docTitle || p.docTitle || 'DOCUMENT').trim();
   const showTerms = c.showTerms !== false && Boolean(p.terms);
@@ -132,7 +148,24 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
   const colCount = 2 + (showMeasureUnit ? 1 : 0) + (showQty ? 1 : 0) + (showUnitPrice ? 1 : 0);
   const cleanDocNo = String(p.docNumber || '').replace(/^[#\s]+/, '');
 
-  const logoSvg = (
+  const isDefaultMgpCompany =
+    /medical general/i.test(companyName) || /\bmgp\b/i.test(companyName);
+
+  const logoSvg = siteCompany.has_custom_logo && siteCompany.logo_url ? (
+    <img
+      src={siteCompany.logo_url}
+      alt={companyName}
+      style={{
+        maxWidth: logoW,
+        maxHeight: logoH,
+        width: 'auto',
+        height: 'auto',
+        objectFit: 'contain',
+        display: 'block',
+        flexShrink: 0,
+      }}
+    />
+  ) : isDefaultMgpCompany ? (
     <svg
       width={logoW}
       height={logoH}
@@ -154,7 +187,7 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
         MEDICAL GENERAL PRODUCTS
       </text>
     </svg>
-  );
+  ) : null;
 
   const companyBlock = (showCompanyName || (showCompanyAddress && companyAddress.trim())) && (
     <div>

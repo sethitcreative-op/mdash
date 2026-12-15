@@ -172,6 +172,11 @@ $stmt = $conn->prepare("
     if ($_POST['action'] === 'delete') {
         $id = intval($_POST['id']);
         $oldDel = \Mdash\Database\Connection::fetchOne($conn, "SELECT status, pharmacy_name, inv_number FROM {$table} WHERE {$primaryKey} = ? LIMIT 1", 'i', [$id]);
+        if ($oldDel && \Mdash\Services\InvoiceSyncService::isPaidOrCollectedStatus((string)($oldDel['status'] ?? '')) && !\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Only Accounting and Admin can delete or modify Paid payment records.']);
+            exit;
+        }
         if ($oldDel && in_array(strtoupper(trim((string)($oldDel['status'] ?? ''))), \Mdash\Services\InvoiceSyncService::PAID_TRIGGER_STATUSES, true)) {
             http_response_code(409);
             echo json_encode(['success' => false, 'message' => 'Cannot delete a Paid record directly. Revert its status to Unpaid with a reason first so Transactions and Invoices remain auditable.']);
@@ -233,6 +238,17 @@ $stmt = $conn->prepare("
         $old_status_was_paid = ($old !== null) && in_array($oldStatusUpper, $paid_statuses, true);
         $new_status_is_paid  = in_array($newStatusUpper, $paid_statuses, true);
         $isReversal          = $old_status_was_paid && !$new_status_is_paid;
+
+        $old_is_paid_or_collected = ($old !== null) && \Mdash\Services\InvoiceSyncService::isPaidOrCollectedStatus((string)($old['status'] ?? ''));
+        $new_is_paid_or_collected = \Mdash\Services\InvoiceSyncService::isPaidOrCollectedStatus((string)$new['status']);
+        if (($old_is_paid_or_collected || $new_is_paid_or_collected) && !\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'message' => 'Only Accounting and Admin can verify, mark, modify, or revert Paid invoice payments.',
+            ]);
+            exit;
+        }
 
         if ($isReversal && $revertReason === '') {
             http_response_code(400);

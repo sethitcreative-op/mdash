@@ -9,3 +9,4 @@ export { notificationService } from './notificationService';
 export { logsService } from './logsService';
 export { adminOpsService } from './adminOpsService';
 export { erpService } from './erpService';
+export { companySettingsService } from './companySettingsService';

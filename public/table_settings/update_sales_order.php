@@ -47,6 +47,24 @@ if (empty($salesDate) || $customerID === 0 || empty($orderNo) || empty($paymentS
 try {
     $conn->begin_transaction();
 
+    $existingSo = \Mdash\Database\Connection::fetchOne(
+        $conn,
+        'SELECT payment_status FROM sales_order WHERE sales_order = ? LIMIT 1',
+        'i',
+        [$orderId]
+    );
+    $oldPayStatusUpper = strtoupper(trim((string)($existingSo['payment_status'] ?? '')));
+    $newPayStatusUpper = strtoupper(trim((string)$paymentStatus));
+    $oldSoIsPaid = \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($oldPayStatusUpper);
+    $newSoIsPaid = \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($newPayStatusUpper);
+    if ((($newSoIsPaid && !$oldSoIsPaid) || ($oldSoIsPaid && $newPayStatusUpper !== $oldPayStatusUpper))
+        && !\Mdash\Access\RoleGuard::canVerifyInvoicePayment()) {
+        $conn->rollback();
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Only Accounting and Admin can mark or alter a Paid payment status.']);
+        exit;
+    }
+
     $stmt = $conn->prepare("
         UPDATE sales_order SET
             sales_date = ?,

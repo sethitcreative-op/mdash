@@ -212,6 +212,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
         json_response(['status' => 'error', 'message' => 'Missing required fields.'], 400);
     }
 
+    $canVerifyPaid = \Mdash\Access\RoleGuard::canVerifyInvoicePayment();
+    if (\Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($payment_status) && !$canVerifyPaid) {
+        json_response([
+            'status'  => 'error',
+            'success' => false,
+            'message' => 'Only Accounting and Admin can mark or verify an invoice as Paid.'
+        ], 403);
+    }
+
     \Mdash\Services\ErpService::ensureTrackerLinkSchema($conn);
 
     $resolvedCustomerId = 0;
@@ -263,6 +272,20 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
         $syncedErpId = \Mdash\Services\InvoiceSyncService::syncTrackerRowToErp($conn, $new_id);
         if (in_array(strtoupper(trim($payment_status)), ['CANCELLED', 'CANCELED'], true) && $syncedErpId > 0) {
             \Mdash\Services\ErpService::syncInvoiceStatusFromTracker($conn, $inv_no, $payment_status, $resolvedCustomerId, $syncedErpId, $new_id);
+        } elseif (
+            $canVerifyPaid
+            && \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($payment_status)
+            && $syncedErpId > 0
+            && \Mdash\Database\Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by')
+        ) {
+            $vId = (int)($_SESSION['user_id'] ?? 0);
+            $vName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+            \Mdash\Database\Connection::execute(
+                $conn,
+                "UPDATE erp_invoices SET paid_at = COALESCE(paid_at, NOW()), payment_verified_by = COALESCE(payment_verified_by, ?), payment_verified_by_name = COALESCE(payment_verified_by_name, ?), payment_verified_at = COALESCE(payment_verified_at, NOW()) WHERE erp_invoice_id = ? AND status = 'Paid'",
+                'isi',
+                [$vId > 0 ? $vId : null, $vName, $syncedErpId]
+            );
         }
     } catch (\Throwable $e) {
         error_log('update_tracker add ERP sync skipped: ' . $e->getMessage());
@@ -322,6 +345,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$old) {
         json_response(['status' => 'error', 'message' => 'Record not found.'], 404);
+    }
+
+    $canVerifyPaid = \Mdash\Access\RoleGuard::canVerifyInvoicePayment();
+    $oldPayStatUpper = strtoupper(trim((string)($old['payment_status'] ?? '')));
+    $newPayStatUpper = strtoupper(trim($payment_status));
+    $oldIsPaid = \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($oldPayStatUpper);
+    $newIsPaid = \Mdash\Services\InvoiceSyncService::isTrackerPaidStatus($newPayStatUpper);
+
+    $linkedErpPaid = false;
+    if (\Mdash\Database\Connection::tableExists($conn, 'erp_invoices')) {
+        $linkedErpIdOld = (int)($old['erp_invoice_id'] ?? 0);
+        if ($linkedErpIdOld > 0) {
+            $eRow = \Mdash\Database\Connection::fetchOne($conn, 'SELECT status FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$linkedErpIdOld]);
+            $linkedErpPaid = ($eRow && strcasecmp((string)($eRow['status'] ?? ''), 'Paid') === 0);
+        } elseif (trim((string)($old['inv_no'] ?? '')) !== '') {
+            $normKey = \Mdash\Services\ErpService::normalizeInvoiceNoKey((string)$old['inv_no']);
+            if ($normKey !== '') {
+                $eRow = \Mdash\Database\Connection::fetchOne(
+                    $conn,
+                    "SELECT status FROM erp_invoices WHERE REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ? LIMIT 1",
+                    's',
+                    [$normKey]
+                );
+                $linkedErpPaid = ($eRow && strcasecmp((string)($eRow['status'] ?? ''), 'Paid') === 0);
+            }
+        }
+    }
+
+    if (!$canVerifyPaid) {
+        if ($newIsPaid && !$oldIsPaid) {
+            json_response([
+                'status'  => 'error',
+                'success' => false,
+                'message' => 'Only Accounting and Admin can mark or verify an invoice as Paid.'
+            ], 403);
+        }
+        if ($oldIsPaid || $linkedErpPaid) {
+            if ($newPayStatUpper !== $oldPayStatUpper) {
+                json_response([
+                    'status'  => 'error',
+                    'success' => false,
+                    'message' => 'Only Accounting and Admin can change a Paid invoice payment status.'
+                ], 403);
+            }
+            if (round((float)($old['total_amount'] ?? 0), 2) !== round($total_amount, 2)
+                || strtoupper(trim((string)($old['inv_no'] ?? ''))) !== strtoupper(trim($inv_no))) {
+                json_response([
+                    'status'  => 'error',
+                    'success' => false,
+                    'message' => 'Only Accounting and Admin can change the invoice number or total amount on a Paid invoice.'
+                ], 403);
+            }
+        }
     }
 
     // Preserve existing tracking_number if field not sent in POST
@@ -442,6 +518,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $id
                     );
                 }
+            }
+            if ($canVerifyPaid && $newIsPaid && $syncedErpId > 0 && \Mdash\Database\Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by')) {
+                $vId = (int)($_SESSION['user_id'] ?? 0);
+                $vName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+                \Mdash\Database\Connection::execute(
+                    $conn,
+                    "UPDATE erp_invoices SET paid_at = COALESCE(paid_at, NOW()), payment_verified_by = COALESCE(payment_verified_by, ?), payment_verified_by_name = COALESCE(payment_verified_by_name, ?), payment_verified_at = COALESCE(payment_verified_at, NOW()) WHERE erp_invoice_id = ? AND status = 'Paid'",
+                    'isi',
+                    [$vId > 0 ? $vId : null, $vName, $syncedErpId]
+                );
             }
         }
     } catch (\Throwable $e) {

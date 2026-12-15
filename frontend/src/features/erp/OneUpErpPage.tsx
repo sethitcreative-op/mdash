@@ -62,6 +62,7 @@ import {
   canManageInvoices,
   canManagePurchasing,
   canManageQuotes,
+  canVerifyInvoicePayment,
   canVerifySalesOrder,
 } from '../../types';
 import type { CustomerRow, ErpDocKind, ErpLineItem, ErpVendor, ErpView, SoCreditPlan } from '../../types';
@@ -130,6 +131,7 @@ export const OneUpErpPage: React.FC = () => {
   const canConvert = canManageInvoices(role);
   const canPurchasing = canManagePurchasing(role);
   const canAccounting = canManageAccounting(role);
+  const canVerifyPaid = canVerifyInvoicePayment(role);
 
   const initialViewParam = (searchParams.get('view') as ErpView) || 'hub';
   const isPurchasingView = (v: ErpView) =>
@@ -227,6 +229,9 @@ export const OneUpErpPage: React.FC = () => {
   const [applyCreditPlan, setApplyCreditPlan] = useState<SoCreditPlan>({ mode: 'use', allocation: 'auto', requested_amount: 0, items: [] });
   const [reverseAppModal, setReverseAppModal] = useState<{ open: boolean; appId: number; creditNo: string; amount: number }>({ open: false, appId: 0, creditNo: '', amount: 0 });
   const [reverseAppReason, setReverseAppReason] = useState('');
+  const [verifyPaidModal, setVerifyPaidModal] = useState<{ open: boolean; invoiceId: number; invoiceNo: string; totalAmount: number; balanceDue: number }>({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+  const [verifyPaidMethod, setVerifyPaidMethod] = useState('Verified Paid');
+  const [verifyPaidNotes, setVerifyPaidNotes] = useState('');
   const [invDetailMeta, setInvDetailMeta] = useState<{
     amountPaid: number;
     creditApplied: number;
@@ -263,7 +268,7 @@ export const OneUpErpPage: React.FC = () => {
   const [recNotes, setRecNotes] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [newDropdownOpen, setNewDropdownOpen] = useState(false);
-  const newDropdownRef = useRef<HTMLDivElement>(null);
+  const [openNavGroup, setOpenNavGroup] = useState<string | null>(null);
 
   // Quote Editor State
   const [quoteId, setQuoteId] = useState(0);
@@ -321,12 +326,15 @@ export const OneUpErpPage: React.FC = () => {
   const [invDueDate, setInvDueDate] = useState('');
   const [invTerms, setInvTerms] = useState('Due on receipt');
   const [invStatus, setInvStatus] = useState('Unpaid');
+  const [invOriginalStatus, setInvOriginalStatus] = useState('Unpaid');
   const [invIsVerified, setInvIsVerified] = useState(true);
   const [invDiscRate, setInvDiscRate] = useState(0);
   const [invDocNote, setInvDocNote] = useState('');
   const [invItems, setInvItems] = useState<ErpLineItem[]>([]);
   const [invVerifiedByName, setInvVerifiedByName] = useState('');
   const [invVerifiedAt, setInvVerifiedAt] = useState('');
+  const [invPaymentVerifiedByName, setInvPaymentVerifiedByName] = useState('');
+  const [invPaymentVerifiedAt, setInvPaymentVerifiedAt] = useState('');
   const [invTrackerId, setInvTrackerId] = useState(0);
   const [invTrackerUrl, setInvTrackerUrl] = useState('');
   const [invViewUrl, setInvViewUrl] = useState('');
@@ -440,17 +448,28 @@ export const OneUpErpPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [cmdOpen, cmdQuery]);
 
-  // New dropdown click outside effect
+  // Close dropdown menus when changing view
   useEffect(() => {
-    if (!newDropdownOpen) return;
+    setNewDropdownOpen(false);
+    setOpenNavGroup(null);
+  }, [view]);
+
+  // Topbar dropdowns (New & grouped nav) click-outside / Escape effect
+  useEffect(() => {
+    if (!newDropdownOpen && !openNavGroup) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (newDropdownRef.current && !newDropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (newDropdownOpen && !target?.closest('.erp-new-dropdown-wrap')) {
         setNewDropdownOpen(false);
+      }
+      if (openNavGroup && !target?.closest('.erp-nav-group-wrap')) {
+        setOpenNavGroup(null);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setNewDropdownOpen(false);
+        setOpenNavGroup(null);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -459,7 +478,7 @@ export const OneUpErpPage: React.FC = () => {
       document.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [newDropdownOpen]);
+  }, [newDropdownOpen, openNavGroup]);
 
   // Helpers to open Quote / SO / Invoice / PO Editors
   const loadSoCreditContext = useCallback(async (cid: number, excludeSoId = 0) => {
@@ -655,12 +674,15 @@ export const OneUpErpPage: React.FC = () => {
       setInvDueDate(d.due_date || '');
       setInvTerms(d.payment_terms || 'Due on receipt');
       setInvStatus(d.status || 'Unpaid');
+      setInvOriginalStatus(d.status || 'Unpaid');
       setInvIsVerified(Number(d.is_verified ?? 1) === 1);
       setInvDiscRate(Number(d.discount_rate || 0));
       setInvDocNote(d.document_note || '');
       setInvItems(d.items || []);
       setInvVerifiedByName(d.verified_by_name || '');
       setInvVerifiedAt(d.verified_at || '');
+      setInvPaymentVerifiedByName(d.payment_verified_by_name || '');
+      setInvPaymentVerifiedAt(d.payment_verified_at || '');
       setInvTrackerId(Number(d.tracker_id || 0));
       setInvTrackerUrl(d.tracker_url || '');
       setInvViewUrl(d.view_url || '');
@@ -1002,6 +1024,10 @@ export const OneUpErpPage: React.FC = () => {
   };
 
   const handleSaveInvoice = async () => {
+    if (!canVerifyPaid && (invStatus === 'Paid' || invOriginalStatus === 'Paid')) {
+      notify('Only Accounting and Admin can mark, verify, or modify a Paid invoice.', 'warning');
+      return;
+    }
     if (!invCustomerId) {
       notify('Please select a Customer.', 'warning');
       return;
@@ -1032,6 +1058,34 @@ export const OneUpErpPage: React.FC = () => {
       }
     } catch (err: any) {
       notify(err?.message || 'Unable to save invoice.', 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleVerifyInvoicePaid = async () => {
+    if (!canVerifyPaid || verifyPaidModal.invoiceId <= 0) {
+      notify('Only Accounting and Admin can verify an invoice as Paid.', 'warning');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const targetId = verifyPaidModal.invoiceId;
+      const res = await erpService.verifyInvoicePaid(targetId, verifyPaidMethod, verifyPaidNotes);
+      if (res?.success) {
+        notify(res.message || 'Invoice payment verified as Paid.', 'success');
+        setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+        setVerifyPaidMethod('Verified Paid');
+        setVerifyPaidNotes('');
+        loadSummary();
+        if (view === 'edit_invoice' && invId === targetId) {
+          await openInvoiceDetail(targetId, false);
+        } else {
+          loadInvoices();
+        }
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to verify invoice payment.', 'error');
     } finally {
       setBusyAction(false);
     }
@@ -1151,25 +1205,257 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const navTabs: { key: ErpView; label: string; hide?: boolean; icon: React.ReactNode; count?: number }[] = [
-    { key: 'hub', label: 'Home', icon: <LayoutGrid /> },
-    { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
-    { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count },
-    { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count },
-    { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count },
-    { key: 'customer_statement', label: 'Statement', icon: <BookOpen /> },
-    { key: 'credit_memos', label: 'Credit Memos', hide: !canConvert, icon: <Wallet />, count: summary?.open_credit_memos_count },
-    { key: 'purchase_orders', label: 'Purchase Orders', hide: !canPurchasing, icon: <Receipt />, count: summary?.open_po_count },
-    { key: 'receiving_notes', label: 'Receiving Notes', hide: !canPurchasing, icon: <Package />, count: summary?.pending_rn_count },
-    { key: 'payable_report', label: 'Payables', hide: !canPurchasing, icon: <DollarSign />, count: summary?.unpaid_payables_count },
-    { key: 'vendors', label: 'Vendors', hide: !canPurchasing, icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
-    { key: 'payment_breakdown', label: 'Payments Breakdown', hide: !canAccounting, icon: <CreditCard /> },
-    { key: 'income_breakdown', label: 'Income Breakdown', hide: !canAccounting, icon: <TrendingUp /> },
-    { key: 'accounting_setup', label: 'Expenses & Cash', hide: !canAccounting, icon: <Landmark /> },
-    { key: 'profit_loss', label: 'P&L', hide: !canAccounting, icon: <BarChart3 /> },
-    { key: 'cash_flow', label: 'Cash Flow', hide: !canAccounting, icon: <Landmark /> },
-    { key: 'balance_sheet', label: 'Balance Sheet', hide: !canAccounting, icon: <Scale /> },
+  type NavItemDef = {
+    key: ErpView;
+    label: string;
+    hide?: boolean;
+    icon: React.ReactNode;
+    count?: number;
+    matches?: ErpView[];
+  };
+  type NavGroupDef = {
+    key: string;
+    label: string;
+    hide?: boolean;
+    icon: React.ReactNode;
+    directView?: ErpView;
+    items: NavItemDef[];
+  };
+
+  const navGroups: NavGroupDef[] = [
+    {
+      key: 'home',
+      label: 'Home',
+      icon: <LayoutGrid />,
+      directView: 'hub',
+      items: [{ key: 'hub', label: 'Home', icon: <LayoutGrid />, matches: ['hub'] }],
+    },
+    {
+      key: 'sales',
+      label: 'Sales',
+      icon: <TrendingUp />,
+      items: [
+        { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
+        { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count, matches: ['quotes', 'new_quote'] },
+        { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count, matches: ['sales_orders', 'new_sales_order'] },
+      ],
+    },
+    {
+      key: 'billing',
+      label: 'Billing & AR',
+      icon: <PieChart />,
+      items: [
+        { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count, matches: ['invoices', 'edit_invoice'] },
+        { key: 'customer_statement', label: 'Statement', icon: <BookOpen /> },
+        { key: 'credit_memos', label: 'Credit Memos', hide: !canConvert, icon: <Wallet />, count: summary?.open_credit_memos_count },
+      ],
+    },
+    {
+      key: 'purchasing',
+      label: 'Purchasing',
+      hide: !canPurchasing,
+      icon: <Package />,
+      items: [
+        { key: 'purchase_orders', label: 'Purchase Orders', icon: <Receipt />, count: summary?.open_po_count, matches: ['purchase_orders', 'new_purchase_order'] },
+        { key: 'receiving_notes', label: 'Receiving Notes', icon: <Package />, count: summary?.pending_rn_count },
+        { key: 'payable_report', label: 'Payables', icon: <DollarSign />, count: summary?.unpaid_payables_count },
+        { key: 'vendors', label: 'Vendors', icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
+      ],
+    },
+    {
+      key: 'financials',
+      label: 'Financials',
+      hide: !canAccounting,
+      icon: <BarChart3 />,
+      items: [
+        { key: 'payment_breakdown', label: 'Payments Breakdown', icon: <CreditCard /> },
+        { key: 'income_breakdown', label: 'Income Breakdown', icon: <TrendingUp /> },
+        { key: 'accounting_setup', label: 'Expenses & Cash', icon: <Landmark /> },
+        { key: 'profit_loss', label: 'P&L', icon: <BarChart3 /> },
+        { key: 'cash_flow', label: 'Cash Flow', icon: <Landmark /> },
+        { key: 'balance_sheet', label: 'Balance Sheet', icon: <Scale /> },
+      ],
+    },
   ];
+
+  const visibleNavGroups = navGroups
+    .filter((g) => !g.hide)
+    .map((g) => ({ ...g, items: g.items.filter((item) => !item.hide) }))
+    .filter((g) => g.items.length > 0);
+
+  const isNavItemActive = (item: NavItemDef) =>
+    view === item.key || (item.matches ? item.matches.includes(view) : false);
+
+  const renderCommandSearch = () => (
+    <div className="erp-cmd-wrap">
+      <div className="erp-cmd-box">
+        <Search className="erp-cmd-icon" />
+        <input
+          type="text"
+          value={cmdQuery}
+          onFocus={() => {
+            setCmdOpen(true);
+            setOpenNavGroup(null);
+            setNewDropdownOpen(false);
+          }}
+          onBlur={() => window.setTimeout(() => setCmdOpen(false), 180)}
+          onChange={(e) => {
+            setCmdQuery(e.target.value);
+            setCmdOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (!cmdOpen || !combinedCmdList.length) return;
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setCmdIdx((i) => (i + 1) % combinedCmdList.length);
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setCmdIdx((i) => (i - 1 + combinedCmdList.length) % combinedCmdList.length);
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              executeCommand(combinedCmdList[cmdIdx >= 0 ? cmdIdx : 0]);
+            } else if (e.key === 'Escape') {
+              setCmdOpen(false);
+            }
+          }}
+          placeholder={canPurchasing
+            ? 'Search customers, quotes, orders, POs, or actions...'
+            : 'Search customers, quotes, orders, or actions...'}
+          className="erp-cmd-input"
+        />
+        {cmdQuery && (
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setCmdQuery('');
+              setCmdIdx(-1);
+            }}
+            className="erp-cmd-clear"
+            aria-label="Clear command search"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {cmdOpen && (
+        <div className="erp-cmd-dropdown erp-scroll-thin">
+          {cmdData.actions.length > 0 && (
+            <>
+              <div className="erp-cmd-section cust-allow-upper">Actions</div>
+              {cmdData.actions.map((a, idx) => (
+                <div
+                  key={a.id}
+                  onMouseDown={() => executeCommand({ kind: 'action', ...a })}
+                  className={`erp-cmd-item ${cmdIdx === idx ? 'erp-cmd-item--active' : ''}`}
+                >
+                  <span className="erp-cmd-item__title">{a.label}</span>
+                  <span className="erp-cmd-item__meta">{a.category}</span>
+                </div>
+              ))}
+            </>
+          )}
+          {cmdData.records.length > 0 && (
+            <>
+              <div className="erp-cmd-section cust-allow-upper">Records</div>
+              {cmdData.records.map((r, rIdx) => {
+                const flatIdx = cmdData.actions.length + rIdx;
+                return (
+                  <div
+                    key={`${r.type}-${r.id}`}
+                    onMouseDown={() => executeCommand({ kind: 'record', ...r })}
+                    className={`erp-cmd-item ${cmdIdx === flatIdx ? 'erp-cmd-item--active' : ''}`}
+                  >
+                    <span className="erp-cmd-item__title">{r.label}</span>
+                    <span className="erp-cmd-item__meta">{r.sub}</span>
+                  </div>
+                );
+              })}
+            </>
+          )}
+          {!combinedCmdList.length && (
+            <div className="erp-cmd-empty">No matching commands or records.</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderNewDropdown = () => (
+    <div className="erp-new-dropdown-wrap relative">
+      <button
+        type="button"
+        onClick={() => {
+          setOpenNavGroup(null);
+          setNewDropdownOpen((v) => !v);
+        }}
+        aria-haspopup="menu"
+        aria-expanded={newDropdownOpen}
+        className="cust-btn cust-btn--primary erp-new-btn"
+      >
+        <Plus className="w-4 h-4" />
+        <span>New</span>
+        <ChevronDown className={`w-3.5 h-3.5 erp-nav-chevron ${newDropdownOpen ? 'erp-nav-chevron--open' : ''}`} />
+      </button>
+      {newDropdownOpen && (
+        <div className="erp-new-dropdown" role="menu" aria-label="Create new ERP record">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setNewDropdownOpen(false);
+              setCustModal({ open: true, id: 0 });
+            }}
+            className="erp-nav-dropdown__item"
+          >
+            <Plus className="w-4 h-4 shrink-0 text-slate-400 dark:text-slate-500" />
+            <span className="erp-nav-dropdown__label">New Customer / Lead</span>
+          </button>
+          {canEditQuotes && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setNewDropdownOpen(false);
+                openNewQuote();
+              }}
+              className="erp-nav-dropdown__item"
+            >
+              <Plus className="w-4 h-4 shrink-0 text-slate-400 dark:text-slate-500" />
+              <span className="erp-nav-dropdown__label">New Quote</span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setNewDropdownOpen(false);
+              openNewSalesOrder();
+            }}
+            className="erp-nav-dropdown__item"
+          >
+            <Plus className="w-4 h-4 shrink-0 text-slate-400 dark:text-slate-500" />
+            <span className="erp-nav-dropdown__label">New Sales Order</span>
+          </button>
+          {canPurchasing && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setNewDropdownOpen(false);
+                openNewPurchaseOrder();
+              }}
+              className="erp-nav-dropdown__item"
+            >
+              <Plus className="w-4 h-4 shrink-0 text-slate-400 dark:text-slate-500" />
+              <span className="erp-nav-dropdown__label">New Purchase Order</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   // Derived paginated slices for each table view
   const quotePaged = paginateItems(quoteList, quotePage);
@@ -1196,195 +1482,139 @@ export const OneUpErpPage: React.FC = () => {
           </div>
         )}
 
-        {/* Page Header with Navigation Slider */}
-        <header className="cust-header">
-          <div className="erp-header-top">
-            <div className="erp-header-left" />
-            <div className="erp-header-right" ref={newDropdownRef}>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setNewDropdownOpen((v) => !v)}
-                className="cust-btn cust-btn--primary"
-              >
-                <Plus /> New <ChevronDown className="w-4 h-4 ml-1" />
-              </button>
-              {newDropdownOpen && (
-                <div className="absolute left-0 mt-2 w-56 max-w-[calc(100vw-3rem)] bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 py-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewDropdownOpen(false);
-                      setCustModal({ open: true, id: 0 });
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                  >
-                    <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Customer / Lead
-                  </button>
-                  {canEditQuotes && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewDropdownOpen(false);
-                        openNewQuote();
-                      }}
-                      className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                    >
-                      <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Quote
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewDropdownOpen(false);
-                      openNewSalesOrder();
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                  >
-                    <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Sales Order
-                  </button>
-                  {canPurchasing && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewDropdownOpen(false);
-                        openNewPurchaseOrder();
-                      }}
-                      className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                    >
-                      <Plus className="w-4 h-4 text-slate-400 dark:text-slate-500" /> New Purchase Order
-                    </button>
-                  )}
-                </div>
+        {/* Responsive fallback bar shown only when topbar slot items collapse at <1180px */}
+        <div className="erp-mobile-bar">
+          <div className="erp-mobile-bar__nav">
+            <select
+              aria-label="Select ERP module"
+              value={
+                visibleNavGroups
+                  .flatMap((g) => g.items)
+                  .find((item) => isNavItemActive(item))?.key || 'hub'
+              }
+              onChange={(e) => setView(e.target.value as ErpView)}
+              className="erp-mobile-select"
+            >
+              {visibleNavGroups.map((g) =>
+                g.directView ? (
+                  <option key={g.key} value={g.directView}>
+                    {g.label}
+                  </option>
+                ) : (
+                  <optgroup key={g.key} label={g.label}>
+                    {g.items.map((item) => (
+                      <option key={item.key} value={item.key}>
+                        {item.label}{item.count !== undefined ? ` (${item.count})` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )
               )}
-            </div>
+            </select>
+          </div>
+          <div className="erp-mobile-bar__search">
+            <div className="erp-topbar-search erp-topbar-search--inline">
+              {renderCommandSearch()}
             </div>
           </div>
-          {topbarSlot && createPortal(
-            <div className="erp-page erp-topbar">
-              <div className="erp-topbar-tabs">
-                <div className="cust-tabs erp-nav-tabs" role="tablist" aria-label="OneUp ERP Modules">
-            {navTabs.filter((t) => !t.hide).map((t) => {
-              const active =
-                view === t.key ||
-                (view === 'new_quote' && t.key === 'quotes') ||
-                (view === 'new_sales_order' && t.key === 'sales_orders') ||
-                (view === 'edit_invoice' && t.key === 'invoices') ||
-                (view === 'new_purchase_order' && t.key === 'purchase_orders');
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setView(t.key)}
-                  className={`cust-tab ${active ? 'cust-tab--active' : ''}`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                  {t.count !== undefined && (
-                    <span className="cust-tab__count">{t.count}</span>
-                  )}
-                </button>
-              );
-            })}
-                </div>
-              </div>
-              <div className="erp-topbar-search">
-            <div className="erp-cmd-wrap">
-              <div className="erp-cmd-box">
-                <Search className="erp-cmd-icon" />
-                <input
-                  type="text"
-                  value={cmdQuery}
-                  onFocus={() => setCmdOpen(true)}
-                  onBlur={() => window.setTimeout(() => setCmdOpen(false), 180)}
-                  onChange={(e) => {
-                    setCmdQuery(e.target.value);
-                    setCmdOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (!cmdOpen || !combinedCmdList.length) return;
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setCmdIdx((i) => (i + 1) % combinedCmdList.length);
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setCmdIdx((i) => (i - 1 + combinedCmdList.length) % combinedCmdList.length);
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault();
-                      executeCommand(combinedCmdList[cmdIdx >= 0 ? cmdIdx : 0]);
-                    } else if (e.key === 'Escape') {
-                      setCmdOpen(false);
-                    }
-                  }}
-                  placeholder={canPurchasing
-                    ? 'Search customers, quotes, orders, purchase orders, or launch any ERP action...'
-                    : 'Search customers, leads, quotes, sales orders, or launch any ERP action...'}
-                  className="erp-cmd-input"
-                />
-                {cmdQuery && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setCmdQuery('');
-                      setCmdIdx(-1);
-                    }}
-                    className="erp-cmd-clear"
-                    aria-label="Clear command search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+          <div className="erp-mobile-bar__new">
+            {renderNewDropdown()}
+          </div>
+        </div>
 
-              {cmdOpen && (
-                <div className="erp-cmd-dropdown erp-scroll-thin">
-                  {cmdData.actions.length > 0 && (
-                    <>
-                      <div className="erp-cmd-section cust-allow-upper">Actions</div>
-                      {cmdData.actions.map((a, idx) => (
-                        <div
-                          key={a.id}
-                          onMouseDown={() => executeCommand({ kind: 'action', ...a })}
-                          className={`erp-cmd-item ${cmdIdx === idx ? 'erp-cmd-item--active' : ''}`}
-                        >
-                          <span className="erp-cmd-item__title">{a.label}</span>
-                          <span className="erp-cmd-item__meta">{a.category}</span>
+        {/* Grouped ERP navigation, command search, and + New rendered in global top header */}
+        {topbarSlot && createPortal(
+          <div className="erp-page erp-topbar">
+            <div className="erp-topbar-tabs">
+              <nav className="cust-tabs erp-nav-tabs" aria-label="OneUp ERP Modules">
+                {visibleNavGroups.map((g) => {
+                  const activeItem = g.items.find((item) => isNavItemActive(item));
+                  const isActive = Boolean(activeItem);
+                  const isOpen = openNavGroup === g.key;
+
+                  if (g.directView) {
+                    const targetView = g.directView;
+                    return (
+                      <button
+                        key={g.key}
+                        type="button"
+                        onClick={() => {
+                          setOpenNavGroup(null);
+                          setNewDropdownOpen(false);
+                          setView(targetView);
+                        }}
+                        className={`cust-tab ${isActive ? 'cust-tab--active' : ''}`}
+                      >
+                        {g.icon}
+                        <span>{g.label}</span>
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <div key={g.key} className="erp-nav-group-wrap">
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={isOpen}
+                        onClick={() => {
+                          setNewDropdownOpen(false);
+                          setOpenNavGroup((prev) => (prev === g.key ? null : g.key));
+                        }}
+                        className={`cust-tab erp-nav-group-btn ${isActive ? 'cust-tab--active' : ''}`}
+                      >
+                        {g.icon}
+                        <span className="erp-nav-group-label">
+                          {g.label}
+                          {activeItem && (
+                            <span className="erp-nav-group-sub"> · {activeItem.label}</span>
+                          )}
+                        </span>
+                        <ChevronDown className={`erp-nav-chevron ${isOpen ? 'erp-nav-chevron--open' : ''}`} />
+                      </button>
+
+                      {isOpen && (
+                        <div className="erp-nav-dropdown" role="menu" aria-label={`${g.label} views`}>
+                          {g.items.map((item) => {
+                            const itemActive = isNavItemActive(item);
+                            return (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenNavGroup(null);
+                                  setView(item.key);
+                                }}
+                                className={`erp-nav-dropdown__item ${itemActive ? 'erp-nav-dropdown__item--active' : ''}`}
+                              >
+                                <span className="erp-nav-dropdown__icon">{item.icon}</span>
+                                <span className="erp-nav-dropdown__label">{item.label}</span>
+                                {item.count !== undefined && (
+                                  <span className="erp-nav-dropdown__count">{item.count}</span>
+                                )}
+                                {itemActive && (
+                                  <CheckCircle2 className="erp-nav-dropdown__check" />
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
-                      ))}
-                    </>
-                  )}
-                  {cmdData.records.length > 0 && (
-                    <>
-                      <div className="erp-cmd-section cust-allow-upper">Records</div>
-                      {cmdData.records.map((r, rIdx) => {
-                        const flatIdx = cmdData.actions.length + rIdx;
-                        return (
-                          <div
-                            key={`${r.type}-${r.id}`}
-                            onMouseDown={() => executeCommand({ kind: 'record', ...r })}
-                            className={`erp-cmd-item ${cmdIdx === flatIdx ? 'erp-cmd-item--active' : ''}`}
-                          >
-                            <span className="erp-cmd-item__title">{r.label}</span>
-                            <span className="erp-cmd-item__meta">{r.sub}</span>
-                          </div>
-                        );
-                      })}
-                    </>
-                  )}
-                  {!combinedCmdList.length && (
-                    <div className="erp-cmd-empty">No matching commands or records.</div>
-                  )}
-                </div>
-              )}
-                </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </nav>
+            </div>
+            <div className="erp-topbar-actions">
+              <div className="erp-topbar-search">
+                {renderCommandSearch()}
               </div>
-            </div>,
-            topbarSlot
-          )}
-        </header>
+              {renderNewDropdown()}
+            </div>
+          </div>,
+          topbarSlot
+        )}
 
         {/* VIEW: HUB LAUNCHER */}
         {view === 'hub' && (
@@ -2904,6 +3134,11 @@ export const OneUpErpPage: React.FC = () => {
                             <td className="cust-right cust-num font-semibold">{fmtMoney(balDue)}</td>
                             <td>
                               <StatusBadge status={r.status} />
+                              {r.status === 'Paid' && r.payment_verified_by_name && (
+                                <div className="cust-sub text-emerald-700 dark:text-emerald-300 truncate max-w-[170px]" title={`Verified by ${r.payment_verified_by_name}${r.payment_verified_at ? ' on ' + r.payment_verified_at : ''}`}>
+                                  Verified: {r.payment_verified_by_name}
+                                </div>
+                              )}
                               {r.cancellation_reason && (
                                 <div className="cust-sub text-rose-600 dark:text-rose-400 truncate max-w-[160px]" title={r.cancellation_reason}>
                                   {r.cancellation_reason}
@@ -2919,15 +3154,41 @@ export const OneUpErpPage: React.FC = () => {
                             </td>
                             <td className="cust-right">
                               <div className="cust-row-actions">
-                                <button
-                                  type="button"
-                                  onClick={() => openInvoiceDetail(r.invoice_id)}
-                                  className="cust-icon-btn"
-                                  title={canConvert ? 'Edit Invoice' : 'View Invoice'}
-                                  aria-label={canConvert ? 'Edit' : 'View'}
-                                >
-                                  {canConvert ? <Pencil /> : <Eye />}
-                                </button>
+                                {canVerifyPaid && r.status === 'Unpaid' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVerifyPaidMethod(r.payment_method || 'Verified Paid');
+                                      setVerifyPaidNotes('');
+                                      setVerifyPaidModal({
+                                        open: true,
+                                        invoiceId: Number(r.invoice_id),
+                                        invoiceNo: String(r.invoice_no || ''),
+                                        totalAmount: Number(r.total_amount || 0),
+                                        balanceDue: Number(balDue || 0),
+                                      });
+                                    }}
+                                    className="cust-icon-btn cust-icon-btn--teal"
+                                    title="Verify Payment as Paid (Accounting/Admin)"
+                                    aria-label={`Verify ${r.invoice_no || ''} Paid`}
+                                  >
+                                    <CheckCircle2 />
+                                  </button>
+                                )}
+                                {(() => {
+                                  const canEditRow = canConvert && (canVerifyPaid || r.status !== 'Paid');
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => openInvoiceDetail(r.invoice_id)}
+                                      className="cust-icon-btn"
+                                      title={canEditRow ? 'Edit Invoice' : 'View Invoice'}
+                                      aria-label={canEditRow ? 'Edit' : 'View'}
+                                    >
+                                      {canEditRow ? <Pencil /> : <Eye />}
+                                    </button>
+                                  );
+                                })()}
                                 {Number(r.tracker_id || 0) > 0 && (
                                   <Link
                                     to={r.tracker_url || `/trackers?tab=all&q=${encodeURIComponent(r.invoice_no || '')}`}
@@ -2985,7 +3246,8 @@ export const OneUpErpPage: React.FC = () => {
 
         {/* VIEW: EDIT / VIEW INVOICE */}
         {view === 'edit_invoice' && (() => {
-          const invReadOnly = !canConvert;
+          const invPaymentLocked = !canVerifyPaid && invOriginalStatus === 'Paid';
+          const invReadOnly = !canConvert || invPaymentLocked;
           return (
             <section className="cust-card">
               <div className="cust-card-head">
@@ -2996,9 +3258,11 @@ export const OneUpErpPage: React.FC = () => {
                       {invReadOnly ? `Invoice ${invNo}` : `Edit Invoice ${invNo}`}
                     </h2>
                     <p className="cust-card-sub">
-                      {invReadOnly
-                        ? 'Verified invoice line items, billing terms & payment details (read-only)'
-                        : 'Update invoice dates, line items, discounts & billing status'}
+                      {invPaymentLocked
+                        ? 'Paid invoices are locked — only Accounting and Admin can modify or revert payment status'
+                        : invReadOnly
+                          ? 'Verified invoice line items, billing terms & payment details (read-only)'
+                          : 'Update invoice dates, line items, discounts & billing status'}
                     </p>
                   </div>
                   <span className="cust-no-chip">{invNo}</span>
@@ -3052,6 +3316,26 @@ export const OneUpErpPage: React.FC = () => {
                   </button>
                   {!invReadOnly && (
                     <>
+                      {canVerifyPaid && invId > 0 && invOriginalStatus === 'Unpaid' && (
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => {
+                            setVerifyPaidMethod(invDetailMeta.paymentMethod || 'Verified Paid');
+                            setVerifyPaidNotes('');
+                            setVerifyPaidModal({
+                              open: true,
+                              invoiceId: invId,
+                              invoiceNo: invNo,
+                              totalAmount: Number(invTotals.total || 0),
+                              balanceDue: Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied)),
+                            });
+                          }}
+                          className="cust-btn cust-btn--teal"
+                        >
+                          <CheckCircle2 /> Verify Paid
+                        </button>
+                      )}
                       {invId > 0 && invStatus === 'Unpaid' && Number(invDetailMeta.amountPaid || 0) <= 0.004 && Number(invDetailMeta.creditApplied || 0) <= 0.004 && (
                         <button
                           type="button"
@@ -3078,14 +3362,17 @@ export const OneUpErpPage: React.FC = () => {
               </div>
 
               <div className="cust-card-body erp-editor-stack">
-                {(invReadOnly || invVerifiedByName || invSourceSoCode || invDetailMeta.cancellationReason) && (
+                {(invReadOnly || invVerifiedByName || invPaymentVerifiedByName || invSourceSoCode || invDetailMeta.cancellationReason) && (
                   <div className="cust-info-banner">
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                     <div className="text-sm">
                       {invSourceSoCode && <span>Converted from Sales Order <strong>{invSourceSoCode}</strong>. </span>}
                       {invVerifiedByName && <span>Verified by {invVerifiedByName}{invVerifiedAt ? ` on ${invVerifiedAt}` : ''}. </span>}
+                      {invPaymentVerifiedByName && <span className="font-semibold text-emerald-700 dark:text-emerald-300">Payment verified Paid by {invPaymentVerifiedByName}{invPaymentVerifiedAt ? ` on ${invPaymentVerifiedAt}` : ''}. </span>}
                       {invDetailMeta.cancellationReason && <span className="text-rose-700 dark:text-rose-300 font-semibold">Cancellation Reason: {invDetailMeta.cancellationReason}. </span>}
-                      {invReadOnly && <span>Invoices are read-only for Sales Agents.</span>}
+                      {invPaymentLocked
+                        ? <span>Paid invoices can only be modified or reverted by Accounting or Admin.</span>
+                        : !canConvert && <span>Invoices are read-only for Sales Agents.</span>}
                     </div>
                   </div>
                 )}
@@ -3207,6 +3494,10 @@ export const OneUpErpPage: React.FC = () => {
                             value={invStatus}
                             onChange={(e) => {
                               const next = e.target.value;
+                              if (next === 'Paid' && !canVerifyPaid) {
+                                notify('Only Accounting and Admin can mark or verify an invoice as Paid.', 'warning');
+                                return;
+                              }
                               setInvStatus(next);
                               if (next === 'Draft') setInvIsVerified(false);
                             }}
@@ -3214,9 +3505,14 @@ export const OneUpErpPage: React.FC = () => {
                           >
                             <option value="Draft">Draft</option>
                             <option value="Unpaid">Unpaid</option>
-                            <option value="Paid">Paid</option>
+                            {(canVerifyPaid || invStatus === 'Paid') && (
+                              <option value="Paid" disabled={!canVerifyPaid}>Paid</option>
+                            )}
                             <option value="Cancelled">Cancelled</option>
                           </select>
+                          {!canVerifyPaid && !invReadOnly && (
+                            <div className="cust-sub mt-1">Only Accounting &amp; Admin can mark or verify Paid.</div>
+                          )}
                         </div>
                         <div>
                           <label className="cust-label">Verified for Agents</label>
@@ -4806,6 +5102,76 @@ export const OneUpErpPage: React.FC = () => {
               placeholder="e.g., Customer prefers to hold store credit for next month's order..."
               className="cust-input"
             />
+          </div>
+        </Modal>
+
+        {/* Verify Invoice Paid Modal (Accounting & Admin Only) */}
+        <Modal
+          open={verifyPaidModal.open}
+          onClose={() => !busyAction && setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
+          title={`Verify Invoice Paid — ${verifyPaidModal.invoiceNo}`}
+          subtitle="Confirm full payment verification as Accounting or Admin and sync Main Tracker"
+          icon={<CheckCircle2 />}
+          tone="teal"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={handleVerifyInvoicePaid}
+                className="cust-btn cust-btn--teal"
+              >
+                <CheckCircle2 />
+                <span>{busyAction ? 'Verifying...' : 'Confirm & Mark Paid'}</span>
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div className="cust-info-banner">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <div className="text-sm">
+                Total: <strong>{fmtMoney(verifyPaidModal.totalAmount)}</strong> • Balance Due: <strong>{fmtMoney(verifyPaidModal.balanceDue)}</strong>
+              </div>
+            </div>
+            <div>
+              <label className="cust-label" htmlFor="erp-verify-paid-method">Payment Method</label>
+              <select
+                id="erp-verify-paid-method"
+                value={verifyPaidMethod}
+                onChange={(e) => setVerifyPaidMethod(e.target.value)}
+                className="cust-select erp-select-full"
+              >
+                <option value="Verified Paid">Verified Paid</option>
+                <option value="ACH">ACH</option>
+                <option value="CREDIT CARD">CREDIT CARD</option>
+                <option value="CHEQUE">CHEQUE</option>
+                <option value="ACH CHEQUE">ACH CHEQUE</option>
+                <option value="COD">COD</option>
+                <option value="WEBSITE">WEBSITE</option>
+                <option value="PAYLINK">PAYLINK</option>
+              </select>
+            </div>
+            <div>
+              <label className="cust-label" htmlFor="erp-verify-paid-notes">Verification Notes (Optional)</label>
+              <textarea
+                id="erp-verify-paid-notes"
+                rows={2}
+                value={verifyPaidNotes}
+                onChange={(e) => setVerifyPaidNotes(e.target.value)}
+                placeholder="e.g., Cleared bank deposit / check # verified"
+                className="cust-input"
+              />
+            </div>
           </div>
         </Modal>
       </div>

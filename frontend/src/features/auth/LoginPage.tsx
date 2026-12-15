@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldCheck, ArrowLeft, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { authService } from '../../services';
 import { setCsrfToken } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
@@ -11,8 +12,13 @@ import './login.css';
 
 export const LoginPage: React.FC = () => {
   const { authenticated, expired, refreshSession } = useAuth();
+  const { settings } = useCompanySettings();
   const { notify } = useToast();
   const navigate = useNavigate();
+
+  const siteTitle = (settings.website_name || '').trim() || 'MDash & OneUp ERP';
+  const hasCustomLogo = Boolean(settings.has_custom_logo && settings.logo_url);
+  const customLogoSrc = settings.logo_url || '/pics/mgp-clear.png';
 
   const [mgpActive, setMgpActive] = useState(false);
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
@@ -129,15 +135,15 @@ export const LoginPage: React.FC = () => {
         <div className="lg-mobile-switch">
           <div className="flex items-center gap-2.5">
             <img
-              src={mgpActive ? '/pics/mgp-clearbg1.png' : '/pics/Acc-clear1.png'}
+              src={hasCustomLogo ? customLogoSrc : (mgpActive ? '/pics/mgp-clearbg1.png' : '/pics/Acc-clear1.png')}
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
               }}
-              alt="Portal Logo"
+              alt={siteTitle}
               className="w-8 h-8 object-contain rounded bg-white/90 p-0.5"
             />
             <span className="text-xs font-bold tracking-wide">
-              {mgpActive ? 'MGP Portal' : 'Accounting Portal'}
+              {mgpActive ? siteTitle : 'Accounting Portal'}
             </span>
           </div>
           <div className="lg-mobile-pills">
@@ -266,12 +272,12 @@ export const LoginPage: React.FC = () => {
           <div className="lg-toggle">
             <div className="lg-toggle-panel lg-toggle-left">
               <img
-                src="/pics/Acc-clear1.png"
+                src={hasCustomLogo ? customLogoSrc : '/pics/Acc-clear1.png'}
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
                 }}
-                alt="Accounting Logo"
-                className="lg-logo-acc"
+                alt={hasCustomLogo ? siteTitle : 'Accounting Logo'}
+                className={hasCustomLogo ? 'lg-logo-acc rounded-xl bg-white/95 p-2 shadow-md' : 'lg-logo-acc'}
               />
               <h2>Accounting Portal</h2>
               <p>Click here to return to the Accounting sign-in page.</p>
@@ -285,15 +291,15 @@ export const LoginPage: React.FC = () => {
             </div>
             <div className="lg-toggle-panel lg-toggle-right">
               <img
-                src="/pics/mgp-clearbg1.png"
+                src={hasCustomLogo ? customLogoSrc : '/pics/mgp-clearbg1.png'}
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
                 }}
-                alt="MGP Logo"
-                className="lg-logo-mgp"
+                alt={siteTitle}
+                className={hasCustomLogo ? 'lg-logo-mgp rounded-xl bg-white/90 p-1.5 shadow-sm' : 'lg-logo-mgp'}
               />
-              <h2>MGP Portal</h2>
-              <p>Click here to access the MGP sign-in page.</p>
+              <h2>{siteTitle}</h2>
+              <p>Click here to access the portal sign-in page.</p>
               <button
                 type="button"
                 className="lg-ghost-btn"
@@ -387,7 +393,7 @@ export const LoginPage: React.FC = () => {
         }
       >
         <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          For security compliance, account password resets are managed by your MDash System Administrator.
+          For security compliance, account password resets are managed by your {siteTitle} System Administrator.
           Please contact your Admin to reset your password under <strong>Manage Users</strong>.
         </p>
       </Modal>

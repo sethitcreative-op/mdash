@@ -7,8 +7,118 @@ namespace Mdash\Services;
  */
 class PdfGeneratorService
 {
-    public static function buildSimpleDocumentPdf(string $title, array $metaLines, array $columns, array $rows, array $totals): string
+    public static function buildSimpleDocumentPdf(string $title, array $metaLines, array $columns, array $rows, array $totals, ?array $company = null): string
     {
+        if ($company !== null) {
+            try {
+                $pdf = self::createMgpLetterPdf();
+                $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
+                $M = 14.0;
+                $W = 215.9 - (2 * $M);
+                $pdf->SetMargins($M, 14.0, $M);
+                $pdf->SetAutoPageBreak(false);
+                $pdf->SetTitle($safe($title));
+                $pdf->AddPage();
+
+                $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+                $logoPath = !empty($company['logo_path']) && is_file((string)$company['logo_path'])
+                    ? (string)$company['logo_path']
+                    : null;
+                $logoDims = self::drawCompanyLogo($pdf, $logoPath, $M, 12.0, 34.0, 22.0, 'Helvetica', $companyName);
+
+                $textX = $logoDims['w'] > 0 ? ($M + $logoDims['w'] + 5.0) : $M;
+                $textW = $logoDims['w'] > 0 ? max(60.0, $W - $logoDims['w'] - 5.0) : $W;
+                $cy = 12.5;
+                $pdf->SetTextColor(15, 23, 42);
+                $cy = self::drawWrappedLines($pdf, $textX, $cy, $textW, $companyName, 11.5, 5.0, true, 'Helvetica');
+                $addrLine = CompanySettingsService::formatSingleLineAddress($company);
+                if ($addrLine !== '') {
+                    $pdf->SetTextColor(71, 85, 105);
+                    $cy = self::drawWrappedLines($pdf, $textX, $cy, $textW, $addrLine, 8.5, 4.0, false, 'Helvetica');
+                }
+                $contactLine = CompanySettingsService::formatContactLine($company, true);
+                if ($contactLine !== '') {
+                    $pdf->SetTextColor(71, 85, 105);
+                    $cy = self::drawWrappedLines($pdf, $textX, $cy, $textW, $contactLine, 8.5, 4.0, false, 'Helvetica');
+                }
+
+                $y = max(12.0 + $logoDims['h'] + 4.0, $cy + 3.0);
+                $pdf->SetDrawColor(203, 213, 225);
+                $pdf->Line($M, $y, $M + $W, $y);
+                $y += 4.0;
+
+                $pdf->SetTextColor(15, 23, 42);
+                $y = self::drawWrappedLines($pdf, $M, $y, $W, $title, 13.0, 5.8, true, 'Helvetica') + 2.0;
+
+                $pdf->SetTextColor(51, 65, 85);
+                foreach ($metaLines as $m) {
+                    $y = self::drawWrappedLines($pdf, $M, $y, $W, (string)$m, 9.0, 4.3, false, 'Helvetica');
+                }
+                $y += 4.0;
+
+                if (!empty($columns)) {
+                    $colCount = count($columns);
+                    $colW = $W / max(1, $colCount);
+                    $drawHeader = static function () use ($pdf, $M, $W, $columns, $colCount, $colW, $safe): void {
+                        $top = $pdf->GetY();
+                        $pdf->SetFillColor(241, 245, 249);
+                        $pdf->SetDrawColor(148, 163, 184);
+                        $pdf->SetTextColor(15, 23, 42);
+                        $pdf->SetFont('Helvetica', 'B', 8.5);
+                        $pdf->Rect($M, $top, $W, 7.0, 'DF');
+                        foreach ($columns as $idx => $colLabel) {
+                            $pdf->SetXY($M + ($idx * $colW) + 2.0, $top + 1.5);
+                            $align = ($idx >= max(2, $colCount - 3) && $colCount >= 3) ? 'R' : 'L';
+                            $pdf->Cell($colW - 4.0, 4.0, $safe((string)$colLabel), 0, 0, $align);
+                        }
+                        $pdf->SetY($top + 7.0);
+                    };
+
+                    $pdf->SetY($y);
+                    $drawHeader();
+
+                    foreach ($rows as $rIdx => $row) {
+                        if ($pdf->GetY() + 6.5 > 266.0) {
+                            $pdf->AddPage();
+                            $pdf->SetY(16.0);
+                            $drawHeader();
+                        }
+                        $top = $pdf->GetY();
+                        if ($rIdx % 2 === 1) {
+                            $pdf->SetFillColor(248, 250, 252);
+                            $pdf->Rect($M, $top, $W, 6.2, 'F');
+                        }
+                        $pdf->SetDrawColor(226, 232, 240);
+                        $pdf->Line($M, $top + 6.2, $M + $W, $top + 6.2);
+                        $pdf->SetFont('Helvetica', '', 8.3);
+                        $pdf->SetTextColor(30, 41, 59);
+                        $cells = array_values($row);
+                        foreach ($columns as $idx => $_col) {
+                            $val = (string)($cells[$idx] ?? '');
+                            $pdf->SetXY($M + ($idx * $colW) + 2.0, $top + 1.2);
+                            $align = ($idx >= max(2, $colCount - 3) && $colCount >= 3) ? 'R' : 'L';
+                            $pdf->Cell($colW - 4.0, 3.8, $safe($val), 0, 0, $align);
+                        }
+                        $pdf->SetY($top + 6.2);
+                    }
+                    $y = $pdf->GetY() + 5.0;
+                }
+
+                if ($y + (count($totals) * 5.0) > 268.0) {
+                    $pdf->AddPage();
+                    $y = 16.0;
+                }
+                $pdf->SetTextColor(15, 23, 42);
+                foreach ($totals as $t) {
+                    $y = self::drawWrappedLines($pdf, $M, $y, $W, (string)$t, 9.5, 4.8, true, 'Helvetica');
+                }
+
+                return (string)$pdf->Output('S');
+            } catch (\Throwable $e) {
+                error_log('Branded simple PDF fallback triggered: ' . $e->getMessage());
+            }
+        }
+
         $lines = [];
         $lines[] = ['text' => $title, 'size' => 16, 'bold' => true];
         $lines[] = ['text' => str_repeat('-', 86), 'size' => 9, 'bold' => false];
@@ -205,6 +315,57 @@ class PdfGeneratorService
     }
 
     /**
+     * Draw an uploaded company logo proportionally inside ($boxW x $boxH), falling back to the
+     * vector MGP mark when no custom logo is uploaded and the company name is default MGP.
+     *
+     * @return array{w: float, h: float}
+     */
+    public static function drawCompanyLogo(
+        \FPDF $pdf,
+        ?string $logoPath,
+        float $x,
+        float $y,
+        float $boxW,
+        float $boxH,
+        string $fontName = 'Helvetica',
+        string $companyName = ''
+    ): array {
+        if ($logoPath !== null && $logoPath !== '' && is_file($logoPath)) {
+            $imgInfo = @getimagesize($logoPath);
+            if (is_array($imgInfo) && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
+                $iw = (float)$imgInfo[0];
+                $ih = (float)$imgInfo[1];
+                $scale = min($boxW / $iw, $boxH / $ih);
+                $drawW = max(4.0, round($iw * $scale, 2));
+                $drawH = max(4.0, round($ih * $scale, 2));
+                $ext = strtolower(pathinfo($logoPath, PATHINFO_EXTENSION));
+                $typeMap = ['jpg' => 'JPEG', 'jpeg' => 'JPEG', 'png' => 'PNG', 'gif' => 'GIF'];
+                $fpdfType = $typeMap[$ext] ?? '';
+                try {
+                    $pdf->Image($logoPath, $x, $y, $drawW, $drawH, $fpdfType);
+                    return ['w' => $drawW, 'h' => $drawH];
+                } catch (\Throwable $e) {
+                    error_log('PdfGeneratorService::drawCompanyLogo failed for ' . $logoPath . ': ' . $e->getMessage());
+                }
+            }
+        }
+
+        $cleanName = trim($companyName);
+        if (
+            $cleanName === '' ||
+            stripos($cleanName, 'medical general') !== false ||
+            preg_match('/\bmgp\b/i', $cleanName) === 1
+        ) {
+            if (method_exists($pdf, 'drawMgpVectorLogo')) {
+                $pdf->drawMgpVectorLogo($x, $y, $boxW, $boxH, $fontName);
+                return ['w' => $boxW, 'h' => $boxH];
+            }
+        }
+
+        return ['w' => 0.0, 'h' => 0.0];
+    }
+
+    /**
      * Branded letter-format document PDF matching the on-screen ErpDocPreview layout.
      * Used for all papered ERP transactions (Quote, Sales Order, Purchase Order, Invoice).
      *
@@ -282,8 +443,13 @@ class PdfGeneratorService
         $pdf->AddPage();
 
         // ---------- Header: logo block (left) + document meta (right) ----------
+        $logoPath = !empty($custom['logoPath']) && is_file((string)$custom['logoPath'])
+            ? (string)$custom['logoPath']
+            : null;
         $logoTop = 12.0;
-        $pdf->drawMgpVectorLogo($M, $logoTop, $logoW, $logoH, $baseFont);
+        $logoDims = self::drawCompanyLogo($pdf, $logoPath, $M, $logoTop, $logoW, $logoH, $baseFont, $companyName);
+        $drawnLogoW = $logoDims['w'];
+        $drawnLogoH = $logoDims['h'];
 
         $pdf->SetTextColor($fontRgb[0], $fontRgb[1], $fontRgb[2]);
         $pdf->SetXY($M, 13.0);
@@ -314,13 +480,13 @@ class PdfGeneratorService
 
         // ---------- Company block (Above = below logo, Left = beside logo) ----------
         if ($logoPlacement === 'Left') {
-            $compX = $M + $logoW + 5.0;
-            $compW = max(55.0, $W - $logoW - 58.0);
+            $compX = $drawnLogoW > 0 ? ($M + $drawnLogoW + 5.0) : $M;
+            $compW = max(55.0, $W - ($drawnLogoW > 0 ? $drawnLogoW : 0.0) - 58.0);
             $cyBlock = 13.0;
         } else {
             $compX = $M;
             $compW = $W;
-            $cyBlock = max(44.0, $logoTop + $logoH + 3.0);
+            $cyBlock = $drawnLogoH > 0 ? max(28.0, $logoTop + $drawnLogoH + 3.0) : 13.0;
         }
 
         $pdf->SetTextColor($fontRgb[0], $fontRgb[1], $fontRgb[2]);
@@ -340,7 +506,7 @@ class PdfGeneratorService
                 $cyBlock = self::drawWrappedLines($pdf, $compX, $cyBlock, $compW, $cleanLine, $fs(9.0), 4.2, false, $baseFont);
             }
         }
-        $y = max($rightY + 2.0, $logoTop + $logoH + 4.0, $cyBlock + 2.0);
+        $y = max($rightY + 2.0, $drawnLogoH > 0 ? ($logoTop + $drawnLogoH + 4.0) : 16.0, $cyBlock + 2.0);
 
         $stampText = ($showPaidStamp && !empty($doc['isPaid']))
             ? trim((string)($doc['stampText'] ?? 'PAID'))
@@ -750,8 +916,22 @@ class PdfGeneratorService
         $pdf->SetTitle($safe('CC Charge Receipt - ' . ($data['inv_number'] ?? 'Manual Auth')));
         $pdf->AddPage();
 
+        $company = is_array($data['company'] ?? null) ? $data['company'] : [];
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+        $companySingleAddr = !empty($company)
+            ? CompanySettingsService::formatSingleLineAddress($company)
+            : '7211 Austin Street, Forest Hills, NY 11375';
+        $companyContact = !empty($company)
+            ? CompanySettingsService::formatContactLine($company, false)
+            : 'Phone: (888) 803-6975  |  www.mgpwholesale.com';
+        $companySubline = implode('  |  ', array_filter([$companySingleAddr, $companyContact], static fn($v) => $v !== ''));
+        $companyPhone = trim((string)($company['phone'] ?? '')) ?: '(888) 803-6975';
+        $logoPath = !empty($company['logo_path']) && is_file((string)$company['logo_path'])
+            ? (string)$company['logo_path']
+            : null;
+
         // Header
-        $pdf->drawMgpVectorLogo($M, 12.0, 36.0, 27.0, 'Helvetica');
+        $logoDims = self::drawCompanyLogo($pdf, $logoPath, $M, 12.0, 36.0, 27.0, 'Helvetica', $companyName);
         $pdf->SetXY($M, 13.0);
         $pdf->SetFont('Helvetica', 'B', 15.0);
         $pdf->SetTextColor(17, 24, 39);
@@ -767,15 +947,17 @@ class PdfGeneratorService
         $pdf->SetXY($M, 31.5);
         $pdf->Cell($W, 4.5, 'Status: ' . $safe(strtoupper((string)($data['status'] ?? 'PAID'))), 0, 0, 'R');
 
-        $y = 43.0;
+        $y = $logoDims['h'] > 0 ? max(40.0, 12.0 + $logoDims['h'] + 4.0) : 40.0;
         $pdf->SetFont('Helvetica', 'B', 10.5);
         $pdf->SetTextColor(17, 24, 39);
         $pdf->SetXY($M, $y);
-        $pdf->Cell($W, 5.0, 'Medical General Products, LLC', 0, 1, 'L');
-        $pdf->SetFont('Helvetica', '', 8.8);
-        $pdf->SetTextColor(75, 85, 99);
-        $pdf->SetX($M);
-        $pdf->Cell($W, 4.2, '7211 Austin Street, Forest Hills, NY 11375  |  Phone: (888) 803-6975  |  www.mgpwholesale.com', 0, 1, 'L');
+        $pdf->Cell($W, 5.0, $safe($companyName), 0, 1, 'L');
+        if ($companySubline !== '') {
+            $pdf->SetFont('Helvetica', '', 8.8);
+            $pdf->SetTextColor(75, 85, 99);
+            $pdf->SetX($M);
+            $pdf->Cell($W, 4.2, $safe($companySubline), 0, 1, 'L');
+        }
 
         $y = $pdf->GetY() + 5.0;
 
@@ -858,7 +1040,8 @@ class PdfGeneratorService
         $pdf->SetXY($M, $footY + 3.5);
         $pdf->SetFont('Helvetica', '', 8.2);
         $pdf->SetTextColor(100, 116, 139);
-        $pdf->MultiCell($W, 4.0, $safe("Thank you for your business!\nFor billing inquiries, contact Medical General Products, LLC at (888) 803-6975."), 0, 'C');
+        $inquirySuffix = $companyPhone !== '' ? " at {$companyPhone}" : '';
+        $pdf->MultiCell($W, 4.0, $safe("Thank you for your business!\nFor billing inquiries, contact {$companyName}{$inquirySuffix}."), 0, 'C');
 
         return (string)$pdf->Output('S');
     }
@@ -878,8 +1061,21 @@ class PdfGeneratorService
         $pdf->SetTitle($safe('CC / ACH Authorization Form - ' . ($data['customer_name'] ?? 'Customer')));
         $pdf->AddPage();
 
+        $company = is_array($data['company'] ?? null) ? $data['company'] : [];
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+        $companySingleAddr = !empty($company)
+            ? CompanySettingsService::formatSingleLineAddress($company)
+            : '7211 Austin Street, Forest Hills, NY 11375';
+        $companyContact = !empty($company)
+            ? CompanySettingsService::formatContactLine($company, true)
+            : 'Phone: (888) 803-6975  |  Fax: (917) 512-6124  |  www.mgpwholesale.com';
+        $companyHeaderLine = implode('  |  ', array_filter([$companyName, $companySingleAddr], static fn($v) => $v !== ''));
+        $logoPath = !empty($company['logo_path']) && is_file((string)$company['logo_path'])
+            ? (string)$company['logo_path']
+            : null;
+
         // Header
-        $pdf->drawMgpVectorLogo($M, 12.0, 34.0, 25.0, 'Helvetica');
+        $logoDims = self::drawCompanyLogo($pdf, $logoPath, $M, 12.0, 34.0, 25.0, 'Helvetica', $companyName);
         $pdf->SetXY($M, 13.0);
         $pdf->SetFont('Helvetica', 'B', 14.5);
         $pdf->SetTextColor(17, 24, 39);
@@ -887,14 +1083,14 @@ class PdfGeneratorService
         $pdf->SetXY($M, 20.0);
         $pdf->SetFont('Helvetica', '', 9.0);
         $pdf->SetTextColor(75, 85, 99);
-        $pdf->Cell($W, 4.5, 'Medical General Products, LLC  |  7211 Austin Street, Forest Hills, NY 11375', 0, 0, 'R');
+        $pdf->Cell($W, 4.5, $safe($companyHeaderLine), 0, 0, 'R');
         $pdf->SetXY($M, 25.0);
-        $pdf->Cell($W, 4.5, 'Phone: (888) 803-6975  |  Fax: (917) 512-6124  |  www.mgpwholesale.com', 0, 0, 'R');
+        $pdf->Cell($W, 4.5, $safe($companyContact), 0, 0, 'R');
         $pdf->SetXY($M, 30.0);
         $pdf->SetFont('Helvetica', 'B', 9.0);
         $pdf->Cell($W, 4.5, 'Generated: ' . $safe(date('Y-m-d')), 0, 0, 'R');
 
-        $y = 42.0;
+        $y = $logoDims['h'] > 0 ? max(42.0, 12.0 + $logoDims['h'] + 5.0) : 42.0;
 
         // Pharmacy details
         $y = self::drawKvSection($pdf, $M, $y, $W, 'PHARMACY / CUSTOMER INFORMATION', [
@@ -953,7 +1149,7 @@ class PdfGeneratorService
         $pdf->MultiCell(
             $W - 6.0,
             3.6,
-            $safe('I hereby authorize Medical General Products, LLC to charge the credit card or debit the bank account listed above for purchases and open invoices in accordance with the agreed payment terms.'),
+            $safe("I hereby authorize {$companyName} to charge the credit card or debit the bank account listed above for purchases and open invoices in accordance with the agreed payment terms."),
             0,
             'L'
         );

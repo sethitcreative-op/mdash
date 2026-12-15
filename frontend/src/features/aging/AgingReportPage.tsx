@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { agingService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { AppHeaderSlot } from '../../components';
 import { Modal } from '../../components/Modal';
@@ -88,6 +89,10 @@ function getRowStatus(r: any): string {
 
 export const AgingReportPage: React.FC = () => {
   const { notify } = useToast();
+  const { settings: siteCompany } = useCompanySettings();
+  const companyNameDisplay = (siteCompany.company_name || 'Medical General Products, LLC').trim();
+  const agingTitlePrefix = /medical general/i.test(companyNameDisplay) ? 'MGP' : companyNameDisplay;
+  const agingSummaryHeader = companyNameDisplay.toUpperCase();
   const [month, setMonth] = useState(currentMonthYm());
   const [search, setSearch] = useState('');
   const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
@@ -509,7 +514,7 @@ export const AgingReportPage: React.FC = () => {
         <header className="ar-header">
           <div className="ar-header__titles">
             <div className="ar-kicker cust-allow-upper">AGING REPORT</div>
-            <h1 className="ar-title">MGP — Accounts Receivable / Aging</h1>
+            <h1 className="ar-title">{agingTitlePrefix} — Accounts Receivable / Aging</h1>
             <div className="ar-month-heading">
               <span className="cust-count-pill">{report?.month_label || month}</span>
             </div>
@@ -596,11 +601,11 @@ export const AgingReportPage: React.FC = () => {
             </div>
 
             <div className="ar-summary-table-wrap">
-              <table className="ar-summary-table" aria-label="Medical General Products AR Summary">
+              <table className="ar-summary-table" aria-label={`${companyNameDisplay} AR Summary`}>
                 <thead>
                   <tr className="ar-sum-header">
                     <th colSpan={3} className="cust-allow-upper">
-                      MEDICAL GENERAL PRODUCTS
+                      {agingSummaryHeader}
                     </th>
                   </tr>
                   <tr className="ar-sum-subhead">

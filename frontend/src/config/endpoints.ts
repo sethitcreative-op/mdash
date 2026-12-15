@@ -59,4 +59,8 @@ export const API_ENDPOINTS = {
     commandSearch: '/table_settings/erp_command_search.php',
     pdf: '/table_settings/erp_so_pdf.php',
   },
+  companySettings: {
+    base: '/api/company_settings',
+    logo: '/api/company_settings?action=logo',
+  },
 } as const;
