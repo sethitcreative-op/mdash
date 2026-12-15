@@ -68,6 +68,24 @@ class AdminOpsController extends BaseController
                     RoleGuard::requireRole(['ADMIN'], true);
                     self::jsonSuccess(AdminOpsService::listUsers($conn));
 
+                case 'request_vault_code_otp':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::requirePost();
+                    verify_csrf_token();
+                    $empId = (int)($input['emp_id'] ?? 0);
+                    $res = AdminOpsService::requestVaultCodeOtp($conn, $empId);
+                    self::jsonSuccess($res, 'OTP sent to registered email.');
+
+                case 'change_vault_code':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::requirePost();
+                    verify_csrf_token();
+                    $empId = (int)($input['emp_id'] ?? 0);
+                    $otp = (string)($input['otp_code'] ?? '');
+                    $newCode = (string)($input['new_code'] ?? '');
+                    $res = AdminOpsService::changeVaultCodeWithOtp($conn, $empId, $otp, $newCode);
+                    self::jsonSuccess($res, 'Vault code updated successfully.');
+
                 default:
                     self::jsonError('Unsupported admin_ops action.', 400);
             }

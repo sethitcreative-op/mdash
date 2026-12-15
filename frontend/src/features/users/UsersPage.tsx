@@ -6,6 +6,8 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Lock,
+  Mail,
   RefreshCw,
   RotateCcw,
   Search,
@@ -121,6 +123,15 @@ export const UsersPage: React.FC = () => {
   const [unblockTarget, setUnblockTarget] = useState<any | null>(null);
   const [unblockBusy, setUnblockBusy] = useState(false);
 
+  const [vaultTarget, setVaultTarget] = useState<any | null>(null);
+  const [vaultOtpSentTo, setVaultOtpSentTo] = useState('');
+  const [vaultOtpSending, setVaultOtpSending] = useState(false);
+  const [vaultOtpCode, setVaultOtpCode] = useState('');
+  const [vaultNewCode, setVaultNewCode] = useState('');
+  const [vaultConfirmCode, setVaultConfirmCode] = useState('');
+  const [showVaultCode, setShowVaultCode] = useState(false);
+  const [vaultBusy, setVaultBusy] = useState(false);
+
   const loadUsers = useCallback(async () => {
     setLoading(true);
     try {
@@ -170,6 +181,76 @@ export const UsersPage: React.FC = () => {
     setResetPassword('');
     setResetConfirm('');
     setShowResetPw(false);
+  };
+
+  const openVaultModal = (u: any) => {
+    setVaultTarget(u);
+    setVaultOtpSentTo('');
+    setVaultOtpSending(false);
+    setVaultOtpCode('');
+    setVaultNewCode('');
+    setVaultConfirmCode('');
+    setShowVaultCode(false);
+    setVaultBusy(false);
+  };
+
+  const handleSendVaultOtp = async () => {
+    if (!vaultTarget) return;
+    setVaultOtpSending(true);
+    try {
+      const res = await adminOpsService.requestVaultCodeOtp(Number(vaultTarget.emp_id));
+      if (res?.success) {
+        const sentEmail = res.data?.email || String(vaultTarget.email || '');
+        setVaultOtpSentTo(sentEmail);
+        notify(res.message || `OTP sent to ${sentEmail}.`, 'success');
+      } else {
+        notify(res?.message || 'Unable to send OTP.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Failed to send OTP.', 'error');
+    } finally {
+      setVaultOtpSending(false);
+    }
+  };
+
+  const handleChangeVaultCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultTarget) return;
+
+    const cleanOtp = vaultOtpCode.trim();
+    const cleanNew = vaultNewCode.trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      notify('Please enter a valid 6-digit OTP code.', 'warning');
+      return;
+    }
+    if (cleanNew.length < 4 || cleanNew.length > 32) {
+      notify('Vault code must be 4 to 32 characters.', 'warning');
+      return;
+    }
+    if (cleanNew !== vaultConfirmCode.trim()) {
+      notify('Vault codes do not match.', 'warning');
+      return;
+    }
+
+    setVaultBusy(true);
+    try {
+      const res = await adminOpsService.changeVaultCodeWithOtp(
+        Number(vaultTarget.emp_id),
+        cleanOtp,
+        cleanNew,
+      );
+      if (res?.success) {
+        notify(res.message || 'Vault code updated successfully.', 'success');
+        setVaultTarget(null);
+        loadUsers();
+      } else {
+        notify(res?.message || 'Unable to update vault code.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Vault code update failed.', 'error');
+    } finally {
+      setVaultBusy(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -671,6 +752,17 @@ export const UsersPage: React.FC = () => {
                             >
                               <KeyRound />
                             </button>
+                            {(u.emp_type === 'ADMIN' || u.emp_type === 'ACCOUNTING') && (
+                              <button
+                                type="button"
+                                onClick={() => openVaultModal(u)}
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title="Change vault code (OTP)"
+                                aria-label={`Change vault code for ${u.emp_name}`}
+                              >
+                                <Lock />
+                              </button>
+                            )}
                             {isBlocked && (
                               <button
                                 type="button"
@@ -889,48 +981,76 @@ export const UsersPage: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <div className="usr-pwd-wrap">
-                    <input
-                      id="usr-pay-code"
-                      type={showPaySecCode ? 'text' : 'password'}
-                      value={paySecCode}
-                      onChange={(e) => {
-                        setPaySecCode(e.target.value);
-                        if (e.target.value) setClearPaySecCode(false);
-                      }}
-                      placeholder={
-                        empId > 0
-                          ? 'Leave blank to keep existing payment code'
-                          : '4–32 characters (or user can set on first entry)'
-                      }
-                      maxLength={32}
-                      disabled={clearPaySecCode}
-                      className="cust-input usr-pwd-input"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPaySecCode((s) => !s)}
-                      className="usr-pwd-toggle"
-                      aria-label={showPaySecCode ? 'Hide payment security code' : 'Show payment security code'}
-                    >
-                      {showPaySecCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  <div className="usr-helper-text">
-                    Personal vault gate code required for Admin &amp; Accounting users to enter the Payment Module (4–32 chars).
-                  </div>
-                  {empId > 0 && editingHasPayCode && (
-                    <label className="mt-2 inline-flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={clearPaySecCode}
-                        onChange={(e) => {
-                          setClearPaySecCode(e.target.checked);
-                          if (e.target.checked) setPaySecCode('');
-                        }}
-                      />
-                      Clear existing payment security code (forces user to set a new code)
-                    </label>
+
+                  {empId > 0 ? (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2.5">
+                        <div className="text-xs text-slate-600 dark:text-slate-300">
+                          Changing a user&rsquo;s Payment Vault Code requires OTP verification sent to their registered email.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetUser = users.find((x) => Number(x.emp_id) === empId);
+                            setModalOpen(false);
+                            if (targetUser) {
+                              openVaultModal(targetUser);
+                            } else {
+                              openVaultModal({
+                                emp_id: empId,
+                                emp_name: empName,
+                                emp_user: empUser,
+                                email,
+                                emp_type: empType,
+                                has_payment_code: editingHasPayCode ? 1 : 0,
+                              });
+                            }
+                          }}
+                          className="cust-btn cust-btn--secondary !py-1.5 !px-3 !text-xs"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Change Vault Code (OTP)</span>
+                        </button>
+                      </div>
+                      {editingHasPayCode && (
+                        <label className="inline-flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={clearPaySecCode}
+                            onChange={(e) => {
+                              setClearPaySecCode(e.target.checked);
+                              if (e.target.checked) setPaySecCode('');
+                            }}
+                          />
+                          Clear existing payment security code (forces user to set a new code)
+                        </label>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="usr-pw-wrap">
+                        <input
+                          id="usr-pay-code"
+                          type={showPaySecCode ? 'text' : 'password'}
+                          value={paySecCode}
+                          onChange={(e) => setPaySecCode(e.target.value)}
+                          placeholder="4–32 characters (or user can set on first entry)"
+                          maxLength={32}
+                          className="cust-input"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPaySecCode((s) => !s)}
+                          className="usr-pw-eye"
+                          aria-label={showPaySecCode ? 'Hide payment security code' : 'Show payment security code'}
+                        >
+                          {showPaySecCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <div className="usr-helper-text">
+                        Personal vault gate code required for Admin &amp; Accounting users to enter the Payment Module (4–32 chars).
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -1100,6 +1220,148 @@ export const UsersPage: React.FC = () => {
                 </div>
               </div>
             </div>
+          )}
+        </Modal>
+
+        <Modal
+          open={Boolean(vaultTarget)}
+          onClose={() => {
+            if (!vaultBusy && !vaultOtpSending) setVaultTarget(null);
+          }}
+          title="Change Payment Vault Code"
+          subtitle={
+            vaultTarget ? `${vaultTarget.emp_name} (@${vaultTarget.emp_user})` : undefined
+          }
+          size="sm"
+          icon={<Lock />}
+          tone="teal"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={vaultBusy || vaultOtpSending}
+                onClick={() => setVaultTarget(null)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="usrVaultCodeForm"
+                disabled={vaultBusy || vaultOtpSending || !vaultOtpSentTo}
+                className="cust-btn cust-btn--teal"
+              >
+                <Lock />
+                <span>{vaultBusy ? 'Updating...' : 'Verify OTP & Update Code'}</span>
+              </button>
+            </>
+          }
+        >
+          {vaultTarget && (
+            <form id="usrVaultCodeForm" onSubmit={handleChangeVaultCode} className="space-y-4">
+              <div className="cust-modal-panel">
+                <div className="cust-modal-section-label">Step 1: Email OTP Verification</div>
+                <div className="space-y-2.5">
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    To change the Payment Vault Code, send a 6-digit verification OTP to the
+                    user&rsquo;s registered email:
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/50 px-3 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Mail className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                      <span className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                        {vaultTarget.email || 'No registered email'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={vaultOtpSending || vaultBusy || !vaultTarget.email}
+                      onClick={handleSendVaultOtp}
+                      className="cust-btn cust-btn--secondary !py-1.5 !px-3 !text-xs shrink-0"
+                    >
+                      {vaultOtpSending
+                        ? 'Sending...'
+                        : vaultOtpSentTo
+                          ? 'Resend OTP'
+                          : 'Send OTP'}
+                    </button>
+                  </div>
+                  {vaultOtpSentTo && (
+                    <div className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg px-3 py-2">
+                      OTP sent to <strong>{vaultOtpSentTo}</strong>. Valid for 10 minutes.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="cust-modal-panel">
+                <div className="cust-modal-section-label">Step 2: Enter OTP &amp; New Vault Code</div>
+                <div className="space-y-3">
+                  <div>
+                    <label htmlFor="usrVaultOtpInput" className="cust-label">
+                      6-Digit Email OTP <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="usrVaultOtpInput"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      required
+                      disabled={!vaultOtpSentTo}
+                      value={vaultOtpCode}
+                      onChange={(e) => setVaultOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Enter 6-digit OTP"
+                      className="cust-input cust-mono tracking-widest"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="usrVaultNewCodeInput" className="cust-label">
+                      New Vault Code <span className="cust-req">*</span>
+                    </label>
+                    <div className="usr-pw-wrap">
+                      <input
+                        id="usrVaultNewCodeInput"
+                        type={showVaultCode ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        maxLength={32}
+                        disabled={!vaultOtpSentTo}
+                        value={vaultNewCode}
+                        onChange={(e) => setVaultNewCode(e.target.value)}
+                        placeholder="4 to 32 characters"
+                        className="cust-input"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowVaultCode((prev) => !prev)}
+                        className="usr-pw-eye"
+                        aria-label={showVaultCode ? 'Hide vault code' : 'Show vault code'}
+                      >
+                        {showVaultCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="usrVaultConfirmInput" className="cust-label">
+                      Confirm New Vault Code <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="usrVaultConfirmInput"
+                      type={showVaultCode ? 'text' : 'password'}
+                      required
+                      minLength={4}
+                      maxLength={32}
+                      disabled={!vaultOtpSentTo}
+                      value={vaultConfirmCode}
+                      onChange={(e) => setVaultConfirmCode(e.target.value)}
+                      placeholder="Re-enter new vault code"
+                      className="cust-input"
+                    />
+                  </div>
+                </div>
+              </div>
+            </form>
           )}
         </Modal>
       </div>
