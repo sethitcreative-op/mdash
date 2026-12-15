@@ -26,10 +26,47 @@ export const agingService = {
       reason,
     }),
 
-  resolveReview: (trackerId: number, payload: { customer_id?: number; account_name: string; inv_no: string; date: string; total_amount: number }) =>
+  resolveReview: (
+    trackerId: number,
+    payload: {
+      customer_id?: number;
+      account_name: string;
+      inv_no: string;
+      date: string;
+      total_amount: number;
+      payment_status?: string;
+      notes?: string;
+    }
+  ) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
       action: 'resolve_review',
       mgptracker_id: trackerId,
+      ...payload,
+    }),
+
+  dismissReview: (trackerId: number, mode: 'cancel' | 'delete', reason = '') =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'dismiss_review',
+      mgptracker_id: trackerId,
+      mode,
+      reason,
+    }),
+
+  updateUnappliedPayment: (
+    procTrackerId: number,
+    payload: {
+      customer_id?: number;
+      pharmacy_name: string;
+      inv_number: string;
+      date: string;
+      processed_amount: number;
+      status: string;
+      notes?: string;
+    }
+  ) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'update_unapplied_payment',
+      proc_trackerid: procTrackerId,
       ...payload,
     }),
 
@@ -41,6 +78,18 @@ export const agingService = {
       terms_days: termsDays,
       reason,
     }),
+
+  bulkUpdateCustomerTerms: (customerIds: number[], termsLabel: string, termsDays: number, reason: string) =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'bulk_update_customer_terms',
+      customer_ids: customerIds.join(','),
+      terms_label: termsLabel,
+      terms_days: termsDays,
+      reason,
+    }),
+
+  invoiceFileUrl: (file: string, mode: 'preview' | 'download' = 'preview') =>
+    `${API_ENDPOINTS.aging.base}?action=invoice_file&file=${encodeURIComponent(file)}&mode=${mode}`,
 
   updateAsOfDate: (month: string, asOfDate: string, defaultAsOfDay?: number) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {

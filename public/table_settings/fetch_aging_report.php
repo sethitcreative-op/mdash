@@ -477,6 +477,10 @@ try {
         $dateStr     = trim((string)($_POST['date'] ?? ''));
         $amountRaw   = str_replace([',', '$', ' '], '', trim((string)($_POST['total_amount'] ?? '')));
         $amount      = is_numeric($amountRaw) ? round((float)$amountRaw, 2) : 0.0;
+        $hasNotesArg = array_key_exists('notes', $_POST);
+        $notesInput  = $hasNotesArg ? mb_substr(trim((string)($_POST['notes'] ?? '')), 0, 255) : null;
+        $hasStatusArg = array_key_exists('payment_status', $_POST);
+        $statusInput = $hasStatusArg ? mb_substr(strtoupper(trim((string)($_POST['payment_status'] ?? ''))), 0, 255) : null;
 
         if ($trackerId <= 0) {
             http_response_code(400);
@@ -510,8 +514,8 @@ try {
 
         $hasTermsColsOrig = agingTrackerHasTermsColumns($conn);
         $origCols = $hasTermsColsOrig
-            ? 'mgptracker_id, customerID, account_name, inv_no, date, total_amount, terms_days_applied, terms_label_applied, due_date'
-            : 'mgptracker_id, customerID, account_name, inv_no, date, total_amount';
+            ? 'mgptracker_id, customerID, account_name, inv_no, date, total_amount, payment_status, notes, terms_days_applied, terms_label_applied, due_date'
+            : 'mgptracker_id, customerID, account_name, inv_no, date, total_amount, payment_status, notes';
         $stmtOrig = $conn->prepare("
             SELECT {$origCols}
             FROM mgp_maintracker
@@ -604,6 +608,28 @@ try {
         $dueDate = agingComputeDueDate($cleanDate, $termsDaysApplied);
         $cleanAccountName = mb_substr($accountName, 0, 255);
         $cleanInvNo = mb_substr($normInvNo, 0, 255);
+        $finalNotes = $hasNotesArg ? (string)$notesInput : (string)($origRow['notes'] ?? '');
+        $finalPayStatus = ($hasStatusArg && $statusInput !== null) ? $statusInput : (string)($origRow['payment_status'] ?? '');
+
+        $origCustId = (int)($origRow['customerID'] ?? 0);
+        $origDateObj = agingParseDate($origRow['date'] ?? null);
+        $origDateNorm = $origDateObj ? $origDateObj->format('Y-m-d') : null;
+        $origDueObj = $hasTermsColsOrig ? agingParseDate($origRow['due_date'] ?? null) : null;
+        $shouldRecomputeTerms = ($origCustId <= 0)
+            || ($origCustId !== $customerId)
+            || ($origDateNorm !== $cleanDate)
+            || ($origDueObj === null)
+            || !isset($origRow['terms_days_applied'])
+            || $origRow['terms_days_applied'] === null
+            || $origRow['terms_days_applied'] === '';
+
+        $effectiveTermsDays = $shouldRecomputeTerms ? $termsDaysApplied : (int)$origRow['terms_days_applied'];
+        $effectiveTermsLabel = $shouldRecomputeTerms
+            ? $termsLabelApplied
+            : ((string)($origRow['terms_label_applied'] ?? '') !== '' ? (string)$origRow['terms_label_applied'] : $termsLabelApplied);
+        $effectiveDueDate = $shouldRecomputeTerms
+            ? $dueDate
+            : ($origDueObj ? $origDueObj->format('Y-m-d') : $dueDate);
 
         $hasReviewCols = agingTrackerHasReviewColumns($conn);
         $hasTermsCols = agingTrackerHasTermsColumns($conn);
@@ -612,38 +638,43 @@ try {
             $stmtUpd = $conn->prepare("
                 UPDATE mgp_maintracker
                 SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?,
+                    payment_status = ?, notes = ?,
                     needs_review = 0, review_reason = NULL,
-                    terms_days_applied = COALESCE(terms_days_applied, ?),
-                    terms_label_applied = COALESCE(terms_label_applied, ?),
-                    due_date = COALESCE(due_date, ?)
+                    terms_days_applied = ?,
+                    terms_label_applied = ?,
+                    due_date = ?
                 WHERE mgptracker_id = ?
             ");
             $stmtUpd->bind_param(
-                'isssdissi',
+                'isssdssissi',
                 $customerId,
                 $cleanAccountName,
                 $cleanInvNo,
                 $cleanDate,
                 $amount,
-                $termsDaysApplied,
-                $termsLabelApplied,
-                $dueDate,
+                $finalPayStatus,
+                $finalNotes,
+                $effectiveTermsDays,
+                $effectiveTermsLabel,
+                $effectiveDueDate,
                 $trackerId
             );
         } elseif ($hasReviewCols) {
             $stmtUpd = $conn->prepare("
                 UPDATE mgp_maintracker
-                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?, needs_review = 0, review_reason = NULL
+                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?,
+                    payment_status = ?, notes = ?, needs_review = 0, review_reason = NULL
                 WHERE mgptracker_id = ?
             ");
-            $stmtUpd->bind_param('isssdi', $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $amount, $trackerId);
+            $stmtUpd->bind_param('isssdssi', $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $amount, $finalPayStatus, $finalNotes, $trackerId);
         } else {
             $stmtUpd = $conn->prepare("
                 UPDATE mgp_maintracker
-                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?
+                SET customerID = ?, account_name = ?, inv_no = ?, date = ?, total_amount = ?,
+                    payment_status = ?, notes = ?
                 WHERE mgptracker_id = ?
             ");
-            $stmtUpd->bind_param('isssdi', $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $amount, $trackerId);
+            $stmtUpd->bind_param('isssdssi', $customerId, $cleanAccountName, $cleanInvNo, $cleanDate, $amount, $finalPayStatus, $finalNotes, $trackerId);
         }
 
         if (!$stmtUpd->execute()) {
@@ -651,22 +682,28 @@ try {
         }
         $stmtUpd->close();
 
-        $origCustId = (int)($origRow['customerID'] ?? 0);
         $origInvNo = (string)($origRow['inv_no'] ?? '');
-        if ($stmtInvUpd = $conn->prepare("UPDATE invoice SET customerID = ?, invoice_no = ? WHERE customerID = ? AND invoice_no = ?")) {
-            $stmtInvUpd->bind_param('isis', $customerId, $cleanInvNo, $origCustId, $origInvNo);
-            @$stmtInvUpd->execute();
-            $stmtInvUpd->close();
+        if ($origCustId > 0 && agingNormalizeInvoiceNo($origInvNo) !== '') {
+            if ($stmtInvUpd = $conn->prepare("UPDATE invoice SET customerID = ?, invoice_no = ? WHERE customerID = ? AND invoice_no = ?")) {
+                $stmtInvUpd->bind_param('isis', $customerId, $cleanInvNo, $origCustId, $origInvNo);
+                @$stmtInvUpd->execute();
+                $stmtInvUpd->close();
+            }
+        } elseif ($origCustId > 0 && $origInvNo !== '') {
+            if ($stmtInvUpd = $conn->prepare("UPDATE invoice SET customerID = ?, invoice_no = ? WHERE customerID = ? AND invoice_no = ? ORDER BY invoice_id DESC LIMIT 1")) {
+                $stmtInvUpd->bind_param('isis', $customerId, $cleanInvNo, $origCustId, $origInvNo);
+                @$stmtInvUpd->execute();
+                $stmtInvUpd->close();
+            }
         }
 
-        $effectiveTermsDays = ($hasTermsCols && isset($origRow['terms_days_applied']) && $origRow['terms_days_applied'] !== null && $origRow['terms_days_applied'] !== '')
-            ? (int)$origRow['terms_days_applied']
-            : $termsDaysApplied;
-        $effectiveTermsLabel = ($hasTermsCols && !empty($origRow['terms_label_applied']))
-            ? (string)$origRow['terms_label_applied']
-            : $termsLabelApplied;
-        $origDueObj = $hasTermsCols ? agingParseDate($origRow['due_date'] ?? null) : null;
-        $effectiveDueDate = $origDueObj !== null ? $origDueObj->format('Y-m-d') : $dueDate;
+        try {
+            if (class_exists('\Mdash\Services\InvoiceSyncService')) {
+                \Mdash\Services\InvoiceSyncService::syncTrackerRowToErp($conn, $trackerId);
+            }
+        } catch (Throwable $syncEx) {
+            error_log('Aging resolve_review ERP sync notice: ' . $syncEx->getMessage());
+        }
 
         $prepaymentsApplied = [];
         if ($effectiveDueDate !== null) {
@@ -770,7 +807,364 @@ try {
         exit;
     }
 
-    if ($action === 'update_customer_terms') {
+    if ($action === 'dismiss_review') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canEditAccounting) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only Admin and Accounting can dismiss review items.']);
+            $conn->close();
+            exit;
+        }
+
+        $trackerId = (int)($_POST['mgptracker_id'] ?? 0);
+        $mode      = strtolower(trim((string)($_POST['mode'] ?? 'cancel')));
+        $reason    = mb_substr(trim((string)($_POST['reason'] ?? '')), 0, 255);
+
+        if ($trackerId <= 0 || !in_array($mode, ['cancel', 'delete'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invalid review dismissal request.']);
+            $conn->close();
+            exit;
+        }
+
+        $stmtOrig = $conn->prepare("
+            SELECT mgptracker_id, customerID, account_name, inv_no, date, total_amount, payment_status, notes
+            FROM mgp_maintracker
+            WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)
+            LIMIT 1
+        ");
+        $stmtOrig->bind_param('i', $trackerId);
+        $stmtOrig->execute();
+        $origRow = $stmtOrig->get_result()->fetch_assoc();
+        $stmtOrig->close();
+
+        if (!$origRow) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Invoice record not found.']);
+            $conn->close();
+            exit;
+        }
+
+        $hasReviewCols = agingTrackerHasReviewColumns($conn);
+        $existingNotes = trim((string)($origRow['notes'] ?? ''));
+        $updatedNotes = $reason !== ''
+            ? mb_substr($existingNotes !== '' ? ($existingNotes . ' | ' . $reason) : $reason, 0, 255)
+            : $existingNotes;
+
+        if ($mode === 'cancel') {
+            $sql = $hasReviewCols
+                ? "UPDATE mgp_maintracker SET payment_status = 'CANCELLED', notes = ?, needs_review = 0, review_reason = NULL WHERE mgptracker_id = ?"
+                : "UPDATE mgp_maintracker SET payment_status = 'CANCELLED', notes = ? WHERE mgptracker_id = ?";
+            $stmtUpd = $conn->prepare($sql);
+            $stmtUpd->bind_param('si', $updatedNotes, $trackerId);
+            if (!$stmtUpd->execute()) {
+                throw new Exception('Failed to cancel review entry: ' . $stmtUpd->error);
+            }
+            $stmtUpd->close();
+
+            try {
+                if (class_exists('\Mdash\Services\ErpService')) {
+                    \Mdash\Services\ErpService::syncInvoiceStatusFromTracker(
+                        $conn,
+                        (string)($origRow['inv_no'] ?? ''),
+                        'CANCELLED',
+                        (int)($origRow['customerID'] ?? 0),
+                        null,
+                        $trackerId
+                    );
+                }
+            } catch (Throwable $syncEx) {
+                error_log('Aging dismiss_review ERP cancel sync notice: ' . $syncEx->getMessage());
+            }
+        } else {
+            $sql = $hasReviewCols
+                ? "UPDATE mgp_maintracker SET is_deleted = 1, notes = ?, needs_review = 0, review_reason = NULL WHERE mgptracker_id = ?"
+                : "UPDATE mgp_maintracker SET is_deleted = 1, notes = ? WHERE mgptracker_id = ?";
+            $stmtUpd = $conn->prepare($sql);
+            $stmtUpd->bind_param('si', $updatedNotes, $trackerId);
+            if (!$stmtUpd->execute()) {
+                throw new Exception('Failed to remove review entry: ' . $stmtUpd->error);
+            }
+            $stmtUpd->close();
+
+            try {
+                if (agingHasTable($conn, 'erp_invoices') && agingHasColumn($conn, 'erp_invoices', 'main_tracker_id')) {
+                    $updErp = $conn->prepare("UPDATE erp_invoices SET main_tracker_id = NULL WHERE main_tracker_id = ?");
+                    if ($updErp) {
+                        $updErp->bind_param('i', $trackerId);
+                        @$updErp->execute();
+                        $updErp->close();
+                    }
+                }
+            } catch (Throwable $syncEx) {
+                error_log('Aging dismiss_review ERP unlink notice: ' . $syncEx->getMessage());
+            }
+        }
+
+        $auditReason = $reason !== '' ? $reason : ($mode === 'cancel' ? 'Marked cancelled from Needs Review' : 'Removed from Needs Review');
+        $invLabel = trim((string)($origRow['inv_no'] ?? '')) ?: "#{$trackerId}";
+        $acctLabel = trim((string)($origRow['account_name'] ?? '')) ?: 'Unknown Pharmacy';
+        $actionLabel = $mode === 'cancel' ? 'marked cancelled' : 'removed';
+
+        agingWriteAuditLog(
+            $conn,
+            'dismiss_review_' . $mode,
+            'mgp_maintracker',
+            $trackerId,
+            null,
+            $actor,
+            $auditReason,
+            json_encode($origRow),
+            $mode === 'cancel' ? 'CANCELLED' : 'DELETED',
+            "{$actor['name']} {$actionLabel} Needs Review item #{$trackerId} ({$acctLabel} / {$invLabel})."
+        );
+
+        echo json_encode([
+            'success' => true,
+            'message' => $mode === 'cancel'
+                ? "Entry {$invLabel} marked as CANCELLED and cleared from Needs Review."
+                : "Entry {$invLabel} removed and cleared from Needs Review.",
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'update_unapplied_payment') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['success' => false, 'message' => 'POST method required.']);
+            $conn->close();
+            exit;
+        }
+        if (!$canEditAccounting) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. Only Admin and Accounting can edit unapplied payments.']);
+            $conn->close();
+            exit;
+        }
+
+        $procId       = (int)($_POST['proc_trackerid'] ?? 0);
+        $customerId   = (int)($_POST['customer_id'] ?? 0);
+        $pharmacyName = trim((string)($_POST['pharmacy_name'] ?? ''));
+        $invNumber    = trim((string)($_POST['inv_number'] ?? ''));
+        $dateStr      = trim((string)($_POST['date'] ?? ''));
+        $amountRaw    = str_replace([',', '$', ' '], '', trim((string)($_POST['processed_amount'] ?? '')));
+        $amount       = is_numeric($amountRaw) ? round((float)$amountRaw, 2) : -1.0;
+        $statusInput  = trim((string)($_POST['status'] ?? ''));
+        $hasNotesArg  = array_key_exists('notes', $_POST);
+        $notesInput   = $hasNotesArg ? trim((string)($_POST['notes'] ?? '')) : null;
+
+        if ($procId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invalid payment record ID.']);
+            $conn->close();
+            exit;
+        }
+
+        $parsedDate = agingParseDate($dateStr);
+        if ($parsedDate === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please enter a valid payment date (YYYY-MM-DD).']);
+            $conn->close();
+            exit;
+        }
+
+        if ($amount < 0.0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please enter a valid payment amount ($0.00 or greater).']);
+            $conn->close();
+            exit;
+        }
+
+        $stmtOrig = $conn->prepare("SELECT * FROM process_tracker WHERE proc_trackerid = ? LIMIT 1");
+        $stmtOrig->bind_param('i', $procId);
+        $stmtOrig->execute();
+        $origPay = $stmtOrig->get_result()->fetch_assoc();
+        $stmtOrig->close();
+
+        if (!$origPay) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Payment record not found.']);
+            $conn->close();
+            exit;
+        }
+
+        if ($customerId > 0) {
+            $stmtCust = $conn->prepare("SELECT customer_name FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1");
+            $stmtCust->bind_param('i', $customerId);
+            $stmtCust->execute();
+            $custRow = $stmtCust->get_result()->fetch_assoc();
+            $stmtCust->close();
+            if ($custRow) {
+                $pharmacyName = trim((string)$custRow['customer_name']);
+            } else {
+                $customerId = 0;
+            }
+        }
+
+        $normPharm = agingNormalizePharmacyName($pharmacyName);
+        if ($normPharm === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please select or enter a valid pharmacy name.']);
+            $conn->close();
+            exit;
+        }
+
+        if ($customerId <= 0) {
+            if ($cRes = $conn->query("SELECT customer_id, customer_name FROM customer WHERE is_deleted = 0 OR is_deleted IS NULL")) {
+                while ($cr = $cRes->fetch_assoc()) {
+                    if (agingNormalizePharmacyName($cr['customer_name'] ?? '') === $normPharm) {
+                        $customerId = (int)$cr['customer_id'];
+                        $pharmacyName = trim((string)$cr['customer_name']);
+                        break;
+                    }
+                }
+                $cRes->free();
+            }
+        }
+
+        $normInvNo = agingNormalizeInvoiceNo($invNumber);
+        $cleanInvNumber = $normInvNo !== '' ? mb_substr($normInvNo, 0, 255) : mb_substr(strtoupper($invNumber), 0, 255);
+        $cleanPharmacy = mb_substr(strtoupper($pharmacyName), 0, 255);
+        $cleanDate = $parsedDate->format('Y-m-d');
+        $finalStatus = $statusInput !== '' ? mb_substr($statusInput, 0, 255) : (string)($origPay['status'] ?? '');
+        $finalNotes = $hasNotesArg ? (string)$notesInput : (string)($origPay['notes'] ?? '');
+        $custIdParam = $customerId > 0 ? $customerId : null;
+
+        $matchedErpId = null;
+        $matchedTracker = false;
+        if ($normInvNo !== '') {
+            if (agingHasTable($conn, 'erp_invoices')) {
+                $erpSql = $customerId > 0
+                    ? "SELECT erp_invoice_id, invoice_no FROM erp_invoices WHERE customer_id = ?"
+                    : "SELECT erp_invoice_id, invoice_no FROM erp_invoices";
+                $erpStmt = $conn->prepare($erpSql);
+                if ($erpStmt) {
+                    if ($customerId > 0) {
+                        $erpStmt->bind_param('i', $customerId);
+                    }
+                    if ($erpStmt->execute()) {
+                        $eRes = $erpStmt->get_result();
+                        while ($er = $eRes->fetch_assoc()) {
+                            if (agingNormalizeInvoiceNo($er['invoice_no'] ?? '') === $normInvNo) {
+                                $matchedErpId = (int)$er['erp_invoice_id'];
+                                break;
+                            }
+                        }
+                    }
+                    $erpStmt->close();
+                }
+            }
+
+            $mtRes = $conn->query("
+                SELECT mgptracker_id, customerID, account_name, inv_no, payment_status, needs_review
+                FROM mgp_maintracker
+                WHERE (is_deleted = 0 OR is_deleted IS NULL)
+                  AND UPPER(TRIM(COALESCE(payment_status, ''))) NOT LIKE '%CANCEL%'
+            ");
+            if ($mtRes) {
+                while ($mr = $mtRes->fetch_assoc()) {
+                    if ((int)($mr['needs_review'] ?? 0) === 1) {
+                        continue;
+                    }
+                    if (agingNormalizeInvoiceNo($mr['inv_no'] ?? '') !== $normInvNo) {
+                        continue;
+                    }
+                    $mrCust = (int)($mr['customerID'] ?? 0);
+                    $mrPharm = agingNormalizePharmacyName($mr['account_name'] ?? '');
+                    if (($customerId > 0 && $mrCust === $customerId) || ($mrPharm !== '' && $mrPharm === $normPharm)) {
+                        $matchedTracker = true;
+                        break;
+                    }
+                }
+                $mtRes->free();
+            }
+        }
+
+        $hasPtErpId = agingHasColumn($conn, 'process_tracker', 'erp_invoice_id');
+        if ($hasPtErpId) {
+            $upd = $conn->prepare("
+                UPDATE process_tracker
+                SET customer_id = ?, pharmacy_name = ?, inv_number = ?, date = ?, processed_amount = ?, status = ?, notes = ?, erp_invoice_id = ?
+                WHERE proc_trackerid = ?
+            ");
+            $upd->bind_param('isssdssii', $custIdParam, $cleanPharmacy, $cleanInvNumber, $cleanDate, $amount, $finalStatus, $finalNotes, $matchedErpId, $procId);
+        } else {
+            $upd = $conn->prepare("
+                UPDATE process_tracker
+                SET customer_id = ?, pharmacy_name = ?, inv_number = ?, date = ?, processed_amount = ?, status = ?, notes = ?
+                WHERE proc_trackerid = ?
+            ");
+            $upd->bind_param('isssdssi', $custIdParam, $cleanPharmacy, $cleanInvNumber, $cleanDate, $amount, $finalStatus, $finalNotes, $procId);
+        }
+        if (!$upd->execute()) {
+            throw new Exception('Failed to update payment record: ' . $upd->error);
+        }
+        $upd->close();
+
+        try {
+            if (class_exists('\Mdash\Services\InvoiceSyncService')) {
+                $oldInvNo = trim((string)($origPay['inv_number'] ?? ''));
+                $oldCustId = (int)($origPay['customer_id'] ?? 0);
+                if ($oldInvNo !== '') {
+                    \Mdash\Services\InvoiceSyncService::recalculateInvoiceSettlement($conn, null, null, $oldInvNo, $oldCustId > 0 ? $oldCustId : null);
+                }
+                if ($cleanInvNumber !== '') {
+                    \Mdash\Services\InvoiceSyncService::recalculateInvoiceSettlement($conn, $matchedErpId, null, $cleanInvNumber, $customerId > 0 ? $customerId : null, '', $cleanDate);
+                }
+            }
+        } catch (Throwable $syncEx) {
+            error_log('Aging update_unapplied_payment settlement sync notice: ' . $syncEx->getMessage());
+        }
+
+        if (agingHasTable($conn, 'process_tracker_logs')) {
+            $logDesc = mb_substr(strtoupper((string)$actor['name']) . " updated payment #{$procId} ({$cleanPharmacy}, Inv: {$cleanInvNumber}, $" . number_format($amount, 2) . ", Status: {$finalStatus}) via Aging Review Queue", 0, 255);
+            if ($ptLog = $conn->prepare("INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)")) {
+                $ptLog->bind_param('is', $procId, $logDesc);
+                @$ptLog->execute();
+                $ptLog->close();
+            }
+        }
+
+        agingWriteAuditLog(
+            $conn,
+            'resolve_unapplied_payment',
+            'process_tracker',
+            $procId,
+            substr($cleanDate, 0, 7),
+            $actor,
+            'Updated unapplied payment from Aging Review Queue',
+            json_encode([
+                'customer_id'      => $origPay['customer_id'] ?? null,
+                'pharmacy_name'    => $origPay['pharmacy_name'] ?? '',
+                'inv_number'       => $origPay['inv_number'] ?? '',
+                'date'             => $origPay['date'] ?? '',
+                'processed_amount' => $origPay['processed_amount'] ?? 0,
+                'status'           => $origPay['status'] ?? '',
+            ]),
+            "{$cleanPharmacy} | {$cleanInvNumber} | {$cleanDate} | $" . number_format($amount, 2) . " | {$finalStatus}",
+            "{$actor['name']} updated unapplied payment #{$procId} ({$cleanPharmacy}, Inv: " . ($cleanInvNumber !== '' ? $cleanInvNumber : 'N/A') . ", $" . number_format($amount, 2) . ")"
+        );
+
+        $msg = $matchedTracker
+            ? "Payment #{$procId} updated and matched to invoice {$cleanInvNumber} for {$cleanPharmacy}."
+            : "Payment #{$procId} updated ({$cleanPharmacy}, " . ($cleanInvNumber !== '' ? $cleanInvNumber : 'no invoice #') . ").";
+
+        echo json_encode([
+            'success'         => true,
+            'message'         => $msg,
+            'matched_invoice' => $matchedTracker,
+        ]);
+        $conn->close();
+        exit;
+    }
+
+    if ($action === 'update_customer_terms' || $action === 'bulk_update_customer_terms') {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             http_response_code(405);
             echo json_encode(['success' => false, 'message' => 'POST method required.']);
@@ -784,16 +1178,9 @@ try {
             exit;
         }
 
-        $customerId = (int)($_POST['customer_id'] ?? 0);
         $termsLabel = trim((string)($_POST['terms_label'] ?? ''));
         $termsDaysRaw = trim((string)($_POST['terms_days'] ?? ''));
         $reason = trim((string)($_POST['reason'] ?? ''));
-        if ($customerId <= 0) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Valid customer ID is required.']);
-            $conn->close();
-            exit;
-        }
         if ($reason === '') {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Reason is required when setting customer payment terms.']);
@@ -818,8 +1205,52 @@ try {
             $upperLabel = 'CUSTOM';
             $termsDays = (int)$termsDaysRaw;
         }
-
         $reasonClean = mb_substr($reason, 0, 255);
+
+        if ($action === 'bulk_update_customer_terms') {
+            $rawIds = $_POST['customer_ids'] ?? '';
+            $idList = is_array($rawIds) ? $rawIds : explode(',', (string)$rawIds);
+            $customerIds = array_values(array_unique(array_filter(array_map('intval', $idList), static fn(int $cid): bool => $cid > 0)));
+            if (empty($customerIds)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Select at least one customer to update terms.']);
+                $conn->close();
+                exit;
+            }
+
+            $conn->begin_transaction();
+            $updatedCount = 0;
+            $lastSaved = null;
+            try {
+                foreach ($customerIds as $cid) {
+                    $lastSaved = agingUpdateCustomerTerms($conn, $cid, $upperLabel, $termsDays, $actor, $reasonClean);
+                    $updatedCount++;
+                }
+                $conn->commit();
+            } catch (Throwable $bulkEx) {
+                $conn->rollback();
+                throw $bulkEx;
+            }
+
+            $displayStr = $lastSaved['display'] ?? "{$upperLabel} ({$termsDays}d)";
+            echo json_encode([
+                'success'       => true,
+                'updated_count' => $updatedCount,
+                'message'       => "Updated payment terms to {$displayStr} for {$updatedCount} customer(s).",
+                'terms'         => $lastSaved,
+            ]);
+            $conn->close();
+            exit;
+        }
+
+        $customerId = (int)($_POST['customer_id'] ?? 0);
+        if ($customerId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid customer ID is required.']);
+            $conn->close();
+            exit;
+        }
+
         $saved = agingUpdateCustomerTerms($conn, $customerId, $upperLabel, $termsDays, $actor, $reasonClean);
         echo json_encode([
             'success' => true,

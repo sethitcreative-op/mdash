@@ -645,6 +645,8 @@ function agingCreateEmptyPharmacyRow(string $pharmacyKey): array
         'credit_memo_total'    => 0.0,
         'credit_memo_count'    => 0,
         'net_balance_after_cm' => 0.0,
+        'needs_review_count'   => 0,
+        'unapplied_payment_count' => 0,
         'credit_memos'         => [],
         'invoices'             => [],
         'future_invoices'      => [],
@@ -929,6 +931,9 @@ function agingBuildMonthlyReportData(
 
         if ($explicitFlag || !empty($reasons)) {
             $needsReviewTotalAmount += max(0.0, $amount);
+            if ($pharmacyKey !== '' && isset($pharmacies[$pharmacyKey])) {
+                $pharmacies[$pharmacyKey]['needs_review_count']++;
+            }
             $needsReviewInvoices[] = [
                 'mgptracker_id'  => (int)($inv['mgptracker_id'] ?? 0),
                 'customer_id'    => $custId,
@@ -937,6 +942,8 @@ function agingBuildMonthlyReportData(
                 'date'           => $rawDate,
                 'total_amount'   => round(max(0.0, $amount), 2),
                 'payment_status' => $inv['payment_status'] ?? '',
+                'notes'          => $inv['notes'] ?? '',
+                'review_reason'  => $inv['review_reason'] ?? '',
                 'uploaded_by'    => $inv['uploaded_by'] ?? '',
                 'invoice_file'   => $resolvedFile,
                 'reasons'        => $reasons,
@@ -1046,21 +1053,26 @@ function agingBuildMonthlyReportData(
             $reason = ($normPayInv === '')
                 ? 'Collected payment has missing/unreadable invoice #'
                 : 'Prepayment / No matching invoice in tracker yet';
+            if ($pharmacyKey !== '' && isset($pharmacies[$pharmacyKey])) {
+                $pharmacies[$pharmacyKey]['unapplied_payment_count']++;
+            }
             $unappliedPayments[] = [
-                'proc_trackerid'    => $procId,
-                'customer_id'       => $custId,
-                'pharmacy_key'      => $pharmacyKey,
-                'pharmacy_name'     => $pharmacyKey !== '' ? $pharmacyKey : $rawPharmName,
-                'inv_number'        => $rawPayInv,
-                'normalized_inv_no' => $normPayInv,
-                'invoice_file'      => agingResolveInvoiceFile($pay['invoice_file'] ?? null, $custId, $normPayInv, $invoiceFileMap),
-                'date'              => $payDateStr,
-                'payment_month'     => $payMonth,
-                'amount'            => $paidAmt,
-                'ccdigit'           => $pay['ccdigit'] ?? '',
-                'trans_number'      => $pay['trans_number'] ?? '',
-                'status'            => $pay['status'] ?? '',
-                'reason'            => $reason,
+                'proc_trackerid'     => $procId,
+                'customer_id'        => $custId,
+                'pharmacy_key'       => $pharmacyKey,
+                'pharmacy_name'      => $pharmacyKey !== '' ? $pharmacyKey : $rawPharmName,
+                'inv_number'         => $rawPayInv,
+                'normalized_inv_no'  => $normPayInv,
+                'invoice_file'       => agingResolveInvoiceFile($pay['invoice_file'] ?? null, $custId, $normPayInv, $invoiceFileMap),
+                'date'               => $payDateStr,
+                'payment_month'      => $payMonth,
+                'amount'             => $paidAmt,
+                'ccdigit'            => $pay['ccdigit'] ?? '',
+                'trans_number'       => $pay['trans_number'] ?? '',
+                'status'             => $pay['status'] ?? '',
+                'notes'              => $pay['notes'] ?? '',
+                'is_future_prepay'   => false,
+                'reason'             => $reason,
             ];
             $paymentApplicationsLog[] = [
                 'proc_trackerid'    => $procId,
@@ -1083,22 +1095,28 @@ function agingBuildMonthlyReportData(
         // Payment arrived in/before $validMonth, but invoice has not entered report yet ($invEntryMonth > $validMonth)
         if ($validMonth < $invEntryMonth) {
             $reason = 'Prepayment for ' . $matchedInv['inv_no'] . ' (enters ' . agingFormatMonthLabel($invEntryMonth) . ')';
+            $mPk = $matchedInv['pharmacy_key'];
+            if ($mPk !== '' && isset($pharmacies[$mPk])) {
+                $pharmacies[$mPk]['unapplied_payment_count']++;
+            }
             $unappliedPayments[] = [
-                'proc_trackerid'    => $procId,
-                'mgptracker_id'     => $matchedInv['mgptracker_id'],
-                'customer_id'       => $custId > 0 ? $custId : $matchedInv['customer_id'],
-                'pharmacy_key'      => $matchedInv['pharmacy_key'],
-                'pharmacy_name'     => $matchedInv['pharmacy_key'],
-                'inv_number'        => $rawPayInv !== '' ? $rawPayInv : $matchedInv['inv_no'],
-                'normalized_inv_no' => $normPayInv,
-                'invoice_file'      => $matchedInv['invoice_file'] ?? '',
-                'date'              => $payDateStr,
-                'payment_month'     => $payMonth,
-                'amount'            => $paidAmt,
-                'ccdigit'           => $pay['ccdigit'] ?? '',
-                'trans_number'      => $pay['trans_number'] ?? '',
-                'status'            => $pay['status'] ?? '',
-                'reason'            => $reason,
+                'proc_trackerid'     => $procId,
+                'mgptracker_id'      => $matchedInv['mgptracker_id'],
+                'customer_id'        => $custId > 0 ? $custId : $matchedInv['customer_id'],
+                'pharmacy_key'       => $mPk,
+                'pharmacy_name'      => $mPk,
+                'inv_number'         => $rawPayInv !== '' ? $rawPayInv : $matchedInv['inv_no'],
+                'normalized_inv_no'  => $normPayInv,
+                'invoice_file'       => $matchedInv['invoice_file'] ?? '',
+                'date'               => $payDateStr,
+                'payment_month'      => $payMonth,
+                'amount'             => $paidAmt,
+                'ccdigit'            => $pay['ccdigit'] ?? '',
+                'trans_number'       => $pay['trans_number'] ?? '',
+                'status'             => $pay['status'] ?? '',
+                'notes'              => $pay['notes'] ?? '',
+                'is_future_prepay'   => true,
+                'reason'             => $reason,
             ];
             continue;
         }
@@ -1962,6 +1980,7 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
             m.inv_no,
             m.total_amount,
             m.payment_status,
+            m.notes,
             m.uploaded_by,
             m.is_deleted,
             {$extraSql},
@@ -1987,7 +2006,7 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
 
     $payments = [];
     $paySql = "
-        SELECT proc_trackerid, customer_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, trans_number, status
+        SELECT proc_trackerid, customer_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, trans_number, status, notes
         FROM process_tracker
         ORDER BY date DESC, proc_trackerid DESC
     ";
@@ -2332,6 +2351,29 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
             }
         }
         $stmtLines->close();
+    }
+
+    if (!empty($liveNeedsReview) && !empty($rows)) {
+        $revByKey = [];
+        foreach ((array)($liveNeedsReview['items'] ?? []) as $revItem) {
+            $pk = agingNormalizePharmacyName($revItem['account_name'] ?? '');
+            if ($pk !== '') {
+                $revByKey[$pk] = ($revByKey[$pk] ?? 0) + 1;
+            }
+        }
+        $unappByKey = [];
+        foreach ((array)($liveNeedsReview['unapplied_payments'] ?? []) as $uItem) {
+            $pk = agingNormalizePharmacyName($uItem['pharmacy_key'] ?? ($uItem['pharmacy_name'] ?? ''));
+            if ($pk !== '') {
+                $unappByKey[$pk] = ($unappByKey[$pk] ?? 0) + 1;
+            }
+        }
+        foreach ($rows as &$r) {
+            $pk = (string)($r['pharmacy_key'] ?? '');
+            $r['needs_review_count'] = (int)($revByKey[$pk] ?? 0);
+            $r['unapplied_payment_count'] = (int)($unappByKey[$pk] ?? 0);
+        }
+        unset($r);
     }
 
     $grandTotals = agingComputeGrandTotals($rows);
