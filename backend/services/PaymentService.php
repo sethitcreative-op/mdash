@@ -242,6 +242,7 @@ class PaymentService
             [$hash, $userId]
         );
 
+        mdash_rate_limit_reset($conn, 'payment_gate', (string)$userId);
         $_SESSION['payment_gate_unlocked_at'] = time();
         $_SESSION['payment_gate_user_id'] = $userId;
 
