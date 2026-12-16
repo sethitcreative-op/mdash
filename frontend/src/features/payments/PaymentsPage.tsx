@@ -5,8 +5,10 @@ import {
   Clock,
   CreditCard,
   DollarSign,
+  Download,
   Eye,
   FileDown,
+  Filter,
   History,
   Info,
   KeyRound,
@@ -18,6 +20,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
   Wallet,
@@ -64,6 +67,20 @@ const EMPTY_COL_FILTERS: ColumnFilters = {
   status: '',
 };
 
+function isCardExpired(exp?: string): boolean {
+  if (!exp) return false;
+  const m = String(exp).trim().match(/^(\d{1,2})\/(\d{2,4})$/);
+  if (!m) return false;
+  const month = Number(m[1]);
+  let year = Number(m[2]);
+  if (year < 100) year += 2000;
+  if (month < 1 || month > 12) return false;
+  const now = new Date();
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+  return year < curY || (year === curY && month < curM);
+}
+
 function PaymentsPageInner({
   lockVault,
   openChangeCode,
@@ -92,6 +109,7 @@ function PaymentsPageInner({
   const limit = 25;
 
   const [colFilters, setColFilters] = useState<ColumnFilters>(EMPTY_COL_FILTERS);
+  const [showColFilters, setShowColFilters] = useState(false);
 
   const [summary, setSummary] = useState<any>({});
   const [rows, setRows] = useState<PaymentRow[]>([]);
@@ -207,18 +225,66 @@ function PaymentsPageInner({
     return { cards, ach, active, held };
   }, [rows]);
 
-  const hasColFilters = Boolean(
-    colFilters.customer.trim() ||
-    colFilters.id.trim() ||
-    colFilters.mop.trim() ||
-    colFilters.bank.trim() ||
-    colFilters.account.trim() ||
-    colFilters.address.trim() ||
-    colFilters.processedBy.trim() ||
-    colFilters.status.trim()
-  );
+  const activeColFilterCount = Object.values(colFilters).filter((v) => v.trim().length > 0).length;
+  const hasColFilters = activeColFilterCount > 0;
 
   const hasAnyFilter = Boolean(q.trim() || status !== 'All' || mop !== 'All' || hasColFilters);
+
+  const handleExportMethodsCsv = () => {
+    if (!visibleRows.length) {
+      notify('No payment methods to export.', 'warning');
+      return;
+    }
+    const esc = (v: unknown) => {
+      const s = String(v ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      'Customer',
+      'Customer ID',
+      'Email',
+      'Mode of Payment',
+      'Terms',
+      'Cardholder / Bank',
+      'Routing #',
+      'Masked Last 4',
+      'Expiration',
+      'Billing Address',
+      'Processed By',
+      'Status',
+    ];
+    const lines = [
+      headers.map(esc).join(','),
+      ...visibleRows.map((p) =>
+        [
+          p.customer_name,
+          p.customer_no || p.customer_id,
+          p.customer_email || '',
+          p.customer_mop || '',
+          p.payment_terms || '',
+          p.card_name || p.bank_name || '',
+          p.routing_number || '',
+          p.customer_cc_last4 ? `**** ${p.customer_cc_last4}` : '',
+          p.expiration || '',
+          p.cc_billing_address || p.bank_billing_address || '',
+          p.processed_by || '',
+          p.customer_status || '',
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `payment_methods_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify(`Exported ${visibleRows.length} masked payment method(s) to CSV.`, 'success');
+  };
 
   // Purely client-side per-column filtering on the currently loaded page
   const visibleRows = useMemo(() => {
@@ -316,9 +382,12 @@ function PaymentsPageInner({
           {/* Page Header */}
           <header className="cust-header">
             <div className="cust-header__titles">
+              <span className="cust-kicker">
+                <ShieldCheck className="w-3.5 h-3.5" /> Restricted Financial Vault · AES-256-GCM
+              </span>
               <h1 className="cust-title">Payment Vault &amp; Billing Methods</h1>
               <p className="cust-subtitle">
-                AES-256-GCM encrypted cards/ACH with audited reveal &amp; role permissions
+                Encrypted cards &amp; ACH accounts with audited reveal, role-based access, and instant charge authorization
               </p>
             </div>
             {canModify && (
@@ -358,51 +427,55 @@ function PaymentsPageInner({
             )}
           </header>
 
-        {/* Gradient Summary Stat Tiles */}
-        <section className="cust-stat-grid" aria-label="Payment vault summary">
-          <article className="cust-stat cust-stat--teal">
-            <span className="cust-stat__icon" aria-hidden="true">
-              <DollarSign />
-            </span>
-            <div className="min-w-0">
-              <div className="cust-stat__label">MTD Processed</div>
-              <div className="cust-stat__value">{fmtMoney(summary?.mtd_processed_amount)}</div>
-              <div className="cust-stat__hint">Paid &amp; settled this month</div>
+        {/* Vault KPI Summary Strip */}
+        <section className="pay-dir-kpi-grid" aria-label="Payment vault summary">
+          <article className="pay-mini-stat pay-mini-stat--teal pay-kpi-card pay-dir-kpi">
+            <div className="pay-kpi-head">
+              <span className="pay-mini-stat__label">MTD Processed</span>
+              <span className="pay-kpi-icon pay-kpi-icon--teal" aria-hidden="true">
+                <DollarSign className="w-4 h-4" />
+              </span>
             </div>
+            <div className="pay-dir-kpi__value cust-num">{fmtMoney(summary?.mtd_processed_amount)}</div>
+            <div className="pay-kpi-sub">Paid &amp; settled this month</div>
           </article>
 
-          <article className="cust-stat cust-stat--amber">
-            <span className="cust-stat__icon" aria-hidden="true">
-              <Clock />
-            </span>
-            <div className="min-w-0">
-              <div className="cust-stat__label">Pending Queue Items</div>
-              <div className="cust-stat__value">{Number(summary?.pending_process_count ?? 0).toLocaleString()}</div>
-              <div className="cust-stat__hint">{pageStats.held} hold/temp/cancelled on page</div>
+          <article className="pay-mini-stat pay-mini-stat--amber pay-kpi-card pay-dir-kpi">
+            <div className="pay-kpi-head">
+              <span className="pay-mini-stat__label">Pending Queue</span>
+              <span className="pay-kpi-icon pay-kpi-icon--amber" aria-hidden="true">
+                <Clock className="w-4 h-4" />
+              </span>
             </div>
+            <div className="pay-dir-kpi__value cust-num">
+              {Number(summary?.pending_process_count ?? 0).toLocaleString()}
+            </div>
+            <div className="pay-kpi-sub">{pageStats.held} hold / temp / cancelled on page</div>
           </article>
 
-          <article className="cust-stat cust-stat--blue">
-            <span className="cust-stat__icon" aria-hidden="true">
-              <Wallet />
-            </span>
-            <div className="min-w-0">
-              <div className="cust-stat__label">Open Tracker Balance</div>
-              <div className="cust-stat__value">{fmtMoney(summary?.pending_tracker_amount)}</div>
-              <div className="cust-stat__hint">{total.toLocaleString()} total profiles matched</div>
+          <article className="pay-mini-stat pay-mini-stat--indigo pay-kpi-card pay-dir-kpi">
+            <div className="pay-kpi-head">
+              <span className="pay-mini-stat__label">Open Tracker Balance</span>
+              <span className="pay-kpi-icon pay-kpi-icon--indigo" aria-hidden="true">
+                <Wallet className="w-4 h-4" />
+              </span>
             </div>
+            <div className="pay-dir-kpi__value cust-num">{fmtMoney(summary?.pending_tracker_amount)}</div>
+            <div className="pay-kpi-sub">{total.toLocaleString()} total profiles matched</div>
           </article>
 
-          <article className="cust-stat cust-stat--violet">
-            <span className="cust-stat__icon" aria-hidden="true">
-              <CreditCard />
-            </span>
-            <div className="min-w-0">
-              <div className="cust-stat__label">Active Payment Methods</div>
-              <div className="cust-stat__value">{Number(summary?.available_methods_count ?? 0).toLocaleString()}</div>
-              <div className="cust-stat__hint">
-                {pageStats.cards} Card · {pageStats.ach} ACH · {pageStats.active} active on page
-              </div>
+          <article className="pay-mini-stat pay-mini-stat--emerald pay-kpi-card pay-dir-kpi">
+            <div className="pay-kpi-head">
+              <span className="pay-mini-stat__label">Active Methods</span>
+              <span className="pay-kpi-icon pay-kpi-icon--emerald" aria-hidden="true">
+                <CreditCard className="w-4 h-4" />
+              </span>
+            </div>
+            <div className="pay-dir-kpi__value cust-num">
+              {Number(summary?.available_methods_count ?? 0).toLocaleString()}
+            </div>
+            <div className="pay-kpi-sub">
+              {pageStats.cards} Card · {pageStats.ach} ACH · {pageStats.active} active on page
             </div>
           </article>
         </section>
@@ -425,12 +498,30 @@ function PaymentsPageInner({
             <div className="cust-card-head__right">
               <span className="pay-hint-chip">
                 <Info aria-hidden="true" />
-                <span>Audited vault · Use actions to reveal, edit, or add notes</span>
+                <span>Audited vault · Reveal, charge, or edit</span>
               </span>
+              <button
+                type="button"
+                onClick={() => setShowColFilters((v) => !v)}
+                className={`cust-btn cust-btn--sm ${showColFilters || hasColFilters ? 'cust-btn--primary' : 'cust-btn--secondary'}`}
+                title="Toggle per-column filters"
+              >
+                <Filter />
+                <span>Column Filters{hasColFilters ? ` (${activeColFilterCount})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportMethodsCsv}
+                className="cust-btn cust-btn--export cust-btn--sm"
+                title="Export masked payment methods to CSV"
+              >
+                <Download />
+                <span>Export CSV</span>
+              </button>
               {hasAnyFilter && (
-                <button type="button" onClick={clearAllFilters} className="cust-btn cust-btn--ghost">
+                <button type="button" onClick={clearAllFilters} className="cust-btn cust-btn--ghost cust-btn--sm">
                   <XCircle />
-                  <span>Clear filters</span>
+                  <span>Clear</span>
                 </button>
               )}
             </div>
@@ -511,89 +602,91 @@ function PaymentsPageInner({
                     Actions
                   </th>
                 </tr>
-                <tr className="cust-filter-row">
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter customer..."
-                      aria-label="Filter customer column on page"
-                      value={colFilters.customer}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, customer: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter ID..."
-                      aria-label="Filter customer ID column on page"
-                      value={colFilters.id}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, id: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter MOP / terms..."
-                      aria-label="Filter mode of payment or terms column on page"
-                      value={colFilters.mop}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, mop: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter card / bank..."
-                      aria-label="Filter cardholder or bank column on page"
-                      value={colFilters.bank}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter last 4 / exp..."
-                      aria-label="Filter masked account or expiration column on page"
-                      value={colFilters.account}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, account: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter address..."
-                      aria-label="Filter billing address column on page"
-                      value={colFilters.address}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, address: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter processor..."
-                      aria-label="Filter processed by column on page"
-                      value={colFilters.processedBy}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, processedBy: e.target.value }))}
-                    />
-                  </th>
-                  <th>
-                    <input
-                      type="text"
-                      className="cust-col-filter"
-                      placeholder="Filter status..."
-                      aria-label="Filter status column on page"
-                      value={colFilters.status}
-                      onChange={(e) => setColFilters((prev) => ({ ...prev, status: e.target.value }))}
-                    />
-                  </th>
-                  <th></th>
-                </tr>
+                {(showColFilters || hasColFilters) && (
+                  <tr className="cust-filter-row">
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="Customer..."
+                        aria-label="Filter customer column on page"
+                        value={colFilters.customer}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, customer: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="ID..."
+                        aria-label="Filter customer ID column on page"
+                        value={colFilters.id}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, id: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="MOP / terms..."
+                        aria-label="Filter mode of payment or terms column on page"
+                        value={colFilters.mop}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, mop: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="Card / bank..."
+                        aria-label="Filter cardholder or bank column on page"
+                        value={colFilters.bank}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, bank: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="Last 4 / exp..."
+                        aria-label="Filter masked account or expiration column on page"
+                        value={colFilters.account}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, account: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="Address..."
+                        aria-label="Filter billing address column on page"
+                        value={colFilters.address}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, address: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="Processor..."
+                        aria-label="Filter processed by column on page"
+                        value={colFilters.processedBy}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, processedBy: e.target.value }))}
+                      />
+                    </th>
+                    <th>
+                      <input
+                        type="text"
+                        className="cust-col-filter"
+                        placeholder="Status..."
+                        aria-label="Filter status column on page"
+                        value={colFilters.status}
+                        onChange={(e) => setColFilters((prev) => ({ ...prev, status: e.target.value }))}
+                      />
+                    </th>
+                    <th></th>
+                  </tr>
+                )}
               </thead>
 
               <tbody>
@@ -636,6 +729,8 @@ function PaymentsPageInner({
                     const holderLabel = p.card_name || p.bank_name;
                     const billingAddress = p.cc_billing_address || p.bank_billing_address;
 
+                    const expired = isCardExpired(p.expiration);
+
                     return (
                       <tr key={p.pay_id}>
                         <td>
@@ -660,8 +755,8 @@ function PaymentsPageInner({
                           </div>
                         </td>
 
-                        <td>
-                          <span className="cust-mono">{p.customer_no || p.customer_id || '—'}</span>
+                        <td className="whitespace-nowrap">
+                          <span className="cust-no-chip cust-mono">{p.customer_no || p.customer_id || '—'}</span>
                         </td>
 
                         <td>
@@ -695,20 +790,23 @@ function PaymentsPageInner({
                           </div>
                         </td>
 
-                        <td>
+                        <td className="whitespace-nowrap">
                           <div className="pay-account-stack">
-                            <span className="cust-no-chip cust-mono pay-masked-chip">
+                            <span className="pay-vault-last4-chip cust-mono">
                               •••• {p.customer_cc_last4 || 'XXXX'}
                             </span>
                             {p.expiration && (
-                              <span className="pay-exp-sub cust-mono">Exp: {p.expiration}</span>
+                              <span className={`pay-exp-sub cust-mono ${expired ? 'pay-exp-sub--expired' : ''}`}>
+                                Exp: {p.expiration}
+                                {expired ? ' · EXPIRED' : ''}
+                              </span>
                             )}
                           </div>
                         </td>
 
                         <td>
                           {billingAddress ? (
-                            <span className="cust-text-truncate" title={billingAddress}>
+                            <span className="cust-text-truncate max-w-[180px] block" title={billingAddress}>
                               {billingAddress}
                             </span>
                           ) : (
@@ -716,9 +814,11 @@ function PaymentsPageInner({
                           )}
                         </td>
 
-                        <td>
+                        <td className="whitespace-nowrap">
                           {p.processed_by ? (
-                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">{p.processed_by}</span>
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              {p.processed_by}
+                            </span>
                           ) : (
                             <span className="cust-empty-dash">—</span>
                           )}
