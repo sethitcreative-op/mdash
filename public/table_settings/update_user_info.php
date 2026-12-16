@@ -198,6 +198,13 @@ try {
         mdash_rate_limit_reset($conn, 'otp_user', (string)$emp_id);
     }
 
+    if ($paymentSecurityCode !== '' || $clearPaymentCode || !in_array($emp_type, ['ADMIN', 'ACCOUNTING'], true)) {
+        mdash_rate_limit_reset($conn, 'payment_gate', (string)$emp_id);
+        if (($clearPaymentCode || !in_array($emp_type, ['ADMIN', 'ACCOUNTING'], true)) && $emp_id === (int)($_SESSION['user_id'] ?? 0)) {
+            unset($_SESSION['payment_gate_unlocked_at'], $_SESSION['payment_gate_user_id']);
+        }
+    }
+
     // Audit log
     $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
     $actorUser = (string)($_SESSION['username'] ?? '');
