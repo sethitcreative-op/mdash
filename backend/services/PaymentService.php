@@ -61,6 +61,11 @@ class PaymentService
         return PaymentVaultGateService::listPayments($conn, $q, $status, $mop, $page, $limit, $customerId);
     }
 
+    public static function getPaymentMethodById(mysqli $conn, int $payId): ?array
+    {
+        return PaymentVaultGateService::getPaymentMethodById($conn, $payId);
+    }
+
     public static function revealPayment(mysqli $conn, int $payId, string $password): array
     {
         return PaymentVaultGateService::revealPayment($conn, $payId, $password);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -26,6 +26,7 @@ interface ChargeHistoryPanelProps {
   last4?: string;
   customerEmail?: string;
   compact?: boolean;
+  initialSubTab?: 'charges' | 'logs';
 }
 
 export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
@@ -34,13 +35,17 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
   last4 = '',
   customerEmail = '',
   compact = false,
+  initialSubTab = 'charges',
 }) => {
   const { notify } = useToast();
-  const [subTab, setSubTab] = useState<'charges' | 'logs'>('charges');
+  const [subTab, setSubTab] = useState<'charges' | 'logs'>(initialSubTab);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('All');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [logQ, setLogQ] = useState('');
+  const [logActionFilter, setLogActionFilter] = useState('All');
+  const [logStatusFilter, setLogStatusFilter] = useState('All');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<ChargeHistoryResponse>({
     history: [],
@@ -134,6 +139,36 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
   };
 
   const hasFilters = Boolean(q.trim() || status !== 'All' || startDate || endDate);
+  const hasLogFilters = Boolean(logQ.trim() || logActionFilter !== 'All' || logStatusFilter !== 'All');
+
+  const logActionOptions = useMemo(() => {
+    const set = new Set<string>();
+    data.audit_logs.forEach((al) => {
+      if (al.action_type) set.add(al.action_type);
+    });
+    return Array.from(set).sort();
+  }, [data.audit_logs]);
+
+  const logStatusOptions = useMemo(() => {
+    const set = new Set<string>();
+    data.audit_logs.forEach((al) => {
+      if (al.status) set.add(al.status);
+    });
+    return Array.from(set).sort();
+  }, [data.audit_logs]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const needle = logQ.trim().toLowerCase();
+    return data.audit_logs.filter((al) => {
+      if (logActionFilter !== 'All' && al.action_type !== logActionFilter) return false;
+      if (logStatusFilter !== 'All' && (al.status || '') !== logStatusFilter) return false;
+      if (needle) {
+        const hay = `${al.action_type || ''} ${al.details || ''} ${al.actor_name || ''} ${al.invoice_no || ''} ${al.auth_code || ''} ${al.trans_number || ''}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [data.audit_logs, logQ, logActionFilter, logStatusFilter]);
 
   return (
     <div className="space-y-4">
@@ -411,37 +446,91 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
       )}
 
       {subTab === 'logs' && (
-        <div className="pay-audit-list erp-scroll-thin">
-          {loading ? (
-            <div className="cust-empty-box">Loading audit logs...</div>
-          ) : !data.audit_logs.length ? (
-            <div className="cust-empty-box">No payment audit logs recorded yet.</div>
-          ) : (
-            data.audit_logs.map((al: ChargeAuditLog) => (
-              <div key={al.id} className="pay-audit-item">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="cust-no-chip">{al.action_type}</span>
-                    {al.status && <StatusBadge status={al.status} />}
-                    {al.card_last4 && <span className="cust-mono text-xs">•••• {al.card_last4}</span>}
-                    {al.invoice_no && <span className="cust-no-chip cust-mono">{al.invoice_no}</span>}
-                    {al.amount > 0 && <span className="cust-num text-xs font-bold">{fmtMoney(al.amount)}</span>}
+        <div className="space-y-3">
+          <div className="cust-toolbar !px-0 !py-1">
+            <div className="cust-search">
+              <Search aria-hidden="true" />
+              <input
+                type="text"
+                value={logQ}
+                onChange={(e) => setLogQ(e.target.value)}
+                placeholder="Search actor, action, invoice #, details..."
+                className="cust-input"
+              />
+            </div>
+            <select
+              value={logActionFilter}
+              onChange={(e) => setLogActionFilter(e.target.value)}
+              className="cust-select"
+              aria-label="Filter by audit action"
+            >
+              <option value="All">All Actions</option>
+              {logActionOptions.map((act) => (
+                <option key={act} value={act}>
+                  {act}
+                </option>
+              ))}
+            </select>
+            <select
+              value={logStatusFilter}
+              onChange={(e) => setLogStatusFilter(e.target.value)}
+              className="cust-select"
+              aria-label="Filter by audit status"
+            >
+              <option value="All">All Statuses</option>
+              {logStatusOptions.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+            {hasLogFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLogQ('');
+                  setLogActionFilter('All');
+                  setLogStatusFilter('All');
+                }}
+                className="cust-btn cust-btn--ghost cust-btn--sm"
+              >
+                <XCircle /> Clear
+              </button>
+            )}
+          </div>
+
+          <div className="pay-audit-list erp-scroll-thin">
+            {loading ? (
+              <div className="cust-empty-box">Loading audit logs...</div>
+            ) : !filteredAuditLogs.length ? (
+              <div className="cust-empty-box">No payment audit logs match the current filters.</div>
+            ) : (
+              filteredAuditLogs.map((al: ChargeAuditLog) => (
+                <div key={al.id} className="pay-audit-item">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="cust-no-chip">{al.action_type}</span>
+                      {al.status && <StatusBadge status={al.status} />}
+                      {al.card_last4 && <span className="cust-mono text-xs">•••• {al.card_last4}</span>}
+                      {al.invoice_no && <span className="cust-no-chip cust-mono">{al.invoice_no}</span>}
+                      {al.amount > 0 && <span className="cust-num text-xs font-bold">{fmtMoney(al.amount)}</span>}
+                    </div>
+                    <span className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> {al.formatted_date || al.created_at}
+                    </span>
                   </div>
-                  <span className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-1">
-                    <Clock className="w-3 h-3" /> {al.formatted_date || al.created_at}
-                  </span>
+                  <p className="text-xs text-slate-700 dark:text-slate-300 mt-1.5">{al.details || '—'}</p>
+                  <div className="flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    <span>Actor: <strong>{al.actor_name || 'System'}</strong>{al.actor_role ? ` (${al.actor_role})` : ''}</span>
+                    {al.auth_code && <span>Auth: <span className="cust-mono">{al.auth_code}</span></span>}
+                    {al.trans_number && <span>Trans #: <span className="cust-mono">{al.trans_number}</span></span>}
+                    {al.recipient_email && <span>Emailed: {al.recipient_email}</span>}
+                    {al.ip_address && <span>IP: <span className="cust-mono">{al.ip_address}</span></span>}
+                  </div>
                 </div>
-                <p className="text-xs text-slate-700 dark:text-slate-300 mt-1.5">{al.details || '—'}</p>
-                <div className="flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  <span>Actor: <strong>{al.actor_name || 'System'}</strong>{al.actor_role ? ` (${al.actor_role})` : ''}</span>
-                  {al.auth_code && <span>Auth: <span className="cust-mono">{al.auth_code}</span></span>}
-                  {al.trans_number && <span>Trans #: <span className="cust-mono">{al.trans_number}</span></span>}
-                  {al.recipient_email && <span>Emailed: {al.recipient_email}</span>}
-                  {al.ip_address && <span>IP: <span className="cust-mono">{al.ip_address}</span></span>}
-                </div>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </div>
       )}
 

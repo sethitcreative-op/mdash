@@ -12,6 +12,7 @@ export {
 export { CustomersPage } from './customers/CustomersPage';
 export { PaymentsPage } from './payments/PaymentsPage';
 export { CustomerPaymentPage } from './payments/CustomerPaymentPage';
+export { PaymentVaultPage } from './payments/PaymentVaultPage';
 export { TrackersPage } from './trackers/TrackersPage';
 export { AgingReportPage } from './aging/AgingReportPage';
 export { CreditMemosPage } from './credit-memos/CreditMemosPage';

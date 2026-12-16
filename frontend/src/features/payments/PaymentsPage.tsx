@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Building2,
   Clock,
@@ -39,7 +39,7 @@ import { getInitials, getMopMeta } from './paymentHelpers';
 import { PaymentBulkResetModal } from './components/PaymentBulkResetModal';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
 import { PaymentNotesModal } from './components/PaymentNotesModal';
-import { PaymentRevealModal } from './components/PaymentRevealModal';
+import { VaultPasswordModal } from './components/VaultPasswordModal';
 import './payment.css';
 
 interface ColumnFilters {
@@ -73,6 +73,7 @@ function PaymentsPageInner({
 }) {
   const { user } = useAuth();
   const { notify } = useToast();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
@@ -98,9 +99,9 @@ function PaymentsPageInner({
   const [loading, setLoading] = useState(true);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
 
-  // Reveal, Notes, Add/Edit, and Bulk Reset modals
-  const [revealPay, setRevealPay] = useState<PaymentRow | null>(null);
+  // Notes, Vault Password, Add/Edit, and Bulk Reset modals
   const [notesPay, setNotesPay] = useState<PaymentRow | null>(null);
+  const [vaultPromptPay, setVaultPromptPay] = useState<PaymentRow | null>(null);
   const [methodModalOpen, setMethodModalOpen] = useState(false);
   const [editPay, setEditPay] = useState<PaymentRow | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -743,10 +744,10 @@ function PaymentsPageInner({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setRevealPay(p)}
+                                  onClick={() => setVaultPromptPay(p)}
                                   className="cust-icon-btn"
-                                  title="Reveal payment vault"
-                                  aria-label={`Reveal payment details for ${p.customer_name}`}
+                                  title="Open restricted payment vault"
+                                  aria-label={`Open payment vault for ${p.customer_name}`}
                                 >
                                   <Eye />
                                 </button>
@@ -867,9 +868,16 @@ function PaymentsPageInner({
         </section>
       </div>
 
-      <PaymentRevealModal pay={revealPay} onClose={() => setRevealPay(null)} />
-
       <PaymentNotesModal pay={notesPay} onClose={() => setNotesPay(null)} />
+
+      <VaultPasswordModal
+        pay={vaultPromptPay}
+        onClose={() => setVaultPromptPay(null)}
+        onVerified={(verifiedPay, revealed) => {
+          setVaultPromptPay(null);
+          navigate(`/payments/vault/${verifiedPay.pay_id}`, { state: { revealed } });
+        }}
+      />
 
       <PaymentMethodFormModal
         open={methodModalOpen}

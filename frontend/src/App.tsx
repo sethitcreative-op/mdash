@@ -17,6 +17,7 @@ import {
   OneUpErpPage,
   PaymentsPage,
   CustomerPaymentPage,
+  PaymentVaultPage,
   ProductsPage,
   TrackersPage,
   TrainingPage,
@@ -59,6 +60,7 @@ export const App: React.FC = () => {
               <Route path="/customers" element={<Guard><CustomersPage /></Guard>} />
               <Route path="/payments" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentsPage /></Guard>} />
               <Route path="/payments/customer/:customerId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><CustomerPaymentPage /></Guard>} />
+              <Route path="/payments/vault/:payId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentVaultPage /></Guard>} />
               <Route path="/trackers" element={<Guard><TrackersPage /></Guard>} />
               <Route path="/aging" element={<Guard><AgingReportPage /></Guard>} />
               <Route path="/credit-memos" element={<Guard><CreditMemosPage /></Guard>} />

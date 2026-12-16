@@ -542,6 +542,83 @@ class PaymentVaultGateService
         ];
     }
 
+    public static function getPaymentMethodById(mysqli $conn, int $payId): ?array
+    {
+        self::ensurePaymentModuleSchema($conn);
+        if ($payId <= 0) {
+            return null;
+        }
+
+        $role = strtoupper(trim((string)($_SESSION['user_type'] ?? '')));
+        $canReveal = in_array($role, ['ADMIN', 'ACCOUNTING'], true);
+        $expExpr = self::paymentExpSelectExpr($conn, 'p');
+
+        $row = Connection::fetchOne(
+            $conn,
+            "SELECT
+                p.pay_id, p.customer_id,
+                COALESCE(c.customer_name, 'Unknown') AS customer_name,
+                COALESCE(c.customer_no, '') AS customer_no,
+                COALESCE(c.customer_email, '') AS customer_email,
+                p.customer_mop, p.payment_terms, p.customer_cc_last4,
+                p.card_name, {$expExpr}, p.bank_name, p.routing_number,
+                p.name_on_bank, p.cc_billing_address, p.bank_billing_address,
+                p.customer_status, p.payment_date
+             FROM payment p
+             LEFT JOIN customer c ON p.customer_id = c.customer_id
+             WHERE p.pay_id = ?
+               AND (c.is_deleted = 0 OR c.is_deleted IS NULL)
+             LIMIT 1",
+            'i',
+            [$payId]
+        );
+
+        if (!$row) {
+            return null;
+        }
+
+        $expRaw = trim((string)($row['expiration'] ?? ''));
+        $expYm = '';
+        $expDisp = '';
+        if (preg_match('/^(\d{4})-(\d{2})/', $expRaw, $m)) {
+            $expYm = $m[1] . '-' . $m[2];
+            $expDisp = $m[2] . '/' . $m[1];
+        }
+        $row['exp_ym'] = $expYm;
+        $row['expiration'] = $expDisp ?: $expRaw;
+        $row['can_reveal'] = $canReveal;
+
+        $processedBy = '';
+        if (Connection::tableExists($conn, 'payment_charge_logs')) {
+            $lr = Connection::fetchOne(
+                $conn,
+                "SELECT actor_name FROM payment_charge_logs WHERE pay_id = ? AND actor_name IS NOT NULL AND actor_name != '' ORDER BY charge_log_id DESC LIMIT 1",
+                'i',
+                [$payId]
+            );
+            if ($lr && !empty($lr['actor_name'])) {
+                $processedBy = (string)$lr['actor_name'];
+            }
+        }
+        if ($processedBy === '' && !empty($row['customer_id']) && Connection::tableExists($conn, 'process_tracker')) {
+            $ptCols = Connection::columnExists($conn, 'process_tracker', 'charged_by_name')
+                ? "COALESCE(NULLIF(charged_by_name, ''), NULLIF(authorization_form, '')) AS proc_actor"
+                : "NULLIF(authorization_form, '') AS proc_actor";
+            $pr = Connection::fetchOne(
+                $conn,
+                "SELECT {$ptCols} FROM process_tracker WHERE customer_id = ? ORDER BY proc_trackerid DESC LIMIT 1",
+                'i',
+                [(int)$row['customer_id']]
+            );
+            if ($pr && !empty($pr['proc_actor'])) {
+                $processedBy = (string)$pr['proc_actor'];
+            }
+        }
+        $row['processed_by'] = $processedBy;
+
+        return $row;
+    }
+
     public static function revealPayment(mysqli $conn, int $payId, string $password): array
     {
         self::ensurePaymentModuleSchema($conn);

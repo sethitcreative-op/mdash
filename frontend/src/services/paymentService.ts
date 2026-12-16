@@ -51,6 +51,12 @@ export const paymentService = {
       customer_id: customerId,
     }),
 
+  getMethodDetail: (payId: number) =>
+    apiGet<{ success: boolean; data: PaymentRow }>(API_ENDPOINTS.payments.list, {
+      action: 'method_detail',
+      pay_id: payId,
+    }),
+
   reveal: (payId: number, password: string) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.payments.reveal, { pay_id: payId, password }),
 

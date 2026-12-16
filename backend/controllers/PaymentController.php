@@ -81,6 +81,13 @@ class PaymentController extends BaseController
                         }
                         self::jsonSuccess($profile);
 
+                    case 'method_detail':
+                        $methodRow = PaymentService::getPaymentMethodById($conn, (int)($_GET['pay_id'] ?? 0));
+                        if (!$methodRow) {
+                            self::jsonError('Payment method not found.', 404);
+                        }
+                        self::jsonSuccess($methodRow);
+
                     case 'charge_history':
                         $data = PaymentService::getDetailedChargeHistory(
                             $conn,

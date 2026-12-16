@@ -30,7 +30,7 @@ import { ChargeHistoryPanel } from './ChargeHistoryPanel';
 import { ManualAuthPanel } from './ManualAuthModal';
 import { getInitials } from './paymentHelpers';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
-import { PaymentRevealModal } from './components/PaymentRevealModal';
+import { VaultPasswordModal } from './components/VaultPasswordModal';
 import './payment.css';
 
 type CustomerTab = 'methods' | 'manual_auth' | 'history';
@@ -56,10 +56,10 @@ function CustomerPaymentPageInner({
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [selectedPayIdForAuth, setSelectedPayIdForAuth] = useState<number>(0);
 
-  // Add / Edit and Reveal modals
+  // Add / Edit and Vault Password modals
   const [formOpen, setFormOpen] = useState(false);
   const [editingPay, setEditingPay] = useState<PaymentRow | null>(null);
-  const [revealPay, setRevealPay] = useState<PaymentRow | null>(null);
+  const [vaultPromptPay, setVaultPromptPay] = useState<PaymentRow | null>(null);
 
   const loadCustomersList = useCallback(async () => {
     try {
@@ -298,6 +298,14 @@ function CustomerPaymentPageInner({
               <Send className="w-3.5 h-3.5" /> Manual Authorization
             </button>
           </div>
+      <VaultPasswordModal
+        pay={vaultPromptPay}
+        onClose={() => setVaultPromptPay(null)}
+        onVerified={(verifiedPay, revealed) => {
+          setVaultPromptPay(null);
+          navigate(`/payments/vault/${verifiedPay.pay_id}`, { state: { revealed } });
+        }}
+      />
         </div>
       </div>
 
@@ -427,10 +435,10 @@ function CustomerPaymentPageInner({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setRevealPay(p)}
+                              onClick={() => setVaultPromptPay(p)}
                               className="cust-icon-btn"
-                              title="Reveal payment credentials"
-                              aria-label="Reveal payment credentials"
+                              title="Open restricted payment vault"
+                              aria-label="Open restricted payment vault"
                             >
                               <Eye />
                             </button>
@@ -512,8 +520,14 @@ function CustomerPaymentPageInner({
         onClose={() => setFormOpen(false)}
         onSaved={loadProfile}
       />
-
-      <PaymentRevealModal pay={revealPay} onClose={() => setRevealPay(null)} />
+      <VaultPasswordModal
+        pay={vaultPromptPay}
+        onClose={() => setVaultPromptPay(null)}
+        onVerified={(verifiedPay, revealed) => {
+          setVaultPromptPay(null);
+          navigate(`/payments/vault/${verifiedPay.pay_id}`, { state: { revealed } });
+        }}
+      />
         </div>
       </div>
     </>
