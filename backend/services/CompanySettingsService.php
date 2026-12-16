@@ -97,11 +97,13 @@ class CompanySettingsService
                 $colRes->free();
                 $colType = strtolower((string)($colRow['Type'] ?? ''));
                 if ($colType !== '' && strpos($colType, 'varchar') !== false) {
-                    @$conn->query('ALTER TABLE `system_settings` MODIFY COLUMN `setting_value` TEXT NULL');
+                    if (!@$conn->query('ALTER TABLE `system_settings` MODIFY COLUMN `setting_value` TEXT NULL')) {
+                        error_log('CompanySettingsService schema widen failed: ' . $conn->error);
+                    }
                 }
             }
         } catch (\Throwable $e) {
-            // Ignore cleanly if DDL is restricted
+            error_log('CompanySettingsService schema check skipped: ' . $e->getMessage());
         }
     }
 
@@ -311,13 +313,45 @@ class CompanySettingsService
         }
 
         $json = json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        Connection::execute(
+        if ($json === false) {
+            throw new \RuntimeException('Failed to encode company settings payload.');
+        }
+
+        $existingRow = Connection::fetchOne(
             $conn,
-            'INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)',
-            'ss',
-            [self::SETTING_KEY, (string)$json]
+            'SELECT setting_key FROM system_settings WHERE setting_key = ? LIMIT 1',
+            's',
+            [self::SETTING_KEY]
         );
+        if ($existingRow) {
+            Connection::execute(
+                $conn,
+                'UPDATE system_settings SET setting_value = ? WHERE setting_key = ?',
+                'ss',
+                [(string)$json, self::SETTING_KEY]
+            );
+        } else {
+            Connection::execute(
+                $conn,
+                'INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)',
+                'ss',
+                [self::SETTING_KEY, (string)$json]
+            );
+        }
+
+        // Verify the full JSON persisted cleanly (catches silent VARCHAR(255) truncation in non-strict MySQL)
+        $verifyRow = Connection::fetchOne(
+            $conn,
+            'SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1',
+            's',
+            [self::SETTING_KEY]
+        );
+        $verifyDecoded = $verifyRow ? json_decode((string)($verifyRow['setting_value'] ?? ''), true) : null;
+        if (!is_array($verifyDecoded)) {
+            throw new \RuntimeException(
+                'Settings payload was truncated by database column system_settings.setting_value. Please run migration 013_pci_cvv_and_aging_permissions.sql in phpMyAdmin to change setting_value to TEXT.'
+            );
+        }
 
         self::clearCache();
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
