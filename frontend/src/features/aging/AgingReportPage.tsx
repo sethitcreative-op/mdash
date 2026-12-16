@@ -214,9 +214,8 @@ const CustomerPickerField: React.FC<CustomerPickerProps> = ({
                   onChange({ customerId: c.customer_id, accountName: c.customer_name });
                   setOpen(false);
                 }}
-                className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 ${
-                  active ? 'bg-indigo-50/90 dark:bg-indigo-950/70 font-semibold text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'
-                }`}
+                className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 ${active ? 'bg-indigo-50/90 dark:bg-indigo-950/70 font-semibold text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'
+                  }`}
               >
                 <span className="truncate">{c.customer_name}</span>
                 <span className="text-[11px] text-slate-400 shrink-0">#{c.customer_id}</span>
