@@ -350,7 +350,7 @@ function PaymentVaultPageInner({
                           <ShieldCheck className="w-3 h-3" />
                         </span>
                       </div>
-                      <div className="min-w-0 space-y-1.5">
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
                             {pay.customer_name}
@@ -367,15 +367,16 @@ function PaymentVaultPageInner({
                           </span>
                           <StatusBadge status={pay.customer_status} />
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          <span className="pay-vault-security-pill">
-                            <Lock className="w-3 h-3" />
-                            <span>PCI Scoped · Vault Unlocked</span>
-                          </span>
-                          <span className="text-slate-300 dark:text-slate-600">•</span>
-                          <span>Method #{pay.pay_id}</span>
-                        </div>
                       </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                      <span className="pay-vault-security-pill">
+                        <Lock className="w-3 h-3" />
+                        <span>PCI Scoped · Vault Unlocked</span>
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-600">•</span>
+                      <span className="font-medium">Method #{pay.pay_id}</span>
                     </div>
                   </div>
 

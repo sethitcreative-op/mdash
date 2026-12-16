@@ -51,71 +51,69 @@
     color: var(--cust-subtle);
 }
 
-/* ---------- Table Layout & Widths ---------- */
+/* ---------- Table Layout & Compact Proportions ---------- */
 .pay-page .pay-table {
-    min-width: 1120px;
+    width: 100%;
+    min-width: 0;
 }
 
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(1) {
-    min-width: 190px;
+.pay-page .pay-table th,
+.pay-page .pay-table td {
+    padding: 10px 8px;
 }
 
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(2) {
-    min-width: 108px;
-    white-space: nowrap;
+.pay-page .pay-table th:first-child,
+.pay-page .pay-table td:first-child {
+    padding-left: 16px;
 }
 
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(3) {
-    min-width: 138px;
+.pay-page .pay-table th:last-child,
+.pay-page .pay-table td:last-child {
+    padding-right: 16px;
 }
 
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(4) {
-    min-width: 140px;
-}
-
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(5) {
-    min-width: 132px;
-    white-space: nowrap;
-}
-
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(6) {
-    min-width: 160px;
-}
-
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(7) {
-    min-width: 118px;
-    white-space: nowrap;
-}
-
-.pay-page .pay-table thead tr.cust-col-row th:nth-child(8) {
-    min-width: 110px;
-}
-
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(2),
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(3),
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(5),
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(7),
+.pay-page .pay-table thead tr.cust-col-row th:nth-child(8),
 .pay-page .pay-table thead tr.cust-col-row th:nth-child(9) {
-    min-width: 170px;
+    white-space: nowrap;
+}
+
+.pay-page .pay-table .cust-pharm-name {
+    max-width: 165px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pay-page .pay-table .cust-text-truncate {
+    max-width: 130px;
 }
 
 .pay-page .pay-table .cust-row-actions {
     justify-content: flex-end;
 }
 
-/* ---------- MOP Pill (with 22px gradient circle icon) ---------- */
+/* ---------- MOP Pill (with 20px gradient circle icon) ---------- */
 .pay-page .pay-mop-stack {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
     min-width: 0;
 }
 
 .pay-page .pay-mop-pill {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 5px;
     max-width: 100%;
-    padding: 4px 10px 4px 4px;
+    padding: 2px 8px 2px 3px;
     border-radius: 999px;
-    font-size: 0.72rem;
+    font-size: 0.67rem;
     font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
@@ -127,16 +125,16 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
     color: #ffffff;
     flex-shrink: 0;
 }
 
 .pay-page .pay-mop-icon svg {
-    width: 12px;
-    height: 12px;
+    width: 10px;
+    height: 10px;
 }
 
 .pay-page .pay-mop-text {
@@ -196,15 +194,16 @@
 .pay-page .pay-terms-chip {
     display: inline-flex;
     align-items: center;
+    height: 22px;
     max-width: 100%;
-    padding: 3px 9px;
-    border-radius: 8px;
+    padding: 0 7px;
+    border-radius: 999px;
     background: linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%);
     border: 1px solid #D4DAF8;
     color: #3730A3;
-    font-size: 0.72rem;
+    font-size: 0.67rem;
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

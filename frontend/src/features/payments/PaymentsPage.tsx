@@ -747,7 +747,7 @@ function PaymentsPageInner({
                                 {p.customer_name}
                               </Link>
                               {p.customer_email && (
-                                <div className="text-[11px] text-slate-400 truncate max-w-[200px]">
+                                <div className="text-[11px] text-slate-400 truncate max-w-[160px]">
                                   {p.customer_email}
                                 </div>
                               )}
@@ -792,7 +792,7 @@ function PaymentsPageInner({
 
                         <td className="whitespace-nowrap">
                           <div className="pay-account-stack">
-                            <span className="pay-vault-last4-chip cust-mono">
+                            <span className="cust-no-chip cust-mono pay-masked-chip">
                               •••• {p.customer_cc_last4 || 'XXXX'}
                             </span>
                             {p.expiration && (
