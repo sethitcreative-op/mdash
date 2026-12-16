@@ -1,0 +1,408 @@
+import React from 'react';
+import { Banknote, Building2, CalendarClock } from 'lucide-react';
+import { fmtMoney } from '../../../lib/format';
+import { Modal } from '../../../components/Modal';
+import { StatusBadge } from '../../../components/StatusBadge';
+import type { DetailTab } from '../agingHelpers';
+
+interface AgingDetailModalProps {
+  detailLoading: boolean;
+  detailPharmacy: any;
+  detailTab: DetailTab;
+  onDetailTabChange: (tab: DetailTab) => void;
+  monthLabel: string;
+  asOfDate: string;
+  timezone: string;
+  canOverrideDueDate: boolean;
+  onOpenOverride: (trackerId: number, invNo: string, due: string) => void;
+  onClose: () => void;
+}
+
+export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
+  detailLoading,
+  detailPharmacy,
+  detailTab,
+  onDetailTabChange,
+  monthLabel,
+  asOfDate,
+  timezone,
+  canOverrideDueDate,
+  onOpenOverride,
+  onClose,
+}) => {
+  const detailCmCount = Number(detailPharmacy?.credit_memo_count || 0);
+  const detailCmTotal = Number(detailPharmacy?.credit_memo_total || 0);
+  const detailNetAfterCm =
+    detailPharmacy?.net_balance_after_cm != null
+      ? Number(detailPharmacy.net_balance_after_cm)
+      : Number(detailPharmacy?.balance || 0) - detailCmTotal;
+  const hasExtraDetailTabs = Boolean(
+    detailPharmacy &&
+      (Array.isArray(detailPharmacy.future_invoices) ||
+        Array.isArray(detailPharmacy.payments) ||
+        Array.isArray(detailPharmacy.credit_memos))
+  );
+
+  return (
+    <Modal
+      open={detailLoading || Boolean(detailPharmacy)}
+      onClose={onClose}
+      title={detailPharmacy?.pharmacy_name || 'Pharmacy Breakdown'}
+      subtitle={
+        detailPharmacy
+          ? `${monthLabel} • As of ${asOfDate || '--'} (${timezone || 'America/New_York'})`
+          : 'Loading invoice allocations...'
+      }
+      size="xl"
+      icon={<Building2 />}
+      tone="indigo"
+      footer={
+        <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
+          Close
+        </button>
+      }
+    >
+      {detailLoading ? (
+        <div className="space-y-3 py-4">
+          <span className="cust-skel-bar" style={{ width: '48%' }} />
+          <span className="cust-skel-bar" />
+          <span className="cust-skel-bar" />
+          <div className="cust-empty-box">Loading invoice allocations...</div>
+        </div>
+      ) : (
+        <div>
+          {detailPharmacy && detailPharmacy.total_due != null && (
+            <div className="ar-mini-grid">
+              <div className="ar-mini-stat">
+                <span>Current</span>
+                <strong>{fmtMoney(detailPharmacy.current)}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>1–10 Days</span>
+                <strong>{fmtMoney(detailPharmacy['1_10'])}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>11–30 Days</span>
+                <strong>{fmtMoney(detailPharmacy['11_30'])}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>31–60 Days</span>
+                <strong>{fmtMoney(detailPharmacy['31_60'])}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>61–90 Days</span>
+                <strong>{fmtMoney(detailPharmacy['61_90'])}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>90+ Days</span>
+                <strong>{fmtMoney(detailPharmacy['90_plus'])}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>Total Due</span>
+                <strong>{fmtMoney(detailPharmacy.total_due)}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>Collected</span>
+                <strong>{fmtMoney(detailPharmacy.collected)}</strong>
+              </div>
+              <div className="ar-mini-stat">
+                <span>Balance</span>
+                <strong>{fmtMoney(detailPharmacy.balance)}</strong>
+              </div>
+              {detailCmCount > 0 && (
+                <>
+                  <div className="ar-mini-stat ar-mini-stat--cm">
+                    <span>Credit Memos</span>
+                    <strong>-{fmtMoney(detailCmTotal)}</strong>
+                  </div>
+                  <div className="ar-mini-stat ar-mini-stat--net">
+                    <span>Net After CM</span>
+                    <strong>{fmtMoney(detailNetAfterCm)}</strong>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {detailCmCount > 0 && (
+            <div className="ar-cm-banner">
+              <div className="ar-cm-banner__left">
+                <span className="ar-cm-banner__icon" aria-hidden="true">
+                  <Banknote />
+                </span>
+                <div>
+                  <div className="ar-cm-banner__title">
+                    {detailCmCount} Credit {detailCmCount === 1 ? 'Memo' : 'Memos'} on file totaling -
+                    {fmtMoney(detailCmTotal)}
+                  </div>
+                  <div className="ar-cm-banner__sub">
+                    AR Balance ({fmtMoney(detailPharmacy?.balance)}) minus Credit Memos (-
+                    {fmtMoney(detailCmTotal)}) = Net Balance {fmtMoney(detailNetAfterCm)}
+                  </div>
+                </div>
+              </div>
+              {hasExtraDetailTabs && (
+                <button
+                  type="button"
+                  onClick={() => onDetailTabChange('credit_memos')}
+                  className="cust-btn cust-btn--review cust-btn--sm"
+                >
+                  <span>View Credit Memos</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {hasExtraDetailTabs && (
+            <div className="cust-tabs ar-modal-tabs-bar" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'invoices'}
+                onClick={() => onDetailTabChange('invoices')}
+                className={`cust-tab ${detailTab === 'invoices' ? 'cust-tab--active' : ''}`}
+              >
+                <span>Invoices in Report</span>
+                <span className="cust-tab__count">{(detailPharmacy?.invoices || []).length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'future'}
+                onClick={() => onDetailTabChange('future')}
+                className={`cust-tab ${detailTab === 'future' ? 'cust-tab--active' : ''}`}
+              >
+                <span>Not Yet Due</span>
+                <span className="cust-tab__count">{(detailPharmacy?.future_invoices || []).length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'payments'}
+                onClick={() => onDetailTabChange('payments')}
+                className={`cust-tab ${detailTab === 'payments' ? 'cust-tab--active' : ''}`}
+              >
+                <span>Collected Payments</span>
+                <span className="cust-tab__count">{(detailPharmacy?.payments || []).length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'credit_memos'}
+                onClick={() => onDetailTabChange('credit_memos')}
+                className={`cust-tab ${detailTab === 'credit_memos' ? 'cust-tab--active' : ''}`}
+              >
+                <span>Credit Memos</span>
+                <span className="cust-tab__count">{(detailPharmacy?.credit_memos || []).length}</span>
+              </button>
+            </div>
+          )}
+
+          {detailTab === 'invoices' && (
+            <div className="cust-table-scroll">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th>Invoice #</th>
+                    <th>Date</th>
+                    <th>Due Date</th>
+                    <th className="cust-right">Age (d)</th>
+                    <th className="cust-right">Invoice Amt</th>
+                    <th className="cust-right">Paid</th>
+                    <th className="cust-right">Balance</th>
+                    <th className="cust-center">Status</th>
+                    <th className="cust-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!(detailPharmacy?.invoices || []).length ? (
+                    <tr>
+                      <td colSpan={9} className="cust-empty-cell">
+                        <div className="cust-empty-box">No invoices active in this month&apos;s report.</div>
+                      </td>
+                    </tr>
+                  ) : (
+                    (detailPharmacy?.invoices || []).map((inv: any) => {
+                      const invAmt = inv.total_amount ?? inv.open_amount ?? inv.amount ?? 0;
+                      const invPaid = inv.collected_amount ?? inv.paid_in_month ?? 0;
+                      const invBal = inv.balance ?? inv.remaining_balance ?? 0;
+                      const invStatus =
+                        inv.paid_status ||
+                        (Number(invBal) <= 0.004 && Number(invAmt) > 0 ? 'PAID' : 'UNPAID');
+
+                      return (
+                        <tr key={inv.mgptracker_id || inv.inv_no}>
+                          <td>
+                            <span className="cust-no-chip cust-mono">{inv.inv_no || '—'}</span>
+                          </td>
+                          <td>{inv.invoice_date ?? inv.date ?? '—'}</td>
+                          <td>
+                            {inv.due_date || '—'}
+                            {inv.is_due_overridden && inv.base_due_date && (
+                              <span className="ar-override-note">Orig: {inv.base_due_date}</span>
+                            )}
+                          </td>
+                          <td className="cust-right cust-num">{inv.age_days ?? '—'}</td>
+                          <td className="cust-right cust-num">{fmtMoney(invAmt)}</td>
+                          <td className="cust-right cust-num ar-cell-collected">{fmtMoney(invPaid)}</td>
+                          <td className="cust-right cust-num ar-cell-balance">{fmtMoney(invBal)}</td>
+                          <td className="cust-center">
+                            <StatusBadge status={invStatus} />
+                          </td>
+                          <td className="cust-right">
+                            {canOverrideDueDate && inv.mgptracker_id ? (
+                              <div className="cust-row-actions">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenOverride(inv.mgptracker_id, inv.inv_no, inv.due_date || '')}
+                                  className="cust-icon-btn cust-icon-btn--warning"
+                                  title="Override Due Date"
+                                  aria-label={`Override due date for ${inv.inv_no}`}
+                                >
+                                  <CalendarClock />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {detailTab === 'future' && (
+            <div className="cust-table-scroll">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th>Invoice #</th>
+                    <th>Date</th>
+                    <th>Terms</th>
+                    <th>Due Date</th>
+                    <th className="cust-right">Amount</th>
+                    <th>Appears In</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!(detailPharmacy?.future_invoices || []).length ? (
+                    <tr>
+                      <td colSpan={6} className="cust-empty-cell">
+                        <div className="cust-empty-box">No future-dated invoices pending entry.</div>
+                      </td>
+                    </tr>
+                  ) : (
+                    (detailPharmacy?.future_invoices || []).map((finv: any) => (
+                      <tr key={finv.mgptracker_id || finv.inv_no}>
+                        <td>
+                          <span className="cust-no-chip cust-mono">{finv.inv_no || '—'}</span>
+                        </td>
+                        <td>{finv.date ?? finv.invoice_date ?? '—'}</td>
+                        <td>{finv.terms_display || finv.terms_label || 'NET30'}</td>
+                        <td>{finv.due_date || '—'}</td>
+                        <td className="cust-right cust-num">{fmtMoney(finv.amount ?? finv.total_amount ?? 0)}</td>
+                        <td>
+                          <StatusBadge status="OPEN" />
+                          <span className="cust-sub">
+                            {(finv.tags && finv.tags[0]) ||
+                              (finv.orig_month_label || finv.orig_month
+                                ? `Appears in ${finv.orig_month_label || finv.orig_month}`
+                                : '')}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {detailTab === 'payments' && (
+            <div className="cust-table-scroll">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th>Payment Date</th>
+                    <th>Invoice #</th>
+                    <th className="cust-right">Amount</th>
+                    <th>Card / Digits</th>
+                    <th>Transaction #</th>
+                    <th className="cust-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!(detailPharmacy?.payments || []).length ? (
+                    <tr>
+                      <td colSpan={6} className="cust-empty-cell">
+                        <div className="cust-empty-box">No collected payments applied in this month.</div>
+                      </td>
+                    </tr>
+                  ) : (
+                    (detailPharmacy?.payments || []).map((pay: any, idx: number) => (
+                      <tr key={pay.proc_trackerid || `${pay.trans_number}-${idx}`}>
+                        <td>{pay.date || '—'}</td>
+                        <td>
+                          <span className="cust-no-chip cust-mono">{pay.inv_number || '—'}</span>
+                        </td>
+                        <td className="cust-right cust-num ar-cell-collected">{fmtMoney(pay.amount)}</td>
+                        <td>{pay.ccdigit || '—'}</td>
+                        <td className="cust-mono">{pay.trans_number || '—'}</td>
+                        <td className="cust-center">
+                          <StatusBadge status={pay.status || 'PAID'} />
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {detailTab === 'credit_memos' && (
+            <div className="cust-table-scroll">
+              <table className="cust-table">
+                <thead>
+                  <tr className="cust-col-row">
+                    <th>Credit No.</th>
+                    <th>Date</th>
+                    <th>Recorded Pharmacy</th>
+                    <th className="cust-right">Credit Amount</th>
+                    <th>Uploaded By</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!(detailPharmacy?.credit_memos || []).length ? (
+                    <tr>
+                      <td colSpan={5} className="cust-empty-cell">
+                        <div className="cust-empty-box">No credit memos recorded for this period.</div>
+                      </td>
+                    </tr>
+                  ) : (
+                    (detailPharmacy?.credit_memos || []).map((cm: any) => (
+                      <tr key={cm.creditmemo_id || cm.credit_no}>
+                        <td>
+                          <span className="cust-no-chip cust-mono">
+                            {cm.credit_no || `CM-${cm.creditmemo_id}`}
+                          </span>
+                        </td>
+                        <td>{cm.date || '—'}</td>
+                        <td>{cm.pharmacy_name || detailPharmacy?.pharmacy_name || '—'}</td>
+                        <td className="cust-right cust-num">-{fmtMoney(cm.balance_credit)}</td>
+                        <td>{cm.uploaded_by || '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+};

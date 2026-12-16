@@ -1,21 +1,14 @@
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
-  MessageSquare,
   FileSpreadsheet,
   Receipt,
   Package,
   PieChart,
   Plus,
-  Trash2,
-  Upload,
-  FileDown,
-  RefreshCw,
-  RotateCcw,
   CheckCircle2,
-  ArrowDownToLine,
   AlertTriangle,
   BarChart3,
   BookOpen,
@@ -28,25 +21,14 @@ import {
   Scale,
   TrendingUp,
   Wallet,
-  Pencil,
-  Eye,
-  Paperclip,
-  FilePlus2,
   FileText,
-  Send,
-  ShieldCheck,
-  Truck,
   X,
-  XCircle,
   ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { erpService } from '../../services';
-import { fmtMoney, todayMdy, todayYmd } from '../../lib/format';
-import { StatusBadge } from '../../components/StatusBadge';
-import { Modal } from '../../components/Modal';
-import { Pagination } from '../../components/Pagination';
+import { todayMdy, todayYmd } from '../../lib/format';
 import {
   ErpConvertSoModal,
   ErpCustomerModal,
@@ -56,7 +38,6 @@ import {
   ErpVendorModal,
   ErpVendorPickerModal,
 } from './ErpModals';
-import { ErpLineItemsEditor } from './ErpLineItemsEditor';
 import {
   canManageAccounting,
   canManageInvoices,
@@ -70,7 +51,6 @@ import { ErpDocPreview } from './ErpDocPreview';
 import { ErpDocumentViewerModal } from './ErpDocumentViewerModal';
 import {
   type AvailableCreditRow,
-  ErpCreditPlanSelector,
   type SoCreditReservationRow,
   computeCreditPlanPreview,
   round2,
@@ -85,38 +65,19 @@ import {
   ErpProfitAndLossView,
 } from './ErpAccountingViews';
 import { ErpPayableReportView } from './ErpPayableReportView';
+import { computeTotals } from './erpHelpers';
+import { ErpHubView } from './ErpHubView';
+import { ErpCustomersView, ErpVendorsView } from './ErpDirectoryViews';
+import { ErpQuoteEditorView, ErpQuotesListView } from './ErpQuotesViews';
+import { ErpSalesOrderEditorView, ErpSalesOrdersListView } from './ErpSalesOrdersViews';
+import { ErpInvoiceEditorView, ErpInvoicesListView } from './ErpInvoicesViews';
+import {
+  ErpPurchaseOrderEditorView,
+  ErpPurchaseOrdersListView,
+  ErpReceivingNotesListView,
+} from './ErpPurchasingViews';
+import { ErpWorkflowModals } from './ErpWorkflowModals';
 import './erp.css';
-
-const ERP_PAGE_SIZE = 20;
-
-function isUploadedLegacyUrl(url?: string | null): boolean {
-  return Boolean(url && String(url).includes('download_invoice.php'));
-}
-
-function getInitials(label?: string | null): string {
-  const clean = String(label || '').trim();
-  if (!clean) return '?';
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
-}
-
-function avatarToneClass(seed: number | string): string {
-  const n = typeof seed === 'number'
-    ? Math.abs(seed)
-    : Array.from(String(seed)).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-  return `cust-avatar--${n % 7}`;
-}
-
-function paginateItems<T>(items: T[], page: number, limit = ERP_PAGE_SIZE): { pageItems: T[]; safePage: number } {
-  const totalPages = Math.max(1, Math.ceil(items.length / limit));
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const start = (safePage - 1) * limit;
-  return {
-    pageItems: items.slice(start, start + limit),
-    safePage,
-  };
-}
 
 export const OneUpErpPage: React.FC = () => {
   const { user } = useAuth();
@@ -829,21 +790,6 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const computeTotals = (items: ErpLineItem[], discRate: number) => {
-    const subtotal = items.reduce((acc, it) => {
-      const qty = Math.max(0, Number(it.qty) || 0);
-      const price = Math.max(0, Number(it.unit_price) || 0);
-      const disc = Math.min(100, Math.max(0, Number(it.discount_pct) || 0));
-      return acc + Math.round(qty * price * (1 - disc / 100) * 100) / 100;
-    }, 0);
-    const cleanSub = Math.round(subtotal * 100) / 100;
-    const rate = Math.min(100, Math.max(0, Number(discRate) || 0));
-    const discAmt = Math.round(cleanSub * (rate / 100) * 100) / 100;
-    const total = Math.max(0, Math.round((cleanSub - discAmt) * 100) / 100);
-    return { subtotal: cleanSub, discAmt, total };
-  };
-
-  const quoteTotals = computeTotals(quoteItems, quoteDiscRate);
   const soTotals = computeTotals(soItems, soDiscRate);
   const invTotals = computeTotals(invItems, invDiscRate);
   const poTotals = computeTotals(poItems, poDiscRate);
@@ -1457,16 +1403,6 @@ export const OneUpErpPage: React.FC = () => {
     </div>
   );
 
-  // Derived paginated slices for each table view
-  const quotePaged = paginateItems(quoteList, quotePage);
-  const soPaged = paginateItems(soList, soPage);
-  const invRows = invData.rows || [];
-  const invPaged = paginateItems(invRows, invPage);
-  const poPaged = paginateItems(poList, poPage);
-  const rnPaged = paginateItems(rnList, rnPage);
-  const custPaged = paginateItems(customers, custPage);
-  const vndPaged = paginateItems(vendors, vndPage);
-
   return (
     <div className="cust-page erp-page">
       <div className="cust-inner">
@@ -1616,2922 +1552,399 @@ export const OneUpErpPage: React.FC = () => {
           topbarSlot
         )}
 
-        {/* VIEW: HUB LAUNCHER */}
         {view === 'hub' && (
-          <div className="erp-hub-stack">
-            {/* Live Pipeline KPI Tiles */}
-            <div className="cust-stat-grid erp-kpi-grid">
-              <button
-                type="button"
-                onClick={() => setView('customers')}
-                className="cust-stat cust-stat--teal erp-stat-btn"
-              >
-                <span className="cust-stat__icon"><Users /></span>
-                <div className="min-w-0">
-                  <div className="cust-stat__label">Customers &amp; Leads</div>
-                  <div className="cust-stat__value">{summary?.customers_count ?? 0}</div>
-                  <div className="cust-stat__hint">Active directory &amp; lead accounts</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setView('quotes')}
-                className="cust-stat cust-stat--blue erp-stat-btn"
-              >
-                <span className="cust-stat__icon"><FileText /></span>
-                <div className="min-w-0">
-                  <div className="cust-stat__label">Open Quotes</div>
-                  <div className="cust-stat__value">{summary?.open_quotes_count ?? 0}</div>
-                  <div className="cust-stat__hint">{canEditQuotes ? 'Draft & sent quotes' : 'View customer quotes'}</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setView('sales_orders')}
-                className="cust-stat cust-stat--blue erp-stat-btn"
-              >
-                <span className="cust-stat__icon"><FileSpreadsheet /></span>
-                <div className="min-w-0">
-                  <div className="cust-stat__label">Open Sales Orders</div>
-                  <div className="cust-stat__value">{summary?.open_so_count ?? 0}</div>
-                  <div className="cust-stat__hint">
-                    {(summary?.pending_verification_count ?? 0) > 0
-                      ? `${summary.pending_verification_count} pending verification`
-                      : 'Open, submitted & verified orders'}
-                  </div>
-                </div>
-              </button>
-
-              {canPurchasing && (
-                <button
-                  type="button"
-                  onClick={() => setView('purchase_orders')}
-                  className="cust-stat cust-stat--amber erp-stat-btn"
-                >
-                  <span className="cust-stat__icon"><Receipt /></span>
-                  <div className="min-w-0">
-                    <div className="cust-stat__label">Open Purchase Orders</div>
-                    <div className="cust-stat__value">{summary?.open_po_count ?? 0}</div>
-                    <div className="cust-stat__hint">Awaiting vendor delivery</div>
-                  </div>
-                </button>
-              )}
-
-              {canPurchasing && (
-                <button
-                  type="button"
-                  onClick={() => setView('receiving_notes')}
-                  className="cust-stat cust-stat--rose erp-stat-btn"
-                >
-                  <span className="cust-stat__icon"><Package /></span>
-                  <div className="min-w-0">
-                    <div className="cust-stat__label">Pending Receiving</div>
-                    <div className="cust-stat__value">{summary?.pending_rn_count ?? 0}</div>
-                    <div className="cust-stat__hint">Receiving notes to bill</div>
-                  </div>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setView('invoices')}
-                className="cust-stat cust-stat--violet erp-stat-btn"
-              >
-                <span className="cust-stat__icon"><PieChart /></span>
-                <div className="min-w-0">
-                  <div className="cust-stat__label">{isAgent ? 'Verified Invoices' : 'Unpaid Invoices'}</div>
-                  <div className="cust-stat__value">{summary?.unpaid_inv_count ?? 0}</div>
-                  <div className="cust-stat__hint">{isAgent ? 'Verified customer invoices' : 'Accounting receivables'}</div>
-                </div>
-              </button>
-            </div>
-
-            {/* Unified ERP Modules & Quick Actions Card */}
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--pink"><LayoutGrid /></span>
-                  <div>
-                    <h2 className="cust-card-title">ERP Modules &amp; Quick Actions</h2>
-                    <p className="cust-card-sub">Open a core ERP workspace or jump straight to creating a record</p>
-                  </div>
-                </div>
-                <div className="cust-card-head__right">
-                  {canPurchasing && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setVndModal({ open: true, vendor: null })}
-                        className="cust-btn cust-btn--secondary cust-btn--sm"
-                      >
-                        <Plus />
-                        <span>New Vendor</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setProdModalOpen(true)}
-                        className="cust-btn cust-btn--secondary cust-btn--sm"
-                      >
-                        <Plus />
-                        <span>New Product</span>
-                      </button>
-                    </>
-                  )}
-                  {canConvert && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        loadCustomers('', 'All');
-                        setConvertModalOpen(true);
-                      }}
-                      className="cust-btn cust-btn--secondary cust-btn--sm"
-                    >
-                      <RefreshCw />
-                      <span>Convert SO</span>
-                    </button>
-                  )}
-                  <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '9 Modules' : '5 Modules'}</span>
-                </div>
-              </div>
-
-              <div className="cust-card-body">
-                <div className="erp-apps-grid">
-                  <div className="erp-app-tile erp-app-tile--green">
-                    <button type="button" onClick={() => setView('customers')} className="erp-app-tile__main">
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><MessageSquare /></span>
-                        <span className="erp-app-tile__badge">{summary?.customers_count ?? 0}</span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Opportunities</h3>
-                        <p className="erp-app-tile__desc">Leads, pharmacies &amp; customer profiles</p>
-                      </div>
-                    </button>
-                    <div className="erp-app-tile__footer">
-                      <span className="erp-app-tile__open">Open directory →</span>
-                      <button
-                        type="button"
-                        onClick={() => setCustModal({ open: true, id: 0 })}
-                        className="erp-app-tile__quick"
-                      >
-                        <Plus /> New Customer
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="erp-app-tile erp-app-tile--teal">
-                    <button type="button" onClick={() => setView('quotes')} className="erp-app-tile__main">
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><FileText /></span>
-                        <span className="erp-app-tile__badge">{summary?.open_quotes_count ?? 0}</span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Quotes</h3>
-                        <p className="erp-app-tile__desc">
-                          {canEditQuotes ? 'Create, edit & convert customer quotes' : 'Read-only customer price quotes'}
-                        </p>
-                      </div>
-                    </button>
-                    <div className="erp-app-tile__footer">
-                      <span className="erp-app-tile__open">Open quotes →</span>
-                      {canEditQuotes && (
-                        <button type="button" onClick={() => openNewQuote()} className="erp-app-tile__quick">
-                          <Plus /> New Quote
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="erp-app-tile erp-app-tile--sky">
-                    <button type="button" onClick={() => setView('sales_orders')} className="erp-app-tile__main">
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><FileSpreadsheet /></span>
-                        <span className="erp-app-tile__badge">{summary?.open_so_count ?? 0}</span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Sales Orders</h3>
-                        <p className="erp-app-tile__desc">Sales orders, verification &amp; PDF export</p>
-                      </div>
-                    </button>
-                    <div className="erp-app-tile__footer">
-                      <span className="erp-app-tile__open">Open orders →</span>
-                      <button type="button" onClick={() => openNewSalesOrder()} className="erp-app-tile__quick">
-                        <Plus /> New SO
-                      </button>
-                    </div>
-                  </div>
-
-                  {canPurchasing && (
-                    <div className="erp-app-tile erp-app-tile--amber">
-                      <button type="button" onClick={() => setView('purchase_orders')} className="erp-app-tile__main">
-                        <div className="erp-app-tile__top">
-                          <span className="erp-app-tile__icon"><Receipt /></span>
-                          <span className="erp-app-tile__badge">{summary?.open_po_count ?? 0}</span>
-                        </div>
-                        <div className="erp-app-tile__body">
-                          <h3 className="erp-app-tile__title">Purchasing</h3>
-                          <p className="erp-app-tile__desc">Vendor purchase orders &amp; zone pricing</p>
-                        </div>
-                      </button>
-                      <div className="erp-app-tile__footer">
-                        <span className="erp-app-tile__open">Open POs →</span>
-                        <button type="button" onClick={() => openNewPurchaseOrder()} className="erp-app-tile__quick">
-                          <Plus /> New PO
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {canPurchasing && (
-                    <div className="erp-app-tile erp-app-tile--amber">
-                      <button type="button" onClick={() => setView('receiving_notes')} className="erp-app-tile__main">
-                        <div className="erp-app-tile__top">
-                          <span className="erp-app-tile__icon"><Package /></span>
-                          <span className="erp-app-tile__badge">{summary?.pending_rn_count ?? 0}</span>
-                        </div>
-                        <div className="erp-app-tile__body">
-                          <h3 className="erp-app-tile__title">Inventory</h3>
-                          <p className="erp-app-tile__desc">Receiving notes &amp; supplier billing</p>
-                        </div>
-                      </button>
-                      <div className="erp-app-tile__footer">
-                        <span className="erp-app-tile__open">Open receiving →</span>
-                        <button type="button" onClick={() => setView('vendors')} className="erp-app-tile__quick">
-                          Vendors
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="erp-app-tile erp-app-tile--violet">
-                    <button type="button" onClick={() => setView('invoices')} className="erp-app-tile__main">
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><PieChart /></span>
-                        <span className="erp-app-tile__badge">{summary?.unpaid_inv_count ?? 0}</span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Accounting</h3>
-                        <p className="erp-app-tile__desc">
-                          {isAgent ? 'Verified customer invoices (read-only)' : 'Customer invoices & SO conversions'}
-                        </p>
-                      </div>
-                    </button>
-                    <div className="erp-app-tile__footer">
-                      <span className="erp-app-tile__open">Open invoices →</span>
-                      {canConvert && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            loadCustomers('', 'All');
-                            setConvertModalOpen(true);
-                          }}
-                          className="erp-app-tile__quick"
-                        >
-                          <RefreshCw /> Convert SO
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="erp-app-tile erp-app-tile--rose">
-                    <button type="button" onClick={() => navigate('/aging')} className="erp-app-tile__main">
-                      <div className="erp-app-tile__top">
-                        <span className="erp-app-tile__icon"><BookOpen /></span>
-                      </div>
-                      <div className="erp-app-tile__body">
-                        <h3 className="erp-app-tile__title">Sales — Aging Report</h3>
-                        <p className="erp-app-tile__desc">Unified AR aging buckets &amp; period close</p>
-                      </div>
-                    </button>
-                    <div className="erp-app-tile__footer">
-                      <span className="erp-app-tile__open">Open Aging Report →</span>
-                    </div>
-                  </div>
-
-                  {canAccounting && (
-                    <div className="erp-app-tile erp-app-tile--teal">
-                      <button type="button" onClick={() => setView('payment_breakdown')} className="erp-app-tile__main">
-                        <div className="erp-app-tile__top">
-                          <span className="erp-app-tile__icon"><CreditCard /></span>
-                        </div>
-                        <div className="erp-app-tile__body">
-                          <h3 className="erp-app-tile__title">Accounting Reports</h3>
-                          <p className="erp-app-tile__desc">Payment &amp; Income breakdowns, P&amp;L, Cash Flow &amp; Balance Sheet</p>
-                        </div>
-                      </button>
-                      <div className="erp-app-tile__footer">
-                        <span className="erp-app-tile__open">Open financial reports →</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {canPurchasing && (
-                    <div className="erp-app-tile erp-app-tile--violet">
-                      <button type="button" onClick={() => setView('payable_report')} className="erp-app-tile__main">
-                        <div className="erp-app-tile__top">
-                          <span className="erp-app-tile__icon"><DollarSign /></span>
-                          <span className="erp-app-tile__badge">{summary?.unpaid_payables_count ?? 0}</span>
-                        </div>
-                        <div className="erp-app-tile__body">
-                          <h3 className="erp-app-tile__title">Purchasing — Payable Report</h3>
-                          <p className="erp-app-tile__desc">Vendor bills, due dates, AP aging &amp; paid status</p>
-                        </div>
-                      </button>
-                      <div className="erp-app-tile__footer">
-                        <span className="erp-app-tile__open">Open payable report →</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-          </div>
+          <ErpHubView
+            summary={summary}
+            isAgent={isAgent}
+            canEditQuotes={canEditQuotes}
+            canPurchasing={canPurchasing}
+            canConvert={canConvert}
+            canAccounting={canAccounting}
+            onSetView={setView}
+            onNavigateAging={() => navigate('/aging')}
+            onOpenNewVendor={() => setVndModal({ open: true, vendor: null })}
+            onOpenNewProduct={() => setProdModalOpen(true)}
+            onOpenConvertSo={() => {
+              loadCustomers('', 'All');
+              setConvertModalOpen(true);
+            }}
+            onOpenNewCustomer={() => setCustModal({ open: true, id: 0 })}
+            onOpenNewQuote={() => openNewQuote()}
+            onOpenNewSalesOrder={() => openNewSalesOrder()}
+            onOpenNewPurchaseOrder={() => openNewPurchaseOrder()}
+          />
         )}
 
-        {/* VIEW: QUOTES LIST */}
         {view === 'quotes' && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--teal"><FileText /></span>
-                <div>
-                  <h2 className="cust-card-title">Quotes</h2>
-                  <p className="cust-card-sub">
-                    {canEditQuotes
-                      ? 'Prepare customer quotations and convert approved quotes into Sales Orders'
-                      : 'Browse and inspect customer price quotations (read-only)'}
-                  </p>
-                </div>
-                <span className="cust-count-pill cust-count-pill--teal">{quoteList.length} quotes</span>
-              </div>
-              <div className="cust-card-head__right">
-                {canEditQuotes && (
-                  <button type="button" onClick={() => openNewQuote()} className="cust-btn cust-btn--primary">
-                    <Plus /> New Quote
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search Quote#, Pharmacy, Sales Rep..."
-                  value={quoteQ}
-                  onChange={(e) => {
-                    setQuoteQ(e.target.value);
-                    setQuotePage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-              <select
-                value={quoteStatusFilter}
-                onChange={(e) => {
-                  setQuoteStatusFilter(e.target.value);
-                  setQuotePage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Statuses</option>
-                <option value="Draft">Draft</option>
-                <option value="Sent">Sent</option>
-                <option value="Accepted">Accepted</option>
-                <option value="Rejected">Rejected</option>
-                <option value="Converted">Converted</option>
-              </select>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>Quote #</th>
-                    <th>Date</th>
-                    <th>Expiry</th>
-                    <th>Customer</th>
-                    <th className="cust-right">Items</th>
-                    <th className="cust-right">Total</th>
-                    <th>Status</th>
-                    <th>Sales Order</th>
-                    <th className="cust-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!quotePaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={9} className="cust-empty-cell">
-                        <div className="cust-empty-box">No quotes found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    quotePaged.pageItems.map((r, idx) => {
-                      const canEditThisQuote = canEditQuotes && r.status !== 'Converted';
-                      const canConvertThisQuote = canEditQuotes && r.status !== 'Converted' && r.status !== 'Rejected' && r.status !== 'Declined';
-                      return (
-                        <tr key={r.quote_id}>
-                          <td><span className="cust-no-chip">{r.quote_code}</span></td>
-                          <td><span className="cust-plain">{r.quote_date || '—'}</span></td>
-                          <td><span className="cust-plain">{r.expiry_date || '—'}</span></td>
-                          <td>
-                            <div className="cust-pharm-cell">
-                              <span className={`cust-avatar ${avatarToneClass(r.customer_id ?? idx)}`}>
-                                {getInitials(r.customer_name)}
-                              </span>
-                              <span className="cust-pharm-name">{r.customer_name}</span>
-                            </div>
-                          </td>
-                          <td className="cust-right cust-num">{r.item_count}</td>
-                          <td className="cust-right cust-num">
-                            <div>{fmtMoney(r.total_amount)}</div>
-                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
-                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
-                              </div>
-                            )}
-                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Save CM for later
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <StatusBadge status={r.status} />
-                            {r.cancel_request_status === 'Pending' && (
-                              <div className="cust-sub text-rose-600 dark:text-rose-400 font-semibold">
-                                Cancel Requested
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {r.converted_so_code ? (
-                              <span className="cust-no-chip">{r.converted_so_code}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td className="cust-right">
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                onClick={() => openEditQuote(r.quote_id)}
-                                className="cust-icon-btn"
-                                title={canEditThisQuote ? 'Edit Quote' : 'View Quote'}
-                                aria-label={canEditThisQuote ? 'Edit' : 'View'}
-                              >
-                                {canEditThisQuote ? <Pencil /> : <Eye />}
-                              </button>
-                              {canConvertThisQuote && (
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => handleConvertQuoteToSo(r.quote_id)}
-                                  className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                                  title="Convert Quote to Sales Order"
-                                  aria-label="Convert to Sales Order"
-                                >
-                                  <FilePlus2 />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setDocViewer({ open: true, docType: 'quote', docId: r.quote_id })}
-                                className="cust-icon-btn"
-                                title="View Quote PDF"
-                                aria-label="View Quote PDF"
-                              >
-                                <FileText />
-                              </button>
-                              <a
-                                href={erpService.documentPdfUrl('quote', r.quote_id, true)}
-                                download
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download Quote PDF"
-                                aria-label="Download Quote PDF"
-                              >
-                                <FileDown />
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={quotePaged.safePage} limit={ERP_PAGE_SIZE} total={quoteList.length} onPageChange={setQuotePage} />
-          </section>
+          <ErpQuotesListView
+            quoteList={quoteList}
+            quoteQ={quoteQ}
+            quoteStatusFilter={quoteStatusFilter}
+            quotePage={quotePage}
+            canEditQuotes={canEditQuotes}
+            busyAction={busyAction}
+            onQuoteQChange={setQuoteQ}
+            onQuoteStatusFilterChange={setQuoteStatusFilter}
+            onQuotePageChange={setQuotePage}
+            onOpenNewQuote={() => openNewQuote()}
+            onOpenEditQuote={openEditQuote}
+            onConvertQuoteToSo={handleConvertQuoteToSo}
+            onViewPdf={(docType, docId) => setDocViewer({ open: true, docType, docId })}
+          />
         )}
 
-        {/* VIEW: NEW / EDIT / VIEW QUOTE */}
-        {view === 'new_quote' && (() => {
-          const quoteLocked = !canEditQuotes || quoteStatus === 'Converted';
-          return (
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--teal"><FileText /></span>
-                  <div>
-                    <h2 className="cust-card-title">
-                      {quoteId > 0 ? `Quote ${quoteCode}` : 'New Quote'}
-                    </h2>
-                    <p className="cust-card-sub">
-                      {canEditQuotes
-                        ? 'Customer quotation pricing, expiry schedule, line items & Sales Order conversion'
-                        : 'Read-only view of customer quotation pricing & line items'}
-                    </p>
-                  </div>
-                  <span className="cust-no-chip">{quoteCode}</span>
-                  <StatusBadge status={quoteStatus} />
-                  {quoteConvertedSoNo && <span className="cust-no-chip">SO: {quoteConvertedSoNo}</span>}
-                </div>
-                <div className="cust-card-head__right">
-                  {quoteId > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setDocViewer({ open: true, docType: 'quote', docId: quoteId })}
-                        className="cust-btn cust-btn--secondary"
-                      >
-                        <FileText /> View PDF
-                      </button>
-                      <a
-                        href={erpService.documentPdfUrl('quote', quoteId, true)}
-                        download
-                        className="cust-btn cust-btn--export"
-                      >
-                        <FileDown /> Download PDF
-                      </a>
-                    </>
-                  )}
-                  {canEditQuotes && quoteId > 0 && quoteStatus !== 'Converted' && quoteStatus !== 'Rejected' && quoteStatus !== 'Declined' && (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => handleConvertQuoteToSo(quoteId)}
-                      className="cust-btn cust-btn--secondary"
-                    >
-                      <FilePlus2 /> Convert to Sales Order
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setView('quotes')}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    {quoteLocked ? 'Back to Quotes' : 'Cancel'}
-                  </button>
-                  {!quoteLocked && (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={handleSaveQuote}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      {busyAction ? 'Saving...' : 'Save Quote'}
-                    </button>
-                  )}
-                </div>
-              </div>
+        {view === 'new_quote' && (
+          <ErpQuoteEditorView
+            customers={customers}
+            canEditQuotes={canEditQuotes}
+            busyAction={busyAction}
+            quoteId={quoteId}
+            quoteCode={quoteCode}
+            quoteCustomerId={quoteCustomerId}
+            quoteRecipient={quoteRecipient}
+            quoteAddress={quoteAddress}
+            quoteDate={quoteDate}
+            quoteExpiryDate={quoteExpiryDate}
+            quoteTerms={quoteTerms}
+            quoteStatus={quoteStatus}
+            quoteDiscRate={quoteDiscRate}
+            quoteDocNote={quoteDocNote}
+            quoteAttachFile={quoteAttachFile}
+            quoteItems={quoteItems}
+            quoteConvertedSoNo={quoteConvertedSoNo}
+            onCustomerChange={setQuoteCustomerId}
+            onPopulateCustomerDefaults={(cid) => populateCustomerDefaults(cid, 'quote', false)}
+            onRecipientChange={setQuoteRecipient}
+            onAddressChange={setQuoteAddress}
+            onDateChange={setQuoteDate}
+            onExpiryDateChange={setQuoteExpiryDate}
+            onTermsChange={setQuoteTerms}
+            onStatusChange={setQuoteStatus}
+            onDiscRateChange={setQuoteDiscRate}
+            onDocNoteChange={setQuoteDocNote}
+            onItemsChange={setQuoteItems}
+            onUploadAttachment={(file) => handleUploadAttachment('quote', file)}
+            onOpenCustomerPicker={() => setCustomerPickerModal({ open: true, target: 'quote' })}
+            onOpenCreateCustomer={() => setCustModal({ open: true, id: 0, pickForQuote: true })}
+            onOpenProductPicker={() => setPickerModal({ open: true, target: 'quote' })}
+            onViewPdf={(docId) => setDocViewer({ open: true, docType: 'quote', docId })}
+            onConvertQuoteToSo={handleConvertQuoteToSo}
+            onBackToQuotes={() => setView('quotes')}
+            onSaveQuote={handleSaveQuote}
+          />
+        )}
 
-              <div className="cust-card-body erp-editor-stack">
-                {quoteLocked && (
-                  <div className="cust-info-banner">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>
-                      {quoteStatus === 'Converted'
-                        ? `This quote was already converted to Sales Order ${quoteConvertedSoNo || ''} and is read-only.`
-                        : 'Quotes are read-only for your role. Contact Admin Sales or Admin for changes.'}
-                    </span>
-                  </div>
-                )}
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Customer &amp; Delivery Details</div>
-                    <div className="erp-field-stack">
-                      <div>
-                        <div className="erp-label-row">
-                          <label className="cust-label">Customer / Lead <span className="cust-req">*</span></label>
-                          <div className="erp-inline-links">
-                            <button
-                              type="button"
-                              disabled={quoteLocked}
-                              onClick={() => setCustomerPickerModal({ open: true, target: 'quote' })}
-                              className="erp-inline-link"
-                            >
-                              View all Leads and Customers
-                            </button>
-                            {!quoteLocked && (
-                              <button
-                                type="button"
-                                onClick={() => setCustModal({ open: true, id: 0, pickForQuote: true })}
-                                className="erp-inline-link erp-inline-link--teal"
-                              >
-                                + Create Customer / Lead
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <select
-                          disabled={quoteLocked}
-                          value={quoteCustomerId}
-                          onChange={(e) => {
-                            const cid = Number(e.target.value);
-                            setQuoteCustomerId(cid || '');
-                            if (cid) populateCustomerDefaults(cid, 'quote', false);
-                          }}
-                          className="cust-select erp-select-full"
-                        >
-                          <option value="">-- Select Customer / Lead --</option>
-                          {customers.map((c) => (
-                            <option key={c.customer_id} value={c.customer_id}>
-                              {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="cust-label">Recipient</label>
-                        <input disabled={quoteLocked} type="text" value={quoteRecipient} onChange={(e) => setQuoteRecipient(e.target.value)} className="cust-input" />
-                      </div>
-                      <div>
-                        <label className="cust-label">Address</label>
-                        <textarea disabled={quoteLocked} rows={2} value={quoteAddress} onChange={(e) => setQuoteAddress(e.target.value)} className="cust-input erp-textarea" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Quote Schedule &amp; Payment Terms</div>
-                    <div className="erp-field-stack">
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Quote Date</label>
-                          <input disabled={quoteLocked} type="date" value={quoteDate} onChange={(e) => setQuoteDate(e.target.value)} className="cust-input" />
-                        </div>
-                        <div>
-                          <label className="cust-label">Expiry Date</label>
-                          <input disabled={quoteLocked} type="date" value={quoteExpiryDate} onChange={(e) => setQuoteExpiryDate(e.target.value)} className="cust-input" />
-                        </div>
-                      </div>
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Status</label>
-                          <select disabled={quoteLocked} value={quoteStatus} onChange={(e) => setQuoteStatus(e.target.value)} className="cust-select erp-select-full">
-                            <option value="Draft">Draft</option>
-                            <option value="Sent">Sent</option>
-                            <option value="Accepted">Accepted</option>
-                            <option value="Declined">Declined</option>
-                            {quoteStatus === 'Rejected' && <option value="Rejected">Rejected</option>}
-                            {quoteStatus === 'Converted' && <option value="Converted">Converted</option>}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="cust-label">Payment Terms</label>
-                          <input disabled={quoteLocked} type="text" value={quoteTerms} onChange={(e) => setQuoteTerms(e.target.value)} className="cust-input" />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <ErpLineItemsEditor
-                  items={quoteItems}
-                  onChange={setQuoteItems}
-                  readOnly={quoteLocked}
-                  onOpenPicker={() => setPickerModal({ open: true, target: 'quote' })}
-                />
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card erp-field-stack">
-                    <div>
-                      <label className="cust-label">Document Note</label>
-                      <textarea disabled={quoteLocked} rows={2} value={quoteDocNote} onChange={(e) => setQuoteDocNote(e.target.value)} className="cust-input erp-textarea" />
-                    </div>
-                    {!quoteLocked && (
-                      <label className="erp-upload-zone">
-                        <Upload />
-                        <span>Click to attach PDF/Image</span>
-                        <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('quote', e.target.files[0])} />
-                      </label>
-                    )}
-                    {quoteAttachFile && (
-                      <div>
-                        <span className="erp-attached-pill">
-                          <Paperclip className="w-3.5 h-3.5" />
-                          Attached:{' '}
-                          <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(quoteAttachFile, false)} title="View attachment">
-                            {quoteAttachFile}
-                          </a>
-                          <a className="cust-link" download={quoteAttachFile} href={erpService.attachmentDownloadUrl(quoteAttachFile, true)} title="Download attachment" aria-label="Download attachment" style={{ marginLeft: 4 }}>
-                            <FileDown className="w-3.5 h-3.5" />
-                          </a>
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="erp-totals-card">
-                    <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Quote Summary</div>
-                    <div className="erp-totals-row">
-                      <span>Subtotal</span>
-                      <span className="cust-num">{fmtMoney(quoteTotals.subtotal)}</span>
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Rate (%)</span>
-                      <input
-                        disabled={quoteLocked}
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.01"
-                        value={quoteDiscRate}
-                        onChange={(e) => setQuoteDiscRate(parseFloat(e.target.value) || 0)}
-                        className="cust-input cust-input--sm erp-totals-disc-input"
-                      />
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Amount</span>
-                      <span className="cust-num">-{fmtMoney(quoteTotals.discAmt)}</span>
-                    </div>
-                    <hr className="erp-totals-divider" />
-                    <div className="erp-totals-grand">
-                      <span>Total</span>
-                      <span className="cust-num">{fmtMoney(quoteTotals.total)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-          );
-        })()}
-
-      {previewDoc === 'so' && (
-        <ErpDocPreview
-          open
-          onClose={() => setPreviewDoc(null)}
-          docTitle="SALES ORDER"
-          docNumber={soCode}
-          date={soOrderDate}
-          terms={soTerms}
-          partyLabel="Customer"
-          partyName={customers.find((c) => Number(c.customer_id) === Number(soCustomerId))?.customer_name || ''}
-          recipient={soRecipient}
-          address={soAddress}
-          refLabel="PO Number"
-          refValue={soPoNum}
-          items={soItems}
-          subtotal={soTotals.subtotal}
-          discRate={soDiscRate}
-          discAmt={soTotals.discAmt}
-          total={soTotals.total}
-          plannedCredit={computeCreditPlanPreview(soAvailableCredits, soTotals.total, soCreditPlan).appliedAmount}
-          note={soDocNote}
-        />
-      )}
-      {previewDoc === 'po' && (
-        <ErpDocPreview
-          open
-          onClose={() => setPreviewDoc(null)}
-          docTitle="PURCHASE ORDER"
-          docNumber={poCode}
-          date={poDate}
-          terms={poTerms}
-          partyLabel="Vendor"
-          partyName={vendors.find((v) => Number(v.vendor_id) === Number(poVendorId))?.vendor_name || ''}
-          recipient={poRecipient}
-          address={poAddress}
-          refLabel="Ref #"
-          refValue={poRefNum}
-          items={poItems}
-          subtotal={poTotals.subtotal}
-          discRate={poDiscRate}
-          discAmt={poTotals.discAmt}
-          total={poTotals.total}
-          note={poDocNote}
-        />
-      )}
-
-        {/* VIEW: NEW / EDIT SALES ORDER */}
         {view === 'new_sales_order' && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--teal"><FileSpreadsheet /></span>
-                <div>
-                  <h2 className="cust-card-title">
-                    {soHeaderId > 0 ? `Sales Order ${soCode}` : 'New Sales Order'}
-                  </h2>
-                  <p className="cust-card-sub">Customer order header, verification workflow, line items &amp; attachments</p>
-                </div>
-                <span className="cust-no-chip">{soCode}</span>
-                <StatusBadge status={soStatus} />
-              </div>
-              <div className="cust-card-head__right">
-                {soHeaderId > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setDocViewer({ open: true, docType: 'so', docId: soHeaderId })}
-                      className="cust-btn cust-btn--secondary"
-                    >
-                      <FileText /> View PDF
-                    </button>
-                    <a
-                      href={erpService.documentPdfUrl('so', soHeaderId, true)}
-                      download
-                      className="cust-btn cust-btn--export"
-                    >
-                      <FileDown /> Download PDF
-                    </a>
-                  </>
-                )}
-                {canVerifySo && soHeaderId > 0 && !['Converted', 'Cancelled'].includes(soStatus) && (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => {
-                      setVerifyNotes(soVerificationNotes || '');
-                      setVerifyModal({ open: true, so: { so_header_id: soHeaderId, so_code: soCode, status: soStatus } });
-                    }}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    <ShieldCheck /> {soStatus === 'Verified' ? 'Review Verification' : 'Verify / Review'}
-                  </button>
-                )}
-                {canConvert && soHeaderId > 0 && soStatus === 'Verified' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadCustomers('', 'All');
-                      setConvertModalOpen(true);
-                    }}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    <RefreshCw /> Convert to Invoice
-                  </button>
-                )}
-                {soHeaderId > 0 && soStatus === 'Converted' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSoCancelReqReason('');
-                      setSoCancelReqModal({ open: true, soId: soHeaderId, soCode, mode: 'request' });
-                    }}
-                    className="cust-btn cust-btn--danger"
-                  >
-                    <XCircle /> Request Cancellation
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setView('sales_orders')}
-                  className="cust-btn cust-btn--secondary"
-                >
-                  {soLocked ? 'Back' : 'Cancel'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewDoc('so')}
-                  className="cust-btn cust-btn--export"
-                >
-                  <Eye /> Generate Preview
-                </button>
-                {!soLocked && (soStatus === 'Open' || soStatus === 'Changes Requested') && (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => handleSaveSo('Pending Verification')}
-                    className="cust-btn cust-btn--amber"
-                  >
-                    <Send /> Submit for Verification
-                  </button>
-                )}
-                {!soLocked && (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => handleSaveSo()}
-                    className="cust-btn cust-btn--primary"
-                  >
-                    {busyAction ? 'Saving...' : 'Save Sales Order'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="cust-card-body erp-editor-stack">
-              {(soSubmittedByName || soVerifiedByName || soVerificationNotes || soLocked) && (
-                <div className="cust-info-banner">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <div className="text-sm">
-                    <span className="font-semibold">Workflow Status: {soStatus}.</span>{' '}
-                    {soSubmittedByName && <span>Submitted by {soSubmittedByName}{soSubmittedAt ? ` on ${soSubmittedAt}` : ''}. </span>}
-                    {soVerifiedByName && <span>Reviewed by {soVerifiedByName}{soVerifiedAt ? ` on ${soVerifiedAt}` : ''}. </span>}
-                    {soVerificationNotes && <span>Notes: {soVerificationNotes}. </span>}
-                    {soLocked && (
-                      <span>
-                        {soStatus === 'Converted'
-                          ? 'Converted orders are locked.'
-                          : 'This order is locked for Sales Agents while under review or verified.'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div className="erp-editor-grid">
-                <div className="cust-info-card">
-                  <div className="cust-info-card__label">Customer &amp; Delivery Details</div>
-                  <div className="erp-field-stack">
-                    <div>
-                      <div className="erp-label-row">
-                        <label className="cust-label">Customer <span className="cust-req">*</span></label>
-                        <div className="erp-inline-links">
-                          <button
-                            type="button"
-                            disabled={soLocked}
-                            onClick={() => setCustomerPickerModal({ open: true, target: 'so' })}
-                            className="erp-inline-link"
-                          >
-                            View all Leads and Customers
-                          </button>
-                          {!soLocked && (
-                            <button
-                              type="button"
-                              onClick={() => setCustModal({ open: true, id: 0, pickForSo: true })}
-                              className="erp-inline-link erp-inline-link--teal"
-                            >
-                              + Create Customer / Lead
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <select
-                        disabled={soLocked}
-                        value={soCustomerId}
-                        onChange={(e) => handleCustomerSelectChange(Number(e.target.value))}
-                        className="cust-select erp-select-full"
-                      >
-                        <option value="">-- Select Customer / Pharmacy --</option>
-                        {customers.map((c) => (
-                          <option key={c.customer_id} value={c.customer_id}>
-                            {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="cust-label">Recipient</label>
-                      <input disabled={soLocked} type="text" value={soRecipient} onChange={(e) => setSoRecipient(e.target.value)} className="cust-input" />
-                    </div>
-                    <div>
-                      <label className="cust-label">Address</label>
-                      <textarea disabled={soLocked} rows={2} value={soAddress} onChange={(e) => setSoAddress(e.target.value)} className="cust-input erp-textarea" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="cust-info-card">
-                  <div className="cust-info-card__label">Order Schedule &amp; Payment Terms</div>
-                  <div className="erp-field-stack">
-                    <div className="erp-field-row2">
-                      <div>
-                        <label className="cust-label">PO Number</label>
-                        <input disabled={soLocked} type="text" value={soPoNum} onChange={(e) => setSoPoNum(e.target.value)} className="cust-input" />
-                      </div>
-                      <div>
-                        <label className="cust-label">Date</label>
-                        <input disabled={soLocked} type="date" value={soOrderDate} onChange={(e) => setSoOrderDate(e.target.value)} className="cust-input" />
-                      </div>
-                    </div>
-                    <div className="erp-field-row2">
-                      <div>
-                        <label className="cust-label">Status</label>
-                        <select disabled={soLocked} value={soStatus} onChange={(e) => setSoStatus(e.target.value)} className="cust-select erp-select-full">
-                          <option value="Open">Open</option>
-                          {(!isAgent || soStatus === 'Pending Verification') && (
-                            <option value="Pending Verification">Pending Verification</option>
-                          )}
-                          {(!isAgent || soStatus === 'Changes Requested') && (
-                            <option value="Changes Requested">Changes Requested</option>
-                          )}
-                          {(!isAgent || soStatus === 'Verified') && (
-                            <option value="Verified">Verified</option>
-                          )}
-                          {!isAgent && <option value="Confirmed">Confirmed</option>}
-                          {soStatus === 'Converted' && <option value="Converted">Converted</option>}
-                          <option value="Cancelled">Cancelled</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="cust-label">Delivery Date</label>
-                        <input disabled={soLocked} type="date" value={soDelivDate} onChange={(e) => setSoDelivDate(e.target.value)} className="cust-input" />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="cust-label">Payment Terms</label>
-                      <input disabled={soLocked} type="text" value={soTerms} onChange={(e) => setSoTerms(e.target.value)} className="cust-input" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <ErpLineItemsEditor
-                items={soItems}
-                onChange={setSoItems}
-                readOnly={soLocked}
-                onOpenPicker={() => setPickerModal({ open: true, target: 'so' })}
-              />
-
-              {(soAvailableCredits.length > 0 || soCreditPlan.mode === 'use') && (
-                <ErpCreditPlanSelector
-                  credits={soAvailableCredits}
-                  orderTotal={soTotals.total}
-                  plan={soCreditPlan}
-                  onChange={setSoCreditPlan}
-                  readOnly={soLocked}
-                  modeVariant="so"
-                  reservations={soOtherReservations}
-                />
-              )}
-
-              <div className="erp-editor-grid">
-                <div className="cust-info-card erp-field-stack">
-                  <div>
-                    <label className="cust-label">Document Note</label>
-                    <textarea disabled={soLocked} rows={2} value={soDocNote} onChange={(e) => setSoDocNote(e.target.value)} className="cust-input erp-textarea" />
-                  </div>
-                  {!soLocked && (
-                    <label className="erp-upload-zone">
-                      <Upload />
-                      <span>Click to attach PDF/Image</span>
-                      <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('so', e.target.files[0])} />
-                    </label>
-                  )}
-                  {soAttachFile && (
-                    <div>
-                      <span className="erp-attached-pill">
-                        <Paperclip className="w-3.5 h-3.5" />
-                        Attached:{' '}
-                        <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(soAttachFile, false)} title="View attachment">
-                          {soAttachFile}
-                        </a>
-                        <a className="cust-link" download={soAttachFile} href={erpService.attachmentDownloadUrl(soAttachFile, true)} title="Download attachment" aria-label="Download attachment" style={{ marginLeft: 4 }}>
-                          <FileDown className="w-3.5 h-3.5" />
-                        </a>
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="erp-totals-card">
-                  <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Order Summary</div>
-                  <div className="erp-totals-row">
-                    <span>Subtotal</span>
-                    <span className="cust-num">{fmtMoney(soTotals.subtotal)}</span>
-                  </div>
-                  <div className="erp-totals-row">
-                    <span>Discount Rate (%)</span>
-                    <input
-                      disabled={soLocked}
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={soDiscRate}
-                      onChange={(e) => setSoDiscRate(parseFloat(e.target.value) || 0)}
-                      className="cust-input cust-input--sm erp-totals-disc-input"
-                    />
-                  </div>
-                  <div className="erp-totals-row">
-                    <span>Discount Amount</span>
-                    <span className="cust-num">-{fmtMoney(soTotals.discAmt)}</span>
-                  </div>
-                  <hr className="erp-totals-divider" />
-                  <div className="erp-totals-grand">
-                    <span>Total</span>
-                    <span className="cust-num">{fmtMoney(soTotals.total)}</span>
-                  </div>
-                  {(() => {
-                    const prev = computeCreditPlanPreview(soAvailableCredits, soTotals.total, soCreditPlan);
-                    if (prev.appliedAmount <= 0.004) return null;
-                    return (
-                      <>
-                        <div className="erp-totals-row text-emerald-700 dark:text-emerald-300">
-                          <span>Planned Store Credit (Upon Invoicing)</span>
-                          <span className="cust-num">-{fmtMoney(prev.appliedAmount)}</span>
-                        </div>
-                        <div className="erp-totals-row font-semibold text-indigo-700 dark:text-indigo-300">
-                          <span>Estimated Balance Due</span>
-                          <span className="cust-num">{fmtMoney(prev.estimatedBalanceDue)}</span>
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
-              </div>
-            </div>
-          </section>
+          <ErpSalesOrderEditorView
+            customers={customers}
+            isAgent={isAgent}
+            canVerifySo={canVerifySo}
+            canConvert={canConvert}
+            busyAction={busyAction}
+            soHeaderId={soHeaderId}
+            soCode={soCode}
+            soCustomerId={soCustomerId}
+            soRecipient={soRecipient}
+            soAddress={soAddress}
+            soPoNum={soPoNum}
+            soOrderDate={soOrderDate}
+            soDelivDate={soDelivDate}
+            soTerms={soTerms}
+            soStatus={soStatus}
+            soDiscRate={soDiscRate}
+            soDocNote={soDocNote}
+            soAttachFile={soAttachFile}
+            soItems={soItems}
+            soLocked={soLocked}
+            soSubmittedByName={soSubmittedByName}
+            soSubmittedAt={soSubmittedAt}
+            soVerifiedByName={soVerifiedByName}
+            soVerifiedAt={soVerifiedAt}
+            soVerificationNotes={soVerificationNotes}
+            soCreditPlan={soCreditPlan}
+            soAvailableCredits={soAvailableCredits}
+            soOtherReservations={soOtherReservations}
+            onCustomerChange={(cid) => handleCustomerSelectChange(cid)}
+            onRecipientChange={setSoRecipient}
+            onAddressChange={setSoAddress}
+            onPoNumChange={setSoPoNum}
+            onOrderDateChange={setSoOrderDate}
+            onDelivDateChange={setSoDelivDate}
+            onStatusChange={setSoStatus}
+            onTermsChange={setSoTerms}
+            onDiscRateChange={setSoDiscRate}
+            onDocNoteChange={setSoDocNote}
+            onItemsChange={setSoItems}
+            onCreditPlanChange={setSoCreditPlan}
+            onUploadAttachment={(file) => handleUploadAttachment('so', file)}
+            onOpenCustomerPicker={() => setCustomerPickerModal({ open: true, target: 'so' })}
+            onOpenCreateCustomer={() => setCustModal({ open: true, id: 0, pickForSo: true })}
+            onOpenProductPicker={() => setPickerModal({ open: true, target: 'so' })}
+            onViewPdf={(docId) => setDocViewer({ open: true, docType: 'so', docId })}
+            onOpenVerifyModal={() => {
+              setVerifyNotes(soVerificationNotes || '');
+              setVerifyModal({ open: true, so: { so_header_id: soHeaderId, so_code: soCode, status: soStatus } });
+            }}
+            onOpenConvertModal={() => {
+              loadCustomers('', 'All');
+              setConvertModalOpen(true);
+            }}
+            onOpenCancelReqModal={() => {
+              setSoCancelReqReason('');
+              setSoCancelReqModal({ open: true, soId: soHeaderId, soCode, mode: 'request' });
+            }}
+            onBackToList={() => setView('sales_orders')}
+            onOpenPreview={() => setPreviewDoc('so')}
+            onSaveSo={handleSaveSo}
+          />
         )}
 
-        {/* VIEW: SALES ORDERS LIST */}
         {view === 'sales_orders' && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--teal"><FileSpreadsheet /></span>
-                <div>
-                  <h2 className="cust-card-title">Sales Orders</h2>
-                  <p className="cust-card-sub">Track customer sales orders, admin verification, PO references &amp; invoice conversion</p>
-                </div>
-                <span className="cust-count-pill cust-count-pill--teal">{soList.length} orders</span>
-              </div>
-              <div className="cust-card-head__right">
-                {canConvert && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadCustomers('', 'All');
-                      setConvertModalOpen(true);
-                    }}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    <RefreshCw /> Convert SO to Invoice
-                  </button>
-                )}
-                <button type="button" onClick={() => openNewSalesOrder()} className="cust-btn cust-btn--primary">
-                  <Plus /> New Sales Order
-                </button>
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search SO#, Pharmacy, PO..."
-                  value={soQ}
-                  onChange={(e) => {
-                    setSoQ(e.target.value);
-                    setSoPage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-              <select
-                value={soStatusFilter}
-                onChange={(e) => {
-                  setSoStatusFilter(e.target.value);
-                  setSoPage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Statuses</option>
-                <option value="Open">Open</option>
-                <option value="Pending Verification">Pending Verification</option>
-                <option value="Changes Requested">Changes Requested</option>
-                <option value="Verified">Verified</option>
-                <option value="Confirmed">Confirmed</option>
-                <option value="Converted">Converted</option>
-                <option value="Cancelled">Cancelled</option>
-              </select>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>Order Code</th>
-                    <th>Date</th>
-                    <th>Customer</th>
-                    <th>PO #</th>
-                    <th className="cust-right">Items</th>
-                    <th className="cust-right">Total</th>
-                    <th>Status</th>
-                    <th>Verification</th>
-                    <th>Invoice</th>
-                    <th className="cust-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!soPaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={10} className="cust-empty-cell">
-                        <div className="cust-empty-box">No sales orders found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    soPaged.pageItems.map((r, idx) => {
-                      const soRowLocked = r.status === 'Converted' || (isAgent && r.status !== 'Open' && r.status !== 'Changes Requested');
-                      const canSubmitRow = r.status === 'Open' || r.status === 'Changes Requested';
-                      const canVerifyRow = canVerifySo && r.status !== 'Converted' && r.status !== 'Cancelled';
-                      return (
-                        <tr key={r.so_header_id}>
-                          <td><span className="cust-no-chip">{r.so_code}</span></td>
-                          <td><span className="cust-plain">{r.order_date}</span></td>
-                          <td>
-                            <div className="cust-pharm-cell">
-                              <span className={`cust-avatar ${avatarToneClass(r.customer_id ?? idx)}`}>
-                                {getInitials(r.customer_name)}
-                              </span>
-                              <span className="cust-pharm-name">{r.customer_name}</span>
-                            </div>
-                          </td>
-                          <td>{r.po_number ? <span className="cust-mono">{r.po_number}</span> : <span className="cust-empty-dash">—</span>}</td>
-                          <td className="cust-right cust-num">{r.item_count}</td>
-                          <td className="cust-right cust-num">
-                            <div>{fmtMoney(r.total_amount)}</div>
-                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
-                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
-                              </div>
-                            )}
-                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Save CM for later
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <StatusBadge status={r.status} />
-                            {r.cancel_request_status === 'Pending' && (
-                              <div className="cust-sub text-rose-600 dark:text-rose-400 font-semibold">
-                                Cancel Requested
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {r.verified_by_name ? (
-                              <span className="cust-plain">Verified by {r.verified_by_name}</span>
-                            ) : r.submitted_by_name ? (
-                              <span className="cust-plain">Submitted by {r.submitted_by_name}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td>
-                            {r.converted_invoice_no ? (
-                              <span className="cust-no-chip">{r.converted_invoice_no}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td className="cust-right">
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                onClick={() => openEditSalesOrder(r.so_header_id)}
-                                className="cust-icon-btn"
-                                title={soRowLocked ? 'View Sales Order' : 'Edit Sales Order'}
-                                aria-label={soRowLocked ? 'View' : 'Edit'}
-                              >
-                                {soRowLocked ? <Eye /> : <Pencil />}
-                              </button>
-                              {canSubmitRow && (
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => handleSubmitSoForVerification(r.so_header_id)}
-                                  className="cust-icon-btn erp-icon-btn--amber-rest"
-                                  title="Submit for Admin Verification"
-                                  aria-label="Submit for Verification"
-                                >
-                                  <Send />
-                                </button>
-                              )}
-                              {canVerifyRow && (
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => {
-                                    setVerifyNotes(r.verification_notes || '');
-                                    setVerifyModal({ open: true, so: r });
-                                  }}
-                                  className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                                  title="Verify / Review Sales Order"
-                                  aria-label="Verify Sales Order"
-                                >
-                                  <ShieldCheck />
-                                </button>
-                              )}
-                              {r.status === 'Converted' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSoCancelReqReason(r.cancel_request_reason || '');
-                                    setSoCancelReqModal({
-                                      open: true,
-                                      soId: r.so_header_id,
-                                      soCode: r.so_code,
-                                      mode: canConvert && r.cancel_request_status === 'Pending' ? 'respond' : 'request',
-                                    });
-                                  }}
-                                  className="cust-icon-btn cust-icon-btn--danger"
-                                  title={canConvert && r.cancel_request_status === 'Pending' ? 'Review Cancellation Request' : 'Request Cancellation'}
-                                >
-                                  <XCircle />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setDocViewer({ open: true, docType: 'so', docId: r.so_header_id })}
-                                className="cust-icon-btn"
-                                title="View Sales Order PDF"
-                                aria-label="View Sales Order PDF"
-                              >
-                                <FileText />
-                              </button>
-                              <a
-                                href={erpService.documentPdfUrl('so', r.so_header_id, true)}
-                                download
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download Sales Order PDF"
-                                aria-label="Download Sales Order PDF"
-                              >
-                                <FileDown />
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={soPaged.safePage} limit={ERP_PAGE_SIZE} total={soList.length} onPageChange={setSoPage} />
-          </section>
+          <ErpSalesOrdersListView
+            soList={soList}
+            soQ={soQ}
+            soStatusFilter={soStatusFilter}
+            soPage={soPage}
+            isAgent={isAgent}
+            canVerifySo={canVerifySo}
+            canConvert={canConvert}
+            busyAction={busyAction}
+            onSoQChange={setSoQ}
+            onSoStatusFilterChange={setSoStatusFilter}
+            onSoPageChange={setSoPage}
+            onOpenConvertSo={() => {
+              loadCustomers('', 'All');
+              setConvertModalOpen(true);
+            }}
+            onOpenNewSalesOrder={() => openNewSalesOrder()}
+            onOpenEditSalesOrder={openEditSalesOrder}
+            onSubmitForVerification={handleSubmitSoForVerification}
+            onOpenVerifyModal={(r) => {
+              setVerifyNotes(r.verification_notes || '');
+              setVerifyModal({ open: true, so: r });
+            }}
+            onOpenCancelReqModal={(r) => {
+              setSoCancelReqReason(r.cancel_request_reason || '');
+              setSoCancelReqModal({
+                open: true,
+                soId: r.so_header_id,
+                soCode: r.so_code,
+                mode: canConvert && r.cancel_request_status === 'Pending' ? 'respond' : 'request',
+              });
+            }}
+            onViewPdf={(docType, docId) => setDocViewer({ open: true, docType, docId })}
+          />
         )}
 
-        {/* VIEW: INVOICES HUB */}
         {view === 'invoices' && (
-          <div className="erp-hub-stack">
-            {/* Bucket KPI Selector Tiles */}
-            <div className="erp-bucket-grid">
-              {(
-                [
-                  { key: 'all', label: 'All', tone: 'cust-stat--violet', icon: <PieChart /> },
-                  ...(!isAgent ? [{ key: 'draft' as const, label: 'Draft', tone: 'cust-stat--blue', icon: <FileSpreadsheet /> }] : []),
-                  { key: 'unpaid', label: 'Unpaid', tone: 'cust-stat--amber', icon: <AlertTriangle /> },
-                  { key: 'paid', label: 'Paid', tone: 'cust-stat--teal', icon: <CheckCircle2 /> },
-                  { key: 'cancelled', label: 'Cancelled', tone: 'cust-stat--rose', icon: <X /> },
-                ] satisfies {
-                  key: 'all' | 'draft' | 'unpaid' | 'paid' | 'cancelled';
-                  label: string;
-                  tone: string;
-                  icon: React.ReactNode;
-                }[]
-              ).map((item) => {
-                const b = invData.buckets?.[item.key] || { count: 0, total: 0 };
-                const active = invBucket === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => {
-                      setInvBucket(item.key);
-                      setInvPage(1);
-                    }}
-                    className={`cust-stat ${item.tone} erp-bucket-btn ${active ? 'erp-bucket-btn--active' : ''}`}
-                  >
-                    <span className="cust-stat__icon">{item.icon}</span>
-                    <div className="min-w-0">
-                      <div className="cust-stat__label erp-bucket-head">
-                        <span>{item.label}</span>
-                        <span className="erp-bucket-count">{b.count}</span>
-                      </div>
-                      <div className="cust-stat__value">{fmtMoney(b.total)}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--pink"><PieChart /></span>
-                  <div>
-                    <h2 className="cust-card-title">Invoices</h2>
-                    <p className="cust-card-sub">
-                      {isAgent
-                        ? 'Verified customer invoices (read-only view & PDF download)'
-                        : 'Sales order & Main Tracker invoices, line-item editing & billing status ledger'}
-                    </p>
-                  </div>
-                  <span className="cust-count-pill">{invRows.length} invoices</span>
-                </div>
-                <div className="cust-card-head__right">
-                  {canConvert && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        loadCustomers('', 'All');
-                        setConvertModalOpen(true);
-                      }}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      <RefreshCw /> Convert Sales Orders to Invoices
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="cust-toolbar">
-                <div className="cust-search">
-                  <Search />
-                  <input
-                    type="text"
-                    placeholder="Search Invoices, Customer, SO#..."
-                    value={invQ}
-                    onChange={(e) => {
-                      setInvQ(e.target.value);
-                      setInvPage(1);
-                    }}
-                    className="cust-input"
-                  />
-                </div>
-                <span className="cust-count-pill cust-count-pill--amber">
-                  Filter: {invBucket.charAt(0).toUpperCase() + invBucket.slice(1)}
-                </span>
-              </div>
-
-              <div className="cust-table-scroll">
-                <table className="cust-table">
-                  <thead>
-                    <tr className="cust-col-row">
-                      <th>Invoice #</th>
-                      <th>Customer</th>
-                      <th>Source SO</th>
-                      <th>Date</th>
-                      <th>Due Date</th>
-                      <th className="cust-right">Total</th>
-                      <th className="cust-right">Paid / Credit</th>
-                      <th className="cust-right">Balance Due</th>
-                      <th>Status</th>
-                      <th>Verified</th>
-                      <th className="cust-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!invPaged.pageItems.length ? (
-                      <tr>
-                        <td colSpan={11} className="cust-empty-cell">
-                          <div className="cust-empty-box">No matching invoices found.</div>
-                        </td>
-                      </tr>
-                    ) : (
-                      invPaged.pageItems.map((r, idx) => {
-                        const rowVerified = Number(r.is_verified ?? 1) === 1 && r.status !== 'Draft';
-                        const settled = Number(r.amount_paid || 0) + Number(r.credit_applied || 0);
-                        const balDue = r.balance_due != null ? Number(r.balance_due) : (r.status === 'Paid' || r.status === 'Cancelled' ? 0 : Number(r.total_amount || 0));
-                        return (
-                          <tr key={r.invoice_id}>
-                            <td><span className="cust-no-chip">{r.invoice_no}</span></td>
-                            <td>
-                              <div className="cust-pharm-cell">
-                                <span className={`cust-avatar ${avatarToneClass(r.customer_name || idx)}`}>
-                                  {getInitials(r.customer_name)}
-                                </span>
-                                <span className="cust-pharm-name">{r.customer_name}</span>
-                              </div>
-                            </td>
-                            <td>
-                              {r.source_so_code ? (
-                                <span className="cust-no-chip">{r.source_so_code}</span>
-                              ) : Number(r.tracker_id || 0) > 0 ? (
-                                <span className="cust-status-pill cust-status-pill--info">Tracker</span>
-                              ) : (
-                                <span className="cust-status-pill cust-status-pill--unset">Direct</span>
-                              )}
-                            </td>
-                            <td><span className="cust-plain">{r.invoice_date || '—'}</span></td>
-                            <td><span className="cust-plain">{r.due_date || '—'}</span></td>
-                            <td className="cust-right cust-num">
-                            <div>{fmtMoney(r.total_amount)}</div>
-                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
-                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
-                              </div>
-                            )}
-                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Save CM for later
-                              </div>
-                            )}
-                          </td>
-                            <td className="cust-right cust-num text-emerald-700 dark:text-emerald-300">
-                              {settled > 0.004 ? fmtMoney(settled) : '—'}
-                            </td>
-                            <td className="cust-right cust-num font-semibold">{fmtMoney(balDue)}</td>
-                            <td>
-                              <StatusBadge status={r.status} />
-                              {r.status === 'Paid' && r.payment_verified_by_name && (
-                                <div className="cust-sub text-emerald-700 dark:text-emerald-300 truncate max-w-[170px]" title={`Verified by ${r.payment_verified_by_name}${r.payment_verified_at ? ' on ' + r.payment_verified_at : ''}`}>
-                                  Verified: {r.payment_verified_by_name}
-                                </div>
-                              )}
-                              {r.cancellation_reason && (
-                                <div className="cust-sub text-rose-600 dark:text-rose-400 truncate max-w-[160px]" title={r.cancellation_reason}>
-                                  {r.cancellation_reason}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              {rowVerified ? (
-                                <StatusBadge status="Verified" />
-                              ) : (
-                                <span className="cust-status-pill cust-status-pill--unset">Unverified</span>
-                              )}
-                            </td>
-                            <td className="cust-right">
-                              <div className="cust-row-actions">
-                                {canVerifyPaid && r.status === 'Unpaid' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setVerifyPaidMethod(r.payment_method || 'Verified Paid');
-                                      setVerifyPaidNotes('');
-                                      setVerifyPaidModal({
-                                        open: true,
-                                        invoiceId: Number(r.invoice_id),
-                                        invoiceNo: String(r.invoice_no || ''),
-                                        totalAmount: Number(r.total_amount || 0),
-                                        balanceDue: Number(balDue || 0),
-                                      });
-                                    }}
-                                    className="cust-icon-btn cust-icon-btn--teal"
-                                    title="Verify Payment as Paid (Accounting/Admin)"
-                                    aria-label={`Verify ${r.invoice_no || ''} Paid`}
-                                  >
-                                    <CheckCircle2 />
-                                  </button>
-                                )}
-                                {(() => {
-                                  const canEditRow = canConvert && (canVerifyPaid || r.status !== 'Paid');
-                                  return (
-                                    <button
-                                      type="button"
-                                      onClick={() => openInvoiceDetail(r.invoice_id)}
-                                      className="cust-icon-btn"
-                                      title={canEditRow ? 'Edit Invoice' : 'View Invoice'}
-                                      aria-label={canEditRow ? 'Edit' : 'View'}
-                                    >
-                                      {canEditRow ? <Pencil /> : <Eye />}
-                                    </button>
-                                  );
-                                })()}
-                                {Number(r.tracker_id || 0) > 0 && (
-                                  <Link
-                                    to={r.tracker_url || `/trackers?tab=all&q=${encodeURIComponent(r.invoice_no || '')}`}
-                                    className="cust-icon-btn"
-                                    title="View in Main Tracker"
-                                    aria-label={`View ${r.invoice_no || ''} in Main Tracker`}
-                                  >
-                                    <Truck />
-                                  </Link>
-                                )}
-                                {isUploadedLegacyUrl(r.view_url) ? (
-                                  <a
-                                    href={r.view_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="cust-icon-btn"
-                                    title="View Invoice PDF"
-                                    aria-label="View Invoice PDF"
-                                  >
-                                    <FileText />
-                                  </a>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDocViewer({ open: true, docType: 'inv', docId: r.invoice_id })}
-                                    className="cust-icon-btn"
-                                    title="View Invoice PDF"
-                                    aria-label="View Invoice PDF"
-                                  >
-                                    <FileText />
-                                  </button>
-                                )}
-                                <a
-                                  href={r.download_url || erpService.documentPdfUrl('inv', r.invoice_id, true)}
-                                  download
-                                  className="cust-icon-btn cust-icon-btn--teal"
-                                  title="Download Invoice PDF"
-                                  aria-label="Download Invoice PDF"
-                                >
-                                  <FileDown />
-                                </a>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <Pagination page={invPaged.safePage} limit={ERP_PAGE_SIZE} total={invRows.length} onPageChange={setInvPage} />
-            </section>
-          </div>
+          <ErpInvoicesListView
+            invData={invData}
+            invBucket={invBucket}
+            invQ={invQ}
+            invPage={invPage}
+            isAgent={isAgent}
+            canConvert={canConvert}
+            canVerifyPaid={canVerifyPaid}
+            onInvBucketChange={setInvBucket}
+            onInvQChange={setInvQ}
+            onInvPageChange={setInvPage}
+            onOpenConvertSo={() => {
+              loadCustomers('', 'All');
+              setConvertModalOpen(true);
+            }}
+            onOpenVerifyPaid={(r, balDue) => {
+              setVerifyPaidMethod(r.payment_method || 'Verified Paid');
+              setVerifyPaidNotes('');
+              setVerifyPaidModal({
+                open: true,
+                invoiceId: Number(r.invoice_id),
+                invoiceNo: String(r.invoice_no || ''),
+                totalAmount: Number(r.total_amount || 0),
+                balanceDue: Number(balDue || 0),
+              });
+            }}
+            onOpenInvoiceDetail={openInvoiceDetail}
+            onViewPdf={(docType, docId) => setDocViewer({ open: true, docType, docId })}
+          />
         )}
 
-        {/* VIEW: EDIT / VIEW INVOICE */}
-        {view === 'edit_invoice' && (() => {
-          const invPaymentLocked = !canVerifyPaid && invOriginalStatus === 'Paid';
-          const invReadOnly = !canConvert || invPaymentLocked;
-          return (
-            <section className="cust-card">
-              <div className="cust-card-head">
-                <div className="cust-card-head__left">
-                  <span className="cust-card-icon cust-card-icon--pink"><PieChart /></span>
-                  <div>
-                    <h2 className="cust-card-title">
-                      {invReadOnly ? `Invoice ${invNo}` : `Edit Invoice ${invNo}`}
-                    </h2>
-                    <p className="cust-card-sub">
-                      {invPaymentLocked
-                        ? 'Paid invoices are locked — only Accounting and Admin can modify or revert payment status'
-                        : invReadOnly
-                          ? 'Verified invoice line items, billing terms & payment details (read-only)'
-                          : 'Update invoice dates, line items, discounts & billing status'}
-                    </p>
-                  </div>
-                  <span className="cust-no-chip">{invNo}</span>
-                  <StatusBadge status={invStatus} />
-                  {invSourceSoCode && <span className="cust-no-chip">SO: {invSourceSoCode}</span>}
-                </div>
-                <div className="cust-card-head__right">
-                  {invTrackerId > 0 && (
-                    <Link
-                      to={invTrackerUrl || `/trackers?tab=all&q=${encodeURIComponent(invNo)}`}
-                      className="cust-btn cust-btn--secondary"
-                    >
-                      <Truck /> View in Tracker
-                    </Link>
-                  )}
-                  {invId > 0 && (
-                    <>
-                      {isUploadedLegacyUrl(invViewUrl) ? (
-                        <a
-                          href={invViewUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="cust-btn cust-btn--secondary"
-                        >
-                          <FileText /> View PDF
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setDocViewer({ open: true, docType: 'inv', docId: invId })}
-                          className="cust-btn cust-btn--secondary"
-                        >
-                          <FileText /> View PDF
-                        </button>
-                      )}
-                      <a
-                        href={invDownloadUrl || erpService.documentPdfUrl('inv', invId, true)}
-                        download
-                        className="cust-btn cust-btn--export"
-                      >
-                        <FileDown /> Download PDF
-                      </a>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setView('invoices')}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    {invReadOnly ? 'Back to Invoices' : 'Cancel'}
-                  </button>
-                  {!invReadOnly && (
-                    <>
-                      {canVerifyPaid && invId > 0 && invOriginalStatus === 'Unpaid' && (
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => {
-                            setVerifyPaidMethod(invDetailMeta.paymentMethod || 'Verified Paid');
-                            setVerifyPaidNotes('');
-                            setVerifyPaidModal({
-                              open: true,
-                              invoiceId: invId,
-                              invoiceNo: invNo,
-                              totalAmount: Number(invTotals.total || 0),
-                              balanceDue: Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied)),
-                            });
-                          }}
-                          className="cust-btn cust-btn--teal"
-                        >
-                          <CheckCircle2 /> Verify Paid
-                        </button>
-                      )}
-                      {invId > 0 && invStatus === 'Unpaid' && Number(invDetailMeta.amountPaid || 0) <= 0.004 && Number(invDetailMeta.creditApplied || 0) <= 0.004 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCancelInvReason('');
-                            setCancelInvModal({ open: true, invoiceId: invId, invoiceNo: invNo });
-                          }}
-                          className="cust-btn cust-btn--danger"
-                        >
-                          <XCircle /> Cancel Invoice
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={handleSaveInvoice}
-                        className="cust-btn cust-btn--primary"
-                      >
-                        {busyAction ? 'Saving...' : 'Save Invoice'}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
+        {view === 'edit_invoice' && (
+          <ErpInvoiceEditorView
+            customers={customers}
+            canConvert={canConvert}
+            canVerifyPaid={canVerifyPaid}
+            busyAction={busyAction}
+            invId={invId}
+            invNo={invNo}
+            invCustomerId={invCustomerId}
+            invSourceSoCode={invSourceSoCode}
+            invDate={invDate}
+            invDueDate={invDueDate}
+            invTerms={invTerms}
+            invStatus={invStatus}
+            invOriginalStatus={invOriginalStatus}
+            invIsVerified={invIsVerified}
+            invDiscRate={invDiscRate}
+            invDocNote={invDocNote}
+            invItems={invItems}
+            invVerifiedByName={invVerifiedByName}
+            invVerifiedAt={invVerifiedAt}
+            invPaymentVerifiedByName={invPaymentVerifiedByName}
+            invPaymentVerifiedAt={invPaymentVerifiedAt}
+            invTrackerId={invTrackerId}
+            invTrackerUrl={invTrackerUrl}
+            invViewUrl={invViewUrl}
+            invDownloadUrl={invDownloadUrl}
+            invDetailMeta={invDetailMeta}
+            onCustomerChange={setInvCustomerId}
+            onPopulateCustomerDefaults={(cid) => populateCustomerDefaults(cid, 'inv', false)}
+            onTermsChange={setInvTerms}
+            onDateChange={setInvDate}
+            onDueDateChange={setInvDueDate}
+            onStatusChange={setInvStatus}
+            onIsVerifiedChange={setInvIsVerified}
+            onDiscRateChange={setInvDiscRate}
+            onDocNoteChange={setInvDocNote}
+            onItemsChange={setInvItems}
+            onViewPdf={(docId) => setDocViewer({ open: true, docType: 'inv', docId })}
+            onBackToList={() => setView('invoices')}
+            onOpenVerifyPaid={(balDue) => {
+              setVerifyPaidMethod(invDetailMeta.paymentMethod || 'Verified Paid');
+              setVerifyPaidNotes('');
+              setVerifyPaidModal({
+                open: true,
+                invoiceId: invId,
+                invoiceNo: invNo,
+                totalAmount: Number(invTotals.total || 0),
+                balanceDue: balDue,
+              });
+            }}
+            onOpenCancelInvoice={() => {
+              setCancelInvReason('');
+              setCancelInvModal({ open: true, invoiceId: invId, invoiceNo: invNo });
+            }}
+            onSaveInvoice={handleSaveInvoice}
+            onOpenApplyCredit={(plan, notes) => {
+              setApplyCreditPlan(plan);
+              setApplyCreditModal({ open: true, notes });
+            }}
+            onOpenReverseCreditApp={(app) => {
+              setReverseAppReason('Customer decided to save Credit Memo for another order');
+              setReverseAppModal({
+                open: true,
+                appId: Number(app.app_id),
+                creditNo: String(app.credit_no || `CM-${app.creditmemo_id}`),
+                amount: Number(app.applied_amount || 0),
+              });
+            }}
+            onOpenProductPicker={() => setPickerModal({ open: true, target: 'inv' })}
+          />
+        )}
 
-              <div className="cust-card-body erp-editor-stack">
-                {(invReadOnly || invVerifiedByName || invPaymentVerifiedByName || invSourceSoCode || invDetailMeta.cancellationReason) && (
-                  <div className="cust-info-banner">
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <div className="text-sm">
-                      {invSourceSoCode && <span>Converted from Sales Order <strong>{invSourceSoCode}</strong>. </span>}
-                      {invVerifiedByName && <span>Verified by {invVerifiedByName}{invVerifiedAt ? ` on ${invVerifiedAt}` : ''}. </span>}
-                      {invPaymentVerifiedByName && <span className="font-semibold text-emerald-700 dark:text-emerald-300">Payment verified Paid by {invPaymentVerifiedByName}{invPaymentVerifiedAt ? ` on ${invPaymentVerifiedAt}` : ''}. </span>}
-                      {invDetailMeta.cancellationReason && <span className="text-rose-700 dark:text-rose-300 font-semibold">Cancellation Reason: {invDetailMeta.cancellationReason}. </span>}
-                      {invPaymentLocked
-                        ? <span>Paid invoices can only be modified or reverted by Accounting or Admin.</span>
-                        : !canConvert && <span>Invoices are read-only for Sales Agents.</span>}
-                    </div>
-                  </div>
-                )}
-
-                {!invReadOnly && invId > 0 && invStatus === 'Unpaid' && invDetailMeta.availableStoreCredits.length > 0 && invDetailMeta.balanceDue > 0.004 && (
-                  <div className="cust-warning-banner">
-                    <Wallet className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="flex flex-wrap items-center justify-between gap-2 w-full text-sm">
-                      <span>
-                        This pharmacy has{' '}
-                        <strong>
-                          {fmtMoney(invDetailMeta.availableStoreCredits.reduce((s: number, cm: any) => s + Number(cm.remaining_credit || 0), 0))} Available Store Credit
-                        </strong>{' '}
-                        across {invDetailMeta.availableStoreCredits.length} Credit Memo(s)!
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const totalAvail = invDetailMeta.availableStoreCredits.reduce(
-                              (s: number, cm: any) => s + Number(cm.remaining_credit || 0),
-                              0
-                            );
-                            const balDue = Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied));
-                            const defAmt = round2(Math.min(totalAvail, balDue));
-                            setApplyCreditPlan({
-                              mode: 'use',
-                              allocation: 'auto',
-                              requested_amount: defAmt,
-                              items: [],
-                            });
-                            setApplyCreditModal({ open: true, notes: `Applied to ${invNo}` });
-                          }}
-                          className="cust-btn cust-btn--primary cust-btn--sm"
-                        >
-                          <Wallet />
-                          <span>Apply Store Credit (Combine / Custom)</span>
-                        </button>
-                        {invDetailMeta.availableStoreCredits.map((cm: any) => (
-                          <button
-                            key={cm.creditmemo_id}
-                            type="button"
-                            onClick={() => {
-                              const balDue = Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied));
-                              const defAmt = round2(Math.min(Number(cm.remaining_credit || 0), balDue));
-                              setApplyCreditPlan({
-                                mode: 'use',
-                                allocation: 'manual',
-                                requested_amount: defAmt,
-                                items: [
-                                  {
-                                    creditmemo_id: Number(cm.creditmemo_id),
-                                    credit_no: String(cm.credit_no || `CM-${cm.creditmemo_id}`),
-                                    amount: defAmt,
-                                  },
-                                ],
-                              });
-                              setApplyCreditModal({ open: true, notes: `Applied to ${invNo}` });
-                            }}
-                            className="cust-btn cust-btn--secondary cust-btn--sm"
-                          >
-                            Apply {cm.credit_no} ({fmtMoney(cm.remaining_credit)})
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Customer &amp; Billing Terms</div>
-                    <div className="erp-field-stack">
-                      <div>
-                        <label className="cust-label">Customer <span className="cust-req">*</span></label>
-                        <select
-                          disabled={invReadOnly}
-                          value={invCustomerId}
-                          onChange={(e) => {
-                            const cid = Number(e.target.value);
-                            setInvCustomerId(cid || '');
-                            if (cid) populateCustomerDefaults(cid, 'inv', false);
-                          }}
-                          className="cust-select erp-select-full"
-                        >
-                          <option value="">-- Select Customer --</option>
-                          {customers.map((c) => (
-                            <option key={c.customer_id} value={c.customer_id}>
-                              {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="cust-label">Payment Terms</label>
-                        <input disabled={invReadOnly} type="text" value={invTerms} onChange={(e) => setInvTerms(e.target.value)} className="cust-input" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="cust-info-card">
-                    <div className="cust-info-card__label">Dates, Status &amp; Visibility</div>
-                    <div className="erp-field-stack">
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Invoice Date</label>
-                          <input disabled={invReadOnly} type="date" value={invDate} onChange={(e) => setInvDate(e.target.value)} className="cust-input" />
-                        </div>
-                        <div>
-                          <label className="cust-label">Due Date</label>
-                          <input disabled={invReadOnly} type="date" value={invDueDate} onChange={(e) => setInvDueDate(e.target.value)} className="cust-input" />
-                        </div>
-                      </div>
-                      <div className="erp-field-row2">
-                        <div>
-                          <label className="cust-label">Status</label>
-                          <select
-                            disabled={invReadOnly}
-                            value={invStatus}
-                            onChange={(e) => {
-                              const next = e.target.value;
-                              if (next === 'Paid' && !canVerifyPaid) {
-                                notify('Only Accounting and Admin can mark or verify an invoice as Paid.', 'warning');
-                                return;
-                              }
-                              setInvStatus(next);
-                              if (next === 'Draft') setInvIsVerified(false);
-                            }}
-                            className="cust-select erp-select-full"
-                          >
-                            <option value="Draft">Draft</option>
-                            <option value="Unpaid">Unpaid</option>
-                            {(canVerifyPaid || invStatus === 'Paid') && (
-                              <option value="Paid" disabled={!canVerifyPaid}>Paid</option>
-                            )}
-                            <option value="Cancelled">Cancelled</option>
-                          </select>
-                          {!canVerifyPaid && !invReadOnly && (
-                            <div className="cust-sub mt-1">Only Accounting &amp; Admin can mark or verify Paid.</div>
-                          )}
-                        </div>
-                        <div>
-                          <label className="cust-label">Verified for Agents</label>
-                          <label className="cust-btn cust-btn--secondary erp-select-full justify-start cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={invReadOnly || invStatus === 'Draft'}
-                              checked={invStatus !== 'Draft' && invIsVerified}
-                              onChange={(e) => setInvIsVerified(e.target.checked)}
-                            />
-                            <span>{invStatus !== 'Draft' && invIsVerified ? 'Verified & Visible' : 'Unverified / Hidden'}</span>
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <ErpLineItemsEditor
-                  items={invItems}
-                  onChange={setInvItems}
-                  readOnly={invReadOnly}
-                  onOpenPicker={() => setPickerModal({ open: true, target: 'inv' })}
-                />
-
-                <div className="erp-editor-grid">
-                  <div className="cust-info-card erp-field-stack">
-                    <div>
-                      <label className="cust-label">Document Note</label>
-                      <textarea disabled={invReadOnly} rows={2} value={invDocNote} onChange={(e) => setInvDocNote(e.target.value)} className="cust-input erp-textarea" />
-                    </div>
-                  </div>
-
-                  <div className="erp-totals-card">
-                    <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Invoice Summary</div>
-                    <div className="erp-totals-row">
-                      <span>Subtotal</span>
-                      <span className="cust-num">{fmtMoney(invTotals.subtotal)}</span>
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Rate (%)</span>
-                      <input
-                        disabled={invReadOnly}
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.01"
-                        value={invDiscRate}
-                        onChange={(e) => setInvDiscRate(parseFloat(e.target.value) || 0)}
-                        className="cust-input cust-input--sm erp-totals-disc-input"
-                      />
-                    </div>
-                    <div className="erp-totals-row">
-                      <span>Discount Amount</span>
-                      <span className="cust-num">-{fmtMoney(invTotals.discAmt)}</span>
-                    </div>
-                    <hr className="erp-totals-divider" />
-                    <div className="erp-totals-grand">
-                      <span>Invoice Total</span>
-                      <span className="cust-num">{fmtMoney(invTotals.total)}</span>
-                    </div>
-                    {invId > 0 && (
-                      <>
-                        <div className="erp-totals-row text-emerald-700 dark:text-emerald-300">
-                          <span>Paid via Process Tracker</span>
-                          <span className="cust-num">-{fmtMoney(invDetailMeta.amountPaid)}</span>
-                        </div>
-                        <div className="erp-totals-row text-emerald-700 dark:text-emerald-300">
-                          <span>Credit Memos Applied</span>
-                          <span className="cust-num">-{fmtMoney(invDetailMeta.creditApplied)}</span>
-                        </div>
-                        <hr className="erp-totals-divider" />
-                        <div className="erp-totals-grand">
-                          <span>Balance Due</span>
-                          <span className="cust-num">{fmtMoney(Math.max(0, invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied))}</span>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {invId > 0 && invDetailMeta.creditApplications.length > 0 && (
-                  <div className="cust-info-card space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="cust-info-card__label !mb-0">Applied Credit Memos on {invNo}</div>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Reverse an application anytime if the customer decides to save credit for a future order
-                      </span>
-                    </div>
-                    <div className="cust-table-scroll">
-                      <table className="cust-table">
-                        <thead>
-                          <tr className="cust-col-row">
-                            <th>Credit #</th>
-                            <th>Reason</th>
-                            <th>Applied On</th>
-                            <th>Applied By</th>
-                            <th>Notes</th>
-                            <th className="cust-right">Amount</th>
-                            <th>Status</th>
-                            {!invReadOnly && <th className="cust-right">Action</th>}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {invDetailMeta.creditApplications.map((app: any) => {
-                            const reversed = Number(app.is_reversed || 0) === 1;
-                            return (
-                              <tr key={app.app_id} className={reversed ? 'opacity-60' : ''}>
-                                <td><span className="cust-no-chip cust-mono">{app.credit_no || `CM-${app.creditmemo_id}`}</span></td>
-                                <td className="cust-plain">{app.reason || 'Store Credit'}</td>
-                                <td className="cust-plain">{app.applied_at || '—'}</td>
-                                <td className="cust-plain">{app.applied_by_name || '—'}</td>
-                                <td className="cust-plain">
-                                  {app.notes || '—'}
-                                  {reversed && app.reverse_reason && (
-                                    <div className="text-[11px] text-rose-600 dark:text-rose-400">
-                                      Reversed: {app.reverse_reason}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="cust-right cust-num">{fmtMoney(app.applied_amount)}</td>
-                                <td><StatusBadge status={reversed ? 'Reversed' : 'Applied'} /></td>
-                                {!invReadOnly && (
-                                  <td className="cust-right">
-                                    {!reversed ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setReverseAppReason('Customer decided to save Credit Memo for another order');
-                                          setReverseAppModal({
-                                            open: true,
-                                            appId: Number(app.app_id),
-                                            creditNo: String(app.credit_no || `CM-${app.creditmemo_id}`),
-                                            amount: Number(app.applied_amount || 0),
-                                          });
-                                        }}
-                                        className="cust-btn cust-btn--secondary cust-btn--sm"
-                                      >
-                                        <RotateCcw />
-                                        <span>Reverse</span>
-                                      </button>
-                                    ) : (
-                                      <span className="cust-empty-dash">—</span>
-                                    )}
-                                  </td>
-                                )}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-          );
-        })()}
-
-        {/* VIEW: NEW / EDIT PURCHASE ORDER */}
         {view === 'new_purchase_order' && canPurchasing && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--sky"><Receipt /></span>
-                <div>
-                  <h2 className="cust-card-title">
-                    {poId > 0 ? `Purchase Order ${poCode}` : 'New Purchase Order'}
-                  </h2>
-                  <p className="cust-card-sub">Vendor purchasing details, zone pricing items &amp; supplier quotes</p>
-                </div>
-                <span className="cust-no-chip">{poCode}</span>
-                {poLocked && <StatusBadge status="Billed" />}
-              </div>
-              <div className="cust-card-head__right">
-                {poId > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setDocViewer({ open: true, docType: 'po', docId: poId })}
-                      className="cust-btn cust-btn--secondary"
-                    >
-                      <FileText /> View PDF
-                    </button>
-                    <a
-                      href={erpService.documentPdfUrl('po', poId, true)}
-                      download
-                      className="cust-btn cust-btn--export"
-                    >
-                      <FileDown /> Download PDF
-                    </a>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setView('purchase_orders')}
-                  className="cust-btn cust-btn--secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewDoc('po')}
-                  className="cust-btn cust-btn--export"
-                >
-                  <Eye /> Generate Preview
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction || poLocked}
-                  onClick={handleSavePo}
-                  className="cust-btn cust-btn--primary"
-                >
-                  {busyAction ? 'Saving...' : 'Done'}
-                </button>
-              </div>
-            </div>
-
-            <div className="cust-card-body erp-editor-stack">
-              <div className="erp-editor-grid">
-                <div className="cust-info-card">
-                  <div className="cust-info-card__label">Vendor &amp; Address Details</div>
-                  <div className="erp-field-stack">
-                    <div>
-                      <div className="erp-label-row">
-                        <label className="cust-label">Vendor <span className="cust-req">*</span></label>
-                        <div className="erp-inline-links">
-                          <button
-                            type="button"
-                            disabled={poLocked}
-                            onClick={() => setVendorPickerOpen(true)}
-                            className="erp-inline-link"
-                          >
-                            View all Vendors
-                          </button>
-                          <button
-                            type="button"
-                            disabled={poLocked}
-                            onClick={() => setVndModal({ open: true, vendor: null, pickForPo: true })}
-                            className="erp-inline-link erp-inline-link--teal"
-                          >
-                            + Create Vendor
-                          </button>
-                        </div>
-                      </div>
-                      <select
-                        disabled={poLocked}
-                        value={poVendorId}
-                        onChange={(e) => {
-                          const vid = Number(e.target.value);
-                          if (!vid) {
-                            setPoVendorId('');
-                            return;
-                          }
-                          const v = vendors.find((x) => Number(x.vendor_id) === vid);
-                          if (v) {
-                            applyVendorToPo(v);
-                          } else {
-                            setPoVendorId(vid);
-                          }
-                        }}
-                        className="cust-select erp-select-full"
-                      >
-                        <option value="">-- Select Vendor --</option>
-                        {vendors.map((v) => (
-                          <option key={v.vendor_id} value={v.vendor_id}>
-                            {v.vendor_name} ({v.vendor_code})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="cust-label">Vendor Address</label>
-                      <textarea rows={2} value={poAddress} onChange={(e) => setPoAddress(e.target.value)} className="cust-input erp-textarea" />
-                    </div>
-                    <div>
-                      <label className="cust-label">Recipient</label>
-                      <input type="text" value={poRecipient} onChange={(e) => setPoRecipient(e.target.value)} className="cust-input" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="cust-info-card">
-                  <div className="cust-info-card__label">Reference &amp; Payment Terms</div>
-                  <div className="erp-field-stack">
-                    <div>
-                      <label className="cust-label">Ref. Number (Your Name &amp; Date)</label>
-                      <input type="text" value={poRefNum} onChange={(e) => setPoRefNum(e.target.value)} className="cust-input" />
-                    </div>
-                    <div>
-                      <label className="cust-label">Date <span className="cust-req">*</span></label>
-                      <input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} className="cust-input" />
-                    </div>
-                    <div>
-                      <label className="cust-label">Payment Terms</label>
-                      <input type="text" value={poTerms} onChange={(e) => setPoTerms(e.target.value)} className="cust-input" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* PO Line Items */}
-              <div>
-                <div className="cust-modal-section-label">Line Items</div>
-                <div className="erp-line-wrap">
-                  <div className="cust-table-scroll">
-                    <table className="cust-table erp-line-table">
-                      <thead>
-                        <tr className="cust-col-row">
-                          <th style={{ minWidth: 220 }}>Description</th>
-                          <th className="cust-right" style={{ width: 92 }}>Pack Qty</th>
-                          <th className="cust-right" style={{ width: 92 }}>Qty</th>
-                          <th className="cust-right" style={{ width: 105 }}>Outstanding</th>
-                          <th className="cust-right" style={{ width: 122 }}>Zone Price ($)</th>
-                          <th className="cust-right" style={{ width: 92 }}>Disc.%</th>
-                          <th className="cust-right" style={{ width: 118 }}>Total</th>
-                          <th className="cust-center" style={{ width: 52 }}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {!poItems.length ? (
-                          <tr>
-                            <td colSpan={8} className="cust-empty-cell">
-                              <div className="cust-empty-box">No items added yet. Click &ldquo;+ Add Product&rdquo;.</div>
-                            </td>
-                          </tr>
-                        ) : (
-                          poItems.map((it, idx) => {
-                            const lineTot = Math.round(it.qty * it.unit_price * (1 - (it.discount_pct || 0) / 100) * 100) / 100;
-                            return (
-                              <tr key={idx}>
-                                <td>
-                                  <input
-                                    type="text"
-                                    value={it.description}
-                                    onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, description: e.target.value } : r)))}
-                                    className="cust-input cust-input--sm"
-                                  />
-                                </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    min="0.01"
-                                    step="0.01"
-                                    value={it.pack_qty}
-                                    onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, pack_qty: parseFloat(e.target.value) || 1 } : r)))}
-                                    className="cust-input cust-input--sm cust-right"
-                                  />
-                                </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={it.qty}
-                                    onChange={(e) => {
-                                      const qVal = parseFloat(e.target.value) || 0;
-                                      setPoItems(poItems.map((r, j) => (j === idx ? { ...r, qty: qVal, outstanding_qty: qVal } : r)));
-                                    }}
-                                    className="cust-input cust-input--sm cust-right"
-                                  />
-                                </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    readOnly
-                                    value={it.outstanding_qty ?? it.qty}
-                                    className="cust-input cust-input--sm cust-right erp-input--readonly"
-                                  />
-                                </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={it.unit_price}
-                                    onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, unit_price: parseFloat(e.target.value) || 0 } : r)))}
-                                    className="cust-input cust-input--sm cust-right"
-                                  />
-                                </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="100"
-                                    step="0.01"
-                                    value={it.discount_pct}
-                                    onChange={(e) => setPoItems(poItems.map((r, j) => (j === idx ? { ...r, discount_pct: parseFloat(e.target.value) || 0 } : r)))}
-                                    className="cust-input cust-input--sm cust-right"
-                                  />
-                                </td>
-                                <td className="cust-right cust-num">{fmtMoney(lineTot)}</td>
-                                <td className="cust-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => setPoItems(poItems.filter((_, j) => j !== idx))}
-                                    className="cust-icon-btn cust-icon-btn--danger"
-                                    title="Remove item"
-                                    aria-label="Remove item"
-                                  >
-                                    <Trash2 />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-                <div className="erp-line-actions">
-                  <button
-                    type="button"
-                    disabled={poLocked}
-                    onClick={() => setPickerModal({ open: true, target: 'po' })}
-                    className="cust-btn cust-btn--secondary cust-btn--sm"
-                  >
-                    <Search /> Add Product
-                  </button>
-                  <button
-                    type="button"
-                    disabled={poLocked}
-                    onClick={() => setPoItems([...poItems, { description: '', pack_qty: 1, qty: 1, outstanding_qty: 1, unit_price: 0, discount_pct: 0 }])}
-                    className="cust-btn cust-btn--ghost cust-btn--sm"
-                  >
-                    <Plus /> Add Blank Row
-                  </button>
-                </div>
-              </div>
-
-              <div className="erp-editor-grid">
-                <div className="cust-info-card erp-field-stack">
-                  <div>
-                    <label className="cust-label">Document Note (Pharmacy Address)</label>
-                    <textarea
-                      rows={2}
-                      value={poDocNote}
-                      onChange={(e) => setPoDocNote(e.target.value)}
-                      placeholder="Put the pharmacy delivery address & zone note here..."
-                      className="cust-input erp-textarea"
-                    />
-                  </div>
-                  <label className="erp-upload-zone">
-                    <Upload />
-                    <span>Click to attach Vendor/Zone quote</span>
-                    <input type="file" accept=".pdf,image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && handleUploadAttachment('po', e.target.files[0])} />
-                  </label>
-                  {poAttachFile && (
-                    <div>
-                      <span className="erp-attached-pill">
-                        <Paperclip className="w-3.5 h-3.5" />
-                        Attached:{' '}
-                        <a className="cust-link" target="_blank" rel="noreferrer" href={erpService.attachmentDownloadUrl(poAttachFile, false)} title="View attachment">
-                          {poAttachFile}
-                        </a>
-                        <a className="cust-link" download={poAttachFile} href={erpService.attachmentDownloadUrl(poAttachFile, true)} title="Download attachment" aria-label="Download attachment" style={{ marginLeft: 4 }}>
-                          <FileDown className="w-3.5 h-3.5" />
-                        </a>
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="erp-totals-card">
-                  <div className="cust-info-card__label" style={{ marginBottom: 4 }}>Purchase Order Summary</div>
-                  <div className="erp-totals-row">
-                    <span>Subtotal</span>
-                    <span className="cust-num">{fmtMoney(poTotals.subtotal)}</span>
-                  </div>
-                  <div className="erp-totals-row">
-                    <span>Discount Rate (%)</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={poDiscRate}
-                      onChange={(e) => setPoDiscRate(parseFloat(e.target.value) || 0)}
-                      className="cust-input cust-input--sm erp-totals-disc-input"
-                    />
-                  </div>
-                  <div className="erp-totals-row">
-                    <span>Discount Amount</span>
-                    <span className="cust-num">-{fmtMoney(poTotals.discAmt)}</span>
-                  </div>
-                  <hr className="erp-totals-divider" />
-                  <div className="erp-totals-grand">
-                    <span>Total</span>
-                    <span className="cust-num">{fmtMoney(poTotals.total)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+          <ErpPurchaseOrderEditorView
+            vendors={vendors}
+            busyAction={busyAction}
+            poId={poId}
+            poCode={poCode}
+            poVendorId={poVendorId}
+            poAddress={poAddress}
+            poRecipient={poRecipient}
+            poRefNum={poRefNum}
+            poDate={poDate}
+            poTerms={poTerms}
+            poDiscRate={poDiscRate}
+            poDocNote={poDocNote}
+            poAttachFile={poAttachFile}
+            poItems={poItems}
+            poLocked={poLocked}
+            onVendorChange={setPoVendorId}
+            onApplyVendorToPo={applyVendorToPo}
+            onAddressChange={setPoAddress}
+            onRecipientChange={setPoRecipient}
+            onRefNumChange={setPoRefNum}
+            onDateChange={setPoDate}
+            onTermsChange={setPoTerms}
+            onDiscRateChange={setPoDiscRate}
+            onDocNoteChange={setPoDocNote}
+            onItemsChange={setPoItems}
+            onUploadAttachment={(file) => handleUploadAttachment('po', file)}
+            onOpenVendorPicker={() => setVendorPickerOpen(true)}
+            onOpenCreateVendor={() => setVndModal({ open: true, vendor: null, pickForPo: true })}
+            onOpenProductPicker={() => setPickerModal({ open: true, target: 'po' })}
+            onViewPdf={(docId) => setDocViewer({ open: true, docType: 'po', docId })}
+            onBackToList={() => setView('purchase_orders')}
+            onOpenPreview={() => setPreviewDoc('po')}
+            onSavePo={handleSavePo}
+          />
         )}
 
-        {/* VIEW: PURCHASE ORDERS LIST */}
         {view === 'purchase_orders' && canPurchasing && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--sky"><Receipt /></span>
-                <div>
-                  <h2 className="cust-card-title">Purchase Orders</h2>
-                  <p className="cust-card-sub">Manage supplier purchase orders, inventory receiving, and vendor invoices</p>
-                </div>
-                <span className="cust-count-pill">{poList.length} orders</span>
-              </div>
-              <div className="cust-card-head__right">
-                <button type="button" onClick={() => openNewPurchaseOrder()} className="cust-btn cust-btn--primary">
-                  <Plus /> New Purchase Order
-                </button>
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search PO#, Vendor, Ref..."
-                  value={poQ}
-                  onChange={(e) => {
-                    setPoQ(e.target.value);
-                    setPoPage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-              <select
-                value={poStatusFilter}
-                onChange={(e) => {
-                  setPoStatusFilter(e.target.value);
-                  setPoPage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Statuses</option>
-                <option value="Not Received">Not Received</option>
-                <option value="Received">Received</option>
-                <option value="Billed">Billed</option>
-                <option value="Cancelled">Cancelled</option>
-              </select>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>PO Code</th>
-                    <th>Date</th>
-                    <th>Vendor</th>
-                    <th>Ref. Number</th>
-                    <th className="cust-right">Total</th>
-                    <th>Status</th>
-                    <th>Supplier Inv #</th>
-                    <th className="cust-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!poPaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={8} className="cust-empty-cell">
-                        <div className="cust-empty-box">No purchase orders found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    poPaged.pageItems.map((r, idx) => {
-                      const canReceive = r.status === 'Not Received' || r.status === 'Partially Received';
-                      return (
-                        <tr key={r.po_id}>
-                          <td><span className="cust-no-chip">{r.po_code}</span></td>
-                          <td><span className="cust-plain">{r.po_date}</span></td>
-                          <td>
-                            <div className="cust-pharm-cell">
-                              <span className={`cust-avatar ${avatarToneClass(r.vendor_id ?? idx)}`}>
-                                {getInitials(r.vendor_name)}
-                              </span>
-                              <span className="cust-pharm-name">{r.vendor_name}</span>
-                            </div>
-                          </td>
-                          <td>{r.ref_number ? <span className="cust-plain">{r.ref_number}</span> : <span className="cust-empty-dash">—</span>}</td>
-                          <td className="cust-right cust-num">
-                            <div>{fmtMoney(r.total_amount)}</div>
-                            {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
-                              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                Planned CM: -{fmtMoney(r.planned_credit_amount)}
-                              </div>
-                            )}
-                            {r.credit_choice === 'none' && r.status !== 'Converted' && r.status !== 'Cancelled' && (
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Save CM for later
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <StatusBadge status={r.status} />
-                            {r.cancel_request_status === 'Pending' && (
-                              <div className="cust-sub text-rose-600 dark:text-rose-400 font-semibold">
-                                Cancel Requested
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {r.supplier_invoice_no ? (
-                              <span className="cust-mono">{r.supplier_invoice_no}</span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
-                          </td>
-                          <td className="cust-right">
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                onClick={() => openEditPurchaseOrder(r.po_id)}
-                                className="cust-icon-btn"
-                                title={r.status === 'Billed' ? 'View Purchase Order' : 'Edit Purchase Order'}
-                                aria-label={r.status === 'Billed' ? 'View' : 'Edit'}
-                              >
-                                {r.status === 'Billed' ? <Eye /> : <Pencil />}
-                              </button>
-                              {canReceive && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRecSupInv('');
-                                    setRecDate(todayYmd());
-                                    setRecNotes('');
-                                    setReceiveModal({ open: true, poId: r.po_id, poCode: r.po_code });
-                                  }}
-                                  className="cust-icon-btn cust-icon-btn--warning erp-icon-btn--amber-rest"
-                                  title="Receive PO into Inventory"
-                                  aria-label="Receive"
-                                >
-                                  <ArrowDownToLine />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setDocViewer({ open: true, docType: 'po', docId: r.po_id })}
-                                className="cust-icon-btn"
-                                title="View Purchase Order PDF"
-                                aria-label="View Purchase Order PDF"
-                              >
-                                <FileText />
-                              </button>
-                              <a
-                                href={erpService.documentPdfUrl('po', r.po_id, true)}
-                                download
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Download Purchase Order PDF"
-                                aria-label="Download Purchase Order PDF"
-                              >
-                                <FileDown />
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={poPaged.safePage} limit={ERP_PAGE_SIZE} total={poList.length} onPageChange={setPoPage} />
-          </section>
+          <ErpPurchaseOrdersListView
+            poList={poList}
+            poQ={poQ}
+            poStatusFilter={poStatusFilter}
+            poPage={poPage}
+            onPoQChange={setPoQ}
+            onPoStatusFilterChange={setPoStatusFilter}
+            onPoPageChange={setPoPage}
+            onOpenNewPurchaseOrder={() => openNewPurchaseOrder()}
+            onOpenEditPurchaseOrder={openEditPurchaseOrder}
+            onOpenReceiveModal={(poIdVal, poCodeVal) => {
+              setRecSupInv('');
+              setRecDate(todayYmd());
+              setRecNotes('');
+              setReceiveModal({ open: true, poId: poIdVal, poCode: poCodeVal });
+            }}
+            onViewPdf={(docType, docId) => setDocViewer({ open: true, docType, docId })}
+          />
         )}
 
-        {/* VIEW: RECEIVING NOTES */}
         {view === 'receiving_notes' && canPurchasing && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--amber"><Package /></span>
-                <div>
-                  <h2 className="cust-card-title">Receiving Notes (Inventory)</h2>
-                  <p className="cust-card-sub">Confirm supplier deliveries and mark received inventory notes as billed</p>
-                </div>
-                <span className="cust-count-pill cust-count-pill--amber">{rnList.length} notes</span>
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search RN#, PO#, Supplier Inv..."
-                  value={rnQ}
-                  onChange={(e) => {
-                    setRnQ(e.target.value);
-                    setRnPage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-              <select
-                value={rnStatusFilter}
-                onChange={(e) => {
-                  setRnStatusFilter(e.target.value);
-                  setRnPage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Statuses</option>
-                <option value="To Bill">To Bill</option>
-                <option value="Billed">Billed</option>
-              </select>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>RN Code</th>
-                    <th>Receive Date</th>
-                    <th>PO Code</th>
-                    <th>Vendor</th>
-                    <th>Supplier Inv #</th>
-                    <th className="cust-right">Total</th>
-                    <th>Status</th>
-                    <th className="cust-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!rnPaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={8} className="cust-empty-cell">
-                        <div className="cust-empty-box">No receiving notes found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    rnPaged.pageItems.map((r, idx) => (
-                      <tr key={r.rn_id}>
-                        <td><span className="cust-no-chip">{r.rn_code}</span></td>
-                        <td><span className="cust-plain">{r.receive_date}</span></td>
-                        <td><span className="cust-no-chip">{r.po_code}</span></td>
-                        <td>
-                          <div className="cust-pharm-cell">
-                            <span className={`cust-avatar ${avatarToneClass(r.vendor_name || idx)}`}>
-                              {getInitials(r.vendor_name)}
-                            </span>
-                            <span className="cust-pharm-name">{r.vendor_name}</span>
-                          </div>
-                        </td>
-                        <td><span className="cust-mono">{r.supplier_invoice_no}</span></td>
-                        <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                        <td><StatusBadge status={r.status} /></td>
-                        <td className="cust-right">
-                          {r.status === 'To Bill' ? (
-                            <div className="cust-row-actions">
-                              <button
-                                type="button"
-                                disabled={busyAction}
-                                onClick={() => handleMarkRnBilled(r.rn_id)}
-                                className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                                title="Mark Billed"
-                                aria-label="Mark Billed"
-                              >
-                                <CheckCircle2 />
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="cust-status-pill cust-status-pill--active">Billed</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={rnPaged.safePage} limit={ERP_PAGE_SIZE} total={rnList.length} onPageChange={setRnPage} />
-          </section>
+          <ErpReceivingNotesListView
+            rnList={rnList}
+            rnQ={rnQ}
+            rnStatusFilter={rnStatusFilter}
+            rnPage={rnPage}
+            busyAction={busyAction}
+            onRnQChange={setRnQ}
+            onRnStatusFilterChange={setRnStatusFilter}
+            onRnPageChange={setRnPage}
+            onMarkRnBilled={handleMarkRnBilled}
+          />
         )}
 
-        {/* VIEW: CUSTOMERS DIRECTORY */}
         {view === 'customers' && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon"><Users /></span>
-                <div>
-                  <h2 className="cust-card-title">Leads &amp; Customers</h2>
-                  <p className="cust-card-sub">Manage ERP customer contacts, lead prospects, terms &amp; quick sales orders</p>
-                </div>
-                <span className="cust-count-pill">{customers.length} accounts</span>
-              </div>
-              <div className="cust-card-head__right">
-                <button type="button" onClick={() => setCustModal({ open: true, id: 0 })} className="cust-btn cust-btn--primary">
-                  <Plus /> New Customer / Lead
-                </button>
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search customer or lead..."
-                  value={custQ}
-                  onChange={(e) => {
-                    setCustQ(e.target.value);
-                    setCustPage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-              <select
-                value={custStageFilter}
-                onChange={(e) => {
-                  setCustStageFilter(e.target.value);
-                  setCustPage(1);
-                }}
-                className="cust-select"
-              >
-                <option value="All">All Stages</option>
-                <option value="CUSTOMER">Active Customers</option>
-                <option value="LEAD">Lead Customers</option>
-              </select>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>Code</th>
-                    <th>Customer Name</th>
-                    <th>Email</th>
-                    <th>Phone</th>
-                    <th>Address</th>
-                    <th>Terms</th>
-                    <th className="cust-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!custPaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={7} className="cust-empty-cell">
-                        <div className="cust-empty-box">No customers found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    custPaged.pageItems.map((c, idx) => (
-                      <tr key={c.customer_id}>
-                        <td><span className="cust-no-chip">{c.customer_no}</span></td>
-                        <td>
-                          <div className="cust-pharm-cell">
-                            <span className={`cust-avatar ${avatarToneClass(c.customer_id ?? idx)}`}>
-                              {getInitials(c.customer_name)}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="cust-pharm-name">{c.customer_name}</span>
-                                <StatusBadge status={c.customer_stage || 'CUSTOMER'} />
-                              </div>
-                              {c.dba && <span className="cust-sub">DBA: {c.dba}</span>}
-                            </div>
-                          </div>
-                        </td>
-                        <td>{c.customer_email ? <span className="cust-email">{c.customer_email}</span> : <span className="cust-empty-dash">—</span>}</td>
-                        <td>{c.customer_phone ? <span className="cust-plain">{c.customer_phone}</span> : <span className="cust-empty-dash">—</span>}</td>
-                        <td>
-                          {c.billing_address || c.shipping_address ? (
-                            <span className="erp-addr-cell">{c.billing_address || c.shipping_address}</span>
-                          ) : (
-                            <span className="cust-empty-dash">—</span>
-                          )}
-                        </td>
-                        <td><StatusBadge status={c.payment_terms_label || 'NET 30'} /></td>
-                        <td className="cust-right">
-                          <div className="cust-row-actions">
-                            <button
-                              type="button"
-                              onClick={() => setCustModal({ open: true, id: c.customer_id })}
-                              className="cust-icon-btn"
-                              title="Edit Customer"
-                              aria-label="Edit"
-                            >
-                              <Pencil />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openNewSalesOrder(c.customer_id)}
-                              className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                              title="New Sales Order (+ SO)"
-                              aria-label="+ SO"
-                            >
-                              <FilePlus2 />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setStatementCustomerId(c.customer_id);
-                                setView('customer_statement');
-                              }}
-                              className="cust-icon-btn"
-                              title="View Customer Statement"
-                              aria-label="Statement"
-                            >
-                              <BookOpen />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={custPaged.safePage} limit={ERP_PAGE_SIZE} total={customers.length} onPageChange={setCustPage} />
-          </section>
+          <ErpCustomersView
+            customers={customers}
+            custQ={custQ}
+            custStageFilter={custStageFilter}
+            custPage={custPage}
+            onCustQChange={setCustQ}
+            onCustStageFilterChange={setCustStageFilter}
+            onCustPageChange={setCustPage}
+            onOpenNewCustomer={() => setCustModal({ open: true, id: 0 })}
+            onEditCustomer={(cid) => setCustModal({ open: true, id: cid })}
+            onNewSalesOrder={(cid) => openNewSalesOrder(cid)}
+            onViewStatement={(cid) => {
+              setStatementCustomerId(cid);
+              setView('customer_statement');
+            }}
+          />
         )}
 
-        {/* VIEW: VENDORS DIRECTORY */}
         {view === 'vendors' && canPurchasing && (
-          <section className="cust-card">
-            <div className="cust-card-head">
-              <div className="cust-card-head__left">
-                <span className="cust-card-icon cust-card-icon--sky"><Building2 /></span>
-                <div>
-                  <h2 className="cust-card-title">Vendors Directory</h2>
-                  <p className="cust-card-sub">Supplier accounts, primary contacts, terms &amp; purchase order shortcuts</p>
-                </div>
-                <span className="cust-count-pill">{vendors.length} vendors</span>
-              </div>
-              <div className="cust-card-head__right">
-                <button type="button" onClick={() => setVndModal({ open: true, vendor: null })} className="cust-btn cust-btn--primary">
-                  <Plus /> New Vendor
-                </button>
-              </div>
-            </div>
-
-            <div className="cust-toolbar">
-              <div className="cust-search">
-                <Search />
-                <input
-                  type="text"
-                  placeholder="Search vendor..."
-                  value={vndQ}
-                  onChange={(e) => {
-                    setVndQ(e.target.value);
-                    setVndPage(1);
-                  }}
-                  className="cust-input"
-                />
-              </div>
-            </div>
-
-            <div className="cust-table-scroll">
-              <table className="cust-table">
-                <thead>
-                  <tr className="cust-col-row">
-                    <th>Code</th>
-                    <th>Vendor Name</th>
-                    <th>Contact</th>
-                    <th>Email</th>
-                    <th>Phone</th>
-                    <th>Terms</th>
-                    <th className="cust-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!vndPaged.pageItems.length ? (
-                    <tr>
-                      <td colSpan={7} className="cust-empty-cell">
-                        <div className="cust-empty-box">No vendors found.</div>
-                      </td>
-                    </tr>
-                  ) : (
-                    vndPaged.pageItems.map((v, idx) => (
-                      <tr key={v.vendor_id}>
-                        <td><span className="cust-no-chip">{v.vendor_code}</span></td>
-                        <td>
-                          <div className="cust-pharm-cell">
-                            <span className={`cust-avatar ${avatarToneClass(v.vendor_id ?? idx)}`}>
-                              {getInitials(v.vendor_name)}
-                            </span>
-                            <span className="cust-pharm-name">{v.vendor_name}</span>
-                          </div>
-                        </td>
-                        <td>{v.contact_person ? <span className="cust-contact">{v.contact_person}</span> : <span className="cust-empty-dash">—</span>}</td>
-                        <td>{v.email ? <span className="cust-email">{v.email}</span> : <span className="cust-empty-dash">—</span>}</td>
-                        <td>{v.phone ? <span className="cust-plain">{v.phone}</span> : <span className="cust-empty-dash">—</span>}</td>
-                        <td><StatusBadge status={v.payment_terms_label || 'Due on receipt'} /></td>
-                        <td className="cust-right">
-                          <div className="cust-row-actions">
-                            <button
-                              type="button"
-                              onClick={() => setVndModal({ open: true, vendor: v })}
-                              className="cust-icon-btn"
-                              title="Edit Vendor"
-                              aria-label="Edit"
-                            >
-                              <Pencil />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openNewPurchaseOrder(v.vendor_id)}
-                              className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                              title="New Purchase Order (+ PO)"
-                              aria-label="+ PO"
-                            >
-                              <Receipt />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={vndPaged.safePage} limit={ERP_PAGE_SIZE} total={vendors.length} onPageChange={setVndPage} />
-          </section>
+          <ErpVendorsView
+            vendors={vendors}
+            vndQ={vndQ}
+            vndPage={vndPage}
+            onVndQChange={setVndQ}
+            onVndPageChange={setVndPage}
+            onNewVendor={() => setVndModal({ open: true, vendor: null })}
+            onEditVendor={(v) => setVndModal({ open: true, vendor: v })}
+            onNewPurchaseOrder={(vid) => openNewPurchaseOrder(vid)}
+          />
         )}
-
         {view === 'customer_statement' && (
           <ErpCustomerStatementView
             customers={customers}
@@ -4686,494 +2099,118 @@ export const OneUpErpPage: React.FC = () => {
           />
         )}
 
-        <Modal
-          open={verifyModal.open}
-          onClose={() => setVerifyModal({ open: false, so: null })}
-          title={`Review & Verify ${verifyModal.so?.so_code || 'Sales Order'}`}
-          subtitle="Approve this Sales Order before it can be converted to an Invoice, or request changes"
-          icon={<ShieldCheck />}
-          tone="teal"
-          size="md"
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setVerifyModal({ open: false, so: null })}
-                className="cust-btn cust-btn--secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => handleVerifySoDecision('request_changes')}
-                className="cust-btn cust-btn--amber"
-              >
-                <XCircle /> Request Changes
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => handleVerifySoDecision('verify')}
-                className="cust-btn cust-btn--primary"
-              >
-                <ShieldCheck /> {busyAction ? 'Saving...' : 'Verify Sales Order'}
-              </button>
-            </>
-          }
-        >
-          <div className="cust-modal-panel erp-modal-panel--flush">
-            <div className="cust-modal-section-label">Verification Decision</div>
-            <div className="space-y-3 text-sm">
-              {verifyModal.so?.status && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="cust-label" style={{ marginBottom: 0 }}>Current Status</span>
-                  <StatusBadge status={verifyModal.so.status} />
-                </div>
-              )}
-              <div>
-                <label className="cust-label">Verification / Review Notes</label>
-                <textarea
-                  rows={3}
-                  placeholder="Optional approval notes, or specific adjustments requested from Sales Agent..."
-                  value={verifyNotes}
-                  onChange={(e) => setVerifyNotes(e.target.value)}
-                  className="cust-input erp-textarea"
-                />
-              </div>
-            </div>
-          </div>
-        </Modal>
+        {previewDoc === 'so' && (
+          <ErpDocPreview
+            open
+            onClose={() => setPreviewDoc(null)}
+            docTitle="SALES ORDER"
+            docNumber={soCode}
+            date={soOrderDate}
+            terms={soTerms}
+            partyLabel="Customer"
+            partyName={customers.find((c) => Number(c.customer_id) === Number(soCustomerId))?.customer_name || ''}
+            recipient={soRecipient}
+            address={soAddress}
+            refLabel="PO Number"
+            refValue={soPoNum}
+            items={soItems}
+            subtotal={soTotals.subtotal}
+            discRate={soDiscRate}
+            discAmt={soTotals.discAmt}
+            total={soTotals.total}
+            plannedCredit={computeCreditPlanPreview(soAvailableCredits, soTotals.total, soCreditPlan).appliedAmount}
+            note={soDocNote}
+          />
+        )}
 
-        <Modal
-          open={receiveModal.open}
-          onClose={() => setReceiveModal({ open: false, poId: 0, poCode: '' })}
-          title={`Receive PO ${receiveModal.poCode} into Inventory`}
-          subtitle="Record supplier invoice reference and inventory arrival date"
-          icon={<ArrowDownToLine />}
-          tone="amber"
-          size="sm"
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setReceiveModal({ open: false, poId: 0, poCode: '' })}
-                className="cust-btn cust-btn--secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={handleReceivePo}
-                className="cust-btn cust-btn--amber"
-              >
-                {busyAction ? 'Creating...' : 'Create Receiving Note'}
-              </button>
-            </>
-          }
-        >
-          <div className="cust-modal-panel erp-modal-panel--flush">
-            <div className="cust-modal-section-label">Receiving Details</div>
-            <div className="space-y-3 text-sm">
-              <div>
-                <label className="cust-label">Supplier Invoice / Reference # <span className="cust-req">*</span></label>
-                <input
-                  type="text"
-                  value={recSupInv}
-                  onChange={(e) => setRecSupInv(e.target.value)}
-                  className="cust-input"
-                  autoFocus
-                />
-              </div>
-              <div>
-                <label className="cust-label">Receive Date</label>
-                <input
-                  type="date"
-                  value={recDate}
-                  onChange={(e) => setRecDate(e.target.value)}
-                  className="cust-input"
-                />
-              </div>
-              <div>
-                <label className="cust-label">Notes</label>
-                <textarea
-                  rows={2}
-                  value={recNotes}
-                  onChange={(e) => setRecNotes(e.target.value)}
-                  className="cust-input erp-textarea"
-                />
-              </div>
-            </div>
-          </div>
-        </Modal>
+        {previewDoc === 'po' && (
+          <ErpDocPreview
+            open
+            onClose={() => setPreviewDoc(null)}
+            docTitle="PURCHASE ORDER"
+            docNumber={poCode}
+            date={poDate}
+            terms={poTerms}
+            partyLabel="Vendor"
+            partyName={vendors.find((v) => Number(v.vendor_id) === Number(poVendorId))?.vendor_name || ''}
+            recipient={poRecipient}
+            address={poAddress}
+            refLabel="Ref #"
+            refValue={poRefNum}
+            items={poItems}
+            subtotal={poTotals.subtotal}
+            discRate={poDiscRate}
+            discAmt={poTotals.discAmt}
+            total={poTotals.total}
+            note={poDocNote}
+          />
+        )}
 
-        {/* Cancel Invoice Modal */}
-        <Modal
-          open={cancelInvModal.open}
-          onClose={() => !busyAction && setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' })}
-          title={`Cancel Invoice ${cancelInvModal.invoiceNo}`}
-          subtitle="Cancels this Invoice and automatically marks its linked Sales Order and Tracker entry Cancelled"
-          icon={<XCircle />}
-          tone="rose"
-          size="sm"
-          footer={
-            <>
-              <button type="button" disabled={busyAction} onClick={() => setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' })} className="cust-btn cust-btn--secondary">Close</button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={async () => {
-                  if (!cancelInvReason.trim()) {
-                    notify('Cancellation reason is required.', 'warning');
-                    return;
-                  }
-                  setBusyAction(true);
-                  try {
-                    const res = await erpService.cancelInvoice(cancelInvModal.invoiceId, cancelInvReason.trim());
-                    if (res?.success) {
-                      notify('Invoice, source Sales Order, and Tracker cancelled.', 'success');
-                      setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' });
-                      loadSummary();
-                      loadInvoices();
-                      setView('invoices');
-                    }
-                  } catch (err: any) {
-                    notify(err?.message || 'Unable to cancel invoice.', 'error');
-                  } finally {
-                    setBusyAction(false);
-                  }
-                }}
-                className="cust-btn cust-btn--danger"
-              >
-                {busyAction ? 'Cancelling...' : 'Confirm Cancellation'}
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <label className="cust-label">Cancellation Reason <span className="cust-req">*</span></label>
-            <textarea
-              rows={3}
-              required
-              placeholder="Explain why this invoice and Sales Order are being cancelled..."
-              value={cancelInvReason}
-              onChange={(e) => setCancelInvReason(e.target.value)}
-              className="cust-input"
-            />
-          </div>
-        </Modal>
-
-        {/* Sales Order Cancellation Request / Review Modal */}
-        <Modal
-          open={soCancelReqModal.open}
-          onClose={() => !busyAction && setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' })}
-          title={soCancelReqModal.mode === 'respond' ? `Review Cancel Request · ${soCancelReqModal.soCode}` : `Request Cancellation · ${soCancelReqModal.soCode}`}
-          subtitle={soCancelReqModal.mode === 'respond' ? 'Approve to cancel the replicated Invoice, Sales Order, and Tracker entry' : 'Notify Accounting & Admin Sales to cancel this converted order and its invoice'}
-          icon={<XCircle />}
-          tone="amber"
-          size="sm"
-          footer={
-            soCancelReqModal.mode === 'respond' ? (
-              <>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      const res = await erpService.respondCancelRequest(soCancelReqModal.soId, 'reject', soCancelReqReason);
-                      if (res?.success) {
-                        notify('Cancellation request declined.', 'info');
-                        setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
-                        loadSalesOrders();
-                      }
-                    } catch (err: any) {
-                      notify(err?.message || 'Failed to decline request.', 'error');
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                  className="cust-btn cust-btn--secondary"
-                >
-                  Decline Request
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      const res = await erpService.respondCancelRequest(soCancelReqModal.soId, 'approve', soCancelReqReason);
-                      if (res?.success) {
-                        notify('Approved! Invoice, Sales Order & Tracker cancelled.', 'success');
-                        setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
-                        loadSummary();
-                        loadSalesOrders();
-                      }
-                    } catch (err: any) {
-                      notify(err?.message || 'Unable to approve cancellation.', 'error');
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                  className="cust-btn cust-btn--danger"
-                >
-                  Approve &amp; Cancel Both
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" disabled={busyAction} onClick={() => setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' })} className="cust-btn cust-btn--secondary">Close</button>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={async () => {
-                    if (!soCancelReqReason.trim()) {
-                      notify('Reason is required.', 'warning');
-                      return;
-                    }
-                    setBusyAction(true);
-                    try {
-                      const res = await erpService.requestSalesOrderCancel(soCancelReqModal.soId, soCancelReqReason.trim());
-                      if (res?.success) {
-                        notify('Cancellation request sent to Accounting & Admin Sales.', 'success');
-                        setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
-                        loadSummary();
-                        loadSalesOrders();
-                      }
-                    } catch (err: any) {
-                      notify(err?.message || 'Unable to submit request.', 'error');
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                  className="cust-btn cust-btn--danger"
-                >
-                  Submit Cancel Request
-                </button>
-              </>
-            )
-          }
-        >
-          <div className="space-y-3">
-            <label className="cust-label">Reason / Notes <span className="cust-req">*</span></label>
-            <textarea
-              rows={3}
-              value={soCancelReqReason}
-              onChange={(e) => setSoCancelReqReason(e.target.value)}
-              placeholder="Enter reason for cancelling this replicated order..."
-              className="cust-input"
-            />
-          </div>
-        </Modal>
-
-        {/* Apply Store Credit to Open Invoice Modal */}
-        <Modal
-          open={applyCreditModal.open}
-          onClose={() => !busyAction && setApplyCreditModal({ open: false, notes: '' })}
-          title={`Apply Customer Store Credit -> ${invNo}`}
-          subtitle="Apply combined Store Credit oldest-first or pick specific Credit Memo(s) and custom partial amounts"
-          icon={<Wallet />}
-          tone="teal"
-          size="lg"
-          footer={
-            <>
-              <button type="button" disabled={busyAction} onClick={() => setApplyCreditModal({ open: false, notes: '' })} className="cust-btn cust-btn--secondary">Cancel</button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={async () => {
-                  const invBal = Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied));
-                  const prev = computeCreditPlanPreview(invDetailMeta.availableStoreCredits, invBal, applyCreditPlan);
-                  if (prev.appliedAmount <= 0.004) {
-                    notify('Select at least one Credit Memo or enter a valid amount to apply.', 'warning');
-                    return;
-                  }
-                  setBusyAction(true);
-                  try {
-                    const res = await erpService.applyCreditPlan({
-                      target_type: 'ERP_INVOICE',
-                      target_id: invId,
-                      plan: {
-                        allocation: applyCreditPlan.allocation,
-                        requested_amount: prev.appliedAmount,
-                        items: applyCreditPlan.items,
-                      },
-                      notes: applyCreditModal.notes,
-                      application_type: 'Store Credit Applied',
-                    });
-                    if (res?.success) {
-                      notify(`Applied ${fmtMoney(res?.data?.applied_total ?? prev.appliedAmount)} in Store Credit to ${invNo}.`, 'success');
-                      setApplyCreditModal({ open: false, notes: '' });
-                      loadSummary();
-                      openInvoiceDetail(invId);
-                    }
-                  } catch (err: any) {
-                    notify(err?.message || 'Unable to apply Store Credit.', 'error');
-                  } finally {
-                    setBusyAction(false);
-                  }
-                }}
-                className="cust-btn cust-btn--primary"
-              >
-                <Wallet />
-                <span>{busyAction ? 'Applying...' : 'Apply Store Credit'}</span>
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <ErpCreditPlanSelector
-              credits={invDetailMeta.availableStoreCredits}
-              orderTotal={Math.max(0, round2(invTotals.total - invDetailMeta.amountPaid - invDetailMeta.creditApplied))}
-              plan={applyCreditPlan}
-              onChange={setApplyCreditPlan}
-              modeVariant="apply"
-            />
-            <div>
-              <label className="cust-label">Application Notes</label>
-              <input
-                type="text"
-                value={applyCreditModal.notes}
-                onChange={(e) => setApplyCreditModal((prev) => ({ ...prev, notes: e.target.value }))}
-                className="cust-input"
-              />
-            </div>
-          </div>
-        </Modal>
-
-        {/* Reverse Applied Credit Memo on Invoice Modal */}
-        <Modal
-          open={reverseAppModal.open}
-          onClose={() => !busyAction && setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 })}
-          title={`Reverse ${reverseAppModal.creditNo} from ${invNo}`}
-          subtitle="Restores the applied credit back to Available Store Credit and reopens the Invoice balance"
-          icon={<RotateCcw />}
-          tone="amber"
-          size="sm"
-          footer={
-            <>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 })}
-                className="cust-btn cust-btn--secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={async () => {
-                  if (!reverseAppReason.trim()) {
-                    notify('Reversal reason is required.', 'warning');
-                    return;
-                  }
-                  setBusyAction(true);
-                  try {
-                    const res = await erpService.reverseCreditApp(reverseAppModal.appId, reverseAppReason.trim());
-                    if (res?.success) {
-                      notify(`Reversed ${fmtMoney(reverseAppModal.amount)} back to ${reverseAppModal.creditNo}.`, 'success');
-                      setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 });
-                      loadSummary();
-                      openInvoiceDetail(invId);
-                    }
-                  } catch (err: any) {
-                    notify(err?.message || 'Unable to reverse Credit Memo.', 'error');
-                  } finally {
-                    setBusyAction(false);
-                  }
-                }}
-                className="cust-btn cust-btn--amber"
-              >
-                <RotateCcw />
-                <span>{busyAction ? 'Reversing...' : `Reverse ${fmtMoney(reverseAppModal.amount)}`}</span>
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <label className="cust-label">Reversal Reason <span className="cust-req">*</span></label>
-            <textarea
-              rows={3}
-              value={reverseAppReason}
-              onChange={(e) => setReverseAppReason(e.target.value)}
-              placeholder="e.g., Customer prefers to hold store credit for next month's order..."
-              className="cust-input"
-            />
-          </div>
-        </Modal>
-
-        {/* Verify Invoice Paid Modal (Accounting & Admin Only) */}
-        <Modal
-          open={verifyPaidModal.open}
-          onClose={() => !busyAction && setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
-          title={`Verify Invoice Paid — ${verifyPaidModal.invoiceNo}`}
-          subtitle="Confirm full payment verification as Accounting or Admin and sync Main Tracker"
-          icon={<CheckCircle2 />}
-          tone="teal"
-          size="sm"
-          footer={
-            <>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={() => setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
-                className="cust-btn cust-btn--secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={handleVerifyInvoicePaid}
-                className="cust-btn cust-btn--teal"
-              >
-                <CheckCircle2 />
-                <span>{busyAction ? 'Verifying...' : 'Confirm & Mark Paid'}</span>
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <div className="cust-info-banner">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <div className="text-sm">
-                Total: <strong>{fmtMoney(verifyPaidModal.totalAmount)}</strong> • Balance Due: <strong>{fmtMoney(verifyPaidModal.balanceDue)}</strong>
-              </div>
-            </div>
-            <div>
-              <label className="cust-label" htmlFor="erp-verify-paid-method">Payment Method</label>
-              <select
-                id="erp-verify-paid-method"
-                value={verifyPaidMethod}
-                onChange={(e) => setVerifyPaidMethod(e.target.value)}
-                className="cust-select erp-select-full"
-              >
-                <option value="Verified Paid">Verified Paid</option>
-                <option value="ACH">ACH</option>
-                <option value="CREDIT CARD">CREDIT CARD</option>
-                <option value="CHEQUE">CHEQUE</option>
-                <option value="ACH CHEQUE">ACH CHEQUE</option>
-                <option value="COD">COD</option>
-                <option value="WEBSITE">WEBSITE</option>
-                <option value="PAYLINK">PAYLINK</option>
-              </select>
-            </div>
-            <div>
-              <label className="cust-label" htmlFor="erp-verify-paid-notes">Verification Notes (Optional)</label>
-              <textarea
-                id="erp-verify-paid-notes"
-                rows={2}
-                value={verifyPaidNotes}
-                onChange={(e) => setVerifyPaidNotes(e.target.value)}
-                placeholder="e.g., Cleared bank deposit / check # verified"
-                className="cust-input"
-              />
-            </div>
-          </div>
-        </Modal>
+        <ErpWorkflowModals
+          busyAction={busyAction}
+          setBusyAction={setBusyAction}
+          verifyModal={verifyModal}
+          verifyNotes={verifyNotes}
+          onCloseVerifyModal={() => setVerifyModal({ open: false, so: null })}
+          onVerifyNotesChange={setVerifyNotes}
+          onVerifySoDecision={handleVerifySoDecision}
+          receiveModal={receiveModal}
+          recSupInv={recSupInv}
+          recDate={recDate}
+          recNotes={recNotes}
+          onCloseReceiveModal={() => setReceiveModal({ open: false, poId: 0, poCode: '' })}
+          onRecSupInvChange={setRecSupInv}
+          onRecDateChange={setRecDate}
+          onRecNotesChange={setRecNotes}
+          onReceivePo={handleReceivePo}
+          cancelInvModal={cancelInvModal}
+          cancelInvReason={cancelInvReason}
+          onCloseCancelInvModal={() => setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' })}
+          onCancelInvReasonChange={setCancelInvReason}
+          onCancelledInvoice={() => {
+            loadSummary();
+            loadInvoices();
+            setView('invoices');
+          }}
+          soCancelReqModal={soCancelReqModal}
+          soCancelReqReason={soCancelReqReason}
+          onCloseSoCancelReqModal={() => setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' })}
+          onSoCancelReqReasonChange={setSoCancelReqReason}
+          onSoCancelReqResolved={(reloadSummaryToo) => {
+            if (reloadSummaryToo) loadSummary();
+            loadSalesOrders();
+          }}
+          invId={invId}
+          invNo={invNo}
+          invTotalAmount={invTotals.total}
+          invAmountPaid={invDetailMeta.amountPaid}
+          invCreditApplied={invDetailMeta.creditApplied}
+          availableStoreCredits={invDetailMeta.availableStoreCredits}
+          applyCreditModal={applyCreditModal}
+          applyCreditPlan={applyCreditPlan}
+          onCloseApplyCreditModal={() => setApplyCreditModal({ open: false, notes: '' })}
+          onApplyCreditNotesChange={(notes) => setApplyCreditModal((prev) => ({ ...prev, notes }))}
+          onApplyCreditPlanChange={setApplyCreditPlan}
+          onCreditApplied={() => {
+            loadSummary();
+            openInvoiceDetail(invId);
+          }}
+          reverseAppModal={reverseAppModal}
+          reverseAppReason={reverseAppReason}
+          onCloseReverseAppModal={() => setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 })}
+          onReverseAppReasonChange={setReverseAppReason}
+          onCreditReversed={() => {
+            loadSummary();
+            openInvoiceDetail(invId);
+          }}
+          verifyPaidModal={verifyPaidModal}
+          verifyPaidMethod={verifyPaidMethod}
+          verifyPaidNotes={verifyPaidNotes}
+          onCloseVerifyPaidModal={() => setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
+          onVerifyPaidMethodChange={setVerifyPaidMethod}
+          onVerifyPaidNotesChange={setVerifyPaidNotes}
+          onVerifyInvoicePaid={handleVerifyInvoicePaid}
+        />
       </div>
     </div>
   );

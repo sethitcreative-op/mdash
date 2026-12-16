@@ -1,0 +1,825 @@
+<?php
+
+namespace Mdash\Services;
+
+use DateTime;
+use DateTimeZone;
+use Mdash\Access\AuthGuard;
+use Mdash\Access\RoleGuard;
+use Mdash\Database\Connection;
+use mysqli;
+
+require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
+require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
+require_once MDASH_BACKEND_ROOT . '/access/SessionBootstrap.php';
+require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
+
+
+/**
+ * Payment CC/ACH Bulk Import (PDF/CSV/XLSX) & Authorization Form Export Service
+ */
+class PaymentImportExportService
+{
+    public static function parseImportFile(mysqli $conn, array $file, int $customerId = 0): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK || empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+            throw new \InvalidArgumentException('Please upload a valid PDF, CSV, or Excel (.xlsx) file.');
+        }
+
+        $origName = (string)($file['name'] ?? '');
+        $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['pdf', 'csv', 'txt', 'xlsx'], true)) {
+            throw new \InvalidArgumentException('Unsupported file format. Upload PDF, CSV, or XLSX.');
+        }
+
+        if ($ext === 'pdf') {
+            $pdfCheck = mdash_validate_pdf_upload($file, 20 * 1024 * 1024);
+            if (!$pdfCheck['ok']) {
+                throw new \InvalidArgumentException($pdfCheck['error']);
+            }
+            $rawRows = self::parsePdfImport($conn, (string)$file['tmp_name'], $customerId);
+        } elseif ($ext === 'xlsx') {
+            $rawRows = self::parseXlsxImport((string)$file['tmp_name']);
+        } else {
+            $rawRows = self::parseCsvImport((string)$file['tmp_name']);
+        }
+
+        return self::normalizeImportedRows($conn, $rawRows, $customerId);
+    }
+
+    private static function parsePdfImport(mysqli $conn, string $tmpPath, int $customerId): array
+    {
+        if (function_exists('mdash_load_vendor_autoload')) {
+            mdash_load_vendor_autoload();
+        }
+        if (!class_exists(\Smalot\PdfParser\Parser::class)) {
+            throw new \RuntimeException('PDF parser dependency is not installed in backend/vendor.');
+        }
+
+        $parser = new \Smalot\PdfParser\Parser();
+        $pdf = $parser->parseFile($tmpPath);
+        $text = str_replace('_', '', (string)$pdf->getText());
+
+        $parsedCustName = '';
+        if (preg_match('/(?:Pharmacy Name|Customer Name)\s*:\s*([^\n\r]+?)(?:\s+Customer No|\s*$)/i', $text, $m)) {
+            $parsedCustName = normalize_upper($m[1]);
+        }
+
+        $rows = [];
+
+        // 1. Labeled single CC form fields
+        $ccNum = '';
+        $expRaw = '';
+        $cardName = '';
+        $ccBillAddr = '';
+        if (preg_match('/(?:Card Number|CC Number|Number)\s*[:\.\-\s]*([0-9\s\-]{12,23})/i', $text, $m)) {
+            $ccNum = preg_replace('/\D+/', '', $m[1]);
+        }
+        if (preg_match('/(?:Exp(?:\.|iration)?\s*Date)\s*[:\.\-\s]*([0-9]{2}\/[0-9]{2,4})/i', $text, $m)) {
+            $expRaw = trim($m[1]);
+        }
+        if (preg_match('/(?:Name as it appears on the Card|Name on Card|Cardholder Name)\s*[:\.\-\s]*([^\n\r]+)/i', $text, $m)) {
+            $cardName = normalize_upper($m[1]);
+        }
+        if (preg_match('/Billing Address\s*[:\.\-\s]*([^\n\r]+)/i', $text, $m)) {
+            $ccBillAddr = normalize_upper($m[1]);
+        }
+
+        if ($ccNum !== '' && strlen($ccNum) >= 12) {
+            $rows[] = [
+                'customer_id'        => $customerId,
+                'customer_name'      => $parsedCustName,
+                'modeofpayment'      => 'CREDIT CARD',
+                'payment_terms'      => 'NET 30',
+                'status'             => 'AVAILABLE',
+                'ccnum'              => $ccNum,
+                'expiration'         => $expRaw,
+                'security_code'      => '',
+                'card_name'          => $cardName,
+                'cc_billing_address' => $ccBillAddr,
+            ];
+        }
+
+        // 2. Labeled ACH form fields
+        $nameOnBank = '';
+        $bankName   = '';
+        $accNum     = '';
+        $routing    = '';
+        $bankAddr   = '';
+        if (preg_match('/(?:Name on (?:the )?Account|Name on Bank)\s*[:\.\-\s]*([^\n\r]+)/i', $text, $m)) {
+            $nameOnBank = normalize_upper($m[1]);
+        }
+        if (preg_match('/Bank Name\s*[:\.\-\s]*([^\n\r]+?)(?:\s+Account No|$)/i', $text, $m)) {
+            $bankName = normalize_upper($m[1]);
+        }
+        if (preg_match('/(?:Account No\.?|ACCOUNT #|Account Number)\s*[:\.\-\s]*([0-9\s\-]{5,20})/i', $text, $m)) {
+            $accNum = preg_replace('/\D+/', '', $m[1]);
+        }
+        if (preg_match('/(?:Routing No\.?|ROUTING #|Routing Number)\s*[:\.\-\s]*([0-9]{9})/i', $text, $m)) {
+            $routing = trim($m[1]);
+        }
+        if (preg_match('/Bank Address\s*[:\.\-\s]*([^\n\r]+)/i', $text, $m)) {
+            $bankAddr = normalize_upper($m[1]);
+        }
+
+        if ($accNum !== '' || $routing !== '') {
+            $rows[] = [
+                'customer_id'          => $customerId,
+                'customer_name'        => $parsedCustName,
+                'modeofpayment'        => 'ACH',
+                'payment_terms'        => 'NET 30',
+                'status'               => 'AVAILABLE',
+                'acc_num'              => $accNum,
+                'routing_number'       => $routing,
+                'bank_name'            => $bankName,
+                'name_on_bank'         => $nameOnBank,
+                'bank_billing_address' => $bankAddr,
+            ];
+        }
+
+        // 3. Fallback tabular extraction when labeled regex didn't catch multi-row PDFs
+        if (empty($rows)) {
+            if (preg_match_all('/(?:^|\s)((?:0[1-9]|1[0-2])[\/\-](?:20[2-9]\d))/', $text, $expMatches, PREG_OFFSET_CAPTURE)) {
+                preg_match_all('/\b(\d{12,19})\b/', $text, $ccMatches);
+                $ccCount = count($expMatches[1]);
+                for ($i = 0; $i < $ccCount; $i++) {
+                    $num = $ccMatches[1][$i] ?? '';
+                    if ($num === '') {
+                        continue;
+                    }
+                    $area = substr($text, $expMatches[1][$i][1] + strlen($expMatches[1][$i][0]), 90);
+                    $cvvMatchVal = '';
+                    if (preg_match('/^[^\d]*(\d{3,4})/', $area, $cm)) {
+                        $cvvMatchVal = $cm[1];
+                        $area = preg_replace('/' . preg_quote($cvvMatchVal, '/') . '/', ' ', $area, 1);
+                    }
+                    $parts = array_values(array_filter(array_map('trim', preg_split('/[\t\r\n]+|\s{2,}/', trim((string)$area)) ?: [])));
+                    $rows[] = [
+                        'customer_id'        => $customerId,
+                        'customer_name'      => $parsedCustName,
+                        'modeofpayment'      => 'CREDIT CARD',
+                        'payment_terms'      => 'NET 30',
+                        'status'             => 'AVAILABLE',
+                        'ccnum'              => $num,
+                        'expiration'         => $expMatches[1][$i][0],
+                        'security_code'      => '',
+                        'card_name'          => normalize_upper($parts[0] ?? ''),
+                        'cc_billing_address' => normalize_upper($parts[1] ?? ''),
+                    ];
+                }
+            }
+            if (preg_match_all('/\b(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\s+(\d{9})\s+(\d{5,17})\b/', $text, $achMatches, PREG_OFFSET_CAPTURE)) {
+                $achCount = count($achMatches[0]);
+                for ($i = 0; $i < $achCount; $i++) {
+                    $rows[] = [
+                        'customer_id'    => $customerId,
+                        'customer_name'  => $parsedCustName,
+                        'modeofpayment'  => 'ACH',
+                        'payment_terms'  => 'NET 30',
+                        'status'         => 'AVAILABLE',
+                        'routing_number' => trim($achMatches[2][$i][0]),
+                        'acc_num'        => trim($achMatches[3][$i][0]),
+                    ];
+                }
+            }
+        }
+
+        if (empty($rows)) {
+            throw new \InvalidArgumentException('Could not detect Credit Card or ACH account fields inside the uploaded PDF.');
+        }
+
+        return $rows;
+    }
+
+    private static function parseCsvImport(string $tmpPath): array
+    {
+        $fh = @fopen($tmpPath, 'rb');
+        if (!$fh) {
+            throw new \RuntimeException('Unable to read uploaded CSV file.');
+        }
+        $rows = [];
+        $headers = null;
+        while (($line = fgetcsv($fh)) !== false) {
+            if ($headers === null) {
+                if (isset($line[0])) {
+                    $line[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)$line[0]) ?? (string)$line[0];
+                }
+                $headers = array_map(static fn($h) => self::canonicalImportHeader((string)$h), $line);
+                continue;
+            }
+            $nonEmpty = array_filter($line, static fn($v) => trim((string)$v) !== '');
+            if (empty($nonEmpty)) {
+                continue;
+            }
+            $assoc = [];
+            foreach ($headers as $idx => $key) {
+                if ($key !== '') {
+                    $assoc[$key] = trim((string)($line[$idx] ?? ''));
+                }
+            }
+            if (!empty($assoc)) {
+                $rows[] = $assoc;
+            }
+        }
+        fclose($fh);
+
+        if (empty($rows)) {
+            throw new \InvalidArgumentException('CSV file contains no data rows.');
+        }
+        return $rows;
+    }
+
+    private static function parseXlsxImport(string $tmpPath): array
+    {
+        if (!class_exists(\ZipArchive::class)) {
+            throw new \RuntimeException('PHP ZipArchive extension is required to read .xlsx files. Please upload CSV or PDF.');
+        }
+        $zip = new \ZipArchive();
+        if ($zip->open($tmpPath) !== true) {
+            throw new \InvalidArgumentException('Unable to open uploaded .xlsx workbook.');
+        }
+
+        $sharedStrings = [];
+        $ssXml = $zip->getFromName('xl/sharedStrings.xml');
+        if ($ssXml !== false) {
+            $sx = @simplexml_load_string($ssXml);
+            if ($sx !== false) {
+                foreach ($sx->si as $si) {
+                    if (isset($si->t)) {
+                        $sharedStrings[] = (string)$si->t;
+                    } else {
+                        $buf = '';
+                        foreach ($si->r as $r) {
+                            $buf .= (string)$r->t;
+                        }
+                        $sharedStrings[] = $buf;
+                    }
+                }
+            }
+        }
+
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        if ($sheetXml === false) {
+            throw new \InvalidArgumentException('Worksheet sheet1.xml not found in .xlsx file.');
+        }
+
+        $xml = @simplexml_load_string($sheetXml);
+        if ($xml === false || !isset($xml->sheetData)) {
+            throw new \InvalidArgumentException('Unable to parse .xlsx worksheet XML.');
+        }
+
+        $colLettersToIndex = static function (string $cellRef): int {
+            $letters = preg_replace('/[^A-Z]/', '', strtoupper($cellRef));
+            $idx = 0;
+            for ($i = 0; $i < strlen($letters); $i++) {
+                $idx = $idx * 26 + (ord($letters[$i]) - ord('A') + 1);
+            }
+            return max(0, $idx - 1);
+        };
+
+        $matrix = [];
+        foreach ($xml->sheetData->row as $rowNode) {
+            $rowArr = [];
+            foreach ($rowNode->c as $cell) {
+                $colIdx = $colLettersToIndex((string)$cell['r']);
+                $type = (string)$cell['t'];
+                $val = '';
+                if ($type === 's') {
+                    $sIdx = (int)$cell->v;
+                    $val = $sharedStrings[$sIdx] ?? '';
+                } elseif ($type === 'inlineStr') {
+                    $val = (string)$cell->is->t;
+                } else {
+                    $val = (string)$cell->v;
+                }
+                $rowArr[$colIdx] = trim($val);
+            }
+            if (!empty(array_filter($rowArr, static fn($v) => $v !== ''))) {
+                $matrix[] = $rowArr;
+            }
+        }
+
+        if (count($matrix) < 2) {
+            throw new \InvalidArgumentException('Excel workbook contains no data rows.');
+        }
+
+        $headerRow = $matrix[0];
+        $maxCol = max(array_keys($headerRow));
+        $headers = [];
+        for ($i = 0; $i <= $maxCol; $i++) {
+            $headers[$i] = self::canonicalImportHeader((string)($headerRow[$i] ?? ''));
+        }
+
+        $out = [];
+        for ($r = 1; $r < count($matrix); $r++) {
+            $assoc = [];
+            foreach ($headers as $colIdx => $key) {
+                if ($key !== '') {
+                    $assoc[$key] = trim((string)($matrix[$r][$colIdx] ?? ''));
+                }
+            }
+            if (!empty(array_filter($assoc, static fn($v) => $v !== ''))) {
+                $out[] = $assoc;
+            }
+        }
+        return $out;
+    }
+
+    private static function canonicalImportHeader(string $raw): string
+    {
+        $norm = strtolower(preg_replace('/[^a-z0-9]+/', '_', trim($raw)) ?? '');
+        $norm = trim($norm, '_');
+        $map = [
+            'customer_id'          => 'customer_id',
+            'cust_id'              => 'customer_id',
+            'customer_no'          => 'customer_no',
+            'cus_no'               => 'customer_no',
+            'cus_id'               => 'customer_no',
+            'customer_name'        => 'customer_name',
+            'pharmacy_name'        => 'customer_name',
+            'pharmacy'             => 'customer_name',
+            'modeofpayment'        => 'modeofpayment',
+            'mode_of_payment'      => 'modeofpayment',
+            'mop'                  => 'modeofpayment',
+            'payment_terms'        => 'payment_terms',
+            'terms'                => 'payment_terms',
+            'status'               => 'status',
+            'ccnum'                => 'ccnum',
+            'card_number'          => 'ccnum',
+            'cc_number'            => 'ccnum',
+            'expiration'           => 'expiration',
+            'exp'                  => 'expiration',
+            'exp_date'             => 'expiration',
+            'security_code'        => 'security_code',
+            'cvv'                  => 'security_code',
+            'card_name'            => 'card_name',
+            'cardholder_name'      => 'card_name',
+            'cc_billing_address'   => 'cc_billing_address',
+            'billing_address'      => 'cc_billing_address',
+            'acc_num'              => 'acc_num',
+            'account_number'       => 'acc_num',
+            'account_no'           => 'acc_num',
+            'routing_number'       => 'routing_number',
+            'routing_no'           => 'routing_number',
+            'routing'              => 'routing_number',
+            'bank_name'            => 'bank_name',
+            'name_on_bank'         => 'name_on_bank',
+            'name_on_account'      => 'name_on_bank',
+            'bank_billing_address' => 'bank_billing_address',
+            'bank_address'         => 'bank_billing_address',
+        ];
+        return $map[$norm] ?? $norm;
+    }
+
+    private static function normalizeImportedRows(mysqli $conn, array $rawRows, int $fallbackCustomerId): array
+    {
+        $customers = Connection::fetchAll(
+            $conn,
+            'SELECT customer_id, customer_no, customer_name FROM customer WHERE (is_deleted = 0 OR is_deleted IS NULL)'
+        );
+        $byId = [];
+        $byNo = [];
+        $byName = [];
+        foreach ($customers as $c) {
+            $cid = (int)$c['customer_id'];
+            $byId[$cid] = $c;
+            $noKey = strtoupper(trim((string)($c['customer_no'] ?? '')));
+            if ($noKey !== '') {
+                $byNo[$noKey] = $c;
+            }
+            $nameKey = strtoupper(trim((string)($c['customer_name'] ?? '')));
+            if ($nameKey !== '') {
+                $byName[$nameKey] = $c;
+            }
+        }
+
+        $out = [];
+        foreach ($rawRows as $idx => $r) {
+            $cid = (int)($r['customer_id'] ?? 0);
+            $matched = ($cid > 0 && isset($byId[$cid])) ? $byId[$cid] : null;
+            if (!$matched && !empty($r['customer_no'])) {
+                $matched = $byNo[strtoupper(trim((string)$r['customer_no']))] ?? null;
+            }
+            if (!$matched && !empty($r['customer_name'])) {
+                $matched = $byName[strtoupper(trim((string)$r['customer_name']))] ?? null;
+            }
+            if (!$matched && $fallbackCustomerId > 0 && isset($byId[$fallbackCustomerId])) {
+                $matched = $byId[$fallbackCustomerId];
+            }
+
+            $mop = normalize_upper((string)($r['modeofpayment'] ?? ''));
+            $ccDigits = preg_replace('/\D+/', '', (string)($r['ccnum'] ?? ''));
+            $accDigits = preg_replace('/\D+/', '', (string)($r['acc_num'] ?? ''));
+            $routing = preg_replace('/\D+/', '', (string)($r['routing_number'] ?? ''));
+            if ($mop === '') {
+                $mop = ($accDigits !== '' || $routing !== '' || !empty($r['bank_name'])) ? 'ACH' : 'CREDIT CARD';
+            }
+
+            $expNorm = self::normalizeExpYm((string)($r['expiration'] ?? ''));
+            $rawCvvIgnored = preg_replace('/\D+/', '', (string)($r['security_code'] ?? ''));
+            $terms = normalize_upper((string)($r['payment_terms'] ?? 'NET 30')) ?: 'NET 30';
+            $status = normalize_upper((string)($r['status'] ?? 'AVAILABLE')) ?: 'AVAILABLE';
+
+            $warnings = [];
+            if ($rawCvvIgnored !== '') {
+                $warnings[] = 'CVV/CVC is ignored (not stored per PCI compliance)';
+            }
+            if (!$matched) {
+                $warnings[] = 'Customer not auto-matched — select manually';
+            }
+            if ($mop === 'CREDIT CARD') {
+                if (strlen($ccDigits) < 12 || strlen($ccDigits) > 19) {
+                    $warnings[] = 'Card number must be 12–19 digits';
+                }
+            } else {
+                if (trim((string)($r['bank_name'] ?? '')) === '') {
+                    $warnings[] = 'Bank name recommended/required';
+                }
+                if ($routing === '') {
+                    $warnings[] = 'Routing number missing';
+                }
+            }
+
+            $acctForLast4 = ($mop === 'CREDIT CARD') ? $ccDigits : $accDigits;
+            $last4 = $acctForLast4 !== '' ? substr($acctForLast4, -4) : '';
+
+            $out[] = [
+                'row_index'            => $idx + 1,
+                'customer_id'          => $matched ? (int)$matched['customer_id'] : 0,
+                'customer_name'        => $matched ? (string)$matched['customer_name'] : (string)($r['customer_name'] ?? ''),
+                'customer_no'          => $matched ? (string)$matched['customer_no'] : (string)($r['customer_no'] ?? ''),
+                'modeofpayment'        => $mop,
+                'payment_terms'        => $terms,
+                'status'               => $status,
+                'ccnum'                => $ccDigits,
+                'expiration'           => $expNorm,
+                'security_code'        => '',
+                'card_name'            => normalize_upper((string)($r['card_name'] ?? '')),
+                'cc_billing_address'   => normalize_upper((string)($r['cc_billing_address'] ?? '')),
+                'acc_num'              => $accDigits,
+                'routing_number'       => $routing,
+                'bank_name'            => normalize_upper((string)($r['bank_name'] ?? '')),
+                'name_on_bank'         => normalize_upper((string)($r['name_on_bank'] ?? '')),
+                'bank_billing_address' => normalize_upper((string)($r['bank_billing_address'] ?? '')),
+                'last4'                => $last4,
+                'valid'                => empty($warnings),
+                'warnings'             => $warnings,
+            ];
+        }
+        return $out;
+    }
+
+    private static function normalizeExpYm(string $raw): string
+    {
+        $s = trim($raw);
+        if ($s === '') {
+            return '';
+        }
+        if (preg_match('/^(\d{4})[\/\-](0[1-9]|1[0-2])/', $s, $m)) {
+            return $m[1] . '-' . $m[2];
+        }
+        if (preg_match('/^(0?[1-9]|1[0-2])[\/\-](\d{2,4})$/', $s, $m)) {
+            $year = strlen($m[2]) === 2 ? ('20' . $m[2]) : $m[2];
+            $month = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+            return $year . '-' . $month;
+        }
+        return '';
+    }
+
+    public static function commitImportedPayments(mysqli $conn, array $records): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        if (empty($records)) {
+            throw new \InvalidArgumentException('No payment rows selected to import.');
+        }
+
+        $existingPwd = '';
+        $pwdRow = Connection::fetchOne($conn, "SELECT cc_password FROM payment WHERE cc_password IS NOT NULL AND cc_password != '' LIMIT 1");
+        if ($pwdRow) {
+            $existingPwd = (string)$pwdRow['cc_password'];
+        }
+
+        $allowedModes = ['ACH', 'CHEQUE', 'CREDIT CARD', 'ACH CHEQUE', 'COD'];
+        $allowedTerms = ['NET 30', 'NET 15', 'NET 10', 'AUTOPAY ON DUE', 'AUTOPAY COD'];
+        $allowedStatuses = ['AVAILABLE', 'ON-HOLD', 'CANCELLED', 'TEMPORARY', 'ONE-TIME PAYMENT'];
+
+        $imported = 0;
+        $skipped = 0;
+        $errors = [];
+
+        $conn->begin_transaction();
+        try {
+            foreach ($records as $idx => $rec) {
+                $rowNo = $idx + 1;
+                $custId = (int)($rec['customer_id'] ?? 0);
+                if ($custId <= 0) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: Customer is required.";
+                    continue;
+                }
+                $mop = normalize_upper((string)($rec['modeofpayment'] ?? 'CREDIT CARD'));
+                if (!in_array($mop, $allowedModes, true)) {
+                    $mop = 'CREDIT CARD';
+                }
+                $terms = normalize_upper((string)($rec['payment_terms'] ?? 'NET 30'));
+                if (!in_array($terms, $allowedTerms, true)) {
+                    $terms = 'NET 30';
+                }
+                $status = normalize_upper((string)($rec['status'] ?? 'AVAILABLE'));
+                if (!in_array($status, $allowedStatuses, true)) {
+                    $status = 'AVAILABLE';
+                }
+
+                $isCc = ($mop === 'CREDIT CARD');
+                $acctPlain = preg_replace('/\D+/', '', (string)($isCc ? ($rec['ccnum'] ?? '') : ($rec['acc_num'] ?? '')));
+                $routing = preg_replace('/\D+/', '', (string)($rec['routing_number'] ?? ''));
+                $bankName = normalize_upper((string)($rec['bank_name'] ?? ''));
+
+                if ($isCc && (strlen($acctPlain) < 12 || strlen($acctPlain) > 19)) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: Invalid credit card number.";
+                    continue;
+                }
+                if (!$isCc && ($bankName === '' || $routing === '')) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: Bank name and routing number are required for ACH/Cheque.";
+                    continue;
+                }
+
+                // Duplicate account check for customer
+                if ($acctPlain !== '') {
+                    $dupRows = Connection::fetchAll(
+                        $conn,
+                        "SELECT customer_cc, customer_cc_encrypted FROM payment WHERE customer_id = ? AND customer_status != 'CANCELLED'",
+                        'i',
+                        [$custId]
+                    );
+                    $isDup = false;
+                    foreach ($dupRows as $dr) {
+                        $existingVal = PaymentVaultGateService::safeDecryptField((string)($dr['customer_cc'] ?? ''), !empty($dr['customer_cc_encrypted']) ? 1 : 0);
+                        if (preg_replace('/\D+/', '', $existingVal) === $acctPlain) {
+                            $isDup = true;
+                            break;
+                        }
+                    }
+                    if ($isDup) {
+                        $skipped++;
+                        $errors[] = "Row #{$rowNo}: Duplicate card/account number for this customer.";
+                        continue;
+                    }
+                }
+
+                $expYm = self::normalizeExpYm((string)($rec['expiration'] ?? ''));
+                $expDate = $expYm !== '' ? ($expYm . '-01') : null;
+
+                $ccEnc = $acctPlain !== '' ? encrypt_sensitive_value($acctPlain) : null;
+                $last4 = $acctPlain !== '' ? substr($acctPlain, -4) : null;
+                $ccFlag = $acctPlain !== '' ? 1 : 0;
+
+                // PCI-DSS: Never store CVV / security codes at rest
+                $cvvEnc = null;
+                $cvvFlag = 0;
+
+                $cardName = normalize_upper((string)($rec['card_name'] ?? ''));
+                $ccBillAddr = normalize_upper((string)($rec['cc_billing_address'] ?? ''));
+                $nameOnBank = normalize_upper((string)($rec['name_on_bank'] ?? ''));
+                $bankBillAddr = normalize_upper((string)($rec['bank_billing_address'] ?? ''));
+                $today = date('Y-m-d');
+
+                $payId = Connection::insert(
+                    $conn,
+                    "INSERT INTO payment
+                        (customer_id, bank_name, routing_number, customer_mop, customer_cc, customer_cc_last4, customer_cc_encrypted,
+                         customer_exp, customer_status, card_name, payment_terms, security_code, security_code_encrypted, cc_password,
+                         cc_billing_address, name_on_bank, bank_billing_address, payment_date)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    'isssssisssssisssss',
+                    [
+                        $custId,
+                        $bankName,
+                        $routing,
+                        $mop,
+                        $ccEnc,
+                        $last4,
+                        $ccFlag,
+                        $expDate,
+                        $status,
+                        $cardName,
+                        $terms,
+                        $cvvEnc,
+                        $cvvFlag,
+                        $existingPwd,
+                        $ccBillAddr,
+                        $nameOnBank,
+                        $bankBillAddr,
+                        $today,
+                    ]
+                );
+
+                PaymentVaultGateService::logChargeActivity($conn, [
+                    'pay_id'      => $payId,
+                    'customer_id' => $custId,
+                    'card_last4'  => $last4 ?: '',
+                    'action_type' => 'IMPORT_CC_ACH',
+                    'status'      => 'IMPORTED',
+                    'details'     => "Imported {$mop} method (•••• " . ($last4 ?: 'N/A') . ') into vault.',
+                ]);
+                $imported++;
+            }
+
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        AuditLogService::writeActivity($conn, "{$actor} imported {$imported} CC/ACH payment method(s) (skipped: {$skipped}).", 'Payment');
+
+        return [
+            'imported_count' => $imported,
+            'skipped_count'  => $skipped,
+            'errors'         => $errors,
+        ];
+    }
+
+    public static function buildImportTemplateCsv(): string
+    {
+        $fp = fopen('php://temp', 'r+');
+        fputcsv($fp, [
+            'customer_no', 'customer_name', 'modeofpayment', 'payment_terms', 'status',
+            'card_name', 'ccnum', 'expiration', 'cc_billing_address',
+            'bank_name', 'name_on_bank', 'acc_num', 'routing_number', 'bank_billing_address',
+        ]);
+        fputcsv($fp, [
+            'CUS-0001', 'SAMPLE PHARMACY', 'CREDIT CARD', 'NET 30', 'AVAILABLE',
+            'JOHN DOE', '4111111111111111', '2028-12', '123 MAIN ST, NEW YORK, NY 10001',
+            '', '', '', '', '',
+        ]);
+        fputcsv($fp, [
+            'CUS-0001', 'SAMPLE PHARMACY', 'ACH', 'NET 30', 'AVAILABLE',
+            '', '', '', '',
+            'CHASE BANK', 'SAMPLE PHARMACY LLC', '9876543210', '021000021', '456 BANK AVE, NEW YORK, NY 10001',
+        ]);
+        rewind($fp);
+        $csv = (string)stream_get_contents($fp);
+        fclose($fp);
+        return $csv;
+    }
+
+    // ------------------------------------------------------------------
+    // CC / ACH Authorization Form PDF Export
+    // ------------------------------------------------------------------
+
+    public static function buildPaymentAuthFormPdfFromPayId(mysqli $conn, int $payId, bool $includeFull = false): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        $expExpr = PaymentVaultGateService::paymentExpSelectExpr($conn, 'p');
+        $row = Connection::fetchOne(
+            $conn,
+            "SELECT p.*, {$expExpr},
+                    c.customer_no, c.customer_name, c.customer_phone, c.customer_fax, c.customer_email,
+                    c.shipping_address, c.billing_address
+             FROM payment p
+             LEFT JOIN customer c ON c.customer_id = p.customer_id
+             WHERE p.pay_id = ?
+             LIMIT 1",
+            'i',
+            [$payId]
+        );
+        if (!$row) {
+            throw new \RuntimeException('Payment method not found.', 404);
+        }
+
+        $expDisp = trim((string)($row['expiration'] ?? ''));
+        if (preg_match('/^(\d{4})-(\d{2})/', $expDisp, $m)) {
+            $expDisp = $m[2] . '/' . $m[1];
+        }
+
+        $ccNum = '';
+        $accNum = '';
+        $mop = strtoupper((string)($row['customer_mop'] ?? 'CREDIT CARD'));
+        if ($includeFull) {
+            $decrypted = PaymentVaultGateService::decryptPaymentAccount($row);
+            if ($mop === 'CREDIT CARD') {
+                $ccNum = $decrypted;
+            } else {
+                $accNum = $decrypted;
+            }
+        }
+
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+        $payload = [
+            'customer_name'        => (string)($row['customer_name'] ?? ''),
+            'customer_no'          => (string)($row['customer_no'] ?? ''),
+            'shipping_address'     => (string)($row['shipping_address'] ?: $row['billing_address'] ?: ''),
+            'customer_phone'       => (string)($row['customer_phone'] ?? ''),
+            'customer_fax'         => (string)($row['customer_fax'] ?? ''),
+            'customer_email'       => (string)($row['customer_email'] ?? ''),
+            'modeofpayment'        => $mop,
+            'payment_terms'        => (string)($row['payment_terms'] ?? 'NET 30'),
+            'status'               => (string)($row['customer_status'] ?? 'AVAILABLE'),
+            'card_name'            => (string)($row['card_name'] ?? ''),
+            'cc_num'               => $ccNum,
+            'last4'                => (string)($row['customer_cc_last4'] ?? ''),
+            'expiration'           => $expDisp,
+            'cvv'                  => $mop === 'CREDIT CARD' ? 'Not retained (PCI)' : '',
+            'cc_billing_address'   => (string)($row['cc_billing_address'] ?? ''),
+            'name_on_bank'         => (string)($row['name_on_bank'] ?? ''),
+            'bank_name'            => (string)($row['bank_name'] ?? ''),
+            'acc_num'              => $accNum,
+            'routing_number'       => (string)($row['routing_number'] ?? ''),
+            'bank_billing_address' => (string)($row['bank_billing_address'] ?? ''),
+            'company'              => $company,
+        ];
+
+        $binary = PdfGeneratorService::buildPaymentAuthorizationFormPdf($payload);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        AuditLogService::logSensitiveAccess($conn, 'EXPORT_CC_ACH_FORM', 'payment', $payId, (int)$row['customer_id'], 'SUCCESS', "Exported CC/ACH form for {$row['customer_name']}");
+        PaymentVaultGateService::logChargeActivity($conn, [
+            'pay_id'      => $payId,
+            'customer_id' => (int)$row['customer_id'],
+            'card_last4'  => (string)($row['customer_cc_last4'] ?? ''),
+            'action_type' => 'FORM_EXPORTED',
+            'status'      => 'SUCCESS',
+            'details'     => "{$actor} exported CC/ACH Authorization Form PDF.",
+        ]);
+
+        $safeCust = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)($row['customer_name'] ?: 'Customer'));
+        return [
+            'binary'   => $binary,
+            'filename' => "CC_ACH_Authorization_{$safeCust}.pdf",
+        ];
+    }
+
+    public static function buildPaymentAuthFormPdfFromInput(mysqli $conn, array $input): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        $customerId = (int)($input['customer_id'] ?? $input['customer_pay_id'] ?? 0);
+        $cust = $customerId > 0
+            ? Connection::fetchOne(
+                $conn,
+                'SELECT customer_no, customer_name, customer_phone, customer_fax, customer_email, shipping_address, billing_address FROM customer WHERE customer_id = ? LIMIT 1',
+                'i',
+                [$customerId]
+            )
+            : null;
+
+        $expRaw = trim((string)($input['expiration'] ?? ''));
+        if (preg_match('/^(\d{4})-(\d{2})/', $expRaw, $m)) {
+            $expRaw = $m[2] . '/' . $m[1];
+        }
+
+        $ccNum = trim((string)($input['ccnum'] ?? ''));
+        $accNum = trim((string)($input['acc_num'] ?? ''));
+        $mop = normalize_upper((string)($input['modeofpayment'] ?? 'CREDIT CARD'));
+        $last4 = $mop === 'CREDIT CARD'
+            ? substr(preg_replace('/\D+/', '', $ccNum), -4)
+            : substr(preg_replace('/\D+/', '', $accNum), -4);
+
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+        $payload = [
+            'customer_name'        => (string)($cust['customer_name'] ?? $input['customer_name'] ?? ''),
+            'customer_no'          => (string)($cust['customer_no'] ?? ''),
+            'shipping_address'     => (string)($cust['shipping_address'] ?? $cust['billing_address'] ?? ''),
+            'customer_phone'       => (string)($cust['customer_phone'] ?? ''),
+            'customer_fax'         => (string)($cust['customer_fax'] ?? ''),
+            'customer_email'       => (string)($cust['customer_email'] ?? ''),
+            'modeofpayment'        => $mop,
+            'payment_terms'        => normalize_upper((string)($input['payment_terms'] ?? 'NET 30')),
+            'status'               => normalize_upper((string)($input['status'] ?? 'AVAILABLE')),
+            'card_name'            => normalize_upper((string)($input['card_name'] ?? '')),
+            'cc_num'               => $ccNum,
+            'last4'                => $last4,
+            'expiration'           => $expRaw,
+            'cvv'                  => trim((string)($input['security_code'] ?? '')),
+            'cc_billing_address'   => normalize_upper((string)($input['cc_billing_address'] ?? $input['billing_address'] ?? '')),
+            'name_on_bank'         => normalize_upper((string)($input['name_on_bank'] ?? '')),
+            'bank_name'            => normalize_upper((string)($input['bank_name'] ?? '')),
+            'acc_num'              => $accNum,
+            'routing_number'       => trim((string)($input['routing_number'] ?? '')),
+            'bank_billing_address' => normalize_upper((string)($input['bank_billing_address'] ?? $input['billing_address'] ?? '')),
+            'company'              => $company,
+        ];
+
+        $binary = PdfGeneratorService::buildPaymentAuthorizationFormPdf($payload);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        PaymentVaultGateService::logChargeActivity($conn, [
+            'customer_id' => $customerId,
+            'card_last4'  => $last4,
+            'action_type' => 'FORM_EXPORTED',
+            'status'      => 'SUCCESS',
+            'details'     => "{$actor} exported CC/ACH Authorization Form from form input.",
+        ]);
+
+        $safeCust = preg_replace('/[^A-Za-z0-9_-]/', '_', $payload['customer_name'] ?: 'Customer');
+        return [
+            'binary'   => $binary,
+            'filename' => "CC_ACH_Authorization_{$safeCust}.pdf",
+        ];
+    }
+}

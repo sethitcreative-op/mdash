@@ -1,0 +1,1049 @@
+<?php
+
+namespace Mdash\Services;
+
+use DateTime;
+use DateTimeZone;
+use Mdash\Access\AuthGuard;
+use Mdash\Access\RoleGuard;
+use Mdash\Database\Connection;
+use mysqli;
+
+require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
+require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
+require_once MDASH_BACKEND_ROOT . '/access/SessionBootstrap.php';
+require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
+
+
+/**
+ * Payment Charge History, Customer Profiles, Manual Authorization & Receipts Service
+ */
+class PaymentChargeService
+{
+    public static function getDetailedChargeHistory(
+        mysqli $conn,
+        int $customerId,
+        int $payId = 0,
+        string $last4 = '',
+        string $q = '',
+        string $status = 'All',
+        string $startDate = '',
+        string $endDate = ''
+    ): array {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+
+        // If pay_id is supplied, resolve customer_id & last4 from payment table
+        $resolvedLast4 = trim($last4);
+        if ($payId > 0) {
+            $payRow = Connection::fetchOne(
+                $conn,
+                'SELECT pay_id, customer_id, customer_cc_last4, customer_mop, card_name, bank_name FROM payment WHERE pay_id = ? LIMIT 1',
+                'i',
+                [$payId]
+            );
+            if ($payRow) {
+                if ($customerId <= 0) {
+                    $customerId = (int)$payRow['customer_id'];
+                }
+                if ($resolvedLast4 === '') {
+                    $resolvedLast4 = trim((string)($payRow['customer_cc_last4'] ?? ''));
+                }
+            }
+        }
+
+        if ($customerId <= 0 && $payId <= 0) {
+            throw new \InvalidArgumentException('Valid customer_id or pay_id is required.');
+        }
+
+        $hasPtExt = Connection::columnExists($conn, 'process_tracker', 'pay_id')
+            && Connection::columnExists($conn, 'process_tracker', 'auth_code');
+        $hasPtMethod = Connection::columnExists($conn, 'process_tracker', 'payment_method');
+        $hasPtRevert = Connection::columnExists($conn, 'process_tracker', 'revert_reason');
+        $hasPtErpId  = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+
+        $where = [];
+        $types = '';
+        $params = [];
+
+        if ($customerId > 0) {
+            $where[] = 'pt.customer_id = ?';
+            $params[] = $customerId;
+            $types .= 'i';
+        }
+        if ($payId > 0) {
+            if ($hasPtExt && $resolvedLast4 !== '') {
+                $where[] = '(pt.pay_id = ? OR (pt.pay_id IS NULL AND RIGHT(TRIM(COALESCE(pt.ccdigit, "")), 4) = ?))';
+                $params[] = $payId;
+                $params[] = $resolvedLast4;
+                $types .= 'is';
+            } elseif ($hasPtExt) {
+                $where[] = 'pt.pay_id = ?';
+                $params[] = $payId;
+                $types .= 'i';
+            } elseif ($resolvedLast4 !== '') {
+                $where[] = 'RIGHT(TRIM(COALESCE(pt.ccdigit, "")), 4) = ?';
+                $params[] = $resolvedLast4;
+                $types .= 's';
+            }
+        } elseif ($resolvedLast4 !== '') {
+            $where[] = 'RIGHT(TRIM(COALESCE(pt.ccdigit, "")), 4) = ?';
+            $params[] = $resolvedLast4;
+            $types .= 's';
+        }
+
+        if (trim($q) !== '') {
+            $like = '%' . trim($q) . '%';
+            $qParts = ['pt.inv_number LIKE ?', 'pt.trans_number LIKE ?', 'pt.ccdigit LIKE ?', 'pt.notes LIKE ?', 'pt.authorization_form LIKE ?', 'pt.email LIKE ?'];
+            array_push($params, $like, $like, $like, $like, $like, $like);
+            $types .= 'ssssss';
+            if ($hasPtExt) {
+                $qParts[] = 'pt.auth_code LIKE ?';
+                $params[] = $like;
+                $types .= 's';
+            }
+            $where[] = '(' . implode(' OR ', $qParts) . ')';
+        }
+
+        $statusNorm = strtoupper(trim($status));
+        if ($statusNorm !== '' && $statusNorm !== 'ALL') {
+            $where[] = 'UPPER(TRIM(COALESCE(pt.status, ""))) = ?';
+            $params[] = $statusNorm;
+            $types .= 's';
+        }
+
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
+            $where[] = 'pt.date >= ?';
+            $params[] = $startDate;
+            $types .= 's';
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
+            $where[] = 'pt.date <= ?';
+            $params[] = $endDate;
+            $types .= 's';
+        }
+
+        $whereSql = !empty($where) ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $extSelect = implode(', ', [
+            $hasPtExt ? 'pt.pay_id, pt.auth_code, pt.charged_by_name, pt.receipt_emailed_to, pt.receipt_emailed_at' : 'NULL AS pay_id, NULL AS auth_code, NULL AS charged_by_name, NULL AS receipt_emailed_to, NULL AS receipt_emailed_at',
+            $hasPtMethod ? 'pt.payment_method' : "'' AS payment_method",
+            $hasPtRevert ? 'pt.revert_reason, pt.reverted_by, pt.reverted_at' : 'NULL AS revert_reason, NULL AS reverted_by, NULL AS reverted_at',
+            $hasPtErpId ? 'pt.erp_invoice_id' : 'NULL AS erp_invoice_id',
+        ]);
+
+        $ptRows = Connection::fetchAll(
+            $conn,
+            "SELECT pt.proc_trackerid, pt.customer_id, pt.date, pt.ccdigit, pt.pharmacy_name,
+                    pt.inv_number, pt.processed_amount, pt.authorization_form, pt.trans_number,
+                    pt.status, pt.email, pt.notes, {$extSelect}
+             FROM process_tracker pt
+             {$whereSql}
+             ORDER BY pt.date DESC, pt.proc_trackerid DESC
+             LIMIT 200",
+            $types,
+            $params
+        );
+
+        // Fetch per-charge logs from process_tracker_logs
+        $ptIds = array_values(array_filter(array_map(static fn($r) => (int)$r['proc_trackerid'], $ptRows)));
+        $logsByPt = [];
+        if (!empty($ptIds) && Connection::tableExists($conn, 'process_tracker_logs')) {
+            $ph = implode(',', array_fill(0, count($ptIds), '?'));
+            $ptLogRows = Connection::fetchAll(
+                $conn,
+                "SELECT log_id, proc_trackerid, description, log_date FROM process_tracker_logs WHERE proc_trackerid IN ({$ph}) ORDER BY log_date DESC, log_id DESC",
+                str_repeat('i', count($ptIds)),
+                $ptIds
+            );
+            foreach ($ptLogRows as $lr) {
+                $pid = (int)$lr['proc_trackerid'];
+                $logsByPt[$pid][] = [
+                    'log_id'      => (int)$lr['log_id'],
+                    'description' => (string)$lr['description'],
+                    'date'        => self::formatEtTimestamp((string)($lr['log_date'] ?? '')),
+                ];
+            }
+        }
+
+        // Fetch linked transactions for matching customer / proc_trackerids
+        $txByPt = [];
+        $txByInv = [];
+        if (Connection::tableExists($conn, 'transaction') && $customerId > 0) {
+            $hasTxPt = Connection::columnExists($conn, 'transaction', 'proc_trackerid');
+            $txCols = $hasTxPt
+                ? 'trans_id, proc_trackerid, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, ar_comment'
+                : 'trans_id, NULL AS proc_trackerid, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, ar_comment';
+            $txRows = Connection::fetchAll(
+                $conn,
+                "SELECT {$txCols} FROM `transaction` WHERE customer_id = ? ORDER BY trans_date DESC, trans_id DESC LIMIT 200",
+                'i',
+                [$customerId]
+            );
+            foreach ($txRows as $tx) {
+                if (!empty($tx['proc_trackerid'])) {
+                    $txByPt[(int)$tx['proc_trackerid']] = $tx;
+                }
+                $invKey = strtoupper(trim((string)($tx['trans_invoice'] ?? '')));
+                if ($invKey !== '' && !isset($txByInv[$invKey])) {
+                    $txByInv[$invKey] = $tx;
+                }
+            }
+        }
+
+        $history = [];
+        $totalCharged = 0.0;
+        $paidCount = 0;
+        $declinedCount = 0;
+        $pendingCount = 0;
+        $lastChargeDate = null;
+
+        foreach ($ptRows as $r) {
+            $pid = (int)$r['proc_trackerid'];
+            $amt = round((float)($r['processed_amount'] ?? 0), 2);
+            $stUpper = strtoupper(trim((string)($r['status'] ?? 'PENDING')));
+            if (in_array($stUpper, InvoiceSyncService::COLLECTED_STATUSES, true)) {
+                $totalCharged += $amt;
+                $paidCount++;
+            } elseif (strpos($stUpper, 'DECLIN') !== false || $stUpper === 'CANCELLED') {
+                $declinedCount++;
+            } else {
+                $pendingCount++;
+            }
+            if ($lastChargeDate === null && !empty($r['date'])) {
+                $lastChargeDate = (string)$r['date'];
+            }
+
+            $invKey = strtoupper(trim((string)($r['inv_number'] ?? '')));
+            $linkedTx = $txByPt[$pid] ?? ($invKey !== '' ? ($txByInv[$invKey] ?? null) : null);
+
+            $history[] = [
+                'proc_trackerid'     => $pid,
+                'pay_id'             => !empty($r['pay_id']) ? (int)$r['pay_id'] : null,
+                'customer_id'        => (int)($r['customer_id'] ?? $customerId),
+                'erp_invoice_id'     => !empty($r['erp_invoice_id']) ? (int)$r['erp_invoice_id'] : null,
+                'date'               => $r['date'] ?? null,
+                'ccdigit'            => (string)($r['ccdigit'] ?? ''),
+                'pharmacy_name'      => (string)($r['pharmacy_name'] ?? ''),
+                'inv_number'         => (string)($r['inv_number'] ?? ''),
+                'processed_amount'   => $amt,
+                'authorization_form' => (string)($r['authorization_form'] ?? ''),
+                'payment_method'     => (string)($r['payment_method'] ?? ''),
+                'trans_number'       => (string)($r['trans_number'] ?? ''),
+                'auth_code'          => (string)($r['auth_code'] ?? ''),
+                'charged_by_name'    => (string)($r['charged_by_name'] ?? ''),
+                'receipt_emailed_to' => (string)($r['receipt_emailed_to'] ?? ''),
+                'receipt_emailed_at' => !empty($r['receipt_emailed_at']) ? self::formatEtTimestamp((string)$r['receipt_emailed_at']) : '',
+                'status'             => (string)($r['status'] ?? 'PENDING'),
+                'email'              => (string)($r['email'] ?? ''),
+                'notes'              => (string)($r['notes'] ?? ''),
+                'revert_reason'      => (string)($r['revert_reason'] ?? ''),
+                'reverted_by'        => (string)($r['reverted_by'] ?? ''),
+                'reverted_at'        => !empty($r['reverted_at']) ? self::formatEtTimestamp((string)$r['reverted_at']) : '',
+                'transaction'        => $linkedTx,
+                'logs'               => $logsByPt[$pid] ?? [],
+                'receipt_pdf_url'    => '/api/payments?action=receipt_pdf&proc_trackerid=' . $pid,
+            ];
+        }
+
+        // Combined chronological audit logs: payment_charge_logs + sensitive_access_logs + process_tracker_logs
+        $auditLogs = [];
+        if (Connection::tableExists($conn, 'payment_charge_logs')) {
+            $pclWhere = [];
+            $pclTypes = '';
+            $pclParams = [];
+            if ($payId > 0) {
+                $pclWhere[] = '(pay_id = ?' . ($resolvedLast4 !== '' ? ' OR card_last4 = ?' : '') . ($customerId > 0 ? ' OR (pay_id IS NULL AND customer_id = ?)' : '') . ')';
+                $pclParams[] = $payId;
+                $pclTypes .= 'i';
+                if ($resolvedLast4 !== '') {
+                    $pclParams[] = $resolvedLast4;
+                    $pclTypes .= 's';
+                }
+                if ($customerId > 0) {
+                    $pclParams[] = $customerId;
+                    $pclTypes .= 'i';
+                }
+            } else {
+                $pclWhere[] = 'customer_id = ?';
+                $pclParams[] = $customerId;
+                $pclTypes .= 'i';
+            }
+            $pclRows = Connection::fetchAll(
+                $conn,
+                'SELECT * FROM payment_charge_logs WHERE ' . implode(' AND ', $pclWhere) . ' ORDER BY created_at DESC, charge_log_id DESC LIMIT 150',
+                $pclTypes,
+                $pclParams
+            );
+            foreach ($pclRows as $lr) {
+                $auditLogs[] = [
+                    'source'          => 'charge_log',
+                    'id'              => 'pcl-' . $lr['charge_log_id'],
+                    'action_type'     => (string)$lr['action_type'],
+                    'status'          => (string)($lr['status'] ?? ''),
+                    'amount'          => (float)($lr['amount'] ?? 0),
+                    'invoice_no'      => (string)($lr['invoice_no'] ?? ''),
+                    'card_last4'      => (string)($lr['card_last4'] ?? ''),
+                    'auth_code'       => (string)($lr['auth_code'] ?? ''),
+                    'trans_number'    => (string)($lr['trans_number'] ?? ''),
+                    'actor_name'      => (string)($lr['actor_name'] ?? ''),
+                    'actor_role'      => (string)($lr['actor_role'] ?? ''),
+                    'recipient_email' => (string)($lr['recipient_email'] ?? ''),
+                    'details'         => (string)($lr['details'] ?? ''),
+                    'ip_address'      => (string)($lr['ip_address'] ?? ''),
+                    'created_at'      => (string)$lr['created_at'],
+                    'formatted_date'  => self::formatEtTimestamp((string)$lr['created_at']),
+                ];
+            }
+        }
+
+        if (Connection::tableExists($conn, 'sensitive_access_logs') && ($customerId > 0 || $payId > 0)) {
+            $salSql = $payId > 0
+                ? 'SELECT * FROM sensitive_access_logs WHERE (reference_type = "payment" AND reference_id = ?) OR (customer_id = ? AND reference_type = "payment") ORDER BY created_at DESC LIMIT 80'
+                : 'SELECT * FROM sensitive_access_logs WHERE customer_id = ? ORDER BY created_at DESC LIMIT 80';
+            $salParams = $payId > 0 ? [$payId, $customerId] : [$customerId];
+            $salTypes = $payId > 0 ? 'ii' : 'i';
+            $salRows = Connection::fetchAll($conn, $salSql, $salTypes, $salParams);
+            foreach ($salRows as $sr) {
+                $auditLogs[] = [
+                    'source'          => 'vault_access',
+                    'id'              => 'sal-' . $sr['log_id'],
+                    'action_type'     => (string)$sr['action'],
+                    'status'          => (string)($sr['status'] ?? ''),
+                    'amount'          => 0,
+                    'invoice_no'      => '',
+                    'card_last4'      => '',
+                    'auth_code'       => '',
+                    'trans_number'    => '',
+                    'actor_name'      => (string)($sr['user_email'] ?? ''),
+                    'actor_role'      => (string)($sr['user_role'] ?? ''),
+                    'recipient_email' => '',
+                    'details'         => (string)($sr['details'] ?? ''),
+                    'ip_address'      => (string)($sr['ip_address'] ?? ''),
+                    'created_at'      => (string)$sr['created_at'],
+                    'formatted_date'  => self::formatEtTimestamp((string)$sr['created_at']),
+                ];
+            }
+        }
+
+        usort($auditLogs, static fn($a, $b) => strcmp((string)$b['created_at'], (string)$a['created_at']));
+
+        return [
+            'history'    => $history,
+            'audit_logs' => array_slice($auditLogs, 0, 200),
+            'summary'    => [
+                'total_charged'    => round($totalCharged, 2),
+                'charge_count'     => count($history),
+                'paid_count'       => $paidCount,
+                'declined_count'   => $declinedCount,
+                'pending_count'    => $pendingCount,
+                'last_charge_date' => $lastChargeDate,
+            ],
+        ];
+    }
+
+    private static function formatEtTimestamp(string $raw): string
+    {
+        $clean = trim($raw);
+        if ($clean === '' || $clean === '0000-00-00 00:00:00') {
+            return '';
+        }
+        try {
+            $dt = new DateTime($clean, new DateTimeZone('UTC'));
+            $dt->setTimezone(new DateTimeZone('America/New_York'));
+            return $dt->format('M d, Y h:i A') . ' ET';
+        } catch (\Throwable $e) {
+            return $clean;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Specific Customer Payment Profile Page
+    // ------------------------------------------------------------------
+
+    public static function getCustomerPaymentProfile(mysqli $conn, int $customerId): ?array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        if ($customerId <= 0) {
+            return null;
+        }
+
+        $customer = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id, customer_no, customer_name, dba, customer_phone, customer_email, customer_fax,
+                    shipping_address, billing_address, customer_contact, pharmacy_status, payment_terms_label, sales_rep
+             FROM customer
+             WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)
+             LIMIT 1',
+            'i',
+            [$customerId]
+        );
+        if (!$customer) {
+            return null;
+        }
+
+        $paymentsList = PaymentVaultGateService::listPayments($conn, '', 'All', 'All', 1, 200, $customerId);
+        $methods = $paymentsList['rows'];
+
+        // Open / unpaid invoices from OneUp ERP + Main Tracker
+        $openInvoices = [];
+        $seenNos = [];
+        if (Connection::tableExists($conn, 'erp_invoices')) {
+            $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+            $balExpr = $hasBalCols
+                ? 'COALESCE(balance_due, GREATEST(0, total_amount - amount_paid - credit_applied))'
+                : 'total_amount';
+            $erpRows = Connection::fetchAll(
+                $conn,
+                "SELECT erp_invoice_id, invoice_no, invoice_date, due_date, total_amount, {$balExpr} AS balance_due, status
+                 FROM erp_invoices
+                 WHERE customer_id = ?
+                   AND LOWER(COALESCE(status, '')) NOT IN ('paid', 'cancelled', 'draft')
+                   AND {$balExpr} > 0.004
+                 ORDER BY invoice_date DESC, erp_invoice_id DESC
+                 LIMIT 100",
+                'i',
+                [$customerId]
+            );
+            foreach ($erpRows as $er) {
+                $no = strtoupper(trim((string)$er['invoice_no']));
+                $seenNos[$no] = true;
+                $openInvoices[] = [
+                    'source'         => 'erp',
+                    'erp_invoice_id' => (int)$er['erp_invoice_id'],
+                    'mgptracker_id'  => null,
+                    'invoice_no'     => (string)$er['invoice_no'],
+                    'invoice_date'   => (string)($er['invoice_date'] ?? ''),
+                    'due_date'       => (string)($er['due_date'] ?? ''),
+                    'total_amount'   => round((float)$er['total_amount'], 2),
+                    'balance_due'    => round((float)$er['balance_due'], 2),
+                    'status'         => (string)$er['status'],
+                ];
+            }
+        }
+
+        if (Connection::tableExists($conn, 'mgp_maintracker')) {
+            $hasMtBal = Connection::columnExists($conn, 'mgp_maintracker', 'balance_due');
+            $hasMtErp = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id');
+            $mtBalExpr = $hasMtBal ? 'COALESCE(balance_due, total_amount)' : 'total_amount';
+            $mtErpExpr = $hasMtErp ? 'erp_invoice_id' : 'NULL AS erp_invoice_id';
+            $mtRows = Connection::fetchAll(
+                $conn,
+                "SELECT mgptracker_id, {$mtErpExpr}, inv_no, date, due_date, total_amount, {$mtBalExpr} AS balance_due, payment_status
+                 FROM mgp_maintracker
+                 WHERE (customerID = ? OR UPPER(TRIM(account_name)) = UPPER(TRIM(?)))
+                   AND (is_deleted = 0 OR is_deleted IS NULL)
+                   AND UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'CANCELLED', 'DECLINE')
+                 ORDER BY date DESC, mgptracker_id DESC
+                 LIMIT 100",
+                'is',
+                [$customerId, (string)$customer['customer_name']]
+            );
+            foreach ($mtRows as $mr) {
+                $no = strtoupper(trim((string)($mr['inv_no'] ?? '')));
+                if ($no === '' || isset($seenNos[$no])) {
+                    continue;
+                }
+                $seenNos[$no] = true;
+                $openInvoices[] = [
+                    'source'         => 'tracker',
+                    'erp_invoice_id' => !empty($mr['erp_invoice_id']) ? (int)$mr['erp_invoice_id'] : null,
+                    'mgptracker_id'  => (int)$mr['mgptracker_id'],
+                    'invoice_no'     => (string)$mr['inv_no'],
+                    'invoice_date'   => (string)($mr['date'] ?? ''),
+                    'due_date'       => (string)($mr['due_date'] ?? ''),
+                    'total_amount'   => round((float)($mr['total_amount'] ?? 0), 2),
+                    'balance_due'    => round((float)($mr['balance_due'] ?? 0), 2),
+                    'status'         => (string)($mr['payment_status'] ?: 'PENDING'),
+                ];
+            }
+        }
+
+        $chargeData = self::getDetailedChargeHistory($conn, $customerId);
+        $openBalance = array_reduce($openInvoices, static fn($acc, $inv) => $acc + (float)$inv['balance_due'], 0.0);
+        $activeMethods = count(array_filter($methods, static fn($m) => strtoupper((string)($m['customer_status'] ?? '')) === 'AVAILABLE'));
+
+        return [
+            'customer'       => $customer,
+            'payments'       => $methods,
+            'open_invoices'  => $openInvoices,
+            'charge_history' => $chargeData['history'],
+            'audit_logs'     => $chargeData['audit_logs'],
+            'summary'        => [
+                'total_charged'       => $chargeData['summary']['total_charged'],
+                'charge_count'        => $chargeData['summary']['charge_count'],
+                'open_balance'        => round($openBalance, 2),
+                'open_invoices_count' => count($openInvoices),
+                'active_methods'      => $activeMethods,
+                'total_methods'       => count($methods),
+            ],
+        ];
+    }
+
+    // ------------------------------------------------------------------
+    // Manual Authorization (Charge Card + Sync + Auto-Email CC/Invoice)
+    // ------------------------------------------------------------------
+
+    public static function processManualAuthorization(mysqli $conn, array $input): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        InvoiceSyncService::ensureAccountingSchema($conn);
+
+        $customerId = (int)($input['customer_id'] ?? 0);
+        $payId      = (int)($input['pay_id'] ?? 0);
+        $amount     = round((float)($input['amount'] ?? 0), 2);
+        $chargeDate = trim((string)($input['charge_date'] ?? date('Y-m-d')));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $chargeDate)) {
+            $chargeDate = date('Y-m-d');
+        }
+
+        $invNumber    = normalize_upper($input['inv_number'] ?? '');
+        $erpInvoiceId = (int)($input['erp_invoice_id'] ?? 0);
+        $status       = normalize_upper($input['status'] ?? 'PAID');
+        $allowedStatuses = ['PAID', 'PAID IN ONE UP', 'PENDING', 'DECLINED', 'TO PROCESS'];
+        if (!in_array($status, $allowedStatuses, true)) {
+            $status = 'PAID';
+        }
+
+        $authCode = normalize_upper($input['auth_code'] ?? '');
+        if ($authCode === '') {
+            $authCode = 'AUTH-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4));
+        }
+
+        $transNumberRaw = trim((string)($input['trans_number'] ?? ''));
+        if ($transNumberRaw === '' || $transNumberRaw === '0') {
+            $transNumberRaw = date('ymdHis') . random_int(10, 99);
+        }
+
+        $actorId   = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Accounting');
+        $actorRole = (string)($_SESSION['user_type'] ?? '');
+        $authorizedBy = normalize_upper($input['authorized_by'] ?? $actorName);
+        $notes        = normalize_note($input['notes'] ?? '');
+
+        $sendEmail      = filter_var($input['send_email'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        $recipientEmail = normalize_email($input['recipient_email'] ?? '');
+        $ccEmails       = trim((string)($input['cc_emails'] ?? ''));
+        $emailSubject   = trim((string)($input['email_subject'] ?? ''));
+        $emailMessage   = trim((string)($input['email_message'] ?? ''));
+
+        if ($customerId <= 0 || $payId <= 0) {
+            throw new \InvalidArgumentException('Customer and payment card are required.');
+        }
+        if ($amount <= 0) {
+            throw new \InvalidArgumentException('Charge amount must be greater than $0.00.');
+        }
+
+        $customer = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id, customer_no, customer_name, customer_email, billing_address FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'i',
+            [$customerId]
+        );
+        if (!$customer) {
+            throw new \RuntimeException('Customer not found.', 404);
+        }
+
+        $payment = Connection::fetchOne(
+            $conn,
+            'SELECT * FROM payment WHERE pay_id = ? AND customer_id = ? LIMIT 1',
+            'ii',
+            [$payId, $customerId]
+        );
+        if (!$payment) {
+            throw new \RuntimeException('Selected payment card does not belong to this customer.', 404);
+        }
+
+        if ($recipientEmail === '') {
+            $recipientEmail = normalize_email((string)($customer['customer_email'] ?? ''));
+        }
+
+        $last4 = trim((string)($payment['customer_cc_last4'] ?? ''));
+        $mop   = normalize_upper($payment['customer_mop'] ?? 'CREDIT CARD');
+        $pharmName = normalize_upper((string)$customer['customer_name']);
+
+        // Auto-resolve erp_invoice_id by invoice number if not passed
+        if ($erpInvoiceId <= 0 && $invNumber !== '' && Connection::tableExists($conn, 'erp_invoices')) {
+            $invMatch = Connection::fetchOne(
+                $conn,
+                'SELECT erp_invoice_id FROM erp_invoices WHERE customer_id = ? AND UPPER(TRIM(invoice_no)) = ? LIMIT 1',
+                'is',
+                [$customerId, $invNumber]
+            );
+            if ($invMatch) {
+                $erpInvoiceId = (int)$invMatch['erp_invoice_id'];
+            }
+        }
+        $erpInvParam = $erpInvoiceId > 0 ? $erpInvoiceId : null;
+        $transNumDigits = preg_replace('/\D+/', '', $transNumberRaw);
+        $transNumDb = $transNumDigits !== '' ? $transNumDigits : (string)time();
+
+        $conn->begin_transaction();
+        try {
+            $procTrackerId = Connection::insert(
+                $conn,
+                "INSERT INTO process_tracker
+                    (customer_id, pay_id, erp_invoice_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, auth_code, charged_by, charged_by_name, status, email, notes)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                'iiissssdssssissss',
+                [
+                    $customerId,
+                    $payId,
+                    $erpInvParam,
+                    $chargeDate,
+                    $last4,
+                    $pharmName,
+                    $invNumber,
+                    $amount,
+                    $authorizedBy,
+                    $mop,
+                    $transNumDb,
+                    $authCode,
+                    $actorId,
+                    $actorName,
+                    $status,
+                    $recipientEmail,
+                    $notes,
+                ]
+            );
+
+            $ptLogDesc = strtoupper($actorName) . " processed Manual Authorization ({$mop} •••• {$last4}) for {$pharmName}: $" . number_format($amount, 2)
+                . ($invNumber !== '' ? " | Inv: {$invNumber}" : '')
+                . " | Auth: {$authCode} | Trans #: {$transNumDb} | Status: {$status}";
+            if (Connection::tableExists($conn, 'process_tracker_logs')) {
+                Connection::execute(
+                    $conn,
+                    'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                    'is',
+                    [$procTrackerId, $ptLogDesc]
+                );
+            }
+
+            $transId = null;
+            $isPaidStatus = in_array($status, InvoiceSyncService::PAID_TRIGGER_STATUSES, true);
+            if ($isPaidStatus) {
+                $txStatus = 'SUCCESS';
+                $cardLabel = trim((string)($payment['card_name'] ?: $mop));
+                $txAmtStr = number_format($amount, 2, '.', '');
+                $hasTxExt = Connection::columnExists($conn, 'transaction', 'proc_trackerid');
+                if ($hasTxExt) {
+                    $transId = Connection::insert(
+                        $conn,
+                        'INSERT INTO `transaction`
+                            (customer_id, proc_trackerid, erp_invoice_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'iiissssssssss',
+                        [
+                            $customerId,
+                            $procTrackerId,
+                            $erpInvParam,
+                            $chargeDate,
+                            $invNumber,
+                            $txAmtStr,
+                            $transNumDb,
+                            $txStatus,
+                            $last4,
+                            strtoupper($actorName),
+                            $cardLabel,
+                            $pharmName,
+                            $notes,
+                        ]
+                    );
+                } else {
+                    $transId = Connection::insert(
+                        $conn,
+                        'INSERT INTO `transaction`
+                            (customer_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'issssssssss',
+                        [
+                            $customerId,
+                            $chargeDate,
+                            $invNumber,
+                            $txAmtStr,
+                            $transNumDb,
+                            $txStatus,
+                            $last4,
+                            strtoupper($actorName),
+                            $cardLabel,
+                            $pharmName,
+                            $notes,
+                        ]
+                    );
+                }
+            }
+
+            if ($invNumber !== '' || $erpInvoiceId > 0) {
+                InvoiceSyncService::recalculateInvoiceSettlement(
+                    $conn,
+                    $erpInvParam,
+                    null,
+                    $invNumber,
+                    $customerId,
+                    $mop,
+                    $chargeDate
+                );
+            }
+
+            PaymentVaultGateService::logChargeActivity($conn, [
+                'pay_id'         => $payId,
+                'customer_id'    => $customerId,
+                'proc_trackerid' => $procTrackerId,
+                'trans_id'       => $transId,
+                'erp_invoice_id' => $erpInvParam,
+                'invoice_no'     => $invNumber,
+                'card_last4'     => $last4,
+                'action_type'    => 'MANUAL_CHARGE',
+                'amount'         => $amount,
+                'auth_code'      => $authCode,
+                'trans_number'   => $transNumDb,
+                'status'         => $status,
+                'actor_id'       => $actorId,
+                'actor_name'     => $actorName,
+                'actor_role'     => $actorRole,
+                'details'        => $ptLogDesc,
+            ]);
+
+            AuditLogService::writeActivity($conn, $ptLogDesc, 'Payment');
+
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        // Send Receipt + Invoice Email after commit (so SMTP issues never roll back a recorded charge)
+        $emailSent = false;
+        $emailTo = $recipientEmail;
+        $emailError = '';
+        if ($sendEmail) {
+            if ($recipientEmail === '' || !filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {
+                $emailError = 'No valid registered pharmacy email address provided.';
+                PaymentVaultGateService::logChargeActivity($conn, [
+                    'pay_id'          => $payId,
+                    'customer_id'     => $customerId,
+                    'proc_trackerid'  => $procTrackerId,
+                    'erp_invoice_id'  => $erpInvParam,
+                    'invoice_no'      => $invNumber,
+                    'card_last4'      => $last4,
+                    'action_type'     => 'EMAIL_SKIPPED',
+                    'amount'          => $amount,
+                    'auth_code'       => $authCode,
+                    'trans_number'    => $transNumDb,
+                    'status'          => 'SKIPPED',
+                    'recipient_email' => $recipientEmail,
+                    'details'         => $emailError,
+                ]);
+            } else {
+                try {
+                    $mailRes = self::sendChargeReceiptEmail($conn, $procTrackerId, $recipientEmail, $ccEmails, $emailSubject, $emailMessage);
+                    $emailSent = true;
+                    $emailTo = $mailRes['sent_to'];
+                } catch (\Throwable $mailEx) {
+                    $emailError = $mailEx->getMessage();
+                    error_log('Manual Auth receipt email failed: ' . $emailError);
+                }
+            }
+        }
+
+        return [
+            'proc_trackerid'  => $procTrackerId,
+            'trans_id'        => $transId,
+            'trans_number'    => $transNumDb,
+            'auth_code'       => $authCode,
+            'amount'          => $amount,
+            'status'          => $status,
+            'email_sent'      => $emailSent,
+            'email_to'        => $emailTo,
+            'email_error'     => $emailError,
+            'receipt_pdf_url' => '/api/payments?action=receipt_pdf&proc_trackerid=' . $procTrackerId,
+        ];
+    }
+
+    public static function buildReceiptPdfForProcessTracker(mysqli $conn, int $procTrackerId): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        if ($procTrackerId <= 0) {
+            throw new \InvalidArgumentException('Invalid charge record ID.');
+        }
+
+        return self::buildReceiptPdfFromLoadedRow($conn, $procTrackerId);
+    }
+
+    private static function buildReceiptPdfFromLoadedRow(mysqli $conn, int $procTrackerId): array
+    {
+        $expExpr = PaymentVaultGateService::paymentExpSelectExpr($conn, 'p');
+        $hasExt = Connection::columnExists($conn, 'process_tracker', 'pay_id');
+        $joinPay = $hasExt ? 'LEFT JOIN payment p ON p.pay_id = pt.pay_id' : 'LEFT JOIN payment p ON p.customer_id = pt.customer_id';
+
+        $row = Connection::fetchOne(
+            $conn,
+            "SELECT pt.*,
+                    c.customer_no, c.customer_name AS c_name, c.customer_email, c.billing_address,
+                    p.customer_mop, p.card_name, p.customer_cc_last4, p.cc_billing_address, {$expExpr}
+             FROM process_tracker pt
+             LEFT JOIN customer c ON c.customer_id = pt.customer_id
+             {$joinPay}
+             WHERE pt.proc_trackerid = ?
+             LIMIT 1",
+            'i',
+            [$procTrackerId]
+        );
+        if (!$row) {
+            throw new \RuntimeException('Charge record not found.', 404);
+        }
+
+        $expRaw = trim((string)($row['expiration'] ?? ''));
+        if (preg_match('/^(\d{4})-(\d{2})/', $expRaw, $m)) {
+            $expRaw = $m[2] . '/' . $m[1];
+        }
+
+        $last4 = trim((string)($row['ccdigit'] ?? $row['customer_cc_last4'] ?? ''));
+        $invNo = trim((string)($row['inv_number'] ?? ''));
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+        $binary = PdfGeneratorService::buildManualAuthReceiptPdf([
+            'proc_trackerid'  => $procTrackerId,
+            'date'            => (string)($row['date'] ?? date('Y-m-d')),
+            'status'          => (string)($row['status'] ?? 'PAID'),
+            'customer_name'   => (string)($row['c_name'] ?: $row['pharmacy_name'] ?: 'Customer'),
+            'customer_no'     => (string)($row['customer_no'] ?? ''),
+            'customer_email'  => (string)($row['email'] ?: $row['customer_email'] ?: ''),
+            'billing_address' => (string)($row['cc_billing_address'] ?: $row['billing_address'] ?: ''),
+            'payment_method'  => (string)($row['payment_method'] ?? $row['customer_mop'] ?? 'CREDIT CARD'),
+            'card_name'       => (string)($row['card_name'] ?? ''),
+            'card_last4'      => $last4,
+            'expiration'      => $expRaw,
+            'inv_number'      => $invNo !== '' ? $invNo : 'MANUAL',
+            'auth_code'       => (string)($row['auth_code'] ?? ''),
+            'trans_number'    => (string)($row['trans_number'] ?? ''),
+            'authorized_by'   => (string)($row['authorization_form'] ?? ''),
+            'processed_by'    => (string)($row['charged_by_name'] ?? $row['authorization_form'] ?? 'Accounting'),
+            'amount'          => (float)($row['processed_amount'] ?? 0),
+            'notes'           => (string)($row['notes'] ?? ''),
+            'company'         => $company,
+        ]);
+
+        $safeInv = preg_replace('/[^A-Za-z0-9_-]/', '_', $invNo !== '' ? $invNo : (string)$procTrackerId);
+        return [
+            'binary'   => $binary,
+            'filename' => "CC_Authorization_Receipt_{$safeInv}.pdf",
+            'row'      => $row,
+        ];
+    }
+
+    public static function sendChargeReceiptEmail(
+        mysqli $conn,
+        int $procTrackerId,
+        string $toEmail = '',
+        string $ccEmails = '',
+        string $subject = '',
+        string $message = ''
+    ): array {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        $receipt = self::buildReceiptPdfFromLoadedRow($conn, $procTrackerId);
+        $row = $receipt['row'];
+
+        $cleanTo = normalize_email($toEmail !== '' ? $toEmail : (string)($row['email'] ?: $row['customer_email'] ?: ''));
+        if ($cleanTo === '' || !filter_var($cleanTo, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Please enter a valid registered pharmacy email address.');
+        }
+
+        $emailCfg = function_exists('mdash_email_config')
+            ? mdash_email_config()
+            : ['host' => '', 'port' => 587, 'username' => '', 'password' => ''];
+        if (empty($emailCfg['username']) || empty($emailCfg['password'])) {
+            throw new \RuntimeException('SMTP email credentials are not configured on the server.');
+        }
+        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+            throw new \RuntimeException('PHPMailer library is not available.');
+        }
+
+        $pharmName = (string)($row['c_name'] ?: $row['pharmacy_name'] ?: 'Customer');
+        $invNo     = trim((string)($row['inv_number'] ?? ''));
+        $amtStr    = '$' . number_format((float)($row['processed_amount'] ?? 0), 2);
+        $last4     = trim((string)($row['ccdigit'] ?? $row['customer_cc_last4'] ?? ''));
+        $authCode  = trim((string)($row['auth_code'] ?? ''));
+        $transNo   = trim((string)($row['trans_number'] ?? ''));
+
+        // Resolve attached Invoice PDF (ERP invoice -> legacy uploaded invoice -> summary fallback)
+        $invoiceAttachment = null;
+        $erpInvId = (int)($row['erp_invoice_id'] ?? 0);
+        if ($erpInvId <= 0 && $invNo !== '' && Connection::tableExists($conn, 'erp_invoices')) {
+            $mInv = Connection::fetchOne(
+                $conn,
+                'SELECT erp_invoice_id FROM erp_invoices WHERE customer_id = ? AND UPPER(TRIM(invoice_no)) = ? LIMIT 1',
+                'is',
+                [(int)$row['customer_id'], strtoupper($invNo)]
+            );
+            if ($mInv) {
+                $erpInvId = (int)$mInv['erp_invoice_id'];
+            }
+        }
+        if ($erpInvId > 0) {
+            try {
+                $invoiceAttachment = ErpService::generateDocumentPdf($conn, 'inv', $erpInvId, false);
+            } catch (\Throwable $e) {
+                error_log('Auto-attach ERP invoice PDF skipped: ' . $e->getMessage());
+            }
+        }
+        if ($invoiceAttachment === null && $invNo !== '' && Connection::tableExists($conn, 'invoice')) {
+            $legInv = Connection::fetchOne(
+                $conn,
+                "SELECT invoice_file FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file != '' AND UPPER(TRIM(invoice_no)) = ? ORDER BY invoice_id DESC LIMIT 1",
+                's',
+                [strtoupper($invNo)]
+            );
+            if ($legInv && !empty($legInv['invoice_file'])) {
+                $safeFile = mdash_resolve_storage_file('invoices', (string)$legInv['invoice_file'], ['uploads/invoices', 'uploads', 'invoices']);
+                if ($safeFile !== null && is_file($safeFile)) {
+                    $invoiceAttachment = [
+                        'filename' => basename($safeFile),
+                        'binary'   => (string)file_get_contents($safeFile),
+                    ];
+                }
+            }
+        }
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+
+        if ($invoiceAttachment === null && $invNo !== '') {
+            $fallbackBinary = PdfGeneratorService::buildSimpleDocumentPdf(
+                'INVOICE #' . $invNo,
+                [
+                    'Pharmacy: ' . $pharmName,
+                    'Date: ' . (string)($row['date'] ?? date('Y-m-d')),
+                    'Payment Status: ' . (string)($row['status'] ?? 'PAID'),
+                    'Card Charged: **** ' . ($last4 ?: 'N/A'),
+                ],
+                ['Invoice #', 'Amount Charged', 'Status'],
+                [[$invNo, $amtStr, (string)($row['status'] ?? 'PAID')]],
+                ['Total Paid: ' . $amtStr],
+                $company
+            );
+            $safeInvFile = preg_replace('/[^A-Za-z0-9_-]/', '_', $invNo);
+            $invoiceAttachment = [
+                'filename' => "Invoice_{$safeInvFile}.pdf",
+                'binary'   => $fallbackBinary,
+            ];
+        }
+
+        $cleanSubject = str_replace(
+            ["\r", "\n"],
+            ' ',
+            mb_substr(
+                trim($subject) ?: ("Payment Receipt & Invoice" . ($invNo !== '' ? " #{$invNo}" : '') . " - {$companyName}"),
+                0,
+                200
+            )
+        );
+        $defaultBody = "Hello {$pharmName},\n\n"
+            . "Your credit card ending in " . ($last4 ?: 'XXXX') . " has been charged {$amtStr}"
+            . ($invNo !== '' ? " for Invoice #{$invNo}" : '') . ".\n"
+            . ($authCode !== '' ? "Authorization Code: {$authCode}\n" : '')
+            . ($transNo !== '' ? "Transaction #: {$transNo}\n" : '')
+            . "\nPlease find the attached Credit Card Charge Receipt"
+            . ($invoiceAttachment !== null ? ' and Invoice PDF' : '')
+            . ".\n\nThank you for your business,\n{$companyName}";
+        $bodyText = trim($message) ?: $defaultBody;
+
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = (string)$emailCfg['host'];
+            $mail->SMTPAuth   = true;
+            $mail->Username   = (string)$emailCfg['username'];
+            $mail->Password   = (string)$emailCfg['password'];
+            $mail->SMTPSecure = ((int)($emailCfg['port'] ?? 587) === 465)
+                ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+                : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port       = (int)($emailCfg['port'] ?? 587);
+            $mail->Timeout    = 20;
+            $mail->setFrom((string)$emailCfg['username'], $companyName);
+            $mail->addAddress($cleanTo);
+
+            if ($ccEmails !== '') {
+                foreach (preg_split('/[,;\s]+/', $ccEmails) ?: [] as $cc) {
+                    $cleanCc = trim($cc);
+                    if ($cleanCc !== '' && filter_var($cleanCc, FILTER_VALIDATE_EMAIL)) {
+                        $mail->addCC($cleanCc);
+                    }
+                }
+            }
+
+            $mail->isHTML(true);
+            $mail->Subject = $cleanSubject;
+            $mail->Body    = nl2br(htmlspecialchars($bodyText, ENT_QUOTES, 'UTF-8'));
+            $mail->AltBody = $bodyText;
+            $mail->addStringAttachment((string)$receipt['binary'], (string)$receipt['filename'], 'base64', 'application/pdf');
+            if ($invoiceAttachment !== null && !empty($invoiceAttachment['binary'])) {
+                $mail->addStringAttachment((string)$invoiceAttachment['binary'], (string)$invoiceAttachment['filename'], 'base64', 'application/pdf');
+            }
+            $mail->send();
+        } catch (\Throwable $e) {
+            PaymentVaultGateService::logChargeActivity($conn, [
+                'pay_id'          => !empty($row['pay_id']) ? (int)$row['pay_id'] : null,
+                'customer_id'     => (int)$row['customer_id'],
+                'proc_trackerid'  => $procTrackerId,
+                'erp_invoice_id'  => $erpInvId ?: null,
+                'invoice_no'      => $invNo,
+                'card_last4'      => $last4,
+                'action_type'     => 'EMAIL_FAILED',
+                'amount'          => (float)($row['processed_amount'] ?? 0),
+                'auth_code'       => $authCode,
+                'trans_number'    => $transNo,
+                'status'          => 'FAILED',
+                'recipient_email' => $cleanTo,
+                'details'         => 'Failed sending CC/Invoice email: ' . $e->getMessage(),
+            ]);
+            throw new \RuntimeException('Failed to send email: ' . $e->getMessage());
+        }
+
+        if (Connection::columnExists($conn, 'process_tracker', 'receipt_emailed_to')) {
+            Connection::execute(
+                $conn,
+                'UPDATE process_tracker SET receipt_emailed_to = ?, receipt_emailed_at = NOW() WHERE proc_trackerid = ?',
+                'si',
+                [$cleanTo, $procTrackerId]
+            );
+        }
+
+        $attachedNames = [$receipt['filename']];
+        if ($invoiceAttachment !== null) {
+            $attachedNames[] = $invoiceAttachment['filename'];
+        }
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        $logDetail = "{$actor} emailed " . implode(' + ', $attachedNames) . " to {$cleanTo}.";
+
+        if (Connection::tableExists($conn, 'process_tracker_logs')) {
+            Connection::execute(
+                $conn,
+                'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                'is',
+                [$procTrackerId, $logDetail]
+            );
+        }
+        PaymentVaultGateService::logChargeActivity($conn, [
+            'pay_id'          => !empty($row['pay_id']) ? (int)$row['pay_id'] : null,
+            'customer_id'     => (int)$row['customer_id'],
+            'proc_trackerid'  => $procTrackerId,
+            'erp_invoice_id'  => $erpInvId ?: null,
+            'invoice_no'      => $invNo,
+            'card_last4'      => $last4,
+            'action_type'     => 'RECEIPT_EMAILED',
+            'amount'          => (float)($row['processed_amount'] ?? 0),
+            'auth_code'       => $authCode,
+            'trans_number'    => $transNo,
+            'status'          => 'SENT',
+            'recipient_email' => $cleanTo,
+            'details'         => $logDetail,
+        ]);
+        AuditLogService::writeActivity($conn, $logDetail, 'Payment');
+
+        return [
+            'sent_to'     => $cleanTo,
+            'attachments' => $attachedNames,
+        ];
+    }
+
+}
