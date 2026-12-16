@@ -27,6 +27,7 @@ $email    = strtolower(trim((string)($_POST['email'] ?? '')));
 $emp_type = strtoupper(trim((string)($_POST['emp_type'] ?? '')));
 $password = (string)($_POST['password'] ?? '');
 $paymentSecurityCode = trim((string)($_POST['payment_security_code'] ?? ''));
+$canManageAging = ($emp_type === 'ACCOUNTING' && (string)($_POST['can_manage_aging_periods'] ?? '') === '1') ? 1 : 0;
 
 $allowedRoles = \Mdash\Access\RoleGuard::ALL_ROLES;
 
@@ -112,13 +113,31 @@ $payCodeHash = ($paymentSecurityCode !== '' && in_array($emp_type, ['ADMIN', 'AC
     ? password_hash($paymentSecurityCode, PASSWORD_DEFAULT)
     : null;
 
-if ($payCodeHash !== null && \Mdash\Database\Connection::columnExists($conn, 'user', 'payment_security_code')) {
-    $stmt = $conn->prepare("INSERT INTO user (emp_name, emp_user, email, emp_pass, emp_type, photo, payment_security_code, payment_security_code_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())");
-    $stmt->bind_param('sssssss', $emp_name, $emp_user, $email, $hashed_password, $emp_type, $photo_filename, $payCodeHash);
-} else {
-    $stmt = $conn->prepare("INSERT INTO user (emp_name, emp_user, email, emp_pass, emp_type, photo) VALUES (?, ?, ?, ?, ?, ?)");
-    $stmt->bind_param('ssssss', $emp_name, $emp_user, $email, $hashed_password, $emp_type, $photo_filename);
+$hasPayCodeCol = \Mdash\Database\Connection::columnExists($conn, 'user', 'payment_security_code');
+$hasAgingPermCol = \Mdash\Database\Connection::columnExists($conn, 'user', 'can_manage_aging_periods');
+
+$insCols = ['emp_name', 'emp_user', 'email', 'emp_pass', 'emp_type', 'photo'];
+$insPlaceholders = ['?', '?', '?', '?', '?', '?'];
+$insTypes = 'ssssss';
+$insParams = [$emp_name, $emp_user, $email, $hashed_password, $emp_type, $photo_filename];
+
+if ($payCodeHash !== null && $hasPayCodeCol) {
+    $insCols[] = 'payment_security_code';
+    $insPlaceholders[] = '?';
+    $insTypes .= 's';
+    $insParams[] = $payCodeHash;
+    $insCols[] = 'payment_security_code_updated_at';
+    $insPlaceholders[] = 'NOW()';
 }
+if ($hasAgingPermCol) {
+    $insCols[] = 'can_manage_aging_periods';
+    $insPlaceholders[] = '?';
+    $insTypes .= 'i';
+    $insParams[] = $canManageAging;
+}
+
+$stmt = $conn->prepare('INSERT INTO user (' . implode(', ', $insCols) . ') VALUES (' . implode(', ', $insPlaceholders) . ')');
+$stmt->bind_param($insTypes, ...$insParams);
 
 if ($stmt->execute()) {
     $full_name = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');

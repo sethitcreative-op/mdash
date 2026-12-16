@@ -11,6 +11,8 @@ export interface CompanySettings {
   phone: string;
   fax: string;
   email: string;
+  support_email: string;
+  admin_email?: string;
   website: string;
   ein: string;
   sales_tax_number: string;
@@ -36,6 +38,8 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   phone: '(888) 803-6975',
   fax: '(917) 512-6124',
   email: '',
+  support_email: '',
+  admin_email: '',
   website: 'www.mgpwholesale.com',
   ein: '81-2087521',
   sales_tax_number: '',

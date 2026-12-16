@@ -86,7 +86,13 @@ switch ($action) {
         $_SESSION['login_verified']     = false;
 
         $emailConfig = mdash_email_config();
-        $to = $emailConfig['admin_email'] !== '' ? $emailConfig['admin_email'] : 'td.itcreative@impactproph.com';
+        $to = \Mdash\Services\CompanySettingsService::getAdminSecurityEmail($conn);
+
+        if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Admin / OTP email is not configured. Please set it in Company Settings or server config.']);
+            exit;
+        }
 
         if (!class_exists(PHPMailer::class)) {
             http_response_code(500);

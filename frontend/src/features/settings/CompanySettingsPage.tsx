@@ -53,6 +53,8 @@ type FormFields = {
   phone: string;
   fax: string;
   email: string;
+  support_email: string;
+  admin_email: string;
   website: string;
   ein: string;
   sales_tax_number: string;
@@ -73,6 +75,8 @@ function toFormFields(s: CompanySettings): FormFields {
     phone: s.phone || '',
     fax: s.fax || '',
     email: s.email || '',
+    support_email: s.support_email || '',
+    admin_email: s.admin_email || '',
     website: s.website || '',
     ein: s.ein || '',
     sales_tax_number: s.sales_tax_number || '',
@@ -217,6 +221,8 @@ export const CompanySettingsPage: React.FC = () => {
       fd.append('phone', form.phone.trim());
       fd.append('fax', form.fax.trim());
       fd.append('email', form.email.trim());
+      fd.append('support_email', form.support_email.trim());
+      fd.append('admin_email', form.admin_email.trim());
       fd.append('website', form.website.trim());
       fd.append('ein', form.ein.trim());
       fd.append('sales_tax_number', form.sales_tax_number.trim());
@@ -628,7 +634,7 @@ export const CompanySettingsPage: React.FC = () => {
 
               <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-5">
                 <label htmlFor="cs-email" className={rowLabelClass}>
-                  Email
+                  Company Email
                 </label>
                 <div className="flex-1 min-w-0">
                   <input
@@ -640,6 +646,49 @@ export const CompanySettingsPage: React.FC = () => {
                     placeholder="contact@company.com"
                     className={inputUnderlineClass}
                   />
+                  <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                    Displayed on invoices, quotes, and customer-facing PDF documents.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-5">
+                <label htmlFor="cs-support-email" className={rowLabelClass}>
+                  IT / Support Email
+                </label>
+                <div className="flex-1 min-w-0">
+                  <input
+                    id="cs-support-email"
+                    type="email"
+                    maxLength={160}
+                    value={form.support_email}
+                    onChange={(e) => updateField('support_email', e.target.value)}
+                    placeholder="support@company.com"
+                    className={inputUnderlineClass}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                    Shown on blocked-account alerts and login password help.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-5">
+                <label htmlFor="cs-admin-email" className={rowLabelClass}>
+                  Admin / OTP Email
+                </label>
+                <div className="flex-1 min-w-0">
+                  <input
+                    id="cs-admin-email"
+                    type="email"
+                    maxLength={160}
+                    value={form.admin_email}
+                    onChange={(e) => updateField('admin_email', e.target.value)}
+                    placeholder="admin-security@company.com"
+                    className={inputUnderlineClass}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                    Receives login OTP codes and bulk payment-vault reset OTPs (falls back to server config if left blank).
+                  </p>
                 </div>
               </div>
 

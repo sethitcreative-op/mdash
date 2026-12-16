@@ -74,6 +74,7 @@ class AdminOpsService
         PaymentService::ensurePaymentModuleSchema($conn);
         $hasBlocked = Connection::columnExists($conn, 'user', 'is_blocked');
         $hasPayCode = Connection::columnExists($conn, 'user', 'payment_security_code');
+        $hasAgingPerm = Connection::columnExists($conn, 'user', 'can_manage_aging_periods');
         $cols = ['emp_id', 'emp_name', 'emp_user', 'email', 'emp_type', 'photo'];
         if ($hasBlocked) {
             $cols[] = 'is_blocked';
@@ -81,6 +82,9 @@ class AdminOpsService
         $cols[] = $hasPayCode
             ? "(CASE WHEN payment_security_code IS NOT NULL AND payment_security_code != '' THEN 1 ELSE 0 END) AS has_payment_code"
             : '0 AS has_payment_code';
+        $cols[] = $hasAgingPerm
+            ? 'COALESCE(can_manage_aging_periods, 0) AS can_manage_aging_periods'
+            : '0 AS can_manage_aging_periods';
         $colSql = implode(', ', $cols);
         $rows = Connection::fetchAll($conn, "SELECT {$colSql} FROM user ORDER BY emp_id ASC");
         foreach ($rows as &$r) {

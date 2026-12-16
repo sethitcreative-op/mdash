@@ -146,7 +146,7 @@ export interface ImportPreviewRow {
   status: string;
   ccnum: string;
   expiration: string;
-  security_code: string;
+  security_code?: string;
   card_name: string;
   cc_billing_address: string;
   acc_num: string;

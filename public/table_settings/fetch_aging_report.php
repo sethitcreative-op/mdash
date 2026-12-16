@@ -17,21 +17,11 @@ require_once MDASH_BACKEND_ROOT . '/services/AgingReportService.php';
 agingSyncMysqlTimezone($conn);
 
 $userRole = strtoupper((string)($_SESSION['user_type'] ?? ''));
-$sessionFullName = (string)($_SESSION['full_name'] ?? '');
+$sessionUserId = (int)($_SESSION['user_id'] ?? 0);
 $sessionUsername = (string)($_SESSION['username'] ?? '');
 $canEditAccounting = in_array($userRole, ['ADMIN', 'ACCOUNTING'], true);
-if (function_exists('agingCanUserReopenMonth')) {
-    $canReopenMonth = agingCanUserReopenMonth($userRole, $sessionFullName, $sessionUsername);
-} else {
-    $normFull = preg_replace('/\s+/', ' ', strtoupper(trim($sessionFullName)));
-    $normUser = preg_replace('/\s+/', ' ', strtoupper(trim($sessionUsername)));
-    $allowedLeads = ['ALY JAVIER', 'ANGEL RUIZ'];
-    $canReopenMonth = ($userRole === 'ADMIN')
-        || ($userRole === 'ACCOUNTING' && (in_array($normFull, $allowedLeads, true) || in_array($normUser, $allowedLeads, true)));
-}
-$canCloseMonth = function_exists('agingCanUserCloseMonth')
-    ? agingCanUserCloseMonth($userRole, $sessionFullName, $sessionUsername)
-    : $canReopenMonth;
+$canReopenMonth = agingCanUserReopenMonth($conn, $userRole, $sessionUserId);
+$canCloseMonth = agingCanUserCloseMonth($conn, $userRole, $sessionUserId);
 
 $actor = [
     'id'       => (int)($_SESSION['user_id'] ?? 0),

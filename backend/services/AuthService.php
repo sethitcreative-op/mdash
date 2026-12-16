@@ -49,7 +49,7 @@ class AuthService
         date_default_timezone_set('Asia/Manila');
 
         $emailCfg = mdash_email_config();
-        $adminEmail = $emailCfg['admin_email'];
+        $adminEmail = CompanySettingsService::getAdminSecurityEmail($conn);
         $smtpUser   = $emailCfg['username'];
         $smtpPass   = $emailCfg['password'];
         $smtpHost   = $emailCfg['host'];
@@ -111,7 +111,7 @@ class AuthService
                     AuditLogService::writeActivity($conn, "{$email} blocked login attempt from {$clientIp}.", 'Login', $firstRow['emp_user'] ?? null);
                     return [
                         'status'  => 'error',
-                        'message' => 'Account blocked. Please contact td.itcreative@impactproph.com to unblock.',
+                        'message' => self::blockedAccountMessage($conn),
                     ];
                 }
 
@@ -146,6 +146,13 @@ class AuthService
 
                     $needNewOtp = ($existingOtp === '' || !$existingExpiry || $now >= $existingExpiry);
                     if ($needNewOtp) {
+                        if ($adminEmail === '' || !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+                            error_log("OTP email skipped for {$email} (admin/OTP recipient email is not configured).");
+                            return [
+                                'status'  => 'error',
+                                'message' => 'Administrator OTP email is not configured. Please ask an Admin to set it in Company Settings or server config.',
+                            ];
+                        }
                         if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class) || $smtpUser === '' || $smtpPass === '') {
                             error_log("OTP email skipped for {$email} (PHPMailer or SMTP config missing).");
                             return [
@@ -233,7 +240,7 @@ class AuthService
                     }
                     mdash_rate_limit_set_lock($conn, 'login_email', $email, 900);
                     AuditLogService::writeActivity($conn, "{$email} failed to login: Incorrect password (Attempt {$attempts}) from {$clientIp}. Account blocked.", 'Login', $row['emp_user'] ?? null);
-                    return ['status' => 'error', 'message' => 'Account blocked. Please contact td.itcreative@impactproph.com to unblock.'];
+                    return ['status' => 'error', 'message' => self::blockedAccountMessage($conn)];
                 }
 
                 AuditLogService::writeActivity($conn, "{$email} failed to login: Incorrect password from {$clientIp}.", 'Login', $row['emp_user'] ?? null);
@@ -287,7 +294,7 @@ class AuthService
                 return ['status' => 'error', 'message' => 'Could not verify user.'];
             }
             if (isset($user['is_blocked']) && (int)$user['is_blocked'] === 1) {
-                return ['status' => 'error', 'message' => 'Account blocked. Please contact td.itcreative@impactproph.com to unblock.'];
+                return ['status' => 'error', 'message' => self::blockedAccountMessage($conn)];
             }
 
             $now = new DateTime('now', new DateTimeZone('Asia/Manila'));
@@ -468,6 +475,15 @@ class AuthService
             'matched'       => hash_equals($storedHash, $password),
             'needs_upgrade' => true,
         ];
+    }
+
+    private static function blockedAccountMessage(mysqli $conn): string
+    {
+        $supportEmail = CompanySettingsService::getSupportEmail($conn);
+        if ($supportEmail !== '') {
+            return "Account blocked. Please contact {$supportEmail} to unblock.";
+        }
+        return 'Account blocked. Please contact your system administrator to unblock.';
     }
 
     private static function verifyUserPasswordAndUpgrade(mysqli $conn, int $empId, string $password, string $storedHash): bool

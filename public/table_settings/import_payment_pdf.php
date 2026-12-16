@@ -284,7 +284,10 @@ try {
     $data['bank_billing_address'] = normalize_upper($data['bank_billing_address']);
     $data['mop'] = normalize_upper($data['mop']);
 
+    // PCI-DSS: Strip any extracted CVV before returning preview data
+    $data['cvv'] = '';
     foreach ($data['credit_cards'] as &$cc) {
+        $cc['cvv'] = '';
         $cc['exp_date'] = $formatMonth($cc['exp_date']);
         $cc['cc_date'] = $formatDate($cc['cc_date']);
         $cc['card_name'] = normalize_upper($cc['card_name'] ?? '');

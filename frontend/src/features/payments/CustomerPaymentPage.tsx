@@ -78,7 +78,6 @@ function CustomerPaymentPageInner({
   const [formTerms, setFormTerms] = useState('NET 30');
   const [formStatus, setFormStatus] = useState('AVAILABLE');
   const [formCardNum, setFormCardNum] = useState('');
-  const [formCvv, setFormCvv] = useState('');
   const [formExp, setFormExp] = useState('');
   const [formCardName, setFormCardName] = useState('');
   const [formBankName, setFormBankName] = useState('');
@@ -173,7 +172,6 @@ function CustomerPaymentPageInner({
     setFormTerms(profile?.customer.payment_terms_label || 'NET 30');
     setFormStatus('AVAILABLE');
     setFormCardNum('');
-    setFormCvv('');
     setFormExp('');
     setFormCardName(profile?.customer.customer_name || '');
     setFormBankName('');
@@ -189,7 +187,6 @@ function CustomerPaymentPageInner({
     setFormTerms(p.payment_terms || 'NET 30');
     setFormStatus(p.customer_status || 'AVAILABLE');
     setFormCardNum('');
-    setFormCvv('');
     setFormExp(p.exp_ym || '');
     setFormCardName(p.card_name || '');
     setFormBankName(p.bank_name || '');
@@ -213,7 +210,6 @@ function CustomerPaymentPageInner({
           status: formStatus,
           ccnum: formCardNum.trim(),
           expiration: isAch ? '' : formExp.trim(),
-          security_code: isAch ? '' : formCvv.trim(),
           card_name: isAch ? '' : formCardName.trim(),
           cc_billing_address: isAch ? '' : formBillAddr.trim(),
           bank_name: isAch ? formBankName.trim() : '',
@@ -233,7 +229,6 @@ function CustomerPaymentPageInner({
         if (!isAch) {
           fields['ccnum[]'] = formCardNum.trim();
           fields['expiration[]'] = formExp.trim();
-          fields['security_code[]'] = formCvv.trim();
           fields['card_name[]'] = formCardName.trim();
           fields['cc_billing_address[]'] = formBillAddr.trim();
         } else {
@@ -904,17 +899,8 @@ function CustomerPaymentPageInner({
                   className="cust-input w-full"
                 />
               </div>
-              <div>
-                <label className="cust-label">{editingPay ? 'New CVV (optional)' : 'CVV / CVC *'}</label>
-                <input
-                  type="password"
-                  value={formCvv}
-                  onChange={(e) => setFormCvv(e.target.value)}
-                  required={!editingPay}
-                  maxLength={4}
-                  placeholder="•••"
-                  className="cust-input w-full"
-                />
+              <div className="md:col-span-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                For PCI security, CVV/CVC is never stored in the Payment Vault.
               </div>
             </div>
           ) : (
@@ -1018,13 +1004,16 @@ function CustomerPaymentPageInner({
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">
-                  {revealPay?.customer_mop === 'ACH' ? 'Routing' : 'Exp / CVV'}
+                  {revealPay?.customer_mop === 'ACH' ? 'Routing' : 'Expiration'}
                 </div>
                 <div className="font-mono font-bold text-slate-900 dark:text-white">
                   {revealPay?.customer_mop === 'ACH'
                     ? revealPay?.routing_number || '—'
-                    : `${revealPay?.expiration || revealPay?.exp_ym || '—'} / ${revealedData.cvv || revealedData.security_code || '—'}`}
+                    : revealPay?.expiration || revealPay?.exp_ym || '—'}
                 </div>
+              </div>
+              <div className="col-span-2 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded px-2.5 py-1.5">
+                CVV/CVC is not stored in the vault per PCI compliance.
               </div>
               <div className="col-span-2">
                 <div className="text-[11px] text-slate-500">Name</div>

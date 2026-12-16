@@ -55,7 +55,12 @@ export const CompanySettingsProvider: React.FC<{ children: React.ReactNode }> = 
       if (res?.success && res.data) {
         let merged: CompanySettings = DEFAULT_COMPANY_SETTINGS;
         setSettings((prev) => {
-          merged = { ...DEFAULT_COMPANY_SETTINGS, ...prev, ...res.data };
+          merged = {
+            ...DEFAULT_COMPANY_SETTINGS,
+            ...prev,
+            ...res.data,
+            admin_email: res.data.admin_email ?? '',
+          };
           writeCachedSettings(merged);
           return merged;
         });

@@ -233,7 +233,7 @@ try {
                 break;
         }
 
-        $security_code_display = !empty($row['security_code_encrypted']) ? '•••' : '';
+        $security_code_display = 'Not stored';
 
         if ($canModifyPayment) {
             $actions = '

@@ -33,6 +33,9 @@ class PaymentService
         if (!Connection::columnExists($conn, 'user', 'payment_security_code')) {
             $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `payment_security_code` VARCHAR(255) NULL, ADD COLUMN IF NOT EXISTS `payment_security_code_updated_at` DATETIME NULL";
         }
+        if (!Connection::columnExists($conn, 'user', 'can_manage_aging_periods')) {
+            $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `can_manage_aging_periods` TINYINT(1) NOT NULL DEFAULT 0";
+        }
         if (
             Connection::tableExists($conn, 'process_tracker') &&
             (!Connection::columnExists($conn, 'process_tracker', 'pay_id') || !Connection::columnExists($conn, 'process_tracker', 'auth_code'))
@@ -80,6 +83,21 @@ class PaymentService
             } catch (\Throwable $e) {
                 error_log('PaymentService schema sync skipped: ' . $e->getMessage());
             }
+        }
+
+        // Scrub any legacy stored CVV / security codes at rest (PCI-DSS compliance)
+        try {
+            if (Connection::tableExists($conn, 'payment') && Connection::columnExists($conn, 'payment', 'security_code')) {
+                $hasLegacyCvv = Connection::fetchOne(
+                    $conn,
+                    'SELECT 1 AS found FROM payment WHERE security_code IS NOT NULL OR security_code_encrypted <> 0 LIMIT 1'
+                );
+                if ($hasLegacyCvv) {
+                    @$conn->query('UPDATE payment SET security_code = NULL, security_code_encrypted = 0 WHERE security_code IS NOT NULL OR security_code_encrypted <> 0');
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('PaymentService legacy CVV scrub skipped: ' . $e->getMessage());
         }
     }
 
@@ -543,7 +561,11 @@ class PaymentService
         }
 
         $storedHash = (string)($row['cc_password'] ?? '');
-        if ($storedHash === '' || !password_verify($password, $storedHash)) {
+        if ($storedHash === '') {
+            AuditLogService::logSensitiveAccess($conn, 'REVEAL_FAILED', 'payment', $payId, (int)$row['customer_id'], 'FAILED', 'Vault password not configured');
+            return ['success' => false, 'code' => 400, 'message' => 'No vault password is configured for this payment method.'];
+        }
+        if (!password_verify($password, $storedHash)) {
             $attempts = mdash_rate_limit_hit($conn, 'vault_reveal', (string)$userId, 0, 900);
             if ($attempts >= 5) {
                 mdash_rate_limit_set_lock($conn, 'vault_reveal', (string)$userId, 900);
@@ -557,21 +579,13 @@ class PaymentService
                 'status'      => 'FAILED',
                 'details'     => 'Incorrect vault password during credential reveal.',
             ]);
-            return ['success' => false, 'code' => 200, 'message' => 'Incorrect verification password.'];
+            return ['success' => false, 'code' => 403, 'message' => 'Incorrect verification password.'];
         }
 
         mdash_rate_limit_reset($conn, 'vault_reveal', (string)$userId);
 
         $mop = strtoupper((string)($row['customer_mop'] ?? ''));
         $cardOrAcc = self::decryptPaymentAccount($row);
-        $cvv = '';
-        if ($mop === 'CREDIT CARD') {
-            $secFlag = array_key_exists('security_code_encrypted', $row) && $row['security_code_encrypted'] !== null
-                ? (int)$row['security_code_encrypted']
-                : null;
-            $rawCvv = self::pickNonEmptyField($row, ['security_code_enc', 'security_code']);
-            $cvv = self::safeDecryptField($rawCvv, $secFlag);
-        }
 
         try {
             AuditLogService::logSensitiveAccess($conn, 'REVEAL_SUCCESS', 'payment', $payId, (int)$row['customer_id'], 'SUCCESS', "Revealed {$mop} details");
@@ -594,8 +608,9 @@ class PaymentService
             'status'         => 'success',
             'card_number'    => $cardOrAcc,
             'account_number' => $cardOrAcc,
-            'security_code'  => $cvv,
-            'cvv'            => $cvv,
+            'security_code'  => '',
+            'cvv'            => '',
+            'cvv_stored'     => false,
         ];
     }
 
@@ -1730,7 +1745,6 @@ class PaymentService
         // 1. Labeled single CC form fields
         $ccNum = '';
         $expRaw = '';
-        $cvv = '';
         $cardName = '';
         $ccBillAddr = '';
         if (preg_match('/(?:Card Number|CC Number|Number)\s*[:\.\-\s]*([0-9\s\-]{12,23})/i', $text, $m)) {
@@ -1738,9 +1752,6 @@ class PaymentService
         }
         if (preg_match('/(?:Exp(?:\.|iration)?\s*Date)\s*[:\.\-\s]*([0-9]{2}\/[0-9]{2,4})/i', $text, $m)) {
             $expRaw = trim($m[1]);
-        }
-        if (preg_match('/(?:CVV|Security Code)\s*[:\.\-\s]*([0-9]{3,4})/i', $text, $m)) {
-            $cvv = trim($m[1]);
         }
         if (preg_match('/(?:Name as it appears on the Card|Name on Card|Cardholder Name)\s*[:\.\-\s]*([^\n\r]+)/i', $text, $m)) {
             $cardName = normalize_upper($m[1]);
@@ -1758,7 +1769,7 @@ class PaymentService
                 'status'             => 'AVAILABLE',
                 'ccnum'              => $ccNum,
                 'expiration'         => $expRaw,
-                'security_code'      => $cvv,
+                'security_code'      => '',
                 'card_name'          => $cardName,
                 'cc_billing_address' => $ccBillAddr,
             ];
@@ -1826,7 +1837,7 @@ class PaymentService
                         'status'             => 'AVAILABLE',
                         'ccnum'              => $num,
                         'expiration'         => $expMatches[1][$i][0],
-                        'security_code'      => $cvvMatchVal,
+                        'security_code'      => '',
                         'card_name'          => normalize_upper($parts[0] ?? ''),
                         'cc_billing_address' => normalize_upper($parts[1] ?? ''),
                     ];
@@ -2081,11 +2092,14 @@ class PaymentService
             }
 
             $expNorm = self::normalizeExpYm((string)($r['expiration'] ?? ''));
-            $cvv = preg_replace('/\D+/', '', (string)($r['security_code'] ?? ''));
+            $rawCvvIgnored = preg_replace('/\D+/', '', (string)($r['security_code'] ?? ''));
             $terms = normalize_upper((string)($r['payment_terms'] ?? 'NET 30')) ?: 'NET 30';
             $status = normalize_upper((string)($r['status'] ?? 'AVAILABLE')) ?: 'AVAILABLE';
 
             $warnings = [];
+            if ($rawCvvIgnored !== '') {
+                $warnings[] = 'CVV/CVC is ignored (not stored per PCI compliance)';
+            }
             if (!$matched) {
                 $warnings[] = 'Customer not auto-matched — select manually';
             }
@@ -2115,7 +2129,7 @@ class PaymentService
                 'status'               => $status,
                 'ccnum'                => $ccDigits,
                 'expiration'           => $expNorm,
-                'security_code'        => $cvv,
+                'security_code'        => '',
                 'card_name'            => normalize_upper((string)($r['card_name'] ?? '')),
                 'cc_billing_address'   => normalize_upper((string)($r['cc_billing_address'] ?? '')),
                 'acc_num'              => $accDigits,
@@ -2233,14 +2247,14 @@ class PaymentService
 
                 $expYm = self::normalizeExpYm((string)($rec['expiration'] ?? ''));
                 $expDate = $expYm !== '' ? ($expYm . '-01') : null;
-                $cvvPlain = preg_replace('/\D+/', '', (string)($rec['security_code'] ?? ''));
 
                 $ccEnc = $acctPlain !== '' ? encrypt_sensitive_value($acctPlain) : null;
                 $last4 = $acctPlain !== '' ? substr($acctPlain, -4) : null;
                 $ccFlag = $acctPlain !== '' ? 1 : 0;
 
-                $cvvEnc = $cvvPlain !== '' ? encrypt_sensitive_value($cvvPlain) : null;
-                $cvvFlag = $cvvPlain !== '' ? 1 : 0;
+                // PCI-DSS: Never store CVV / security codes at rest
+                $cvvEnc = null;
+                $cvvFlag = 0;
 
                 $cardName = normalize_upper((string)($rec['card_name'] ?? ''));
                 $ccBillAddr = normalize_upper((string)($rec['cc_billing_address'] ?? ''));
@@ -2310,17 +2324,17 @@ class PaymentService
         $fp = fopen('php://temp', 'r+');
         fputcsv($fp, [
             'customer_no', 'customer_name', 'modeofpayment', 'payment_terms', 'status',
-            'card_name', 'ccnum', 'expiration', 'security_code', 'cc_billing_address',
+            'card_name', 'ccnum', 'expiration', 'cc_billing_address',
             'bank_name', 'name_on_bank', 'acc_num', 'routing_number', 'bank_billing_address',
         ]);
         fputcsv($fp, [
             'CUS-0001', 'SAMPLE PHARMACY', 'CREDIT CARD', 'NET 30', 'AVAILABLE',
-            'JOHN DOE', '4111111111111111', '2028-12', '123', '123 MAIN ST, NEW YORK, NY 10001',
+            'JOHN DOE', '4111111111111111', '2028-12', '123 MAIN ST, NEW YORK, NY 10001',
             '', '', '', '', '',
         ]);
         fputcsv($fp, [
             'CUS-0001', 'SAMPLE PHARMACY', 'ACH', 'NET 30', 'AVAILABLE',
-            '', '', '', '', '',
+            '', '', '', '',
             'CHASE BANK', 'SAMPLE PHARMACY LLC', '9876543210', '021000021', '456 BANK AVE, NEW YORK, NY 10001',
         ]);
         rewind($fp);
@@ -2360,17 +2374,11 @@ class PaymentService
 
         $ccNum = '';
         $accNum = '';
-        $cvv = '';
         $mop = strtoupper((string)($row['customer_mop'] ?? 'CREDIT CARD'));
         if ($includeFull) {
             $decrypted = self::decryptPaymentAccount($row);
             if ($mop === 'CREDIT CARD') {
                 $ccNum = $decrypted;
-                $secFlag = array_key_exists('security_code_encrypted', $row) && $row['security_code_encrypted'] !== null
-                    ? (int)$row['security_code_encrypted']
-                    : null;
-                $rawCvv = self::pickNonEmptyField($row, ['security_code_enc', 'security_code']);
-                $cvv = self::safeDecryptField($rawCvv, $secFlag);
             } else {
                 $accNum = $decrypted;
             }
@@ -2392,7 +2400,7 @@ class PaymentService
             'cc_num'               => $ccNum,
             'last4'                => (string)($row['customer_cc_last4'] ?? ''),
             'expiration'           => $expDisp,
-            'cvv'                  => $cvv !== '' ? $cvv : (!empty($row['security_code_encrypted']) ? '***' : ''),
+            'cvv'                  => $mop === 'CREDIT CARD' ? 'Not retained (PCI)' : '',
             'cc_billing_address'   => (string)($row['cc_billing_address'] ?? ''),
             'name_on_bank'         => (string)($row['name_on_bank'] ?? ''),
             'bank_name'            => (string)($row['bank_name'] ?? ''),

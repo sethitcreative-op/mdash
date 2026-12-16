@@ -394,7 +394,19 @@ export const LoginPage: React.FC = () => {
       >
         <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
           For security compliance, account password resets are managed by your {siteTitle} System Administrator.
-          Please contact your Admin to reset your password under <strong>Manage Users</strong>.
+          Please contact your Admin to reset your password under <strong>Manage Users</strong>
+          {settings.support_email?.trim() ? (
+            <>
+              {' '}or email{' '}
+              <a
+                href={`mailto:${settings.support_email.trim()}`}
+                className="font-semibold text-brand-600 dark:text-brand-400 underline"
+              >
+                {settings.support_email.trim()}
+              </a>
+            </>
+          ) : null}
+          .
         </p>
       </Modal>
     </div>

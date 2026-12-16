@@ -32,7 +32,8 @@ class CompanySettingsController extends BaseController
 
                 $session = AuthGuard::checkSessionStatus();
                 $isAuthed = !empty($session['authenticated']);
-                $data = CompanySettingsService::getSettings($conn, !$isAuthed);
+                $includeAdmin = $isAuthed && RoleGuard::hasRole(['ADMIN']);
+                $data = CompanySettingsService::getSettings($conn, !$isAuthed, $includeAdmin);
                 self::jsonSuccess($data);
             }
 

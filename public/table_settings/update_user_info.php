@@ -30,6 +30,8 @@ $password     = (string)($_POST['password'] ?? '');
 $unblock_user = (string)($_POST['unblock_user'] ?? '');
 $paymentSecurityCode = trim((string)($_POST['payment_security_code'] ?? ''));
 $clearPaymentCode = (string)($_POST['clear_payment_security_code'] ?? '') === '1';
+$hasAgingPermInput = array_key_exists('can_manage_aging_periods', $_POST);
+$canManageAging = ($emp_type === 'ACCOUNTING' && (string)($_POST['can_manage_aging_periods'] ?? '') === '1') ? 1 : 0;
 
 $allowedRoles = \Mdash\Access\RoleGuard::ALL_ROLES;
 
@@ -139,7 +141,17 @@ try {
 
     if ($unblock_user === '1') {
         $updates[] = 'is_blocked = ?';
-        $types .= 'i';
+        if (\Mdash\Database\Connection::columnExists($conn, 'user', 'can_manage_aging_periods')) {
+        if ($emp_type !== 'ACCOUNTING') {
+            $updates[] = 'can_manage_aging_periods = 0';
+        } elseif ($hasAgingPermInput) {
+            $updates[] = 'can_manage_aging_periods = ?';
+            $types .= 'i';
+            $params[] = $canManageAging;
+        }
+    }
+
+    $types .= 'i';
         $params[] = 0;
     }
 
@@ -152,6 +164,16 @@ try {
             $types .= 's';
             $params[] = password_hash($paymentSecurityCode, PASSWORD_DEFAULT);
             $updates[] = 'payment_security_code_updated_at = NOW()';
+        }
+    }
+
+    if (\Mdash\Database\Connection::columnExists($conn, 'user', 'can_manage_aging_periods')) {
+        if ($emp_type !== 'ACCOUNTING') {
+            $updates[] = 'can_manage_aging_periods = 0';
+        } elseif ($hasAgingPermInput) {
+            $updates[] = 'can_manage_aging_periods = ?';
+            $types .= 'i';
+            $params[] = $canManageAging;
         }
     }
 
@@ -190,6 +212,9 @@ try {
         $changes[] = 'payment security code updated';
     } elseif ($clearPaymentCode) {
         $changes[] = 'payment security code cleared';
+    }
+    if ($hasAgingPermInput && $emp_type === 'ACCOUNTING') {
+        $changes[] = $canManageAging === 1 ? 'aging period close/reopen enabled' : 'aging period close/reopen disabled';
     }
     $suffix = !empty($changes) ? ' [' . implode(', ', $changes) . ']' : '';
     $logDesc = "{$actorName} updated user #{$emp_id} ({$emp_user}, role: {$emp_type}){$suffix}";

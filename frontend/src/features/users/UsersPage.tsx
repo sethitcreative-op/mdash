@@ -112,6 +112,7 @@ export const UsersPage: React.FC = () => {
   const [showPaySecCode, setShowPaySecCode] = useState(false);
   const [clearPaySecCode, setClearPaySecCode] = useState(false);
   const [editingHasPayCode, setEditingHasPayCode] = useState(false);
+  const [canManageAgingPeriods, setCanManageAgingPeriods] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [resetTarget, setResetTarget] = useState<any | null>(null);
@@ -173,6 +174,7 @@ export const UsersPage: React.FC = () => {
     setShowPaySecCode(false);
     setClearPaySecCode(false);
     setEditingHasPayCode(Boolean(Number(u?.has_payment_code || 0)));
+    setCanManageAgingPeriods(Boolean(Number(u?.can_manage_aging_periods || 0)));
     setModalOpen(true);
   };
 
@@ -278,6 +280,10 @@ export const UsersPage: React.FC = () => {
           fd.append('clear_payment_security_code', '1');
         }
       }
+      fd.append(
+        'can_manage_aging_periods',
+        empType === 'ACCOUNTING' && canManageAgingPeriods ? '1' : '0',
+      );
 
       const res = await adminOpsService.saveUser(empId, fd);
       if (res?.success || res?.status === 'success') {
@@ -727,6 +733,12 @@ export const UsersPage: React.FC = () => {
                                 {Number(u.has_payment_code || 0) === 1 ? 'Vault Code Set' : 'No Vault Code'}
                               </span>
                             )}
+                            {u.emp_type === 'ACCOUNTING' && Number(u.can_manage_aging_periods || 0) === 1 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                <ShieldCheck className="w-2.5 h-2.5" />
+                                Aging Period Lead
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td>
@@ -1052,6 +1064,27 @@ export const UsersPage: React.FC = () => {
                       </div>
                     </>
                   )}
+                </div>
+              )}
+
+              {empType === 'ACCOUNTING' && (
+                <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-700/80">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={canManageAgingPeriods}
+                      onChange={(e) => setCanManageAgingPeriods(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span className="text-xs text-slate-700 dark:text-slate-200">
+                      <span className="font-semibold block">
+                        Allow closing &amp; reopening Aging Report months
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Grants this Accounting user permission to freeze or reopen Aging periods (Admins always have this access).
+                      </span>
+                    </span>
+                  </label>
                 </div>
               )}
             </div>

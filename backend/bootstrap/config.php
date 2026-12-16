@@ -527,7 +527,7 @@ if (!function_exists('mdash_email_config')) {
 
         $adminEmail = (string)($email['admin_email'] ?? '');
         if ($adminEmail === '') {
-            $adminEmail = mdash_env_value(['MDASH_ADMIN_EMAIL', 'ADMIN_EMAIL'], 'td.itcreative@impactproph.com');
+            $adminEmail = mdash_env_value(['MDASH_ADMIN_EMAIL', 'ADMIN_EMAIL'], '');
         }
         $username = (string)($email['username'] ?? '');
         if ($username === '') {

@@ -139,6 +139,7 @@ try {
 
     if (empty($row['cc_password'])) {
         log_sensitive_access_cc($conn, 'VIEW_FULL_CARD', 'payment', $resolvedPayId, $resolvedCustId, 'FAILED', 'No password set.');
+        http_response_code(400);
         echo json_encode(['status' => 'error', 'success' => false, 'message' => 'No password set for this payment method']);
         exit;
     }
@@ -154,6 +155,7 @@ try {
         }
 
         log_sensitive_access_cc($conn, 'VIEW_FULL_CARD', 'payment', $resolvedPayId, $resolvedCustId, 'FAILED', "Incorrect password (attempt #{$uAttempts}).");
+        http_response_code(403);
         echo json_encode(['status' => 'error', 'success' => false, 'message' => 'Invalid password']);
         exit;
     }
@@ -166,10 +168,8 @@ try {
         ? decrypt_sensitive_value($rawCc)
         : $rawCc;
 
-    $rawCvv = (string)($row['security_code'] ?? '');
-    $security_code = $rawCvv !== ''
-        ? (!empty($row['security_code_encrypted']) ? decrypt_sensitive_value($rawCvv) : $rawCvv)
-        : 'N/A';
+    // PCI-DSS: CVV is not stored or decrypted from the vault
+    $security_code = '';
 
     log_sensitive_access_cc($conn, 'VIEW_FULL_CARD', 'payment', $resolvedPayId, $resolvedCustId, 'SUCCESS', 'User confirmed password and viewed full card details.');
 

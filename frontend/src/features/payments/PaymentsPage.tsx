@@ -133,7 +133,7 @@ function PaymentsPageInner({
   // Reveal modal
   const [revealPay, setRevealPay] = useState<PaymentRow | null>(null);
   const [revealPwd, setRevealPwd] = useState('');
-  const [revealedData, setRevealedData] = useState<{ card?: string; cvv?: string } | null>(null);
+  const [revealedData, setRevealedData] = useState<{ card?: string } | null>(null);
   const [revealBusy, setRevealBusy] = useState(false);
 
   // Payment Notes modal
@@ -149,7 +149,6 @@ function PaymentsPageInner({
   const [addStatus, setAddStatus] = useState('AVAILABLE');
   const [addCardNum, setAddCardNum] = useState('');
   const [addExp, setAddExp] = useState('');
-  const [addCvv, setAddCvv] = useState('');
   const [addCardName, setAddCardName] = useState('');
   const [addBillAddr, setAddBillAddr] = useState('');
   const [addBankName, setAddBankName] = useState('');
@@ -165,7 +164,6 @@ function PaymentsPageInner({
   const [editStatus, setEditStatus] = useState('AVAILABLE');
   const [editCardNum, setEditCardNum] = useState('');
   const [editExp, setEditExp] = useState('');
-  const [editCvv, setEditCvv] = useState('');
   const [editCardName, setEditCardName] = useState('');
   const [editBillAddr, setEditBillAddr] = useState('');
   const [editBankName, setEditBankName] = useState('');
@@ -259,12 +257,15 @@ function PaymentsPageInner({
       if (res?.status === 'success' || res?.success) {
         setRevealedData({
           card: res.card_number || res.ccnum || res.account_number || res.decrypted_value || 'Verified',
-          cvv: res.security_code || res.cvv || '',
         });
       } else {
         notify(res?.message || 'Incorrect verification password.', 'error');
       }
     } catch (err: any) {
+      if (err?.status === 423) {
+        triggerPaymentGateLockEvent();
+        return;
+      }
       notify(err?.message || 'Verification failed.', 'error');
     } finally {
       setRevealBusy(false);
@@ -317,7 +318,6 @@ function PaymentsPageInner({
       if (addMop === 'CREDIT CARD') {
         fields['ccnum[]'] = addCardNum.trim();
         fields['expiration[]'] = addExp.trim();
-        fields['security_code[]'] = addCvv.trim();
         fields['card_name[]'] = addCardName.trim();
         fields['cc_billing_address[]'] = addBillAddr.trim();
       } else {
@@ -355,7 +355,6 @@ function PaymentsPageInner({
         status: editStatus,
         ccnum: editCardNum,
         expiration: editExp,
-        security_code: editCvv,
         card_name: editCardName,
         cc_billing_address: editBillAddr,
         bank_name: editBankName,
@@ -1046,7 +1045,6 @@ function PaymentsPageInner({
                                     setEditTerms(p.payment_terms || 'NET 30');
                                     setEditStatus(p.customer_status || 'AVAILABLE');
                                     setEditCardNum('');
-                                    setEditCvv('');
                                     setEditExp(p.exp_ym || '');
                                     setEditCardName(p.card_name || '');
                                     setEditBankName(p.bank_name || '');
@@ -1268,16 +1266,16 @@ function PaymentsPageInner({
                     <span className="pay-reveal-label">Card / Account #</span>
                     <span className="cust-mono pay-reveal-value">{revealedData.card}</span>
                   </div>
-                  {revealedData.cvv && (
+                  {revealPay?.expiration && (
                     <div className="pay-reveal-row">
-                      <span className="pay-reveal-label">CVV / Security Code</span>
-                      <span className="cust-mono pay-reveal-value">{revealedData.cvv}</span>
+                      <span className="pay-reveal-label">Expiration</span>
+                      <span className="cust-mono pay-reveal-value">{revealPay.expiration}</span>
                     </div>
                   )}
                 </div>
                 <div className="cust-warning-banner">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>Close this window right after use to clear decrypted values from memory and screen.</span>
+                  <span>CVV/CVC is never stored in the vault per PCI compliance. Close this window right after use to clear decrypted values from memory.</span>
                 </div>
               </>
             )}
@@ -1511,19 +1509,8 @@ function PaymentsPageInner({
                     className="cust-input"
                   />
                 </div>
-                <div>
-                  <label className="cust-label" htmlFor="pay-add-cvv">
-                    CVV <span className="cust-req">*</span>
-                  </label>
-                  <input
-                    id="pay-add-cvv"
-                    type="text"
-                    required
-                    placeholder="CVV (leading zero preserved)"
-                    value={addCvv}
-                    onChange={(e) => setAddCvv(e.target.value)}
-                    className="cust-input cust-mono"
-                  />
+                <div className="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  For PCI security, CVV/CVC is never stored in the Payment Vault.
                 </div>
               </div>
             ) : (
@@ -1704,7 +1691,7 @@ function PaymentsPageInner({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
               <div>
                 <label className="cust-label" htmlFor="pay-edit-ccnum">
                   New Card/Acc #
@@ -1730,19 +1717,9 @@ function PaymentsPageInner({
                   className="cust-input"
                 />
               </div>
-              <div>
-                <label className="cust-label" htmlFor="pay-edit-cvv">
-                  New CVV
-                </label>
-                <input
-                  id="pay-edit-cvv"
-                  type="text"
-                  placeholder="New CVV (optional)"
-                  value={editCvv}
-                  onChange={(e) => setEditCvv(e.target.value)}
-                  className="cust-input cust-mono"
-                />
-              </div>
+            </div>
+            <div className="mt-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+              For PCI security, CVV/CVC is not retained in the vault and is cleared on update.
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">

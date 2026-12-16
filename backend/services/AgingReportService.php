@@ -18,18 +18,14 @@ const AGING_DEFAULT_TERMS_DAYS = 30;
 const AGING_DEFAULT_TERMS_LABEL = 'NET30';
 const AGING_DEFAULT_AUTOPAY_DAYS = 8;
 const AGING_DEFAULT_AS_OF_DAY = 31;
-const AGING_REOPEN_ALLOWED_ACCOUNTING_USERS = [
-    'ALY JAVIER',
-    'ANGEL RUIZ',
-];
 
 /**
  * Determine whether a user is authorized to reopen a closed Aging Report month.
  * Allowed:
  * - Any ADMIN user
- * - Only explicitly allowlisted ACCOUNTING users (ALY JAVIER, ANGEL RUIZ)
+ * - ACCOUNTING users with `user.can_manage_aging_periods = 1`
  */
-function agingCanUserReopenMonth(string $userRole, ?string $fullName = null, ?string $username = null): bool
+function agingCanUserReopenMonth(?mysqli $conn, string $userRole, ?int $userId = null): bool
 {
     $roleUpper = strtoupper(trim($userRole));
     if ($roleUpper === 'ADMIN') {
@@ -40,29 +36,37 @@ function agingCanUserReopenMonth(string $userRole, ?string $fullName = null, ?st
         return false;
     }
 
-    $candidates = [
-        preg_replace('/\s+/', ' ', strtoupper(trim((string)$fullName))),
-        preg_replace('/\s+/', ' ', strtoupper(trim((string)$username))),
-    ];
-
-    foreach ($candidates as $candidate) {
-        if ($candidate !== '' && in_array($candidate, AGING_REOPEN_ALLOWED_ACCOUNTING_USERS, true)) {
-            return true;
-        }
+    $uid = $userId ?? (int)($_SESSION['user_id'] ?? 0);
+    if ($uid <= 0 || !$conn instanceof mysqli) {
+        return false;
     }
 
-    return false;
+    if (!agingHasColumn($conn, 'user', 'can_manage_aging_periods')) {
+        return false;
+    }
+
+    $stmt = @$conn->prepare('SELECT can_manage_aging_periods FROM `user` WHERE emp_id = ? LIMIT 1');
+    if (!$stmt) {
+        return false;
+    }
+    $stmt->bind_param('i', $uid);
+    $stmt->execute();
+    $res = $stmt->get_result();
+    $row = $res ? $res->fetch_assoc() : null;
+    $stmt->close();
+
+    return !empty($row) && (int)($row['can_manage_aging_periods'] ?? 0) === 1;
 }
 
 /**
  * Determine whether a user is authorized to close an Aging Report month.
  * Allowed:
  * - Any ADMIN user
- * - Only explicitly allowlisted ACCOUNTING users (ALY JAVIER, ANGEL RUIZ)
+ * - ACCOUNTING users with `user.can_manage_aging_periods = 1`
  */
-function agingCanUserCloseMonth(string $userRole, ?string $fullName = null, ?string $username = null): bool
+function agingCanUserCloseMonth(?mysqli $conn, string $userRole, ?int $userId = null): bool
 {
-    return agingCanUserReopenMonth($userRole, $fullName, $username);
+    return agingCanUserReopenMonth($conn, $userRole, $userId);
 }
 
 /**
@@ -2755,9 +2759,9 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
     if (
         $actorRoleUpper !== 'SYSTEM'
         && !agingCanUserCloseMonth(
+            $conn,
             $actorRoleUpper,
-            (string)($actor['name'] ?? ''),
-            (string)($actor['username'] ?? '')
+            isset($actor['id']) ? (int)$actor['id'] : null
         )
     ) {
         throw new RuntimeException('Access denied. Only ADMIN or authorized Accounting users can close a month.');
@@ -3153,9 +3157,9 @@ function agingReopenPeriod(mysqli $conn, string $month, string $auditNote, array
 {
     agingSyncMysqlTimezone($conn);
     if (!agingCanUserReopenMonth(
+        $conn,
         (string)($actor['role'] ?? ''),
-        (string)($actor['name'] ?? ''),
-        (string)($actor['username'] ?? '')
+        isset($actor['id']) ? (int)$actor['id'] : null
     )) {
         throw new RuntimeException('Access denied. Only ADMIN or authorized Accounting users can reopen a closed month.');
     }

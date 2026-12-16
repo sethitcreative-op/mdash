@@ -176,7 +176,7 @@ try {
         $customer_cc_last4 = null;
         $customer_cc_encrypted_flag = 0;
         
-        $security_code = '';
+        // PCI-DSS: Never store CVV / security codes at rest
         $security_code_encrypted_value = null;
         $security_code_encrypted_flag = 0;
 
@@ -200,13 +200,6 @@ try {
             if ($payment['routing_number'] === '' || !ctype_digit($payment['routing_number'])) {
                 throw new Exception('Valid routing number is required for ACH/CHEQUE payments.');
             }
-        }
-
-        if ($payment['security_code'] !== '') {
-            if (!preg_match('/^\d{3,4}$/', $payment['security_code'])) {
-                throw new InvalidArgumentException('Invalid security code format. Must be 3 or 4 digits.');
-            }
-            $security_code = $payment['security_code'];
         }
 
         // Duplicate CC Check
@@ -240,11 +233,6 @@ try {
             $customer_cc_encrypted_value = encrypt_sensitive_value($cc_num);
             $customer_cc_last4 = substr($cc_num, -4);
             $customer_cc_encrypted_flag = 1;
-        }
-
-        if ($security_code !== '') {
-            $security_code_encrypted_value = encrypt_sensitive_value($security_code);
-            $security_code_encrypted_flag = 1;
         }
 
         $stmt = $conn->prepare("

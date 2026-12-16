@@ -44,7 +44,6 @@ $modeofpayment        = normalize_upper($_POST['modeofpayment']);
 $payment_terms        = normalize_upper($_POST['payment_terms']);
 $status               = normalize_upper($_POST['status']);
 $card_name            = normalize_upper($_POST['card_name'] ?? '');
-$security_code_raw    = trim((string)($_POST['security_code'] ?? ''));
 $expiration           = trim((string)($_POST['expiration'] ?? ''));
 $bank_name            = normalize_upper($_POST['bank_name'] ?? '');
 $routing_number       = trim((string)($_POST['routing_number'] ?? ''));
@@ -53,17 +52,6 @@ $cc_billing_address   = normalize_upper($_POST['cc_billing_address'] ?? '');
 $name_on_bank         = normalize_upper($_POST['name_on_bank'] ?? '');
 $bank_billing_address = normalize_upper($_POST['bank_billing_address'] ?? '');
 $payment_date         = trim((string)($_POST['payment_date'] ?? ''));
-
-// C8 Fix: Preserve leading zeros in CVV (validate as 3-4 digit string; NEVER cast to int)
-$security_code = null;
-if ($security_code_raw !== '') {
-    if (!preg_match('/^\d{3,4}$/', $security_code_raw)) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Invalid security code. Must be 3 or 4 digits.']);
-        exit;
-    }
-    $security_code = $security_code_raw;
-}
 
 $expirationValue = null;
 if ($expiration !== '') {
@@ -127,13 +115,9 @@ try {
         exit;
     }
 
-    if ($security_code === null) {
-        $security_code_encrypted_value = $oldPayment['security_code'];
-        $security_code_encrypted_flag  = (int)$oldPayment['security_code_encrypted'];
-    } else {
-        $security_code_encrypted_value = encrypt_sensitive_value($security_code);
-        $security_code_encrypted_flag  = 1;
-    }
+    // PCI-DSS: Never retain CVV at rest; clear any legacy stored security_code on update
+    $security_code_encrypted_value = null;
+    $security_code_encrypted_flag  = 0;
 
     if ($expirationValue === null) {
         $expirationValue = $oldPayment['customer_exp'];

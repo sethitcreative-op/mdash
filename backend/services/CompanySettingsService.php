@@ -49,6 +49,8 @@ class CompanySettingsService
             'phone'                => '(888) 803-6975',
             'fax'                  => '(917) 512-6124',
             'email'                => '',
+            'support_email'        => '',
+            'admin_email'          => '',
             'website'              => 'www.mgpwholesale.com',
             'ein'                  => '81-2087521',
             'sales_tax_number'     => '',
@@ -66,23 +68,44 @@ class CompanySettingsService
 
     public static function ensureSchema(mysqli $conn): void
     {
-        if (Connection::tableExists($conn, 'system_settings')) {
+        static $schemaChecked = false;
+        if ($schemaChecked) {
             return;
         }
+        $schemaChecked = true;
+
+        if (!Connection::tableExists($conn, 'system_settings')) {
+            try {
+                @$conn->query("
+                    CREATE TABLE IF NOT EXISTS `system_settings` (
+                        `setting_key` VARCHAR(100) NOT NULL PRIMARY KEY,
+                        `setting_value` TEXT NULL,
+                        `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                ");
+            } catch (\Throwable $e) {
+                // Ignore cleanly if DDL is restricted
+            }
+            return;
+        }
+
+        // Legacy installs from 01_schema_all_tables.sql had VARCHAR(255) which truncates settings JSON
         try {
-            @$conn->query("
-                CREATE TABLE IF NOT EXISTS `system_settings` (
-                    `setting_key` VARCHAR(100) NOT NULL PRIMARY KEY,
-                    `setting_value` TEXT NULL,
-                    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            ");
+            $colRes = @$conn->query("SHOW COLUMNS FROM `system_settings` LIKE 'setting_value'");
+            if ($colRes instanceof \mysqli_result) {
+                $colRow = $colRes->fetch_assoc();
+                $colRes->free();
+                $colType = strtolower((string)($colRow['Type'] ?? ''));
+                if ($colType !== '' && strpos($colType, 'varchar') !== false) {
+                    @$conn->query('ALTER TABLE `system_settings` MODIFY COLUMN `setting_value` TEXT NULL');
+                }
+            }
         } catch (\Throwable $e) {
             // Ignore cleanly if DDL is restricted
         }
     }
 
-    public static function getSettings(mysqli $conn, bool $publicOnly = false): array
+    public static function getSettings(mysqli $conn, bool $publicOnly = false, bool $includeAdminFields = false): array
     {
         if (self::$requestCache === null) {
             $data = self::defaults();
@@ -127,6 +150,7 @@ class CompanySettingsService
             return [
                 'website_name'    => $full['website_name'],
                 'company_name'    => $full['company_name'],
+                'support_email'   => $full['support_email'],
                 'website'         => $full['website'],
                 'has_custom_logo' => $full['has_custom_logo'],
                 'logo_version'    => $full['logo_version'],
@@ -134,10 +158,47 @@ class CompanySettingsService
             ];
         }
 
-        // Never leak server storage filename directly if unnecessary; expose clean fields
+        // Never leak server storage filename directly; restrict private admin/OTP email to ADMIN role
         $out = $full;
         unset($out['logo_filename']);
+        if (!$includeAdminFields) {
+            unset($out['admin_email']);
+        }
         return $out;
+    }
+
+    public static function getSupportEmail(mysqli $conn): string
+    {
+        $settings = self::getSettings($conn, false, true);
+        foreach (['support_email', 'admin_email', 'email'] as $key) {
+            $candidate = strtolower(trim((string)($settings[$key] ?? '')));
+            if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_EMAIL)) {
+                return $candidate;
+            }
+        }
+        if (function_exists('mdash_email_config')) {
+            $cfgEmail = strtolower(trim((string)(mdash_email_config()['admin_email'] ?? '')));
+            if ($cfgEmail !== '' && filter_var($cfgEmail, FILTER_VALIDATE_EMAIL)) {
+                return $cfgEmail;
+            }
+        }
+        return '';
+    }
+
+    public static function getAdminSecurityEmail(mysqli $conn): string
+    {
+        $settings = self::getSettings($conn, false, true);
+        $configured = strtolower(trim((string)($settings['admin_email'] ?? '')));
+        if ($configured !== '' && filter_var($configured, FILTER_VALIDATE_EMAIL)) {
+            return $configured;
+        }
+        if (function_exists('mdash_email_config')) {
+            $cfgEmail = strtolower(trim((string)(mdash_email_config()['admin_email'] ?? '')));
+            if ($cfgEmail !== '' && filter_var($cfgEmail, FILTER_VALIDATE_EMAIL)) {
+                return $cfgEmail;
+            }
+        }
+        return '';
     }
 
     public static function getLogoFilePath(mysqli $conn): ?string
@@ -196,6 +257,16 @@ class CompanySettingsService
             throw new \InvalidArgumentException('Please enter a valid company email address.');
         }
 
+        $supportEmail = strtolower($str('support_email', 160, (string)$current['support_email']));
+        if ($supportEmail !== '' && !filter_var($supportEmail, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Please enter a valid IT / Support email address.');
+        }
+
+        $adminEmail = strtolower($str('admin_email', 160, (string)$current['admin_email']));
+        if ($adminEmail !== '' && !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Please enter a valid Admin / OTP email address.');
+        }
+
         $next = [
             'website_name'         => $websiteName,
             'company_name'         => $companyName,
@@ -209,6 +280,8 @@ class CompanySettingsService
             'phone'                => $str('phone', 60, (string)$current['phone']),
             'fax'                  => $str('fax', 60, (string)$current['fax']),
             'email'                => $email,
+            'support_email'        => $supportEmail,
+            'admin_email'          => $adminEmail,
             'website'              => $str('website', 200, (string)$current['website']),
             'ein'                  => $str('ein', 60, (string)$current['ein']),
             'sales_tax_number'     => $str('sales_tax_number', 80, (string)$current['sales_tax_number']),
@@ -250,7 +323,7 @@ class CompanySettingsService
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
         AuditLogService::writeActivity($conn, "{$actor} updated website & company settings ({$websiteName} / {$companyName}).", 'Settings');
 
-        return self::getSettings($conn, false);
+        return self::getSettings($conn, false, true);
     }
 
     public static function streamLogo(mysqli $conn): void
