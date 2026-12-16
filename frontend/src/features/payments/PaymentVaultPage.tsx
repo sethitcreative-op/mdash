@@ -4,18 +4,22 @@ import {
   AlertTriangle,
   ArrowLeft,
   Building2,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
   Download,
   FileSpreadsheet,
+  FileText,
   KeyRound,
   Landmark,
   Lock,
   ShieldAlert,
   ShieldCheck,
   Upload,
+  User,
+  UserCheck,
 } from 'lucide-react';
 import { erpService, paymentService } from '../../services';
 import { useAuth } from '../../context/AuthContext';
@@ -336,58 +340,84 @@ function PaymentVaultPageInner({
           ) : (
             <>
               {/* Method Overview Banner */}
-              <section className="cust-card pay-cust-banner">
+              <section className="cust-card pay-cust-banner pay-vault-banner">
                 <div className="cust-card-body">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="pay-vault-banner__top">
                     <div className="flex items-center gap-4 min-w-0">
-                      <div className="cust-avatar">{getInitials(pay.customer_name)}</div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white truncate">
+                      <div className="pay-vault-avatar-wrap">
+                        <div className="cust-avatar pay-vault-avatar">{getInitials(pay.customer_name)}</div>
+                        <span className="pay-vault-avatar-shield" title="Vault Verified">
+                          <ShieldCheck className="w-3 h-3" />
+                        </span>
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
                             {pay.customer_name}
                           </h2>
                           {pay.customer_no && (
                             <span className="cust-no-chip cust-mono">{pay.customer_no}</span>
                           )}
-                          <span className="pay-mop-pill">
-                            <span className={`pay-mop-icon pay-mop-icon--${mopMeta.variant}`}>
-                              {mopMeta.icon}
-                            </span>
+                          <span className={`pay-mop-pill pay-mop-pill--${mopMeta.variant}`}>
+                            <span className="pay-mop-icon">{mopMeta.icon}</span>
                             <span>{pay.customer_mop || 'METHOD'}</span>
                           </span>
-                          <span className="cust-no-chip cust-mono">
+                          <span className="pay-vault-last4-chip cust-mono">
                             •••• {pay.customer_cc_last4 || 'XXXX'}
                           </span>
                           <StatusBadge status={pay.customer_status} />
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 mt-2">
-                          <span>
-                            <strong>Terms:</strong> {pay.payment_terms || 'NET 30'}
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="pay-vault-security-pill">
+                            <Lock className="w-3 h-3" />
+                            <span>PCI Scoped · Vault Unlocked</span>
                           </span>
-                          {(pay.card_name || pay.name_on_bank || pay.bank_name) && (
-                            <span>
-                              <strong>{isAch ? 'Bank / Account:' : 'Cardholder:'}</strong>{' '}
-                              {pay.card_name || pay.name_on_bank || pay.bank_name}
-                            </span>
-                          )}
-                          {!isAch && (pay.expiration || pay.exp_ym) && (
-                            <span>
-                              <strong>Exp:</strong>{' '}
-                              <span className="cust-mono">{pay.expiration || pay.exp_ym}</span>
-                            </span>
-                          )}
-                          {isAch && pay.routing_number && (
-                            <span>
-                              <strong>Routing:</strong>{' '}
-                              <span className="cust-mono">{pay.routing_number}</span>
-                            </span>
-                          )}
-                          {pay.processed_by && (
-                            <span>
-                              <strong>Last Processed By:</strong> {pay.processed_by}
-                            </span>
-                          )}
+                          <span className="text-slate-300 dark:text-slate-600">•</span>
+                          <span>Method #{pay.pay_id}</span>
                         </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pay-vault-meta-grid">
+                    <div className="pay-vault-meta-item">
+                      <span className="pay-vault-meta-icon">
+                        <FileText className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="pay-vault-meta-label">Payment Terms</div>
+                        <div className="pay-vault-meta-value">{pay.payment_terms || 'NET 30'}</div>
+                      </div>
+                    </div>
+                    <div className="pay-vault-meta-item">
+                      <span className="pay-vault-meta-icon">
+                        {isAch ? <Landmark className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="pay-vault-meta-label">{isAch ? 'Bank / Account' : 'Cardholder'}</div>
+                        <div className="pay-vault-meta-value truncate">
+                          {pay.card_name || pay.name_on_bank || pay.bank_name || '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="pay-vault-meta-item">
+                      <span className="pay-vault-meta-icon">
+                        <Calendar className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="pay-vault-meta-label">{isAch ? 'Routing #' : 'Expiration'}</div>
+                        <div className="pay-vault-meta-value cust-mono">
+                          {isAch ? (pay.routing_number || '—') : (pay.expiration || pay.exp_ym || '—')}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="pay-vault-meta-item">
+                      <span className="pay-vault-meta-icon">
+                        <UserCheck className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="pay-vault-meta-label">Last Processed By</div>
+                        <div className="pay-vault-meta-value truncate">{pay.processed_by || '—'}</div>
                       </div>
                     </div>
                   </div>
@@ -412,15 +442,7 @@ function PaymentVaultPageInner({
                       className={`cust-tab ${tab === 'charges' ? 'cust-tab--active' : ''}`}
                     >
                       <CreditCard className="w-4 h-4" />
-                      <span>Card Charges &amp; Payment History</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('audit')}
-                      className={`cust-tab ${tab === 'audit' ? 'cust-tab--active' : ''}`}
-                    >
-                      <ShieldAlert className="w-4 h-4" />
-                      <span>Whole Audit</span>
+                      <span>Card Charges</span>
                     </button>
                     <button
                       type="button"
@@ -432,6 +454,14 @@ function PaymentVaultPageInner({
                       {extractedRows.length > 0 && (
                         <span className="cust-tab__count">{extractedRows.length}</span>
                       )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('audit')}
+                      className={`cust-tab ${tab === 'audit' ? 'cust-tab--active' : ''}`}
+                    >
+                      <ShieldAlert className="w-4 h-4" />
+                      <span>Audit Logs</span>
                     </button>
                   </div>
                 </div>
@@ -630,7 +660,7 @@ function PaymentVaultPageInner({
                     </div>
                   )}
 
-                  {/* Tab 2: Card Charges & Payment History */}
+                  {/* Tab 2: Card Charges (Dedicated) */}
                   {tab === 'charges' && (
                     <ChargeHistoryPanel
                       key={`${pay.pay_id}-charges`}
@@ -638,11 +668,11 @@ function PaymentVaultPageInner({
                       payId={pay.pay_id}
                       last4={pay.customer_cc_last4 || ''}
                       customerEmail={pay.customer_email || ''}
-                      initialSubTab="charges"
+                      mode="charges_only"
                     />
                   )}
 
-                  {/* Tab 3: Whole Audit */}
+                  {/* Tab 4: Audit Logs (Beside Import Form) */}
                   {tab === 'audit' && (
                     <ChargeHistoryPanel
                       key={`${pay.pay_id}-logs`}
@@ -650,7 +680,7 @@ function PaymentVaultPageInner({
                       payId={pay.pay_id}
                       last4={pay.customer_cc_last4 || ''}
                       customerEmail={pay.customer_email || ''}
-                      initialSubTab="logs"
+                      mode="logs_only"
                     />
                   )}
 

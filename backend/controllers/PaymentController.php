@@ -97,7 +97,8 @@ class PaymentController extends BaseController
                             (string)($_GET['q'] ?? ''),
                             (string)($_GET['status'] ?? 'All'),
                             (string)($_GET['start_date'] ?? ''),
-                            (string)($_GET['end_date'] ?? '')
+                            (string)($_GET['end_date'] ?? ''),
+                            (string)($_GET['doc_type'] ?? 'All')
                         );
                         self::jsonSuccess($data);
 

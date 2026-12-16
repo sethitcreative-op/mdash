@@ -28,7 +28,8 @@ class PaymentChargeService
         string $q = '',
         string $status = 'All',
         string $startDate = '',
-        string $endDate = ''
+        string $endDate = '',
+        string $docType = 'All'
     ): array {
         PaymentVaultGateService::ensurePaymentModuleSchema($conn);
 
@@ -106,9 +107,17 @@ class PaymentChargeService
 
         $statusNorm = strtoupper(trim($status));
         if ($statusNorm !== '' && $statusNorm !== 'ALL') {
-            $where[] = 'UPPER(TRIM(COALESCE(pt.status, ""))) = ?';
-            $params[] = $statusNorm;
-            $types .= 's';
+            if ($statusNorm === 'VOIDED') {
+                $voidCond = 'UPPER(TRIM(COALESCE(pt.status, ""))) IN (\'VOIDED\', \'VOID\', \'CANCELLED\')';
+                if ($hasPtRevert) {
+                    $voidCond = '(' . $voidCond . ' OR COALESCE(TRIM(pt.revert_reason), \'\') <> \'\')';
+                }
+                $where[] = $voidCond;
+            } else {
+                $where[] = 'UPPER(TRIM(COALESCE(pt.status, ""))) = ?';
+                $params[] = $statusNorm;
+                $types .= 's';
+            }
         }
 
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
@@ -195,16 +204,35 @@ class PaymentChargeService
         $paidCount = 0;
         $declinedCount = 0;
         $pendingCount = 0;
+        $voidedCount = 0;
+        $voidedAmount = 0.0;
         $lastChargeDate = null;
+        $docTypeNorm = strtoupper(trim($docType));
 
         foreach ($ptRows as $r) {
             $pid = (int)$r['proc_trackerid'];
             $amt = round((float)($r['processed_amount'] ?? 0), 2);
+            $invStr = (string)($r['inv_number'] ?? '');
+            $erpInvId = !empty($r['erp_invoice_id']) ? (int)$r['erp_invoice_id'] : null;
+            $notesStr = (string)($r['notes'] ?? '');
+            $authFormStr = (string)($r['authorization_form'] ?? '');
+            $docMeta = self::inferOneUpDocType($invStr, $erpInvId, $notesStr, $authFormStr);
+
+            if ($docTypeNorm !== '' && $docTypeNorm !== 'ALL' && strtoupper($docMeta['type']) !== $docTypeNorm) {
+                continue;
+            }
+
             $stUpper = strtoupper(trim((string)($r['status'] ?? 'PENDING')));
-            if (in_array($stUpper, InvoiceSyncService::COLLECTED_STATUSES, true)) {
+            $revertReason = trim((string)($r['revert_reason'] ?? ''));
+            $isVoided = in_array($stUpper, ['CANCELLED', 'VOIDED', 'VOID'], true) || $revertReason !== '';
+
+            if ($isVoided) {
+                $voidedCount++;
+                $voidedAmount += $amt;
+            } elseif (in_array($stUpper, InvoiceSyncService::COLLECTED_STATUSES, true)) {
                 $totalCharged += $amt;
                 $paidCount++;
-            } elseif (strpos($stUpper, 'DECLIN') !== false || $stUpper === 'CANCELLED') {
+            } elseif (strpos($stUpper, 'DECLIN') !== false) {
                 $declinedCount++;
             } else {
                 $pendingCount++;
@@ -213,20 +241,22 @@ class PaymentChargeService
                 $lastChargeDate = (string)$r['date'];
             }
 
-            $invKey = strtoupper(trim((string)($r['inv_number'] ?? '')));
+            $invKey = strtoupper(trim($invStr));
             $linkedTx = $txByPt[$pid] ?? ($invKey !== '' ? ($txByInv[$invKey] ?? null) : null);
 
             $history[] = [
                 'proc_trackerid'     => $pid,
                 'pay_id'             => !empty($r['pay_id']) ? (int)$r['pay_id'] : null,
                 'customer_id'        => (int)($r['customer_id'] ?? $customerId),
-                'erp_invoice_id'     => !empty($r['erp_invoice_id']) ? (int)$r['erp_invoice_id'] : null,
+                'erp_invoice_id'     => $erpInvId,
+                'doc_type'           => $docMeta['type'],
+                'doc_type_label'     => $docMeta['label'],
                 'date'               => $r['date'] ?? null,
                 'ccdigit'            => (string)($r['ccdigit'] ?? ''),
                 'pharmacy_name'      => (string)($r['pharmacy_name'] ?? ''),
-                'inv_number'         => (string)($r['inv_number'] ?? ''),
+                'inv_number'         => $invStr,
                 'processed_amount'   => $amt,
-                'authorization_form' => (string)($r['authorization_form'] ?? ''),
+                'authorization_form' => $authFormStr,
                 'payment_method'     => (string)($r['payment_method'] ?? ''),
                 'trans_number'       => (string)($r['trans_number'] ?? ''),
                 'auth_code'          => (string)($r['auth_code'] ?? ''),
@@ -234,9 +264,10 @@ class PaymentChargeService
                 'receipt_emailed_to' => (string)($r['receipt_emailed_to'] ?? ''),
                 'receipt_emailed_at' => !empty($r['receipt_emailed_at']) ? self::formatEtTimestamp((string)$r['receipt_emailed_at']) : '',
                 'status'             => (string)($r['status'] ?? 'PENDING'),
+                'is_voided'          => $isVoided,
                 'email'              => (string)($r['email'] ?? ''),
-                'notes'              => (string)($r['notes'] ?? ''),
-                'revert_reason'      => (string)($r['revert_reason'] ?? ''),
+                'notes'              => $notesStr,
+                'revert_reason'      => $revertReason,
                 'reverted_by'        => (string)($r['reverted_by'] ?? ''),
                 'reverted_at'        => !empty($r['reverted_at']) ? self::formatEtTimestamp((string)$r['reverted_at']) : '',
                 'transaction'        => $linkedTx,
@@ -336,9 +367,43 @@ class PaymentChargeService
                 'paid_count'       => $paidCount,
                 'declined_count'   => $declinedCount,
                 'pending_count'    => $pendingCount,
+                'voided_count'     => $voidedCount,
+                'voided_amount'    => round($voidedAmount, 2),
                 'last_charge_date' => $lastChargeDate,
             ],
         ];
+    }
+
+    private static function inferOneUpDocType(string $invNumber, ?int $erpInvoiceId, string $notes, string $authForm): array
+    {
+        $inv = strtoupper(trim($invNumber));
+        $ctx = strtoupper(trim($invNumber . ' ' . $notes . ' ' . $authForm));
+
+        if (preg_match('/^(CM[-_\s#]?|CREDIT\s*MEMO)/i', $inv) || strpos($ctx, 'CREDIT MEMO') !== false) {
+            return ['type' => 'CM', 'label' => 'Credit Memo'];
+        }
+        if (preg_match('/^(QT[-_\s#]?|Q-|QUOTE)/i', $inv) || strpos($ctx, 'QUOTE') !== false) {
+            return ['type' => 'QUOTE', 'label' => 'Quote'];
+        }
+        if (preg_match('/^(SO[-_\s#]?|SALES\s*ORDER)/i', $inv) || strpos($ctx, 'SALES ORDER') !== false) {
+            return ['type' => 'SO', 'label' => 'Sales Order'];
+        }
+        if (preg_match('/^(PO[-_\s#]?|PURCHASE\s*ORDER)/i', $inv) || strpos($ctx, 'PURCHASE ORDER') !== false) {
+            return ['type' => 'PO', 'label' => 'Purchase Order'];
+        }
+        if (preg_match('/^(RN[-_\s#]?|RECEIVING)/i', $inv) || strpos($ctx, 'RECEIVING NOTE') !== false) {
+            return ['type' => 'RN', 'label' => 'Receiving Note'];
+        }
+        if (preg_match('/^(STMT[-_\s#]?|STATEMENT)/i', $inv) || strpos($ctx, 'STATEMENT') !== false) {
+            return ['type' => 'STMT', 'label' => 'Customer Statement'];
+        }
+        if (strpos($ctx, 'PAYMENT BREAKDOWN') !== false || strpos($ctx, 'INCOME BREAKDOWN') !== false || strpos($ctx, 'PAYABLE REPORT') !== false) {
+            return ['type' => 'ACCT', 'label' => 'Accounting & Reports'];
+        }
+        if (($erpInvoiceId !== null && $erpInvoiceId > 0) || $inv !== '') {
+            return ['type' => 'INV', 'label' => 'Invoice'];
+        }
+        return ['type' => 'GENERAL', 'label' => 'Direct Charge'];
     }
 
     private static function formatEtTimestamp(string $raw): string

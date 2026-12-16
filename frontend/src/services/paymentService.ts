@@ -80,7 +80,15 @@ export const paymentService = {
 
   getChargeHistory: (
     customerId: number,
-    filters?: { pay_id?: number; last4?: string; q?: string; status?: string; start_date?: string; end_date?: string }
+    filters?: {
+      pay_id?: number;
+      last4?: string;
+      q?: string;
+      status?: string;
+      start_date?: string;
+      end_date?: string;
+      doc_type?: string;
+    }
   ) =>
     apiGet<{ success: boolean } & ChargeHistoryResponse>(API_ENDPOINTS.payments.chargeHistory, {
       customer_id: customerId,

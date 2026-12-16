@@ -39,6 +39,8 @@ export interface ChargeHistoryItem {
   pay_id?: number | null;
   customer_id: number;
   erp_invoice_id?: number | null;
+  doc_type?: string;
+  doc_type_label?: string;
   date?: string | null;
   ccdigit?: string;
   pharmacy_name?: string;
@@ -52,6 +54,7 @@ export interface ChargeHistoryItem {
   receipt_emailed_to?: string;
   receipt_emailed_at?: string;
   status: string;
+  is_voided?: boolean;
   email?: string;
   notes?: string;
   revert_reason?: string;
@@ -90,6 +93,8 @@ export interface ChargeHistoryResponse {
     paid_count: number;
     declined_count: number;
     pending_count: number;
+    voided_count?: number;
+    voided_amount?: number;
     last_charge_date?: string | null;
   };
 }

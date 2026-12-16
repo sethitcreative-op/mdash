@@ -79,9 +79,10 @@ class PaymentService
         string $q = '',
         string $status = 'All',
         string $startDate = '',
-        string $endDate = ''
+        string $endDate = '',
+        string $docType = 'All'
     ): array {
-        return PaymentChargeService::getDetailedChargeHistory($conn, $customerId, $payId, $last4, $q, $status, $startDate, $endDate);
+        return PaymentChargeService::getDetailedChargeHistory($conn, $customerId, $payId, $last4, $q, $status, $startDate, $endDate, $docType);
     }
 
     public static function getCustomerPaymentProfile(mysqli $conn, int $customerId): ?array
