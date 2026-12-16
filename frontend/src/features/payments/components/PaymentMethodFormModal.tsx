@@ -182,27 +182,29 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
     try {
       const targetCustId = editingPay?.customer_id || fixedCustomer?.customer_id || Number(custId || 0);
       const custObj = customers.find((c) => c.customer_id === targetCustId);
-      const numberInput =
-        mop === 'CREDIT CARD' ? cardNum.trim() : (accNum || cardNum).trim();
-      const maskedFallback = editingPay?.customer_cc_last4
-        ? `**** **** **** ${editingPay.customer_cc_last4}`
-        : '';
+      const isCard = mop === 'CREDIT CARD';
+      const numberInput = isCard ? cardNum.trim() : (accNum || cardNum).trim();
 
       await paymentService.exportAuthFormFromInput({
+        ...(editingPay?.pay_id ? { pay_id: editingPay.pay_id } : {}),
         ...(targetCustId > 0 ? { customer_id: targetCustId } : {}),
         customer_name: editingPay?.customer_name || fixedCustomer?.customer_name || custObj?.customer_name || '',
         customer_no: editingPay?.customer_no || fixedCustomer?.customer_no || custObj?.customer_no || '',
         customer_email:
           editingPay?.customer_email || fixedCustomer?.customer_email || custObj?.customer_email || '',
         customer_phone: fixedCustomer?.customer_phone || custObj?.customer_phone || '',
-        customer_mop: mop,
+        modeofpayment: mop,
         payment_terms: terms,
-        customer_cc_num: numberInput || maskedFallback,
-        exp_ym: exp.trim(),
+        status,
+        payment_date: todayYmd(),
+        ...(isCard ? { ccnum: numberInput } : { acc_num: numberInput }),
+        expiration: exp.trim(),
         card_name: cardName.trim(),
         bank_name: bankName.trim(),
         routing_number: routing.trim(),
         name_on_bank: nameOnBank.trim(),
+        cc_billing_address: isCard ? billAddr.trim() : '',
+        bank_billing_address: !isCard ? billAddr.trim() : '',
         billing_address: billAddr.trim(),
       });
       notify('CC/ACH Authorization Form PDF exported.', 'success');

@@ -680,8 +680,7 @@ class PaymentImportExportService
         $row = Connection::fetchOne(
             $conn,
             "SELECT p.*, {$expExpr},
-                    c.customer_no, c.customer_name, c.customer_phone, c.customer_fax, c.customer_email,
-                    c.shipping_address, c.billing_address
+                    c.*
              FROM payment p
              LEFT JOIN customer c ON c.customer_id = p.customer_id
              WHERE p.pay_id = ?
@@ -693,10 +692,24 @@ class PaymentImportExportService
             throw new \RuntimeException('Payment method not found.', 404);
         }
 
-        $expDisp = trim((string)($row['expiration'] ?? ''));
-        if (preg_match('/^(\d{4})-(\d{2})/', $expDisp, $m)) {
-            $expDisp = $m[2] . '/' . $m[1];
-        }
+        $formatExp = static function (?string $raw): string {
+            $v = trim((string)$raw);
+            if (preg_match('/^(\d{4})-(\d{2})/', $v, $m)) {
+                return $m[2] . '/' . $m[1];
+            }
+            return $v;
+        };
+
+        $formatPayDate = static function (?string $raw): string {
+            $v = trim((string)$raw);
+            if ($v === '' || str_starts_with($v, '0000-00-00')) {
+                return date('m/d/Y');
+            }
+            $ts = strtotime($v);
+            return $ts ? date('m/d/Y', $ts) : $v;
+        };
+
+        $expDisp = $formatExp((string)($row['expiration'] ?? ''));
 
         $ccNum = '';
         $accNum = '';
@@ -710,12 +723,20 @@ class PaymentImportExportService
             }
         }
 
+        $customerId = (int)($row['customer_id'] ?? 0);
+        [$ccRows, $achRows] = self::fetchCustomerRegisterRows($conn, $customerId, $includeFull, $formatExp, $formatPayDate);
+
         $company = CompanySettingsService::getSettings($conn);
         $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
         $payload = [
             'customer_name'        => (string)($row['customer_name'] ?? ''),
             'customer_no'          => (string)($row['customer_no'] ?? ''),
+            'customer_contact'     => (string)($row['customer_contact'] ?? ''),
+            'payment_date'         => $formatPayDate((string)($row['payment_date'] ?? '')),
             'shipping_address'     => (string)($row['shipping_address'] ?: $row['billing_address'] ?: ''),
+            'shipping_city'        => (string)($row['shipping_city'] ?? ''),
+            'shipping_state'       => (string)($row['shipping_state'] ?? ''),
+            'shipping_zip'         => (string)($row['shipping_zip'] ?? ''),
             'customer_phone'       => (string)($row['customer_phone'] ?? ''),
             'customer_fax'         => (string)($row['customer_fax'] ?? ''),
             'customer_email'       => (string)($row['customer_email'] ?? ''),
@@ -726,22 +747,24 @@ class PaymentImportExportService
             'cc_num'               => $ccNum,
             'last4'                => (string)($row['customer_cc_last4'] ?? ''),
             'expiration'           => $expDisp,
-            'cvv'                  => $mop === 'CREDIT CARD' ? 'Not retained (PCI)' : '',
+            'cvv'                  => '',
             'cc_billing_address'   => (string)($row['cc_billing_address'] ?? ''),
             'name_on_bank'         => (string)($row['name_on_bank'] ?? ''),
             'bank_name'            => (string)($row['bank_name'] ?? ''),
             'acc_num'              => $accNum,
             'routing_number'       => (string)($row['routing_number'] ?? ''),
             'bank_billing_address' => (string)($row['bank_billing_address'] ?? ''),
+            'register_cc_rows'     => $ccRows,
+            'register_ach_rows'    => $achRows,
             'company'              => $company,
         ];
 
         $binary = PdfGeneratorService::buildPaymentAuthorizationFormPdf($payload);
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
-        AuditLogService::logSensitiveAccess($conn, 'EXPORT_CC_ACH_FORM', 'payment', $payId, (int)$row['customer_id'], 'SUCCESS', "Exported CC/ACH form for {$row['customer_name']}");
+        AuditLogService::logSensitiveAccess($conn, 'EXPORT_CC_ACH_FORM', 'payment', $payId, $customerId, 'SUCCESS', "Exported CC/ACH form for {$row['customer_name']}");
         PaymentVaultGateService::logChargeActivity($conn, [
             'pay_id'      => $payId,
-            'customer_id' => (int)$row['customer_id'],
+            'customer_id' => $customerId,
             'card_last4'  => (string)($row['customer_cc_last4'] ?? ''),
             'action_type' => 'FORM_EXPORTED',
             'status'      => 'SUCCESS',
@@ -762,33 +785,84 @@ class PaymentImportExportService
         $cust = $customerId > 0
             ? Connection::fetchOne(
                 $conn,
-                'SELECT customer_no, customer_name, customer_phone, customer_fax, customer_email, shipping_address, billing_address FROM customer WHERE customer_id = ? LIMIT 1',
+                'SELECT * FROM customer WHERE customer_id = ? LIMIT 1',
                 'i',
                 [$customerId]
             )
             : null;
 
-        $expRaw = trim((string)($input['expiration'] ?? ''));
-        if (preg_match('/^(\d{4})-(\d{2})/', $expRaw, $m)) {
-            $expRaw = $m[2] . '/' . $m[1];
-        }
+        $formatExp = static function (?string $raw): string {
+            $v = trim((string)$raw);
+            if (preg_match('/^(\d{4})-(\d{2})/', $v, $m)) {
+                return $m[2] . '/' . $m[1];
+            }
+            return $v;
+        };
 
-        $ccNum = trim((string)($input['ccnum'] ?? ''));
+        $formatPayDate = static function (?string $raw): string {
+            $v = trim((string)$raw);
+            if ($v === '' || str_starts_with($v, '0000-00-00')) {
+                return date('m/d/Y');
+            }
+            $ts = strtotime($v);
+            return $ts ? date('m/d/Y', $ts) : $v;
+        };
+
+        $expRaw = $formatExp((string)($input['expiration'] ?? $input['exp_ym'] ?? ''));
+
+        $ccNum = trim((string)($input['ccnum'] ?? $input['customer_cc_num'] ?? ''));
         $accNum = trim((string)($input['acc_num'] ?? ''));
-        $mop = normalize_upper((string)($input['modeofpayment'] ?? 'CREDIT CARD'));
+        $mop = normalize_upper((string)($input['modeofpayment'] ?? $input['customer_mop'] ?? 'CREDIT CARD'));
+        if ($mop !== 'CREDIT CARD' && $accNum === '' && $ccNum !== '') {
+            $accNum = $ccNum;
+            $ccNum = '';
+        }
         $last4 = $mop === 'CREDIT CARD'
             ? substr(preg_replace('/\D+/', '', $ccNum), -4)
             : substr(preg_replace('/\D+/', '', $accNum), -4);
+
+        $payDate = $formatPayDate((string)($input['payment_date'] ?? ''));
+        $ccBill = normalize_upper((string)($input['cc_billing_address'] ?? $input['billing_address'] ?? ''));
+        $bankBill = normalize_upper((string)($input['bank_billing_address'] ?? $input['billing_address'] ?? ''));
+
+        [$ccRows, $achRows] = $customerId > 0
+            ? self::fetchCustomerRegisterRows($conn, $customerId, false, $formatExp, $formatPayDate)
+            : [[], []];
+
+        if ($mop === 'CREDIT CARD' && ($ccNum !== '' || !empty($input['card_name']))) {
+            $ccRows[] = [
+                'date'            => $payDate,
+                'cc_num'          => $ccNum,
+                'expiration'      => $expRaw,
+                'cvv'             => trim((string)($input['security_code'] ?? '')),
+                'card_name'       => normalize_upper((string)($input['card_name'] ?? '')),
+                'billing_address' => $ccBill,
+            ];
+        } elseif ($mop !== 'CREDIT CARD' && ($accNum !== '' || !empty($input['routing_number']) || !empty($input['bank_name']))) {
+            $achRows[] = [
+                'date'            => $payDate,
+                'routing_number'  => trim((string)($input['routing_number'] ?? '')),
+                'acc_num'         => $accNum,
+                'bank_name'       => normalize_upper((string)($input['bank_name'] ?? '')),
+                'name_on_bank'    => normalize_upper((string)($input['name_on_bank'] ?? '')),
+                'billing_address' => $bankBill,
+            ];
+        }
 
         $company = CompanySettingsService::getSettings($conn);
         $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
         $payload = [
             'customer_name'        => (string)($cust['customer_name'] ?? $input['customer_name'] ?? ''),
-            'customer_no'          => (string)($cust['customer_no'] ?? ''),
+            'customer_no'          => (string)($cust['customer_no'] ?? $input['customer_no'] ?? ''),
+            'customer_contact'     => (string)($cust['customer_contact'] ?? ''),
+            'payment_date'         => $payDate,
             'shipping_address'     => (string)($cust['shipping_address'] ?? $cust['billing_address'] ?? ''),
-            'customer_phone'       => (string)($cust['customer_phone'] ?? ''),
+            'shipping_city'        => (string)($cust['shipping_city'] ?? ''),
+            'shipping_state'       => (string)($cust['shipping_state'] ?? ''),
+            'shipping_zip'         => (string)($cust['shipping_zip'] ?? ''),
+            'customer_phone'       => (string)($cust['customer_phone'] ?? $input['customer_phone'] ?? ''),
             'customer_fax'         => (string)($cust['customer_fax'] ?? ''),
-            'customer_email'       => (string)($cust['customer_email'] ?? ''),
+            'customer_email'       => (string)($cust['customer_email'] ?? $input['customer_email'] ?? ''),
             'modeofpayment'        => $mop,
             'payment_terms'        => normalize_upper((string)($input['payment_terms'] ?? 'NET 30')),
             'status'               => normalize_upper((string)($input['status'] ?? 'AVAILABLE')),
@@ -797,12 +871,14 @@ class PaymentImportExportService
             'last4'                => $last4,
             'expiration'           => $expRaw,
             'cvv'                  => trim((string)($input['security_code'] ?? '')),
-            'cc_billing_address'   => normalize_upper((string)($input['cc_billing_address'] ?? $input['billing_address'] ?? '')),
+            'cc_billing_address'   => $ccBill,
             'name_on_bank'         => normalize_upper((string)($input['name_on_bank'] ?? '')),
             'bank_name'            => normalize_upper((string)($input['bank_name'] ?? '')),
             'acc_num'              => $accNum,
             'routing_number'       => trim((string)($input['routing_number'] ?? '')),
-            'bank_billing_address' => normalize_upper((string)($input['bank_billing_address'] ?? $input['billing_address'] ?? '')),
+            'bank_billing_address' => $bankBill,
+            'register_cc_rows'     => $ccRows,
+            'register_ach_rows'    => $achRows,
             'company'              => $company,
         ];
 
@@ -821,5 +897,63 @@ class PaymentImportExportService
             'binary'   => $binary,
             'filename' => "CC_ACH_Authorization_{$safeCust}.pdf",
         ];
+    }
+
+    /**
+     * Fetch all registered CC & ACH payment methods for a customer to populate the Payment Mode Register page.
+     *
+     * @return array{0: array<int, array<string, string>>, 1: array<int, array<string, string>>}
+     */
+    private static function fetchCustomerRegisterRows(
+        mysqli $conn,
+        int $customerId,
+        bool $includeFull,
+        callable $formatExp,
+        callable $formatPayDate
+    ): array {
+        if ($customerId <= 0) {
+            return [[], []];
+        }
+        $expExpr = PaymentVaultGateService::paymentExpSelectExpr($conn, 'p');
+        $rows = Connection::fetchAll(
+            $conn,
+            "SELECT p.*, {$expExpr} FROM payment p WHERE p.customer_id = ? ORDER BY p.pay_id ASC",
+            'i',
+            [$customerId]
+        );
+        $ccRows = [];
+        $achRows = [];
+        foreach ($rows as $r) {
+            $mop = strtoupper(trim((string)($r['customer_mop'] ?? 'CREDIT CARD')));
+            $last4 = trim((string)($r['customer_cc_last4'] ?? ''));
+            $numDisp = '';
+            if ($includeFull) {
+                $numDisp = PaymentVaultGateService::decryptPaymentAccount($r);
+            }
+            if ($numDisp === '' && $last4 !== '') {
+                $numDisp = $mop === 'CREDIT CARD' ? ('**** **** **** ' . $last4) : ('****' . $last4);
+            }
+            $dateDisp = $formatPayDate((string)($r['payment_date'] ?? ''));
+            if ($mop === 'CREDIT CARD') {
+                $ccRows[] = [
+                    'date'            => $dateDisp,
+                    'cc_num'          => $numDisp,
+                    'expiration'      => $formatExp((string)($r['expiration'] ?? '')),
+                    'cvv'             => '',
+                    'card_name'       => (string)($r['card_name'] ?? ''),
+                    'billing_address' => (string)($r['cc_billing_address'] ?? ''),
+                ];
+            } else {
+                $achRows[] = [
+                    'date'            => $dateDisp,
+                    'routing_number'  => (string)($r['routing_number'] ?? ''),
+                    'acc_num'         => $numDisp,
+                    'bank_name'       => (string)($r['bank_name'] ?? ''),
+                    'name_on_bank'    => (string)($r['name_on_bank'] ?? ''),
+                    'billing_address' => (string)($r['bank_billing_address'] ?? ''),
+                ];
+            }
+        }
+        return [$ccRows, $achRows];
     }
 }

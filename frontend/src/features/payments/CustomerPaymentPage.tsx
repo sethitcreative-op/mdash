@@ -12,14 +12,10 @@ import {
   Lock,
   Mail,
   MapPin,
-  MessageSquare,
-  MoreHorizontal,
   Pencil,
   Phone,
   Plus,
   Send,
-  Trash2,
-  Upload,
   Wallet,
 } from 'lucide-react';
 import { erpService, paymentService } from '../../services';
@@ -30,12 +26,10 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerPaymentProfile, CustomerRow, PaymentRow } from '../../types';
 import { PaymentSecurityGate, triggerPaymentGateLockEvent } from './PaymentSecurityGate';
-import { ChargeHistoryModal, ChargeHistoryPanel } from './ChargeHistoryPanel';
+import { ChargeHistoryPanel } from './ChargeHistoryPanel';
 import { ManualAuthPanel } from './ManualAuthModal';
-import { ImportPaymentModal } from './ImportPaymentModal';
 import { getInitials } from './paymentHelpers';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
-import { PaymentNotesModal } from './components/PaymentNotesModal';
 import { PaymentRevealModal } from './components/PaymentRevealModal';
 import './payment.css';
 
@@ -62,39 +56,10 @@ function CustomerPaymentPageInner({
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [selectedPayIdForAuth, setSelectedPayIdForAuth] = useState<number>(0);
 
-  // Add / Edit, Reveal, and Notes modals
+  // Add / Edit and Reveal modals
   const [formOpen, setFormOpen] = useState(false);
   const [editingPay, setEditingPay] = useState<PaymentRow | null>(null);
   const [revealPay, setRevealPay] = useState<PaymentRow | null>(null);
-  const [notesPay, setNotesPay] = useState<PaymentRow | null>(null);
-
-  // Card-specific Charge History modal
-  const [historyPay, setHistoryPay] = useState<PaymentRow | null>(null);
-
-  // Import modal
-  const [importOpen, setImportOpen] = useState(false);
-
-  // Row overflow action menu
-  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (openMenuId === null) return;
-    const onDocClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && !target.closest('[data-pay-menu]')) {
-        setOpenMenuId(null);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuId(null);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenuId]);
 
   const loadCustomersList = useCallback(async () => {
     try {
@@ -142,27 +107,6 @@ function CustomerPaymentPageInner({
   const openEditModal = (p: PaymentRow) => {
     setEditingPay(p);
     setFormOpen(true);
-  };
-
-  const handleDeletePayment = async (p: PaymentRow) => {
-    if (!window.confirm(`Delete ${p.customer_mop} ending in ${p.customer_cc_last4 || '****'}?`)) {
-      return;
-    }
-    try {
-      const res = await paymentService.deletePayment(p.pay_id);
-      notify(res?.message || 'Payment method deleted.', 'success');
-      await loadProfile();
-    } catch (err: any) {
-      if (err?.status === 423) {
-        triggerPaymentGateLockEvent();
-        return;
-      }
-      notify(err?.message || 'Failed to delete payment method.', 'error');
-    }
-  };
-
-  const openNotes = (p: PaymentRow) => {
-    setNotesPay(p);
   };
 
   const cust = profile?.customer;
@@ -215,14 +159,6 @@ function CustomerPaymentPageInner({
             </div>
             {canModify && (
               <div className="cust-header__actions">
-                <button
-                  type="button"
-                  onClick={() => setImportOpen(true)}
-                  className="cust-btn cust-btn--export"
-                >
-                  <Upload />
-                  <span>Import CC/ACH</span>
-                </button>
                 <button
                   type="button"
                   onClick={openAddModal}
@@ -435,7 +371,6 @@ function CustomerPaymentPageInner({
                 ) : (
                   payments.map((p) => {
                     const isAch = p.customer_mop === 'ACH';
-                    const menuOpen = openMenuId === p.pay_id;
                     return (
                       <tr key={p.pay_id}>
                         <td>
@@ -499,6 +434,16 @@ function CustomerPaymentPageInner({
                             >
                               <Eye />
                             </button>
+                            <a
+                              href={paymentService.exportAuthFormUrl(p.pay_id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="cust-icon-btn"
+                              title="Export Auth Form PDF"
+                              aria-label="Export Auth Form PDF"
+                            >
+                              <FileDown />
+                            </a>
                             <button
                               type="button"
                               onClick={() => openEditModal(p)}
@@ -508,71 +453,6 @@ function CustomerPaymentPageInner({
                             >
                               <Pencil />
                             </button>
-                            <div className="pay-more-wrap" data-pay-menu>
-                              <button
-                                type="button"
-                                onClick={() => setOpenMenuId((prev) => (prev === p.pay_id ? null : p.pay_id))}
-                                className="cust-icon-btn"
-                                title="More actions"
-                                aria-label="More payment method actions"
-                                aria-expanded={menuOpen}
-                                aria-haspopup="menu"
-                              >
-                                <MoreHorizontal />
-                              </button>
-                              {menuOpen && (
-                                <div className="pay-action-menu" role="menu">
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setHistoryPay(p);
-                                    }}
-                                    className="pay-action-item"
-                                  >
-                                    <History />
-                                    <span>Charge History &amp; Logs</span>
-                                  </button>
-                                  <a
-                                    href={paymentService.exportAuthFormUrl(p.pay_id)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    role="menuitem"
-                                    onClick={() => setOpenMenuId(null)}
-                                    className="pay-action-item"
-                                  >
-                                    <FileDown />
-                                    <span>Export Auth Form PDF</span>
-                                  </a>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      openNotes(p);
-                                    }}
-                                    className="pay-action-item"
-                                  >
-                                    <MessageSquare />
-                                    <span>Payment Notes</span>
-                                  </button>
-                                  <div className="pay-action-divider" />
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      handleDeletePayment(p);
-                                    }}
-                                    className="pay-action-item pay-action-item--danger"
-                                  >
-                                    <Trash2 />
-                                    <span>Delete Method</span>
-                                  </button>
-                                </div>
-                              )}
-                            </div>
                           </div>
                         </td>
                       </tr>
@@ -634,34 +514,6 @@ function CustomerPaymentPageInner({
       />
 
       <PaymentRevealModal pay={revealPay} onClose={() => setRevealPay(null)} />
-
-      <PaymentNotesModal pay={notesPay} onClose={() => setNotesPay(null)} />
-
-      {/* Card Charge History Modal */}
-      {historyPay && cust && (
-        <ChargeHistoryModal
-          open={Boolean(historyPay)}
-          onClose={() => setHistoryPay(null)}
-          customerId={cust.customer_id}
-          customerName={cust.customer_name}
-          customerEmail={cust.customer_email || ''}
-          payId={historyPay.pay_id}
-          last4={historyPay.customer_cc_last4 || ''}
-        />
-      )}
-
-      {/* Import CC/ACH Modal */}
-      {cust && (
-        <ImportPaymentModal
-          open={importOpen}
-          onClose={() => setImportOpen(false)}
-          customers={customers.length > 0 ? customers : ([cust] as unknown as CustomerRow[])}
-          defaultCustomerId={cust.customer_id}
-          onImported={() => {
-            loadProfile();
-          }}
-        />
-      )}
         </div>
       </div>
     </>

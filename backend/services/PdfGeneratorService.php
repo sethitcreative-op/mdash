@@ -1047,127 +1047,514 @@ class PdfGeneratorService
     }
 
     /**
-     * Structured CC / ACH Authorization Form Export PDF (ready for customer sign-off or record keeping).
+     * Structured Payment Authorization Form + Payment Mode Register PDF (2 pages).
      */
     public static function buildPaymentAuthorizationFormPdf(array $data): string
     {
         $pdf = self::createMgpLetterPdf();
         $safe = static fn($v) => self::sanitizeFpdfText((string)$v);
 
-        $M = 14.0;
-        $W = 215.9 - (2 * $M);
-        $pdf->SetMargins($M, 14.0, $M);
+        $M = 12.0;
+        $W = 215.9 - (2 * $M); // 191.9 mm
+        $pdf->SetMargins($M, 10.0, $M);
         $pdf->SetAutoPageBreak(false);
-        $pdf->SetTitle($safe('CC / ACH Authorization Form - ' . ($data['customer_name'] ?? 'Customer')));
-        $pdf->AddPage();
+        $pdf->SetTitle($safe('Payment Authorization Form - ' . ($data['customer_name'] ?? 'Customer')));
 
         $company = is_array($data['company'] ?? null) ? $data['company'] : [];
         $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
         $companySingleAddr = !empty($company)
             ? CompanySettingsService::formatSingleLineAddress($company)
             : '7211 Austin Street, Forest Hills, NY 11375';
-        $companyContact = !empty($company)
-            ? CompanySettingsService::formatContactLine($company, true)
-            : 'Phone: (888) 803-6975  |  Fax: (917) 512-6124  |  www.mgpwholesale.com';
-        $companyHeaderLine = implode('  |  ', array_filter([$companyName, $companySingleAddr], static fn($v) => $v !== ''));
+        $companyEmail = trim((string)($company['email'] ?? '')) ?: 'mgp.accg@gmail.com';
+        $companyPhone = trim((string)($company['phone'] ?? '')) ?: '888-803-6975';
+        $companyFax = trim((string)($company['fax'] ?? '')) ?: '917-512-6124';
+        $companyWebsite = trim((string)($company['website'] ?? '')) ?: 'www.mgpwholesale.com';
         $logoPath = !empty($company['logo_path']) && is_file((string)$company['logo_path'])
             ? (string)$company['logo_path']
             : null;
+        if ($logoPath === null) {
+            foreach ([
+                dirname(__DIR__, 2) . '/public/pics/mgp-clear.png',
+                dirname(__DIR__, 2) . '/frontend/public/pics/mgp-clearbg1.png',
+            ] as $fallbackLogo) {
+                if (is_file($fallbackLogo)) {
+                    $logoPath = $fallbackLogo;
+                    break;
+                }
+            }
+        }
 
-        // Header
-        $logoDims = self::drawCompanyLogo($pdf, $logoPath, $M, 12.0, 34.0, 25.0, 'Helvetica', $companyName);
-        $pdf->SetXY($M, 13.0);
-        $pdf->SetFont('Helvetica', 'B', 14.5);
-        $pdf->SetTextColor(17, 24, 39);
-        $pdf->Cell($W, 6.5, 'CREDIT CARD / ACH AUTHORIZATION FORM', 0, 0, 'R');
-        $pdf->SetXY($M, 20.0);
-        $pdf->SetFont('Helvetica', '', 9.0);
-        $pdf->SetTextColor(75, 85, 99);
-        $pdf->Cell($W, 4.5, $safe($companyHeaderLine), 0, 0, 'R');
-        $pdf->SetXY($M, 25.0);
-        $pdf->Cell($W, 4.5, $safe($companyContact), 0, 0, 'R');
-        $pdf->SetXY($M, 30.0);
-        $pdf->SetFont('Helvetica', 'B', 9.0);
-        $pdf->Cell($W, 4.5, 'Generated: ' . $safe(date('Y-m-d')), 0, 0, 'R');
+        // Helper: draw underlined labeled field
+        $drawField = static function (float $x, float $y, float $totalW, string $label, string $value, float $labelW = 0.0) use ($pdf, $safe): void {
+            $pdf->SetFont('Helvetica', 'B', 8.2);
+            $pdf->SetTextColor(15, 23, 42);
+            $lw = $labelW > 0 ? $labelW : ($pdf->GetStringWidth($safe($label)) + 1.5);
+            $pdf->SetXY($x, $y);
+            $pdf->Cell($lw, 4.2, $safe($label), 0, 0, 'L');
+            $lineX = $x + $lw;
+            $lineW = max(10.0, $totalW - $lw);
+            $pdf->SetDrawColor(51, 65, 85);
+            $pdf->SetLineWidth(0.25);
+            $pdf->Line($lineX, $y + 4.1, $lineX + $lineW, $y + 4.1);
+            if (trim($value) !== '') {
+                $pdf->SetFont('Helvetica', '', 8.2);
+                $pdf->SetTextColor(30, 41, 59);
+                $pdf->SetXY($lineX + 1.0, $y - 0.2);
+                $pdf->Cell($lineW - 2.0, 4.2, $safe(self::truncateToWidth($pdf, $value, $lineW - 2.0)), 0, 0, 'L');
+            }
+        };
 
-        $y = $logoDims['h'] > 0 ? max(42.0, 12.0 + $logoDims['h'] + 5.0) : 42.0;
+        // Helper: draw checkbox
+        $drawCheckbox = static function (float $x, float $y, bool $checked, float $size = 3.5) use ($pdf): void {
+            $pdf->SetDrawColor(30, 41, 59);
+            $pdf->SetLineWidth(0.3);
+            $pdf->Rect($x, $y, $size, $size, 'D');
+            if ($checked) {
+                $pdf->SetLineWidth(0.45);
+                $pdf->Line($x + 0.6, $y + ($size * 0.55), $x + ($size * 0.42), $y + $size - 0.6);
+                $pdf->Line($x + ($size * 0.42), $y + $size - 0.6, $x + $size - 0.5, $y + 0.6);
+                $pdf->SetLineWidth(0.25);
+            }
+        };
 
-        // Pharmacy details
-        $y = self::drawKvSection($pdf, $M, $y, $W, 'PHARMACY / CUSTOMER INFORMATION', [
-            ['Pharmacy Name', (string)($data['customer_name'] ?? '—')],
-            ['Customer No.', (string)($data['customer_no'] ?? '—')],
-            ['Shipping Address', (string)($data['shipping_address'] ?? '—')],
-            ['Phone / Fax', trim(((string)($data['customer_phone'] ?? '')) . (!empty($data['customer_fax']) ? ('  |  Fax: ' . $data['customer_fax']) : '')) ?: '—'],
-            ['Email', (string)($data['customer_email'] ?? '—')],
-            ['Payment Mode / Terms', trim(((string)($data['modeofpayment'] ?? 'CREDIT CARD')) . '  |  Terms: ' . ((string)($data['payment_terms'] ?? 'NET 30')) . '  |  Status: ' . ((string)($data['status'] ?? 'AVAILABLE')))],
-        ]) + 5.0;
+        $shipParts = self::parseUsAddressParts(
+            (string)($data['shipping_address'] ?? ''),
+            (string)($data['shipping_city'] ?? ''),
+            (string)($data['shipping_state'] ?? ''),
+            (string)($data['shipping_zip'] ?? '')
+        );
+        $ccBillParts = self::parseUsAddressParts((string)($data['cc_billing_address'] ?? ''));
+        $achBillParts = self::parseUsAddressParts((string)($data['bank_billing_address'] ?? ''));
 
         $mop = strtoupper(trim((string)($data['modeofpayment'] ?? 'CREDIT CARD')));
-        if ($mop === 'CREDIT CARD' || !empty($data['cc_num']) || !empty($data['card_name'])) {
-            $ccDisp = trim((string)($data['cc_num'] ?? ''));
-            if ($ccDisp === '' && !empty($data['last4'])) {
-                $ccDisp = '**** **** **** ' . $data['last4'];
-            }
-            $y = self::drawKvSection($pdf, $M, $y, $W, 'CREDIT CARD AUTHORIZATION DETAILS', [
-                ['Name on Card', (string)($data['card_name'] ?? '—')],
-                ['Card Number', $ccDisp !== '' ? $ccDisp : '—'],
-                ['Expiration Date', (string)($data['expiration'] ?? '—')],
-                ['CVV / Security Code', (string)($data['cvv'] ?? '—')],
-                ['Billing Address', (string)($data['cc_billing_address'] ?? '—')],
-            ]) + 5.0;
+        $isCc = $mop === 'CREDIT CARD';
+        $isAch = $mop === 'ACH' || !$isCc;
+        $dateStr = trim((string)($data['payment_date'] ?? ''));
+        if ($dateStr === '') {
+            $dateStr = date('m/d/Y');
         }
 
-        if ($mop !== 'CREDIT CARD' || !empty($data['acc_num']) || !empty($data['bank_name']) || !empty($data['routing_number'])) {
-            $accDisp = trim((string)($data['acc_num'] ?? ''));
-            if ($accDisp === '' && !empty($data['last4']) && $mop !== 'CREDIT CARD') {
-                $accDisp = '****' . $data['last4'];
-            }
-            $y = self::drawKvSection($pdf, $M, $y, $W, 'ACH / BANK ACCOUNT AUTHORIZATION DETAILS', [
-                ['Name on Account', (string)($data['name_on_bank'] ?? '—')],
-                ['Bank Name', (string)($data['bank_name'] ?? '—')],
-                ['Account Number', $accDisp !== '' ? $accDisp : '—'],
-                ['Routing Number', (string)($data['routing_number'] ?? '—')],
-                ['Bank Address', (string)($data['bank_billing_address'] ?? '—')],
-            ]) + 5.0;
-        }
+        // ==================================================================
+        // PAGE 1: PAYMENT AUTHORIZATION FORM
+        // ==================================================================
+        $pdf->AddPage();
 
-        // Authorization Statement + Signature Block
-        $y = max($y + 2.0, 205.0);
-        if ($y > 225.0) {
-            $y = 225.0;
-        }
-        $pdf->SetDrawColor(203, 213, 225);
-        $pdf->SetFillColor(248, 250, 252);
-        $pdf->Rect($M, $y, $W, 38.0, 'DF');
-        $pdf->SetXY($M + 3.0, $y + 3.0);
-        $pdf->SetFont('Helvetica', 'B', 8.5);
+        self::drawCompanyLogo($pdf, $logoPath, $M, 10.0, 34.0, 22.0, 'Helvetica', $companyName);
+        $pdf->SetXY($M + 40.0, 10.5);
+        $pdf->SetFont('Helvetica', 'B', 13.0);
+        $pdf->SetTextColor(220, 38, 38);
+        $pdf->Cell($W - 40.0, 5.2, $safe($companyName), 0, 0, 'R');
+
+        $pdf->SetFont('Helvetica', 'B', 8.0);
         $pdf->SetTextColor(30, 41, 59);
-        $pdf->Cell($W - 6.0, 4.0, 'AUTHORIZATION AGREEMENT', 0, 1, 'L');
-        $pdf->SetX($M + 3.0);
-        $pdf->SetFont('Helvetica', '', 8.0);
-        $pdf->SetTextColor(71, 85, 105);
+        $pdf->SetXY($M + 40.0, 16.0);
+        $pdf->Cell($W - 40.0, 3.8, $safe($companySingleAddr), 0, 0, 'R');
+        $pdf->SetXY($M + 40.0, 19.8);
+        $pdf->Cell($W - 40.0, 3.8, $safe($companyEmail), 0, 0, 'R');
+        $pdf->SetXY($M + 40.0, 23.6);
+        $pdf->Cell($W - 40.0, 3.8, $safe("TO: {$companyPhone}  |  Fax: {$companyFax}"), 0, 0, 'R');
+        $pdf->SetXY($M + 40.0, 27.4);
+        $pdf->Cell($W - 40.0, 3.8, $safe("Website: {$companyWebsite}"), 0, 0, 'R');
+
+        $pdf->SetXY($M, 35.0);
+        $pdf->SetFont('Helvetica', 'B', 14.5);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell($W, 6.5, 'PAYMENT AUTHORIZATION FORM', 0, 0, 'C');
+
+        // Box 1: Pharmacy / Customer Information
+        $b1Y = 43.5;
+        $b1H = 36.0;
+        $pdf->SetDrawColor(30, 41, 59);
+        $pdf->SetLineWidth(0.35);
+        $pdf->Rect($M, $b1Y, $W, $b1H, 'D');
+
+        $drawField($M + 3.0, $b1Y + 2.5, 90.0, 'Pharmacy Name:', (string)($data['customer_name'] ?? ''));
+        $drawField($M + 95.0, $b1Y + 2.5, 48.0, 'Customer No.', (string)($data['customer_no'] ?? ''));
+        $drawField($M + 145.0, $b1Y + 2.5, $W - 148.0, 'Date:', $dateStr);
+
+        $drawField($M + 3.0, $b1Y + 9.2, $W - 6.0, 'Shipping Address:', $shipParts['street']);
+        $drawField($M + 3.0, $b1Y + 15.9, 86.0, 'City:', $shipParts['city']);
+        $drawField($M + 91.0, $b1Y + 15.9, 52.0, 'State:', $shipParts['state']);
+        $drawField($M + 145.0, $b1Y + 15.9, $W - 148.0, 'Zip:', $shipParts['zip']);
+
+        $drawField($M + 3.0, $b1Y + 22.6, 86.0, 'Phone:', (string)($data['customer_phone'] ?? ''));
+        $drawField($M + 91.0, $b1Y + 22.6, $W - 94.0, 'Fax:', (string)($data['customer_fax'] ?? ''));
+
+        $drawField($M + 3.0, $b1Y + 29.3, 86.0, 'Contact Person:', (string)($data['customer_contact'] ?? ''));
+        $drawField($M + 91.0, $b1Y + 29.3, $W - 94.0, 'Email:', (string)($data['customer_email'] ?? ''));
+
+        // Box 2: Credit Card Information
+        $b2Y = 82.5;
+        $b2H = 46.5;
+        $pdf->SetLineWidth(0.35);
+        $pdf->Rect($M, $b2Y, $W, $b2H, 'D');
+        $pdf->SetXY($M + 3.0, $b2Y + 2.0);
+        $pdf->SetFont('Helvetica', 'B', 9.0);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell($W - 6.0, 4.5, 'Credit Card Information', 0, 0, 'L');
+
+        $ccRaw = $isCc ? trim((string)($data['cc_num'] ?? '')) : '';
+        if ($isCc && $ccRaw === '' && !empty($data['last4'])) {
+            $ccRaw = '**** **** **** ' . $data['last4'];
+        }
+        $brand = $isCc ? self::detectCardBrand($ccRaw) : '';
+        $brands = [
+            ['MASTER CARD', $M + 8.0],
+            ['VISA', $M + 64.0],
+            ['AMEX', $M + 108.0],
+            ['DISCOVER', $M + 152.0],
+        ];
+        $pdf->SetFont('Helvetica', 'B', 8.0);
+        foreach ($brands as [$bLabel, $bx]) {
+            $drawCheckbox($bx, $b2Y + 7.8, $brand === $bLabel, 3.6);
+            $pdf->SetXY($bx + 5.0, $b2Y + 7.6);
+            $pdf->Cell(34.0, 4.0, $bLabel, 0, 0, 'L');
+        }
+
+        $drawField($M + 3.0, $b2Y + 14.0, 86.0, 'Number:', $ccRaw);
+        $drawField($M + 91.0, $b2Y + 14.0, 52.0, 'Exp. Date:', $isCc ? (string)($data['expiration'] ?? '') : '');
+        $drawField($M + 145.0, $b2Y + 14.0, $W - 148.0, 'CVV:', $isCc ? (string)($data['cvv'] ?? '') : '');
+
+        $drawField($M + 3.0, $b2Y + 20.8, $W - 6.0, 'Name as it appears on the Card:', $isCc ? (string)($data['card_name'] ?? '') : '');
+        $drawField($M + 3.0, $b2Y + 27.6, $W - 6.0, 'Billing Address:', $isCc ? $ccBillParts['street'] : '');
+        $drawField($M + 3.0, $b2Y + 34.4, 86.0, 'City:', $isCc ? $ccBillParts['city'] : '');
+        $drawField($M + 91.0, $b2Y + 34.4, 52.0, 'State:', $isCc ? $ccBillParts['state'] : '');
+        $drawField($M + 145.0, $b2Y + 34.4, $W - 148.0, 'Zip:', $isCc ? $ccBillParts['zip'] : '');
+
+        // Box 3: ACH Information
+        $b3Y = 132.0;
+        $b3H = 35.5;
+        $pdf->SetLineWidth(0.35);
+        $pdf->Rect($M, $b3Y, $W, $b3H, 'D');
+        $pdf->SetXY($M + 3.0, $b3Y + 2.0);
+        $pdf->SetFont('Helvetica', 'B', 9.0);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell($W - 6.0, 4.5, 'ACH Information', 0, 0, 'L');
+
+        $achRaw = $isAch ? trim((string)($data['acc_num'] ?? '')) : '';
+        if ($isAch && $achRaw === '' && !empty($data['last4'])) {
+            $achRaw = '****' . $data['last4'];
+        }
+        $drawField($M + 3.0, $b3Y + 8.0, $W - 6.0, 'Name on the Account:', $isAch ? (string)($data['name_on_bank'] ?? '') : '');
+        $drawField($M + 3.0, $b3Y + 14.7, 74.0, 'Bank Name:', $isAch ? (string)($data['bank_name'] ?? '') : '');
+        $drawField($M + 79.0, $b3Y + 14.7, 56.0, 'Account No.', $achRaw);
+        $drawField($M + 137.0, $b3Y + 14.7, $W - 140.0, 'Routing No.', $isAch ? (string)($data['routing_number'] ?? '') : '');
+        $drawField($M + 3.0, $b3Y + 21.4, $W - 6.0, 'Bank Address:', $isAch ? $achBillParts['street'] : '');
+        $drawField($M + 3.0, $b3Y + 28.1, 86.0, 'City:', $isAch ? $achBillParts['city'] : '');
+        $drawField($M + 91.0, $b3Y + 28.1, 52.0, 'State:', $isAch ? $achBillParts['state'] : '');
+        $drawField($M + 145.0, $b3Y + 28.1, $W - 148.0, 'Zip:', $isAch ? $achBillParts['zip'] : '');
+
+        // Box 4: Payment Terms
+        $b4X = $M + 18.0;
+        $b4W = $W - 36.0;
+        $b4Y = 170.5;
+        $b4H = 22.0;
+        $pdf->SetLineWidth(0.35);
+        $pdf->Rect($b4X, $b4Y, $b4W, $b4H, 'D');
+        $pdf->SetXY($b4X, $b4Y + 1.5);
+        $pdf->SetFont('Helvetica', 'B', 9.5);
+        $pdf->Cell($b4W, 4.5, 'Payment Terms', 0, 0, 'C');
+
+        $termsNorm = strtoupper(trim((string)($data['payment_terms'] ?? '')));
+        $isCod = $termsNorm === 'COD';
+        $isNet15 = $termsNorm === 'NET 15' || $termsNorm === 'NET15';
+        $isOther = $termsNorm !== '' && !$isCod && !$isNet15;
+
+        $drawCheckbox($b4X + 6.0, $b4Y + 7.2, $isCod, 3.6);
+        $pdf->SetFont('Helvetica', 'B', 8.2);
+        $pdf->SetXY($b4X + 10.8, $b4Y + 7.0);
+        $pdf->Cell(25.0, 4.0, 'COD', 0, 0, 'L');
+        $pdf->SetFont('Helvetica', 'BI', 6.4);
+        $pdf->SetXY($b4X + 6.0, $b4Y + 11.8);
+        $pdf->MultiCell(38.0, 2.8, "payment is made at\nthe time the goods\nare delivered", 0, 'L');
+
+        $drawCheckbox($b4X + 56.0, $b4Y + 7.2, $isNet15, 3.6);
+        $pdf->SetFont('Helvetica', 'B', 8.2);
+        $pdf->SetXY($b4X + 60.8, $b4Y + 7.0);
+        $pdf->Cell(25.0, 4.0, 'Net 15', 0, 0, 'L');
+        $pdf->SetFont('Helvetica', 'BI', 6.4);
+        $pdf->SetXY($b4X + 56.0, $b4Y + 11.8);
+        $pdf->MultiCell(40.0, 2.8, "payment is due 15\ndays after the invoice\ndate", 0, 'L');
+
+        $drawCheckbox($b4X + 108.0, $b4Y + 7.2, $isOther, 3.6);
+        $drawField($b4X + 112.5, $b4Y + 7.0, 34.0, 'Other:', $isOther ? $termsNorm : '');
+        $pdf->SetFont('Helvetica', 'BI', 6.4);
+        $pdf->SetXY($b4X + 108.0, $b4Y + 11.8);
+        $pdf->Cell(38.0, 3.0, 'upon confirmation', 0, 0, 'L');
+
+        // Box 5: Authorization & Signature
+        $b5Y = 195.5;
+        $b5H = 38.0;
+        $pdf->SetLineWidth(0.35);
+        $pdf->Rect($M, $b5Y, $W, $b5H, 'D');
+        $pdf->SetXY($M + 3.0, $b5Y + 2.5);
+        $pdf->SetFont('Helvetica', 'B', 8.4);
+        $pdf->SetTextColor(15, 23, 42);
         $pdf->MultiCell(
             $W - 6.0,
-            3.6,
-            $safe("I hereby authorize {$companyName} to charge the credit card or debit the bank account listed above for purchases and open invoices in accordance with the agreed payment terms."),
+            4.0,
+            $safe("I HEREBY AUTHORIZE, {$companyName} to charge my Credit Card/ACH for the payment of invoices or orders/purchases made. By signing this authorization, I acknowledge that I have read and agreed to all the above information."),
             0,
             'L'
         );
 
-        $sigY = $y + 29.0;
-        $pdf->SetDrawColor(100, 116, 139);
-        $pdf->Line($M + 4.0, $sigY, $M + 82.0, $sigY);
-        $pdf->Line($M + 92.0, $sigY, $M + 148.0, $sigY);
-        $pdf->Line($M + 156.0, $sigY, $M + $W - 4.0, $sigY);
+        $drawField($M + 3.0, $b5Y + 21.0, 102.0, 'Signature:', '');
+        $drawField($M + 108.0, $b5Y + 21.0, $W - 111.0, 'Date:', $dateStr);
+        $drawField($M + 3.0, $b5Y + 29.0, 102.0, 'Print Name:', (string)($data['customer_contact'] ?? ''));
+
+        // Footer
+        $fY = 237.5;
+        $pdf->SetXY($M, $fY);
+        $pdf->SetFont('Helvetica', 'B', 8.5);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell($W, 4.2, 'Please complete and return by Fax or mail to:', 0, 1, 'L');
+        $pdf->SetX($M);
+        $pdf->SetFont('Helvetica', 'B', 8.0);
+        $pdf->Cell($W, 3.8, $safe($companyName), 0, 1, 'L');
         $pdf->SetFont('Helvetica', '', 7.8);
-        $pdf->SetXY($M + 4.0, $sigY + 1.5);
-        $pdf->Cell(78.0, 3.5, 'Authorized Signature', 0, 0, 'L');
-        $pdf->SetXY($M + 92.0, $sigY + 1.5);
-        $pdf->Cell(56.0, 3.5, 'Printed Name & Title', 0, 0, 'L');
-        $pdf->SetXY($M + 156.0, $sigY + 1.5);
-        $pdf->Cell($W - 160.0, 3.5, 'Date', 0, 0, 'L');
+        $pdf->SetX($M);
+        $pdf->Cell($W, 3.6, $safe($companySingleAddr), 0, 1, 'L');
+        $pdf->SetX($M);
+        $pdf->Cell($W, 3.6, $safe("Phone: {$companyPhone}  |  Fax: {$companyFax}"), 0, 1, 'L');
+        $pdf->SetX($M);
+        $pdf->Cell($W, 3.6, $safe("Email: {$companyEmail}"), 0, 1, 'L');
+
+        // ==================================================================
+        // PAGE 2: PAYMENT MODE REGISTER
+        // ==================================================================
+        $pdf->AddPage();
+
+        self::drawCompanyLogo($pdf, $logoPath, $M, 10.0, 30.0, 20.0, 'Helvetica', $companyName);
+        $pdf->SetXY($M + 36.0, 12.0);
+        $pdf->SetFont('Helvetica', 'B', 17.0);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell($W - 36.0, 8.0, 'PAYMENT MODE REGISTER', 0, 0, 'C');
+
+        $pdf->SetFillColor(15, 23, 42);
+        $pdf->Rect($M + 36.0, 23.8, 1.6, 1.6, 'F');
+        $pdf->SetDrawColor(15, 23, 42);
+        $pdf->SetLineWidth(0.35);
+        $pdf->Line($M + 37.6, 24.6, $M + $W, 24.6);
+
+        // Customer info lines
+        $drawField($M, 32.0, $W, 'Customer Name:', (string)($data['customer_name'] ?? ''));
+        $drawField($M, 38.0, 92.0, 'Shipping Address:', $shipParts['street']);
+        $drawField($M + 94.0, 38.0, 50.0, 'City:', $shipParts['city']);
+        $drawField($M + 146.0, 38.0, $W - 146.0, 'State / Zip:', trim($shipParts['state'] . ($shipParts['zip'] !== '' ? ' ' . $shipParts['zip'] : '')));
+        $drawField($M, 44.0, 62.0, 'Phone Number:', (string)($data['customer_phone'] ?? ''));
+        $drawField($M + 64.0, 44.0, 54.0, 'Fax Number:', (string)($data['customer_fax'] ?? ''));
+        $drawField($M + 120.0, 44.0, $W - 120.0, 'Email:', (string)($data['customer_email'] ?? ''));
+
+        $ccRows = is_array($data['register_cc_rows'] ?? null) ? $data['register_cc_rows'] : [];
+        if (empty($ccRows) && $isCc && ($ccRaw !== '' || !empty($data['card_name']))) {
+            $ccRows[] = [
+                'date'            => $dateStr,
+                'cc_num'          => $ccRaw,
+                'expiration'      => (string)($data['expiration'] ?? ''),
+                'cvv'             => (string)($data['cvv'] ?? ''),
+                'card_name'       => (string)($data['card_name'] ?? ''),
+                'billing_address' => (string)($data['cc_billing_address'] ?? ''),
+            ];
+        }
+
+        $achRows = is_array($data['register_ach_rows'] ?? null) ? $data['register_ach_rows'] : [];
+        if (empty($achRows) && $isAch && ($achRaw !== '' || !empty($data['routing_number']) || !empty($data['bank_name']))) {
+            $achRows[] = [
+                'date'            => $dateStr,
+                'routing_number'  => (string)($data['routing_number'] ?? ''),
+                'acc_num'         => $achRaw,
+                'bank_name'       => (string)($data['bank_name'] ?? ''),
+                'name_on_bank'    => (string)($data['name_on_bank'] ?? ''),
+                'billing_address' => (string)($data['bank_billing_address'] ?? ''),
+            ];
+        }
+
+        $shipNorm = strtoupper(preg_replace('/\s+/', ' ', trim((string)($data['shipping_address'] ?? ''))));
+
+        // Table 1: Credit Cards (9 rows)
+        $drawRegisterTable = static function (
+            float $startY,
+            array $cols,
+            array $rowsData,
+            callable $mapRow
+        ) use ($pdf, $M, $safe, $drawCheckbox, $shipNorm): float {
+            $hdrH = 11.0;
+            $rowH = 8.6;
+            $curX = $M;
+            $pdf->SetDrawColor(15, 23, 42);
+            $pdf->SetLineWidth(0.3);
+            foreach ($cols as $col) {
+                $pdf->Rect($curX, $startY, $col['w'], $hdrH, 'D');
+                $pdf->SetFont('Helvetica', 'B', 8.0);
+                $pdf->SetTextColor(15, 23, 42);
+                if (!empty($col['sub'])) {
+                    $pdf->SetXY($curX + 1.0, $startY + 1.6);
+                    $pdf->Cell($col['w'] - 2.0, 4.0, $safe($col['label']), 0, 0, 'C');
+                    $pdf->SetFont('Helvetica', 'B', 6.2);
+                    $pdf->SetXY($curX + 1.0, $startY + 5.8);
+                    $pdf->Cell($col['w'] - 2.0, 3.6, $safe($col['sub']), 0, 0, 'C');
+                } else {
+                    $lines = explode("\n", $col['label']);
+                    if (count($lines) > 1) {
+                        $pdf->SetXY($curX + 1.0, $startY + 1.8);
+                        $pdf->MultiCell($col['w'] - 2.0, 3.8, $safe($col['label']), 0, 'C');
+                    } else {
+                        $pdf->SetXY($curX + 1.0, $startY + 3.5);
+                        $pdf->Cell($col['w'] - 2.0, 4.0, $safe($col['label']), 0, 0, 'C');
+                    }
+                }
+                $curX += $col['w'];
+            }
+
+            $y = $startY + $hdrH;
+            for ($i = 0; $i < 9; $i++) {
+                $row = $rowsData[$i] ?? null;
+                $vals = $row ? $mapRow($row) : [];
+                $curX = $M;
+                foreach ($cols as $cIdx => $col) {
+                    $pdf->SetDrawColor(15, 23, 42);
+                    $pdf->SetLineWidth(0.28);
+                    $pdf->Rect($curX, $y, $col['w'], $rowH, 'D');
+                    if (!empty($col['hasCheckbox'])) {
+                        $billVal = (string)($vals[$cIdx] ?? '');
+                        $billNorm = strtoupper(preg_replace('/\s+/', ' ', trim($billVal)));
+                        $sameAsShip = $row !== null && $shipNorm !== '' && $billNorm !== '' && $billNorm === $shipNorm;
+                        $drawCheckbox($curX + 2.0, $y + 2.5, $sameAsShip, 3.4);
+                        if ($billVal !== '') {
+                            $pdf->SetFont('Helvetica', '', 7.6);
+                            $pdf->SetTextColor(30, 41, 59);
+                            $pdf->SetXY($curX + 6.8, $y + 2.3);
+                            $pdf->Cell($col['w'] - 8.0, 4.0, $safe(self::truncateToWidth($pdf, $billVal, $col['w'] - 8.0)), 0, 0, 'L');
+                        }
+                    } elseif ($row !== null) {
+                        $cellVal = (string)($vals[$cIdx] ?? '');
+                        if ($cellVal !== '') {
+                            $pdf->SetFont('Helvetica', '', 7.8);
+                            $pdf->SetTextColor(30, 41, 59);
+                            $pdf->SetXY($curX + 1.0, $y + 2.3);
+                            $pdf->Cell($col['w'] - 2.0, 4.0, $safe(self::truncateToWidth($pdf, $cellVal, $col['w'] - 2.0)), 0, 0, 'C');
+                        }
+                    }
+                    $curX += $col['w'];
+                }
+                $y += $rowH;
+            }
+            return $y;
+        };
+
+        $ccCols = [
+            ['label' => 'Date', 'w' => 22.0],
+            ['label' => 'CC Number', 'w' => 38.0],
+            ['label' => "Exp.\nDate", 'w' => 18.0],
+            ['label' => 'CVV', 'w' => 14.0],
+            ['label' => 'Name on the Card', 'w' => 36.0],
+            ['label' => 'Billing Address', 'sub' => 'Tick the Box if same as Shipping Address', 'w' => $W - 128.0, 'hasCheckbox' => true],
+        ];
+        $afterCcY = $drawRegisterTable(52.0, $ccCols, $ccRows, static fn(array $r) => [
+            (string)($r['date'] ?? ''),
+            (string)($r['cc_num'] ?? ''),
+            (string)($r['expiration'] ?? ''),
+            (string)($r['cvv'] ?? ''),
+            (string)($r['card_name'] ?? ''),
+            (string)($r['billing_address'] ?? ''),
+        ]);
+
+        $achCols = [
+            ['label' => 'Date', 'w' => 22.0],
+            ['label' => 'ROUTING #', 'w' => 26.0],
+            ['label' => 'ACCOUNT #', 'w' => 28.0],
+            ['label' => 'BANK NAME', 'w' => 24.0],
+            ['label' => "NAME ON THE\nBANK", 'w' => 28.0],
+            ['label' => 'Billing Address', 'sub' => 'Tick the Box if same as Shipping Address', 'w' => $W - 128.0, 'hasCheckbox' => true],
+        ];
+        $drawRegisterTable($afterCcY + 5.5, $achCols, $achRows, static fn(array $r) => [
+            (string)($r['date'] ?? ''),
+            (string)($r['routing_number'] ?? ''),
+            (string)($r['acc_num'] ?? ''),
+            (string)($r['bank_name'] ?? ''),
+            (string)($r['name_on_bank'] ?? ''),
+            (string)($r['billing_address'] ?? ''),
+        ]);
 
         return (string)$pdf->Output('S');
+    }
+
+    private static function detectCardBrand(string $ccNum): string
+    {
+        $digits = preg_replace('/\D+/', '', $ccNum) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+        if (str_starts_with($digits, '4')) {
+            return 'VISA';
+        }
+        if (preg_match('/^(?:5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)/', $digits)) {
+            return 'MASTER CARD';
+        }
+        if (preg_match('/^3[47]/', $digits)) {
+            return 'AMEX';
+        }
+        if (preg_match('/^(?:6011|65|64[4-9])/', $digits)) {
+            return 'DISCOVER';
+        }
+        return '';
+    }
+
+    private static function parseUsAddressParts(string $full, string $city = '', string $state = '', string $zip = ''): array
+    {
+        $street = trim($full);
+        $c = trim($city);
+        $s = trim($state);
+        $z = trim($zip);
+
+        if ($street !== '' && $c === '' && $s === '' && $z === '') {
+            $clean = preg_replace('/,\s*(?:United States|USA|US)\s*$/i', '', $street) ?? $street;
+            if (preg_match('/^(.*?),\s*([^,]+),\s*([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/i', $clean, $m)) {
+                return [
+                    'street' => trim($m[1]),
+                    'city'   => trim($m[2]),
+                    'state'  => strtoupper(trim($m[3])),
+                    'zip'    => trim($m[4]),
+                ];
+            }
+            if (preg_match('/^(.*?),\s*([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/i', $clean, $m)) {
+                return [
+                    'street' => trim($m[1]),
+                    'city'   => '',
+                    'state'  => strtoupper(trim($m[2])),
+                    'zip'    => trim($m[3]),
+                ];
+            }
+        }
+
+        if ($c !== '' && $street !== '') {
+            // Strip trailing ", City, ST ZIP" if full address already includes it
+            $street = preg_replace('/,\s*' . preg_quote($c, '/') . '(?:,\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?)?(?:,\s*(?:United States|USA|US))?\s*$/i', '', $street) ?? $street;
+        }
+
+        return [
+            'street' => trim($street),
+            'city'   => $c,
+            'state'  => $s,
+            'zip'    => $z,
+        ];
+    }
+
+    private static function truncateToWidth(\FPDF $pdf, string $text, float $maxW): string
+    {
+        $text = trim($text);
+        if ($text === '' || $pdf->GetStringWidth(self::sanitizeFpdfText($text)) <= $maxW) {
+            return $text;
+        }
+        $len = strlen($text);
+        while ($len > 1) {
+            $len--;
+            $candidate = substr($text, 0, $len) . '...';
+            if ($pdf->GetStringWidth(self::sanitizeFpdfText($candidate)) <= $maxW) {
+                return $candidate;
+            }
+        }
+        return substr($text, 0, 1);
     }
 
     /**
