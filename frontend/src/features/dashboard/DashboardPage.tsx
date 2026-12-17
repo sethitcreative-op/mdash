@@ -129,6 +129,7 @@ export const DashboardPage: React.FC = () => {
 
   const [filterType, setFilterType] = useState<'today' | 'week' | 'month' | 'year'>('month');
   const [monthValue, setMonthValue] = useState(currentMonthYm());
+  const [yearValue, setYearValue] = useState(() => String(new Date().getFullYear()));
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -144,7 +145,7 @@ export const DashboardPage: React.FC = () => {
     setPinnedSlot(null);
     setHoveredSlot(null);
     setHoveredOrderSlot(null);
-  }, [filterType, monthValue]);
+  }, [filterType, monthValue, yearValue]);
 
   useEffect(() => {
     if (pinnedSlot === null) return;
@@ -159,7 +160,7 @@ export const DashboardPage: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const res = await dashboardService.getDashboard(filterType, monthValue);
+      const res = await dashboardService.getDashboard(filterType, monthValue, yearValue);
       if (res?.success && res.data) {
         setData(res.data);
       }
@@ -168,7 +169,7 @@ export const DashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [filterType, monthValue]);
+  }, [filterType, monthValue, yearValue]);
 
   useEffect(() => {
     loadData();
@@ -178,7 +179,7 @@ export const DashboardPage: React.FC = () => {
     e.preventDefault();
     setSavingGoal(true);
     try {
-      const res = await dashboardService.updateGoal(filterType, monthValue, goalInput);
+      const res = await dashboardService.updateGoal(filterType, monthValue, goalInput, yearValue);
       if (res?.success) {
         notify(res.message || 'Goal updated.', 'success');
         setGoalOpen(false);
@@ -330,6 +331,19 @@ export const DashboardPage: React.FC = () => {
     setGoalOpen(true);
   };
 
+  const yearOptions = (() => {
+    const currentYr = new Date().getFullYear();
+    const set = new Set<number>(data?.available_years || []);
+    for (let y = 2023; y <= currentYr; y += 1) {
+      set.add(y);
+    }
+    const selYr = Number(yearValue);
+    if (Number.isFinite(selYr) && selYr >= 2000) {
+      set.add(selYr);
+    }
+    return Array.from(set).sort((a, b) => b - a);
+  })();
+
   return (
     <>
       <AppHeaderSlot>
@@ -360,6 +374,20 @@ export const DashboardPage: React.FC = () => {
                 className="rec-month-input"
                 aria-label="Select month"
               />
+            )}
+            {filterType === 'year' && (
+              <select
+                value={yearValue}
+                onChange={(e) => setYearValue(e.target.value)}
+                className="rec-month-input"
+                aria-label="Select year"
+              >
+                {yearOptions.map((yr) => (
+                  <option key={yr} value={String(yr)}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
         </div>
@@ -1287,7 +1315,7 @@ export const DashboardPage: React.FC = () => {
           open={goalOpen}
           onClose={() => setGoalOpen(false)}
           title="Set Period Sales Goal"
-          subtitle={`Target benchmark for ${filterType === 'month' ? monthValue : filterType}`}
+          subtitle={`Target benchmark for ${filterType === 'month' ? monthValue : filterType === 'year' ? yearValue : filterType}`}
           size="sm"
           icon={<Target />}
           tone="teal"

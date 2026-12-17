@@ -106,7 +106,8 @@
 
 .dark #erp-topbar-slot .dash-period-btn--active,
 .dark #erp-topbar-slot .dash-period-btn--active:hover {
-  background: #818cf8;
+  background: #6366f1;
+  color: #ffffff;
 }
 
 #erp-topbar-slot .rec-month-input {

@@ -30,15 +30,17 @@ class DashboardController extends BaseController
                 verify_csrf_token();
                 $filterType = (string)($input['filter_type'] ?? $input['filterType'] ?? 'month');
                 $monthValue = (string)($input['month_value'] ?? $input['monthValue'] ?? date('Y-m'));
+                $yearValue = (string)($input['year_value'] ?? $input['yearValue'] ?? date('Y'));
                 $goalAmount = $input['goal_amount'] ?? $input['goalAmount'] ?? '';
 
-                DashboardService::updateGoal($conn, $filterType, $monthValue, $goalAmount);
+                DashboardService::updateGoal($conn, $filterType, $monthValue, $goalAmount, $yearValue);
                 self::jsonSuccess(null, 'Goal updated successfully.');
             }
 
             $filterType = (string)($_GET['filter_type'] ?? 'month');
             $monthValue = (string)($_GET['month_value'] ?? date('Y-m'));
-            $data = DashboardService::getUnifiedDashboard($conn, $filterType, $monthValue);
+            $yearValue = (string)($_GET['year_value'] ?? $_GET['year'] ?? date('Y'));
+            $data = DashboardService::getUnifiedDashboard($conn, $filterType, $monthValue, $yearValue);
             self::jsonSuccess($data);
         } catch (\InvalidArgumentException $e) {
             self::jsonError($e->getMessage(), 400);

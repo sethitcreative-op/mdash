@@ -12,6 +12,8 @@ export interface NotificationItem {
 export interface DashboardData {
   filter_type: string;
   selected_month: string;
+  selected_year?: string;
+  available_years?: number[];
   start_date: string;
   end_date: string;
   total_sales: number;

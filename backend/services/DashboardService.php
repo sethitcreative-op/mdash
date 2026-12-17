@@ -12,11 +12,17 @@ use mysqli;
  */
 class DashboardService
 {
-    public static function getUnifiedDashboard(mysqli $conn, string $filterType = 'month', string $monthValue = ''): array
+    public static function getUnifiedDashboard(mysqli $conn, string $filterType = 'month', string $monthValue = '', string $yearValue = ''): array
     {
         $rawFilter = strtolower(trim($filterType));
         $filter = in_array($rawFilter, ['today', 'week', 'month', 'year'], true) ? $rawFilter : 'month';
         $monthYm = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', trim($monthValue)) ? trim($monthValue) : date('Y-m');
+        $currentYearInt = (int)date('Y');
+        $yearInt = preg_match('/^\d{4}$/', trim($yearValue)) ? (int)trim($yearValue) : $currentYearInt;
+        if ($yearInt < 2000 || $yearInt > ($currentYearInt + 2)) {
+            $yearInt = $currentYearInt;
+        }
+        $yearStr = sprintf('%04d', $yearInt);
 
         $today = date('Y-m-d');
         $startDate = $today;
@@ -43,9 +49,10 @@ class DashboardService
             $defaultGoal = 1350000.0;
             $periodKey = $monthYm;
         } elseif ($filter === 'year') {
-            $startDate = date('Y-01-01');
+            $startDate = $yearStr . '-01-01';
+            $endDate = ($yearInt === $currentYearInt) ? $today : ($yearStr . '-12-31');
             $defaultGoal = 16200000.0;
-            $periodKey = date('Y');
+            $periodKey = $yearStr;
         }
 
         // Build chart buckets
@@ -157,7 +164,7 @@ class DashboardService
                     'ss',
                     [$filter, $periodKey]
                 );
-                if (!$gRow && $filter !== 'month') {
+                if (!$gRow && !in_array($filter, ['month', 'year'], true)) {
                     $gRow = Connection::fetchOne(
                         $conn,
                         "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'month' AND period_value = ? LIMIT 1",
@@ -245,9 +252,36 @@ class DashboardService
                AND UPPER(COALESCE(pharmacy_status, 'ACTIVE')) = 'ACTIVE'"
         );
 
+        $yearMap = [];
+        foreach (range(2023, $currentYearInt) as $baseYr) {
+            $yearMap[$baseYr] = true;
+        }
+        $yearMap[$yearInt] = true;
+        $yearQueries = [
+            "SELECT DISTINCT YEAR(date) AS yr FROM mgp_maintracker WHERE (is_deleted = 0 OR is_deleted IS NULL) AND date IS NOT NULL",
+            "SELECT DISTINCT YEAR(date) AS yr FROM process_tracker WHERE date IS NOT NULL",
+            "SELECT DISTINCT YEAR(date) AS yr FROM credit_memo WHERE date IS NOT NULL",
+        ];
+        foreach ($yearQueries as $yq) {
+            try {
+                foreach (Connection::fetchAll($conn, $yq) as $yrRow) {
+                    $yNum = (int)($yrRow['yr'] ?? 0);
+                    if ($yNum >= 2000 && $yNum <= ($currentYearInt + 2)) {
+                        $yearMap[$yNum] = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Skip if optional table is unavailable
+            }
+        }
+        $availableYears = array_keys($yearMap);
+        rsort($availableYears, SORT_NUMERIC);
+
         return [
             'filter_type'           => $filter,
             'selected_month'        => $monthYm,
+            'selected_year'         => $yearStr,
+            'available_years'       => $availableYears,
             'start_date'            => $startDate,
             'end_date'              => $endDate,
             'total_sales'           => round($totalSales, 2),
@@ -275,7 +309,7 @@ class DashboardService
         ];
     }
 
-    public static function updateGoal(mysqli $conn, string $filterType, string $monthValue, $goalAmount): bool
+    public static function updateGoal(mysqli $conn, string $filterType, string $monthValue, $goalAmount, string $yearValue = ''): bool
     {
         $clean = str_replace([',', '$', '₱', ' '], '', (string)$goalAmount);
         if ($clean === '' || !is_numeric($clean) || (float)$clean < 0) {
@@ -286,6 +320,7 @@ class DashboardService
             ? strtolower(trim($filterType))
             : 'month';
         $ym = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', trim($monthValue)) ? trim($monthValue) : date('Y-m');
+        $yr = preg_match('/^\d{4}$/', trim($yearValue)) ? trim($yearValue) : date('Y');
 
         switch ($filter) {
             case 'today':
@@ -295,7 +330,7 @@ class DashboardService
                 $periodValue = date('oW');
                 break;
             case 'year':
-                $periodValue = date('Y');
+                $periodValue = $yr;
                 break;
             case 'month':
             default:
