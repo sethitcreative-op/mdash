@@ -207,9 +207,10 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
         bank_billing_address: !isCard ? billAddr.trim() : '',
         billing_address: billAddr.trim(),
       });
-      notify('CC/ACH Authorization Form PDF exported.', 'success');
+      const exportLabel = isCard ? 'Credit Card' : mop;
+      notify(`${exportLabel} Authorization Form PDF exported.`, 'success');
     } catch (err: any) {
-      notify(err?.message || 'Failed to export CC/ACH Authorization Form.', 'error');
+      notify(err?.message || 'Failed to export Authorization Form.', 'error');
     } finally {
       setExportBusy(false);
     }
@@ -217,6 +218,43 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
 
   const isCardMode = mop === 'CREDIT CARD';
   const showCustomerPicker = !isEdit && !fixedCustomer;
+
+  const isSectionOneComplete =
+    (!showCustomerPicker || Boolean(custId.trim())) &&
+    Boolean(mop.trim()) &&
+    Boolean(terms.trim()) &&
+    Boolean(status.trim());
+
+  const hasAccountNumber = Boolean(
+    cardNum.trim() || accNum.trim() || (isEdit && editingPay?.customer_cc_last4)
+  );
+  const isSectionTwoComplete = (() => {
+    if (mop === 'COD') {
+      return true;
+    }
+    if (isCardMode) {
+      return Boolean(cardName.trim() && hasAccountNumber && exp.trim());
+    }
+    const resolvedBankHolder = isEdit ? nameOnBank.trim() || cardName.trim() : nameOnBank.trim();
+    return Boolean(bankName.trim() && hasAccountNumber && routing.trim() && resolvedBankHolder);
+  })();
+
+  const renderStatusBadge = (complete: boolean) => (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition-colors shrink-0 ${
+        complete
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+          : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700'
+      }`}
+    >
+      <CheckCircle2
+        className={`w-3.5 h-3.5 ${
+          complete ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+        }`}
+      />
+      {complete ? 'Complete' : 'Incomplete'}
+    </span>
+  );
   const mopChoices = PAYMENT_MOP_OPTIONS.includes(mop as any)
     ? [...PAYMENT_MOP_OPTIONS]
     : [mop, ...PAYMENT_MOP_OPTIONS];
@@ -243,7 +281,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       }
       icon={isEdit ? <Pencil /> : <Plus />}
       tone={isEdit ? 'amber' : 'indigo'}
-      size={isEdit ? 'md' : 'lg'}
+      size="xl"
       footer={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <button
@@ -253,7 +291,9 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
             className="cust-btn cust-btn--secondary"
           >
             <FileDown className="w-4 h-4" />
-            {exportBusy ? 'Generating PDF…' : 'Export CC/ACH Form PDF'}
+            {exportBusy
+              ? 'Generating PDF…'
+              : `Export ${isCardMode ? 'CC' : mop === 'ACH' ? 'ACH' : mop} Form PDF`}
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
@@ -266,12 +306,15 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
         </div>
       }
     >
-      <form id="pay-method-form" onSubmit={handleSubmit} className="space-y-4">
-        <div className="cust-modal-panel !mt-0">
-          <div className="cust-modal-section-label">
-            {isEdit ? 'Method configuration' : 'Account & billing terms'}
+      <form id="pay-method-form" onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+        <div className="cust-modal-panel !mt-0 md:col-span-5 flex flex-col">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="cust-modal-section-label !mb-0">
+              {isEdit ? 'Method configuration' : 'Account & billing terms'}
+            </div>
+            {renderStatusBadge(isSectionOneComplete)}
           </div>
-          <div className={`grid grid-cols-1 ${isEdit && !showCustomerPicker ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
             {showCustomerPicker && (
               <div>
                 <label className="cust-label" htmlFor="pay-form-customer">
@@ -347,13 +390,16 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
           </div>
         </div>
 
-        <div className="cust-modal-panel">
-          <div className="cust-modal-section-label">
-            {isEdit
-              ? 'Card & bank credentials'
-              : isCardMode
-                ? 'Encrypted card details'
-                : 'Bank & ACH details'}
+        <div className="cust-modal-panel !mt-0 md:col-span-7 flex flex-col">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="cust-modal-section-label !mb-0">
+              {isEdit
+                ? 'Card & bank credentials'
+                : isCardMode
+                  ? 'Card details'
+                  : 'Bank & ACH details'}
+            </div>
+            {renderStatusBadge(isSectionTwoComplete)}
           </div>
 
           {!isEdit && isCardMode && (
