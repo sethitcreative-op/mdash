@@ -10,6 +10,13 @@ import {
   PAYMENT_MOP_OPTIONS,
   PAYMENT_STATUS_OPTIONS,
   PAYMENT_TERMS_OPTIONS,
+  formatCardNumberGroups,
+  formatExpMmYyInput,
+  isExpirationInPast,
+  isValidAbaRouting,
+  lookupBankNameByRouting,
+  parseExpirationMmYy,
+  ymToMmYy,
 } from '../paymentHelpers';
 
 export interface FixedCustomerContext {
@@ -20,6 +27,7 @@ export interface FixedCustomerContext {
   customer_phone?: string;
   defaultTerms?: string;
   defaultBillingAddress?: string;
+  defaultShippingAddress?: string;
 }
 
 interface PaymentMethodFormModalProps {
@@ -51,29 +59,49 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
   const [exp, setExp] = useState('');
   const [cardName, setCardName] = useState('');
   const [bankName, setBankName] = useState('');
+  const [bankAutoMatched, setBankAutoMatched] = useState(false);
   const [accNum, setAccNum] = useState('');
   const [routing, setRouting] = useState('');
   const [nameOnBank, setNameOnBank] = useState('');
   const [billAddr, setBillAddr] = useState('');
+  const [sameAsShipping, setSameAsShipping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
+
+  const resolvedCustObj = customers.find(
+    (c) => Number(c.customer_id) === Number(editingPay?.customer_id || fixedCustomer?.customer_id || custId || 0)
+  );
+  const customerShippingAddr = (
+    fixedCustomer?.defaultShippingAddress ||
+    resolvedCustObj?.shipping_address ||
+    ''
+  ).trim();
 
   useEffect(() => {
     if (!open) return;
     if (editingPay) {
+      const existingBill = (editingPay.cc_billing_address || editingPay.bank_billing_address || '').trim();
+      const shipForCust = (
+        fixedCustomer?.defaultShippingAddress ||
+        customers.find((c) => c.customer_id === editingPay.customer_id)?.shipping_address ||
+        ''
+      ).trim();
       setCustId(String(editingPay.customer_id));
       setMop(editingPay.customer_mop || 'CREDIT CARD');
       setTerms(editingPay.payment_terms || 'NET 30');
       setStatus(editingPay.customer_status || 'AVAILABLE');
       setCardNum('');
       setAccNum('');
-      setExp(editingPay.exp_ym || '');
+      setExp(ymToMmYy(editingPay.exp_ym || editingPay.expiration || ''));
       setCardName(editingPay.card_name || '');
       setBankName(editingPay.bank_name || '');
+      setBankAutoMatched(false);
       setRouting(editingPay.routing_number || '');
       setNameOnBank(editingPay.name_on_bank || '');
-      setBillAddr(editingPay.cc_billing_address || editingPay.bank_billing_address || '');
+      setBillAddr(existingBill);
+      setSameAsShipping(Boolean(shipForCust && existingBill && shipForCust.toUpperCase() === existingBill.toUpperCase()));
     } else if (fixedCustomer) {
+      const ship = (fixedCustomer.defaultShippingAddress || '').trim();
       setCustId(String(fixedCustomer.customer_id));
       setMop('CREDIT CARD');
       setTerms(fixedCustomer.defaultTerms || 'NET 30');
@@ -83,9 +111,11 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setExp('');
       setCardName(fixedCustomer.customer_name || '');
       setBankName('');
+      setBankAutoMatched(false);
       setRouting('');
       setNameOnBank(fixedCustomer.customer_name || '');
-      setBillAddr(fixedCustomer.defaultBillingAddress || '');
+      setBillAddr(ship || fixedCustomer.defaultBillingAddress || '');
+      setSameAsShipping(Boolean(ship));
     } else {
       setCustId('');
       setMop('CREDIT CARD');
@@ -96,12 +126,38 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setExp('');
       setCardName('');
       setBankName('');
+      setBankAutoMatched(false);
       setRouting('');
       setNameOnBank('');
       setBillAddr('');
+      setSameAsShipping(false);
     }
     setBusy(false);
-  }, [open, editingPay, fixedCustomer]);
+  }, [open, editingPay, fixedCustomer, customers]);
+
+  const handleToggleSameAsShipping = (checked: boolean) => {
+    setSameAsShipping(checked);
+    if (checked) {
+      if (customerShippingAddr) {
+        setBillAddr(customerShippingAddr);
+      } else {
+        notify('Selected customer does not have a Shipping Address on file yet.', 'warning');
+        setSameAsShipping(false);
+      }
+    }
+  };
+
+  const handleRoutingChange = (rawVal: string) => {
+    const digits = rawVal.replace(/\D+/g, '').slice(0, 9);
+    setRouting(digits);
+    const matchedBank = lookupBankNameByRouting(digits);
+    if (matchedBank) {
+      setBankName(matchedBank);
+      setBankAutoMatched(true);
+    } else {
+      setBankAutoMatched(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,21 +167,80 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       return;
     }
 
+    const isCard = mop === 'CREDIT CARD';
+    const isAchLike = !isCard && mop !== 'COD';
+    const cleanCardDigits = cardNum.replace(/\D+/g, '');
+    const cleanAccDigits = (accNum || cardNum).replace(/\D+/g, '');
+    const cleanRouting = routing.replace(/\D+/g, '');
+    const parsedExp = exp.trim() ? parseExpirationMmYy(exp) : null;
+
+    if (isCard) {
+      if (!isEdit || cleanCardDigits !== '') {
+        if (cleanCardDigits.length < 12 || cleanCardDigits.length > 19) {
+          notify('Card number must be 12 to 19 digits (e.g. 15 digits for Amex or 16 for Visa/MC).', 'warning');
+          return;
+        }
+      }
+      if (!isEdit && !exp.trim()) {
+        notify('Expiration date (MM/YY) is required.', 'warning');
+        return;
+      }
+      if (exp.trim() && !parsedExp) {
+        notify('Enter a valid expiration date in MM/YY format (e.g. 12/27).', 'warning');
+        return;
+      }
+      if (parsedExp && isExpirationInPast(parsedExp.year, parsedExp.month)) {
+        const origYm = editingPay ? (parseExpirationMmYy(editingPay.exp_ym || editingPay.expiration || '')?.ym || '') : '';
+        const isActiveStatus = ['AVAILABLE', 'TEMPORARY', 'ONE-TIME PAYMENT'].includes(status.toUpperCase());
+        if (!isEdit || parsedExp.ym !== origYm || isActiveStatus) {
+          notify(`Card expiration ${exp.trim()} is expired. Please enter a current or future MM/YY date.`, 'error');
+          return;
+        }
+      }
+    } else if (isAchLike) {
+      if (!nameOnBank.trim() && !(isEdit && cardName.trim())) {
+        notify('Name on Bank is required.', 'warning');
+        return;
+      }
+      if (!cleanRouting || !isValidAbaRouting(cleanRouting)) {
+        notify('Please enter a valid 9-digit US ABA Routing Number.', 'warning');
+        return;
+      }
+      if (!bankName.trim()) {
+        notify('Bank Name is required.', 'warning');
+        return;
+      }
+      if (!isEdit && cleanAccDigits.length < 4) {
+        notify('Account Number is required (at least 4 digits).', 'warning');
+        return;
+      }
+      if (isEdit && cleanAccDigits !== '' && cleanAccDigits.length < 4) {
+        notify('Account Number must be at least 4 digits.', 'warning');
+        return;
+      }
+    }
+
+    if (mop !== 'COD' && !billAddr.trim()) {
+      notify('Billing Address is required (you can check "Same as Shipping Address").', 'warning');
+      return;
+    }
+
+    const expYm = parsedExp ? parsedExp.ym : '';
+
     setBusy(true);
     try {
-      const isCard = mop === 'CREDIT CARD';
       if (editingPay) {
         const res = await paymentService.updatePayment({
           pay_id: editingPay.pay_id,
           modeofpayment: mop,
           payment_terms: terms,
           status,
-          ccnum: (cardNum || accNum).trim(),
-          expiration: exp.trim(),
+          ccnum: isCard ? cleanCardDigits : cleanAccDigits,
+          expiration: isCard ? expYm : '',
           card_name: cardName.trim(),
           cc_billing_address: billAddr.trim(),
           bank_name: bankName.trim(),
-          routing_number: routing.trim(),
+          routing_number: cleanRouting,
           name_on_bank: nameOnBank.trim(),
           bank_billing_address: billAddr.trim(),
         });
@@ -145,14 +260,14 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
           'cc_date[]': todayYmd(),
         };
         if (isCard) {
-          fields['ccnum[]'] = cardNum.trim();
-          fields['expiration[]'] = exp.trim();
+          fields['ccnum[]'] = cleanCardDigits;
+          fields['expiration[]'] = expYm;
           fields['card_name[]'] = cardName.trim();
           fields['cc_billing_address[]'] = billAddr.trim();
         } else {
-          fields['acc_num[]'] = (accNum || cardNum).trim();
+          fields['acc_num[]'] = cleanAccDigits;
           fields['bank_name[]'] = bankName.trim();
-          fields['routing_number[]'] = routing.trim();
+          fields['routing_number[]'] = cleanRouting;
           fields['ach_date[]'] = todayYmd();
           fields['name_on_bank[]'] = nameOnBank.trim();
           fields['bank_billing_address[]'] = billAddr.trim();
@@ -183,7 +298,10 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       const targetCustId = editingPay?.customer_id || fixedCustomer?.customer_id || Number(custId || 0);
       const custObj = customers.find((c) => c.customer_id === targetCustId);
       const isCard = mop === 'CREDIT CARD';
-      const numberInput = isCard ? cardNum.trim() : (accNum || cardNum).trim();
+      const numberInput = isCard
+        ? cardNum.replace(/\D+/g, '')
+        : (accNum || cardNum).replace(/\D+/g, '');
+      const parsedExp = exp.trim() ? parseExpirationMmYy(exp) : null;
 
       await paymentService.exportAuthFormFromInput({
         ...(editingPay?.pay_id ? { pay_id: editingPay.pay_id } : {}),
@@ -198,10 +316,10 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
         status,
         payment_date: todayYmd(),
         ...(isCard ? { ccnum: numberInput } : { acc_num: numberInput }),
-        expiration: exp.trim(),
+        expiration: parsedExp ? parsedExp.ym : exp.trim(),
         card_name: cardName.trim(),
         bank_name: bankName.trim(),
-        routing_number: routing.trim(),
+        routing_number: routing.replace(/\D+/g, ''),
         name_on_bank: nameOnBank.trim(),
         cc_billing_address: isCard ? billAddr.trim() : '',
         bank_billing_address: !isCard ? billAddr.trim() : '',
@@ -218,6 +336,11 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
 
   const isCardMode = mop === 'CREDIT CARD';
   const showCustomerPicker = !isEdit && !fixedCustomer;
+  const parsedExpPreview = exp.trim() ? parseExpirationMmYy(exp) : null;
+  const isExpExpired = Boolean(parsedExpPreview && isExpirationInPast(parsedExpPreview.year, parsedExpPreview.month));
+  const isExpMalformed = Boolean(exp.trim().length >= 4 && !parsedExpPreview);
+  const routingDigits = routing.replace(/\D+/g, '');
+  const isRoutingFormatInvalid = Boolean(routingDigits.length === 9 && !isValidAbaRouting(routingDigits));
 
   const isSectionOneComplete =
     (!showCustomerPicker || Boolean(custId.trim())) &&
@@ -226,17 +349,29 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
     Boolean(status.trim());
 
   const hasAccountNumber = Boolean(
-    cardNum.trim() || accNum.trim() || (isEdit && editingPay?.customer_cc_last4)
+    cardNum.replace(/\D+/g, '') || accNum.replace(/\D+/g, '') || (isEdit && editingPay?.customer_cc_last4)
   );
   const isSectionTwoComplete = (() => {
     if (mop === 'COD') {
       return true;
     }
     if (isCardMode) {
-      return Boolean(cardName.trim() && hasAccountNumber && exp.trim());
+      return Boolean(
+        cardName.trim() &&
+          hasAccountNumber &&
+          parsedExpPreview &&
+          !isExpExpired &&
+          billAddr.trim()
+      );
     }
     const resolvedBankHolder = isEdit ? nameOnBank.trim() || cardName.trim() : nameOnBank.trim();
-    return Boolean(bankName.trim() && hasAccountNumber && routing.trim() && resolvedBankHolder);
+    return Boolean(
+      bankName.trim() &&
+        hasAccountNumber &&
+        isValidAbaRouting(routingDigits) &&
+        resolvedBankHolder &&
+        billAddr.trim()
+    );
   })();
 
   const renderStatusBadge = (complete: boolean) => (
@@ -324,7 +459,16 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   id="pay-form-customer"
                   required
                   value={custId}
-                  onChange={(e) => setCustId(e.target.value)}
+                  onChange={(e) => {
+                    const nextCid = e.target.value;
+                    setCustId(nextCid);
+                    const nextCust = customers.find((c) => String(c.customer_id) === nextCid);
+                    if (sameAsShipping) {
+                      const nextShip = (nextCust?.shipping_address || '').trim();
+                      setBillAddr(nextShip);
+                      if (!nextShip) setSameAsShipping(false);
+                    }
+                  }}
                   className="cust-select pay-select-full"
                 >
                   <option value="">-- Select Customer --</option>
@@ -425,25 +569,43 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                 <input
                   id="pay-form-ccnum"
                   type="text"
+                  inputMode="numeric"
                   required
-                  placeholder="Card Number"
+                  maxLength={23}
+                  placeholder="1234 5678 9012 3456"
                   value={cardNum}
-                  onChange={(e) => setCardNum(e.target.value)}
+                  onChange={(e) => setCardNum(formatCardNumberGroups(e.target.value))}
                   className="cust-input cust-mono"
                 />
+                <span className="text-[11px] text-slate-400 mt-0.5 block">
+                  Auto-spaced by 4s · 15 digits (Amex) or 16–19 digits
+                </span>
               </div>
               <div>
                 <label className="cust-label" htmlFor="pay-form-exp">
-                  Expiration <span className="cust-req">*</span>
+                  Expiration (MM/YY) <span className="cust-req">*</span>
                 </label>
                 <input
                   id="pay-form-exp"
-                  type="month"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={5}
                   required
+                  placeholder="MM/YY (e.g. 12/27)"
                   value={exp}
-                  onChange={(e) => setExp(e.target.value)}
-                  className="cust-input"
+                  onChange={(e) => setExp(formatExpMmYyInput(e.target.value))}
+                  className={`cust-input cust-mono ${isExpExpired || isExpMalformed ? 'border-rose-500 focus:border-rose-500' : ''}`}
                 />
+                {isExpExpired && (
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
+                    Expired card date cannot be saved.
+                  </span>
+                )}
+                {!isExpExpired && isExpMalformed && (
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
+                    Use MM/YY format (e.g. 12/27).
+                  </span>
+                )}
               </div>
               <div className="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
                 For PCI security, CVV/CVC is never stored in the Payment Vault.
@@ -454,52 +616,71 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
           {!isEdit && !isCardMode && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="cust-label" htmlFor="pay-form-bank">
-                  Bank Name
-                </label>
-                <input
-                  id="pay-form-bank"
-                  type="text"
-                  placeholder="Bank Name"
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                  className="cust-input"
-                />
-              </div>
-              <div>
-                <label className="cust-label" htmlFor="pay-form-acc">
-                  Account Number {fixedCustomer && mop === 'ACH' && <span className="cust-req">*</span>}
-                </label>
-                <input
-                  id="pay-form-acc"
-                  type="text"
-                  required={Boolean(fixedCustomer && mop === 'ACH')}
-                  placeholder="Account Number"
-                  value={accNum}
-                  onChange={(e) => setAccNum(e.target.value)}
-                  className="cust-input cust-mono"
-                />
-              </div>
-              <div>
                 <label className="cust-label" htmlFor="pay-form-routing">
-                  Routing Number
+                  Routing Number {mop !== 'COD' && <span className="cust-req">*</span>}
                 </label>
                 <input
                   id="pay-form-routing"
                   type="text"
-                  placeholder="Routing Number"
+                  inputMode="numeric"
+                  maxLength={9}
+                  required={mop !== 'COD'}
+                  placeholder="9-digit ABA Routing #"
                   value={routing}
-                  onChange={(e) => setRouting(e.target.value)}
+                  onChange={(e) => handleRoutingChange(e.target.value)}
+                  className={`cust-input cust-mono ${isRoutingFormatInvalid ? 'border-rose-500' : ''}`}
+                />
+                {isRoutingFormatInvalid && (
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
+                    Invalid 9-digit ABA routing checksum.
+                  </span>
+                )}
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-form-bank">
+                  Bank Name {mop !== 'COD' && <span className="cust-req">*</span>}
+                </label>
+                <input
+                  id="pay-form-bank"
+                  type="text"
+                  required={mop !== 'COD'}
+                  placeholder="Auto-fills from routing or type bank"
+                  value={bankName}
+                  onChange={(e) => {
+                    setBankName(e.target.value);
+                    setBankAutoMatched(false);
+                  }}
+                  className="cust-input"
+                />
+                {bankAutoMatched && (
+                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5 block">
+                    Auto-detected from ABA routing number
+                  </span>
+                )}
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-form-acc">
+                  Account Number {mop !== 'COD' && <span className="cust-req">*</span>}
+                </label>
+                <input
+                  id="pay-form-acc"
+                  type="text"
+                  inputMode="numeric"
+                  required={mop !== 'COD'}
+                  placeholder="Account Number"
+                  value={accNum}
+                  onChange={(e) => setAccNum(e.target.value.replace(/\D+/g, '').slice(0, 20))}
                   className="cust-input cust-mono"
                 />
               </div>
               <div>
                 <label className="cust-label" htmlFor="pay-form-bankholder">
-                  Name on Bank
+                  Name on Bank {mop !== 'COD' && <span className="cust-req">*</span>}
                 </label>
                 <input
                   id="pay-form-bankholder"
                   type="text"
+                  required={mop !== 'COD'}
                   placeholder="Name on Bank"
                   value={nameOnBank}
                   onChange={(e) => setNameOnBank(e.target.value)}
@@ -533,27 +714,43 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   <input
                     id="pay-edit-ccnum"
                     type="text"
+                    inputMode="numeric"
+                    maxLength={isCardMode ? 23 : 20}
                     placeholder={
                       editingPay?.customer_cc_last4
                         ? `•••• ${editingPay.customer_cc_last4} (optional)`
                         : 'New Card/Acc # (optional)'
                     }
                     value={cardNum}
-                    onChange={(e) => setCardNum(e.target.value)}
+                    onChange={(e) =>
+                      setCardNum(
+                        isCardMode
+                          ? formatCardNumberGroups(e.target.value)
+                          : e.target.value.replace(/\D+/g, '').slice(0, 20)
+                      )
+                    }
                     className="cust-input cust-mono"
                   />
                 </div>
                 <div>
                   <label className="cust-label" htmlFor="pay-edit-exp">
-                    Expiration
+                    Expiration (MM/YY)
                   </label>
                   <input
                     id="pay-edit-exp"
-                    type="month"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    placeholder="MM/YY (e.g. 12/27)"
                     value={exp}
-                    onChange={(e) => setExp(e.target.value)}
-                    className="cust-input"
+                    onChange={(e) => setExp(formatExpMmYyInput(e.target.value))}
+                    className={`cust-input cust-mono ${isExpExpired || isExpMalformed ? 'border-rose-500' : ''}`}
                   />
+                  {isExpExpired && (
+                    <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
+                      Card expiration is in the past.
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="mt-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
@@ -562,29 +759,36 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
                 <div>
-                  <label className="cust-label" htmlFor="pay-edit-bankname">
-                    Bank Name
-                  </label>
-                  <input
-                    id="pay-edit-bankname"
-                    type="text"
-                    placeholder="Bank Name"
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                    className="cust-input"
-                  />
-                </div>
-                <div>
                   <label className="cust-label" htmlFor="pay-edit-routing">
-                    Routing Number
+                    Routing Number {(!isCardMode && mop !== 'COD') && <span className="cust-req">*</span>}
                   </label>
                   <input
                     id="pay-edit-routing"
                     type="text"
-                    placeholder="Routing Number"
+                    inputMode="numeric"
+                    maxLength={9}
+                    required={!isCardMode && mop !== 'COD'}
+                    placeholder="9-digit ABA Routing #"
                     value={routing}
-                    onChange={(e) => setRouting(e.target.value)}
-                    className="cust-input cust-mono"
+                    onChange={(e) => handleRoutingChange(e.target.value)}
+                    className={`cust-input cust-mono ${isRoutingFormatInvalid ? 'border-rose-500' : ''}`}
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pay-edit-bankname">
+                    Bank Name {(!isCardMode && mop !== 'COD') && <span className="cust-req">*</span>}
+                  </label>
+                  <input
+                    id="pay-edit-bankname"
+                    type="text"
+                    required={!isCardMode && mop !== 'COD'}
+                    placeholder="Bank Name"
+                    value={bankName}
+                    onChange={(e) => {
+                      setBankName(e.target.value);
+                      setBankAutoMatched(false);
+                    }}
+                    className="cust-input"
                   />
                 </div>
               </div>
@@ -606,15 +810,35 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
           )}
 
           <div className="mt-3">
-            <label className="cust-label" htmlFor="pay-form-billaddr">
-              Billing Address
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="cust-label !mb-0" htmlFor="pay-form-billaddr">
+                Billing Address {mop !== 'COD' && <span className="cust-req">*</span>}
+              </label>
+              {customerShippingAddr && (
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sameAsShipping}
+                    onChange={(e) => handleToggleSameAsShipping(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Same as Shipping Address</span>
+                </label>
+              )}
+            </div>
             <input
               id="pay-form-billaddr"
               type="text"
+              required={mop !== 'COD'}
               placeholder="Billing Address"
               value={billAddr}
-              onChange={(e) => setBillAddr(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setBillAddr(next);
+                if (sameAsShipping && next.trim().toUpperCase() !== customerShippingAddr.toUpperCase()) {
+                  setSameAsShipping(false);
+                }
+              }}
               className="cust-input"
             />
           </div>

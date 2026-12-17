@@ -639,9 +639,14 @@ export const TrackersPage: React.FC = () => {
             {isMainTab && (
               <>
                 <a
-                  href={trackerService.exportMainTrackerCsvUrl(q, startDate, endDate)}
+                  href={trackerService.exportMainTrackerCsvUrl(
+                    q,
+                    startDate,
+                    endDate,
+                    tab === 'open' ? 'open' : tab === 'processed' ? 'processed' : 'all',
+                  )}
                   className="cust-btn cust-btn--export"
-                  title="Download CSV"
+                  title={`Download ${activeMeta.label} CSV`}
                 >
                   <Download />
                   <span>CSV</span>
@@ -657,14 +662,24 @@ export const TrackersPage: React.FC = () => {
               </>
             )}
             {tab === 'process' && (
-              <button
-                type="button"
-                onClick={() => openPtModal(null)}
-                className="cust-btn cust-btn--primary"
-              >
-                <Plus />
-                <span>Add Process Entry</span>
-              </button>
+              <>
+                <a
+                  href={trackerService.exportProcessTrackerCsvUrl(ptFilter, q, startDate, endDate)}
+                  className="cust-btn cust-btn--export"
+                  title="Download Process Tracker CSV"
+                >
+                  <Download />
+                  <span>CSV</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => openPtModal(null)}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Plus />
+                  <span>Add Process Entry</span>
+                </button>
+              </>
             )}
             {tab === 'sales_orders' && (
               <a
@@ -676,18 +691,30 @@ export const TrackersPage: React.FC = () => {
                 <span>Export SO CSV</span>
               </a>
             )}
-            {tab === 'transactions' && canVerifyPaid && (
-              <button
-                type="button"
-                onClick={() => {
-                  ensureCustomers();
-                  setTrModalOpen(true);
-                }}
-                className="cust-btn cust-btn--primary"
-              >
-                <Plus />
-                <span>Add Transaction</span>
-              </button>
+            {tab === 'transactions' && (
+              <>
+                <a
+                  href={trackerService.exportTransactionsCsvUrl(q, startDate, endDate)}
+                  className="cust-btn cust-btn--export"
+                  title="Download Transactions CSV"
+                >
+                  <Download />
+                  <span>CSV</span>
+                </a>
+                {canVerifyPaid && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ensureCustomers();
+                      setTrModalOpen(true);
+                    }}
+                    className="cust-btn cust-btn--primary"
+                  >
+                    <Plus />
+                    <span>Add Transaction</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </header>

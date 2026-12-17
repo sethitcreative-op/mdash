@@ -207,7 +207,10 @@ class PaymentVaultGateService
                 'status'      => 'FAILED',
                 'details'     => "Failed personal payment security code attempt #{$attempts}.",
             ]);
-            return ['success' => false, 'code' => 403, 'message' => 'Incorrect personal payment security code.'];
+            $msg = $attempts >= 5
+                ? 'Too many failed attempts (5 of 5). Security gate locked for 15 minutes.'
+                : "Incorrect personal payment security code (attempt {$attempts} of 5 before 15-minute lockout).";
+            return ['success' => false, 'code' => 403, 'message' => $msg];
         }
 
         mdash_rate_limit_reset($conn, 'payment_gate', (string)$userId);
@@ -656,9 +659,12 @@ class PaymentVaultGateService
                 'card_last4'  => (string)($row['customer_cc_last4'] ?? ''),
                 'action_type' => 'REVEAL_FAILED',
                 'status'      => 'FAILED',
-                'details'     => 'Incorrect vault password during credential reveal.',
+                'details'     => "Incorrect vault password during credential reveal (attempt #{$attempts}).",
             ]);
-            return ['success' => false, 'code' => 403, 'message' => 'Incorrect verification password.'];
+            $msg = $attempts >= 5
+                ? 'Too many failed attempts (5 of 5). Vault reveal locked for 15 minutes.'
+                : "Incorrect verification password (attempt {$attempts} of 5 before 15-minute lockout).";
+            return ['success' => false, 'code' => 403, 'message' => $msg];
         }
 
         mdash_rate_limit_reset($conn, 'vault_reveal', (string)$userId);
@@ -683,13 +689,14 @@ class PaymentVaultGateService
         }
 
         return [
-            'success'        => true,
-            'status'         => 'success',
-            'card_number'    => $cardOrAcc,
-            'account_number' => $cardOrAcc,
-            'security_code'  => '',
-            'cvv'            => '',
-            'cvv_stored'     => false,
+            'success'           => true,
+            'status'            => 'success',
+            'card_number'       => $cardOrAcc,
+            'account_number'    => $cardOrAcc,
+            'has_stored_number' => ($cardOrAcc !== ''),
+            'security_code'     => '',
+            'cvv'               => '',
+            'cvv_stored'        => false,
         ];
     }
 

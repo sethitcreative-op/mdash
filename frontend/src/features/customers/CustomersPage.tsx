@@ -12,6 +12,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   ShoppingBag,
   Trash2,
@@ -54,7 +55,7 @@ function getInitials(name?: string | null): string {
 export const CustomersPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canDelete = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
@@ -119,6 +120,30 @@ export const CustomersPage: React.FC = () => {
       notify(err?.message || 'Unable to load customer details.', 'error');
     }
   }, [notify]);
+
+  useEffect(() => {
+    const rawCid = Number(searchParams.get('customer_id') || 0);
+    if (rawCid > 0) {
+      loadDetail(rawCid);
+      const next = new URLSearchParams(searchParams);
+      next.delete('customer_id');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, loadDetail]);
+
+  const handleRestoreCustomer = async (cid: number, name: string) => {
+    if (!window.confirm(`Restore archived customer "${name}" back to active directory?`)) return;
+    try {
+      const res = await customerService.restore(cid);
+      if (res?.success) {
+        notify('Customer restored.', 'success');
+        if (detailId === cid) loadDetail(cid);
+        loadList();
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to restore customer.', 'error');
+    }
+  };
 
   const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -254,6 +279,7 @@ export const CustomersPage: React.FC = () => {
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="INACTIVE">INACTIVE</option>
                 <option value="ON HOLD">ON HOLD</option>
+                <option value="ARCHIVED">ARCHIVED</option>
               </select>
 
               <select
@@ -483,7 +509,11 @@ export const CustomersPage: React.FC = () => {
                         )}
                       </td>
                       <td>
-                        <StatusBadge status={c.pharmacy_status || 'ACTIVE'} />
+                        {Number(c.is_deleted) === 1 ? (
+                          <StatusBadge status="ARCHIVED" />
+                        ) : (
+                          <StatusBadge status={c.pharmacy_status || 'ACTIVE'} />
+                        )}
                       </td>
                       <td className="cust-right">
                         <div className="cust-row-actions">
@@ -496,7 +526,7 @@ export const CustomersPage: React.FC = () => {
                           >
                             <Eye />
                           </button>
-                          {canDelete && (
+                          {canDelete && Number(c.is_deleted) !== 1 && (
                             <Link
                               to={`/payments/customer/${c.customer_id}`}
                               className="cust-icon-btn cust-icon-btn--teal"
@@ -506,16 +536,29 @@ export const CustomersPage: React.FC = () => {
                               <CreditCard />
                             </Link>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setEditModal({ open: true, id: c.customer_id })}
-                            className="cust-icon-btn cust-icon-btn--warning"
-                            title="Edit"
-                            aria-label={`Edit ${c.customer_name}`}
-                          >
-                            <Pencil />
-                          </button>
-                          {canDelete && (
+                          {Number(c.is_deleted) !== 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setEditModal({ open: true, id: c.customer_id })}
+                              className="cust-icon-btn cust-icon-btn--warning"
+                              title="Edit"
+                              aria-label={`Edit ${c.customer_name}`}
+                            >
+                              <Pencil />
+                            </button>
+                          )}
+                          {canDelete && Number(c.is_deleted) === 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreCustomer(c.customer_id, c.customer_name)}
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="Restore archived customer"
+                              aria-label={`Restore ${c.customer_name}`}
+                            >
+                              <RotateCcw />
+                            </button>
+                          )}
+                          {canDelete && Number(c.is_deleted) !== 1 && (
                             <button
                               type="button"
                               onClick={() => handleDeleteCustomer(c.customer_id, c.customer_name)}
@@ -623,7 +666,7 @@ export const CustomersPage: React.FC = () => {
                     className={`cust-tab ${detailTab === 'payments' ? 'cust-tab--active' : ''}`}
                   >
                     <CreditCard />
-                    <span>Payments</span>
+                    <span>Payment Info</span>
                     <span className="cust-tab__count">{detailData.payments?.length || 0}</span>
                   </button>
                   <button
@@ -656,7 +699,7 @@ export const CustomersPage: React.FC = () => {
                     className={`cust-tab ${detailTab === 'transactions' ? 'cust-tab--active' : ''}`}
                   >
                     <ArrowLeftRight />
-                    <span>Transactions</span>
+                    <span>Payments</span>
                     <span className="cust-tab__count">{detailData.transactions?.length || 0}</span>
                   </button>
                 </div>

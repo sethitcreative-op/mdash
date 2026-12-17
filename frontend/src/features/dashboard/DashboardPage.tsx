@@ -491,8 +491,11 @@ export const DashboardPage: React.FC = () => {
                 </span>
               </div>
               <p className="fin-kpi-value dash-kpi-value--teal">{loading ? '—' : fmtMoney(totalCollection)}</p>
-              <p className="fin-kpi-caption">
-                {fmtPct(data?.collection_percent)} of period sales recovered
+              <p
+                className="fin-kpi-caption"
+                title="Collections received during this period divided by sales billed in the same period (payment-term aging & carry-over balances are tracked in Aging Report)."
+              >
+                {fmtPct(data?.collection_percent)} of period sales collected
               </p>
               <div
                 className="fin-progress fin-progress--teal"

@@ -34,6 +34,7 @@ import './logs.css';
 
 interface SourceMeta {
   title: string;
+  subtitle: string;
   pill: string;
   securityLabel: string;
   securitySub: string;
@@ -44,6 +45,7 @@ interface SourceMeta {
 const SOURCE_META: Record<string, SourceMeta> = {
   activity: {
     title: 'Activity records',
+    subtitle: 'All system actions: logins, OTP checks, customers, invoices, payments, and settings',
     pill: 'Activity Trail',
     securityLabel: 'Security & logins',
     securitySub: 'Login, OTP & card checks',
@@ -59,6 +61,7 @@ const SOURCE_META: Record<string, SourceMeta> = {
   },
   sensitive: {
     title: 'Card access audit',
+    subtitle: 'Accounting & Admin banking vault audit: vault unlocks, card reveals, exports, and failed checks',
     pill: 'Card Access',
     securityLabel: 'Authorized reveals',
     securitySub: 'Verified full-card views',
@@ -71,6 +74,7 @@ const SOURCE_META: Record<string, SourceMeta> = {
   },
   aging: {
     title: 'Aging report audit trail',
+    subtitle: 'Every Aging Report edit: payment terms changes, due date overrides, month close/reopen, and review resolutions',
     pill: 'Aging Audits',
     securityLabel: 'Month closures',
     securitySub: 'Closed billing periods',
@@ -85,6 +89,7 @@ const SOURCE_META: Record<string, SourceMeta> = {
   },
   main_tracker: {
     title: 'MGP Main Tracker history',
+    subtitle: 'Row-level additions, edits, status updates, and deletions recorded in Main Tracker',
     pill: 'Main Tracker',
     securityLabel: 'Security & logins',
     securitySub: 'Not applicable',
@@ -98,6 +103,7 @@ const SOURCE_META: Record<string, SourceMeta> = {
   },
   process_tracker: {
     title: 'Process Tracker history',
+    subtitle: 'Payment processing audit: card/ACH charges, edits, payment reversals, and cancellations in Process Tracker',
     pill: 'Process Tracker',
     securityLabel: 'Security & logins',
     securitySub: 'Not applicable',
@@ -473,7 +479,10 @@ export const LogsPage: React.FC = () => {
               <span className="cust-card-icon" aria-hidden="true">
                 <Activity />
               </span>
-              <h2 id="logDirectoryTitle" className="cust-card-title">{meta.title}</h2>
+              <div className="min-w-0">
+                <h2 id="logDirectoryTitle" className="cust-card-title">{meta.title}</h2>
+                <p className="cust-card-sub">{meta.subtitle}</p>
+              </div>
               <span className="cust-count-pill">{countPillText}</span>
             </div>
 

@@ -26,6 +26,7 @@ export interface CustomerRow {
   acct_payable?: string;
   customer_contact?: string;
   pharmacy_status?: string;
+  is_deleted?: number;
   customer_type?: 'COMPANY' | string;
   customer_stage?: 'LEAD' | 'CUSTOMER' | string;
   payment_terms_label?: string;

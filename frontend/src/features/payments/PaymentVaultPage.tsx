@@ -29,7 +29,7 @@ import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerRow, ImportPreviewRow, PaymentRow } from '../../types';
 import { PaymentSecurityGate, triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { ChargeHistoryPanel } from './ChargeHistoryPanel';
-import { getInitials, getMopMeta } from './paymentHelpers';
+import { getInitials, getMopMeta, isExpirationInPast, parseExpirationMmYy } from './paymentHelpers';
 import { VaultPasswordModal, type RevealedCredentials } from './components/VaultPasswordModal';
 import './payment.css';
 
@@ -66,6 +66,7 @@ function PaymentVaultPageInner({
   const [importFile, setImportFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [parseError, setParseError] = useState('');
   const [extractedRows, setExtractedRows] = useState<ImportPreviewRow[]>([]);
   const [selectedRows, setSelectedRows] = useState<Record<number, boolean>>({});
   const [importResult, setImportResult] = useState<{
@@ -142,6 +143,7 @@ function PaymentVaultPageInner({
     if (!pay) return;
     setImportFile(targetFile);
     setParsing(true);
+    setParseError('');
     setImportResult(null);
     try {
       const res = await paymentService.parseImport(targetFile, pay.customer_id);
@@ -155,8 +157,10 @@ function PaymentVaultPageInner({
       notify(`Extracted ${parsed.length} payment record(s) into the table.`, 'info');
     } catch (err: any) {
       if (err?.status === 423) triggerPaymentGateLockEvent();
+      const errMsg = err?.message || 'Unable to extract data from uploaded file.';
       setExtractedRows([]);
-      notify(err?.message || 'Unable to extract data from uploaded file.', 'error');
+      setParseError(errMsg);
+      notify(errMsg, 'error');
     } finally {
       setParsing(false);
     }
@@ -216,13 +220,20 @@ function PaymentVaultPageInner({
     }
   };
 
-  const revealedNumber =
+  const rawRevealedNumber =
     revealedData?.card ||
     revealedData?.card_number ||
     revealedData?.account_number ||
     revealedData?.decrypted_value ||
-    '—';
+    '';
+  const hasStoredNumber = Boolean(rawRevealedNumber && rawRevealedNumber !== 'Verified');
+  const revealedNumber = hasStoredNumber ? rawRevealedNumber : 'Not stored (Legacy record)';
   const isAch = String(pay?.customer_mop || '').toUpperCase() === 'ACH';
+  const parsedCardExp = !isAch ? parseExpirationMmYy(pay?.exp_ym || pay?.expiration || '') : null;
+  const isExpiredCard = Boolean(parsedCardExp && isExpirationInPast(parsedCardExp.year, parsedCardExp.month));
+  const cardStatusDisplay = isExpiredCard
+    ? `${pay?.customer_status || 'AVAILABLE'} · EXPIRED`
+    : (pay?.customer_status || 'AVAILABLE');
   const mopMeta = getMopMeta(pay?.customer_mop);
   const selectedCount = extractedRows.filter((r) => selectedRows[r.row_index]).length;
 
@@ -279,6 +290,12 @@ function PaymentVaultPageInner({
               </p>
             </div>
             <div className="cust-header__actions">
+              {pay?.customer_id ? (
+                <Link to={`/customers?customer_id=${pay.customer_id}`} className="cust-btn cust-btn--secondary">
+                  <Building2 />
+                  <span>Back to Customer</span>
+                </Link>
+              ) : null}
               <Link to="/payments" className="cust-btn cust-btn--secondary">
                 <ArrowLeft />
                 <span>Back to Payments</span>
@@ -486,10 +503,21 @@ function PaymentVaultPageInner({
                                 {isAch ? <Landmark className="w-4 h-4" /> : <CreditCard className="w-4 h-4" />}
                                 <span>{pay.customer_mop || (isAch ? 'ACH' : 'CREDIT CARD')}</span>
                               </span>
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                                Decrypted
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                <span
+                                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                                    isExpiredCard || String(pay.customer_status || '').toUpperCase() !== 'AVAILABLE'
+                                      ? 'bg-amber-400/25 text-amber-200 border border-amber-300/30'
+                                      : 'bg-emerald-400/20 text-emerald-200 border border-emerald-300/30'
+                                  }`}
+                                >
+                                  {cardStatusDisplay}
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                                  Decrypted
+                                </span>
+                              </div>
                             </div>
 
                             <div className="my-5">
@@ -498,30 +526,32 @@ function PaymentVaultPageInner({
                               </div>
                               <div className="flex items-center justify-between gap-3">
                                 <span className="cust-mono text-xl sm:text-2xl font-bold tracking-wider break-all">
-                                  {!isAch && /^\d{12,19}$/.test(revealedNumber)
+                                  {hasStoredNumber && !isAch && /^\d{12,19}$/.test(revealedNumber)
                                     ? revealedNumber.replace(/(\d{4})(?=\d)/g, '$1 ')
                                     : revealedNumber}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleCopy(isAch ? 'Account number' : 'Card number', revealedNumber)
-                                  }
-                                  className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-2.5 py-1.5 text-xs font-semibold text-white transition"
-                                  title="Copy number"
-                                >
-                                  {copiedField === (isAch ? 'Account number' : 'Card number') ? (
-                                    <>
-                                      <Check className="w-3.5 h-3.5 text-emerald-300" />
-                                      <span>Copied</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="w-3.5 h-3.5" />
-                                      <span>Copy</span>
-                                    </>
-                                  )}
-                                </button>
+                                {hasStoredNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopy(isAch ? 'Account number' : 'Card number', revealedNumber)
+                                    }
+                                    className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-2.5 py-1.5 text-xs font-semibold text-white transition"
+                                    title="Copy number"
+                                  >
+                                    {copiedField === (isAch ? 'Account number' : 'Card number') ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5 text-emerald-300" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3.5 h-3.5" />
+                                        <span>Copy</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
 
@@ -728,6 +758,18 @@ function PaymentVaultPageInner({
                           }}
                         />
                       </label>
+
+                      {parseError && (
+                        <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <div className="font-bold">Could not extract rows to import: {parseError}</div>
+                            <div className="text-[11px] opacity-90">
+                              Scanned/image-only PDFs or unrecognized layouts cannot be parsed automatically, so no rows are staged for saving yet. Please upload a text-selectable MGP CC/ACH PDF or use the CSV Template / Excel (.xlsx) format.
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
                       {importResult && (
                         <div className="pay-auth-success space-y-1">

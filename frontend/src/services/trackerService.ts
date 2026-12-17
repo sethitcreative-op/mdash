@@ -17,8 +17,14 @@ export const trackerService = {
   fetchMainTrackerHistory: (id: number) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.updateMain, { action: 'fetch_history', id }),
 
-  exportMainTrackerCsvUrl: (q: string, startDate: string, endDate: string) =>
-    `${API_ENDPOINTS.trackers.updateMain}?action=export_csv&search=${encodeURIComponent(q)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
+  exportMainTrackerCsvUrl: (q: string, startDate: string, endDate: string, mode: 'all' | 'open' | 'processed' = 'all') =>
+    `${API_ENDPOINTS.trackers.updateMain}?action=export_csv&mode=${encodeURIComponent(mode)}&search=${encodeURIComponent(q)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
+
+  exportProcessTrackerCsvUrl: (filterStatus: string, q: string, startDate: string, endDate: string) =>
+    `${API_ENDPOINTS.trackers.list}?action=export_csv&tab=process&filter_status=${encodeURIComponent(filterStatus)}&q=${encodeURIComponent(q)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
+
+  exportTransactionsCsvUrl: (q: string, startDate: string, endDate: string) =>
+    `${API_ENDPOINTS.trackers.list}?action=export_csv&tab=transactions&q=${encodeURIComponent(q)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
 
   saveProcessTracker: (payload: Record<string, string | number>) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.processTracker, { action: 'save', ...payload }),

@@ -24,4 +24,10 @@ export const customerService = {
       action: 'delete',
       customer_id: customerId,
     }),
+
+  restore: (customerId: number) =>
+    apiPostJson<{ success: boolean; message?: string }>(API_ENDPOINTS.customers.base, {
+      action: 'restore',
+      customer_id: customerId,
+    }),
 };

@@ -46,6 +46,12 @@ class TrackerController extends BaseController
                     $data = TrackerService::fetchTransactions($conn, $q, $startDate, $endDate, $page, $limit);
                     self::jsonSuccess($data);
 
+                case 'export_csv':
+                    $tab = strtolower(trim((string)($_GET['tab'] ?? 'process')));
+                    $filterStatus = strtolower(trim((string)($_GET['filter_status'] ?? 'all')));
+                    TrackerService::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate);
+                    exit;
+
                 default:
                     self::jsonError('Unsupported tracker action.', 400);
             }

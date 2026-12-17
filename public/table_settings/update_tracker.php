@@ -74,14 +74,20 @@ if (isset($_POST['action']) && $_POST['action'] === 'fetch_history') {
 // CSV EXPORT (Preserves live Tracking Number column)
 // ======================================================
 if ((isset($_GET['export']) && $_GET['export'] === 'csv') || (isset($_GET['action']) && $_GET['action'] === 'export_csv')) {
-    $searchValue = safe_trim($_GET['search'] ?? '');
+    $mode        = strtolower(safe_trim($_GET['mode'] ?? 'all'));
+    if (!in_array($mode, ['all', 'open', 'processed'], true)) {
+        $mode = 'all';
+    }
+    $searchValue = safe_trim($_GET['search'] ?? $_GET['q'] ?? '');
     $startDate   = safe_trim($_GET['start_date'] ?? '');
     $endDate     = safe_trim($_GET['end_date'] ?? '');
 
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) { $startDate = ''; }
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) { $endDate = ''; }
 
-    $filename = 'maintracker_data';
+    $filename = $mode === 'open'
+        ? 'open_invoices'
+        : ($mode === 'processed' ? 'processed_invoices' : 'maintracker_data');
     if ($startDate !== '' && $endDate !== '') {
         $filename .= '_' . $startDate . '_to_' . $endDate;
     }
@@ -111,6 +117,11 @@ if ((isset($_GET['export']) && $_GET['export'] === 'csv') || (isset($_GET['actio
     ]);
 
     $whereConditions = ['(is_deleted = 0 OR is_deleted IS NULL)'];
+    if ($mode === 'open') {
+        $whereConditions[] = "UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'DECLINE', 'CANCELLED')";
+    } elseif ($mode === 'processed') {
+        $whereConditions[] = "UPPER(TRIM(COALESCE(payment_status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID')";
+    }
     $params = [];
     $types = '';
 

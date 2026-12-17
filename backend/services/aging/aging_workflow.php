@@ -70,7 +70,11 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
             $todayObj,
             $period,
             $defaultDay,
-            $fileMap
+            $fileMap,
+            null,
+            null,
+            $inputs['credit_memos'] ?? [],
+            $inputs['credit_applications'] ?? []
         );
 
         $closedBy = mb_substr((string)($actor['name'] ?? 'User'), 0, 150);

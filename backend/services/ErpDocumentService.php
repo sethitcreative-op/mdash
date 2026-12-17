@@ -251,6 +251,15 @@ class ErpDocumentService
             }
             $creditNo = trim((string)($cm['credit_no'] ?? '')) ?: ('CM-' . $id);
             $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '_', $creditNo) ?: ('CM-' . $id);
+            $pharmRaw = trim((string)($cm['customer_name'] ?? $cm['pharmacy_name'] ?? ''));
+            $safePharm = trim((string)preg_replace('/[^A-Za-z0-9_-]+/', '_', $pharmRaw), '_');
+            if ($safePharm !== '') {
+                $safePharm = substr($safePharm, 0, 60);
+                $cmPart = preg_match('/^CM[-_]?/i', $safeCode) ? $safeCode : ('CM_' . $safeCode);
+                $cmFilename = $safePharm . '_' . $cmPart . '.pdf';
+            } else {
+                $cmFilename = (preg_match('/^CM[-_]?/i', $safeCode) ? $safeCode : ('CM_' . $safeCode)) . '.pdf';
+            }
             $reason = trim((string)($cm['reason'] ?? 'Store Credit')) ?: 'Store Credit';
             $baseNote = trim((string)($cm['notes'] ?? ''));
             $sourceInvNo = trim((string)($cm['source_invoice_no'] ?? ''));
@@ -312,7 +321,7 @@ class ErpDocumentService
             return array_merge([
                 'docType'         => 'cm',
                 'docId'           => $id,
-                'filename'        => $safeCode . '.pdf',
+                'filename'        => $cmFilename,
                 'title'           => 'CREDIT MEMO',
                 'docNumber'       => $creditNo,
                 'date'            => self::pdfSafeDate((string)($cm['date'] ?? '')),

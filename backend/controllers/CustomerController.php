@@ -63,6 +63,13 @@ class CustomerController extends BaseController
                 self::jsonSuccess(null, 'Customer archived.');
             }
 
+            if ($action === 'restore') {
+                RoleGuard::requireRole(['ADMIN', 'ACCOUNTING'], true);
+                $cid = (int)($input['customer_id'] ?? 0);
+                CustomerService::restoreCustomer($conn, $cid);
+                self::jsonSuccess(null, 'Customer restored to active directory.');
+            }
+
             if ($action === 'save') {
                 $saved = CustomerService::saveCustomer($conn, $input);
                 self::jsonSuccess($saved, 'Customer saved.');

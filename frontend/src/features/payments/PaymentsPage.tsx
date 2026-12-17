@@ -398,7 +398,7 @@ function PaymentsPageInner({
                   className="cust-btn cust-btn--secondary"
                 >
                   <ShieldAlert />
-                  <span>Set All Passwords</span>
+                  <span>Reset Vault Passwords</span>
                 </button>
                 <button
                   type="button"

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { paymentService } from '../../../services';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
@@ -11,6 +11,7 @@ export interface RevealedCredentials {
   card_number?: string;
   account_number?: string;
   decrypted_value?: string;
+  has_stored_number?: boolean;
 }
 
 interface VaultPasswordModalProps {
@@ -27,16 +28,19 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
 }) => {
   const { notify } = useToast();
   const [password, setPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setPassword('');
+    setShowPwd(false);
     setBusy(false);
   }, [pay]);
 
   const handleClose = () => {
     if (busy) return;
     setPassword('');
+    setShowPwd(false);
     onClose();
   };
 
@@ -47,13 +51,18 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
     try {
       const res = await paymentService.reveal(pay.pay_id, password);
       if (res?.status === 'success' || res?.success) {
+        const rawVal = String(
+          res.card_number || res.ccnum || res.account_number || res.decrypted_value || ''
+        ).trim();
         const revealed: RevealedCredentials = {
-          card: res.card_number || res.ccnum || res.account_number || res.decrypted_value || 'Verified',
-          card_number: res.card_number,
-          account_number: res.account_number,
-          decrypted_value: res.decrypted_value,
+          card: rawVal,
+          card_number: res.card_number || '',
+          account_number: res.account_number || '',
+          decrypted_value: res.decrypted_value || '',
+          has_stored_number: Boolean(rawVal),
         };
         setPassword('');
+        setShowPwd(false);
         onVerified(pay, revealed);
       } else {
         notify(res?.message || 'Incorrect verification password.', 'error');
@@ -110,16 +119,30 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
           <label className="cust-label" htmlFor="vault-modal-pwd">
             Vault Password <span className="cust-req">*</span>
           </label>
-          <input
-            id="vault-modal-pwd"
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter vault password"
-            className="cust-input"
-            autoFocus
-          />
+          <div className="usr-pw-wrap">
+            <input
+              id="vault-modal-pwd"
+              type={showPwd ? 'text' : 'password'}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter vault password"
+              className="cust-input"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={() => setShowPwd((v) => !v)}
+              className="usr-pw-eye"
+              aria-label={showPwd ? 'Hide vault password' : 'Show vault password'}
+              title={showPwd ? 'Hide password' : 'Show password'}
+            >
+              {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 mb-0">
+            5 consecutive failed attempts lock vault reveal for 15 minutes.
+          </p>
         </div>
       </form>
     </Modal>

@@ -22,7 +22,9 @@ class CustomerService
         $hasTermsLabel = Connection::columnExists($conn, 'customer', 'payment_terms_label');
         $hasStage = Connection::columnExists($conn, 'customer', 'customer_stage');
 
-        $where = ['(c.is_deleted = 0 OR c.is_deleted IS NULL)'];
+        $statusNorm = strtoupper(trim($status));
+        $isArchivedFilter = ($statusNorm === 'ARCHIVED');
+        $where = [$isArchivedFilter ? 'c.is_deleted = 1' : '(c.is_deleted = 0 OR c.is_deleted IS NULL)'];
         $types = '';
         $params = [];
 
@@ -39,8 +41,7 @@ class CustomerService
             }
         }
 
-        $statusNorm = strtoupper(trim($status));
-        if ($statusNorm !== '' && $statusNorm !== 'ALL') {
+        if ($statusNorm !== '' && $statusNorm !== 'ALL' && !$isArchivedFilter) {
             $where[] = 'UPPER(COALESCE(c.pharmacy_status, "")) = ?';
             $params[] = $statusNorm;
             $types .= 's';
@@ -74,7 +75,8 @@ class CustomerService
                 c.customer_id, c.customer_no, c.customer_name, {$dbaSelect},
                 c.sales_rep, c.direct_number, c.customer_phone, c.customer_email,
                 c.customer_fax, c.shipping_address, c.billing_address,
-                c.acct_payable, c.customer_contact, c.pharmacy_status, {$termsSelect}, {$stageSelect}
+                c.acct_payable, c.customer_contact, c.pharmacy_status,
+                COALESCE(c.is_deleted, 0) AS is_deleted, {$termsSelect}, {$stageSelect}
              FROM customer c
              {$whereSql}
              ORDER BY c.customer_name ASC
@@ -117,7 +119,7 @@ class CustomerService
 
         $customer = Connection::fetchOne(
             $conn,
-            'SELECT * FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'SELECT * FROM customer WHERE customer_id = ? LIMIT 1',
             'i',
             [$customerId]
         );
@@ -294,6 +296,27 @@ class CustomerService
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         $why = trim($reason) !== '' ? (' Reason: ' . trim($reason)) : '';
         AuditLogService::writeActivity($conn, "{$actor} archived customer {$cust['customer_name']} (ID {$customerId}).{$why}", 'Customer');
+        return true;
+    }
+
+    public static function restoreCustomer(mysqli $conn, int $customerId): bool
+    {
+        if ($customerId <= 0) {
+            throw new \InvalidArgumentException('Invalid customer ID.');
+        }
+        $cust = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id, customer_name FROM customer WHERE customer_id = ? AND is_deleted = 1 LIMIT 1',
+            'i',
+            [$customerId]
+        );
+        if (!$cust) {
+            throw new \RuntimeException('Archived customer not found.');
+        }
+
+        Connection::execute($conn, 'UPDATE customer SET is_deleted = 0 WHERE customer_id = ?', 'i', [$customerId]);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        AuditLogService::writeActivity($conn, "{$actor} restored archived customer {$cust['customer_name']} (ID {$customerId}).", 'Customer');
         return true;
     }
 

@@ -28,7 +28,7 @@ import type { CustomerPaymentProfile, CustomerRow, PaymentRow } from '../../type
 import { PaymentSecurityGate, triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { ChargeHistoryPanel } from './ChargeHistoryPanel';
 import { ManualAuthPanel } from './ManualAuthModal';
-import { getInitials } from './paymentHelpers';
+import { getInitials, isExpirationInPast, parseExpirationMmYy } from './paymentHelpers';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
 import { VaultPasswordModal } from './components/VaultPasswordModal';
 import './payment.css';
@@ -119,6 +119,14 @@ function CustomerPaymentPageInner({
       {canModify && (
         <AppHeaderSlot>
           <div className="flex items-center gap-2">
+            <Link
+              to={custId ? `/customers?customer_id=${custId}` : '/customers'}
+              className="cust-btn cust-btn--secondary cust-btn--sm"
+              title="Return to Customers directory"
+            >
+              <ArrowLeft />
+              <span>Back to Customer</span>
+            </Link>
             <Link to="/payments" className="cust-btn cust-btn--secondary cust-btn--sm">
               <ArrowLeft />
               <span>All Payments</span>
@@ -379,6 +387,8 @@ function CustomerPaymentPageInner({
                 ) : (
                   payments.map((p) => {
                     const isAch = p.customer_mop === 'ACH';
+                    const parsedExp = !isAch ? parseExpirationMmYy(p.exp_ym || p.expiration || '') : null;
+                    const expiredCard = Boolean(parsedExp && isExpirationInPast(parsedExp.year, parsedExp.month));
                     return (
                       <tr key={p.pay_id}>
                         <td>
@@ -411,7 +421,14 @@ function CustomerPaymentPageInner({
                           )}
                         </td>
                         <td className="font-mono text-xs">
-                          {isAch ? p.routing_number || '—' : p.expiration || p.exp_ym || '—'}
+                          {isAch ? (
+                            p.routing_number || '—'
+                          ) : (
+                            <span className={expiredCard ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
+                              {p.expiration || p.exp_ym || '—'}
+                              {expiredCard ? ' · EXPIRED' : ''}
+                            </span>
+                          )}
                         </td>
                         <td>
                           <span className="pay-terms-chip">{p.payment_terms || '—'}</span>
@@ -514,6 +531,7 @@ function CustomerPaymentPageInner({
                 customer_phone: cust.customer_phone || '',
                 defaultTerms: cust.payment_terms_label || 'NET 30',
                 defaultBillingAddress: cust.billing_address || cust.shipping_address || '',
+                defaultShippingAddress: cust.shipping_address || '',
               }
             : null
         }

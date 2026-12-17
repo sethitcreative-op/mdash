@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, KeyRound, ShieldAlert } from 'lucide-react';
+import { Check, Eye, EyeOff, KeyRound, ShieldAlert } from 'lucide-react';
 import { paymentService } from '../../../services';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
@@ -17,6 +17,8 @@ export const PaymentBulkResetModal: React.FC<PaymentBulkResetModalProps> = ({ op
   const [bulkOtp, setBulkOtp] = useState('');
   const [bulkLoginPwd, setBulkLoginPwd] = useState('');
   const [bulkNewPwd, setBulkNewPwd] = useState('');
+  const [showLoginPwd, setShowLoginPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
   useEffect(() => {
@@ -25,6 +27,8 @@ export const PaymentBulkResetModal: React.FC<PaymentBulkResetModalProps> = ({ op
     setBulkOtp('');
     setBulkLoginPwd('');
     setBulkNewPwd('');
+    setShowLoginPwd(false);
+    setShowNewPwd(false);
     setBulkBusy(false);
   }, [open]);
 
@@ -58,8 +62,8 @@ export const PaymentBulkResetModal: React.FC<PaymentBulkResetModalProps> = ({ op
     <Modal
       open={open}
       onClose={onClose}
-      title="Set All Vault Passwords"
-      subtitle={`Step ${bulkStep} of 4 — Security verification wizard`}
+      title="Reset All Vault Passwords"
+      subtitle={`Step ${bulkStep} of 4 — Rotate vault reveal password for all payment records`}
       icon={<ShieldAlert />}
       tone={bulkStep === 4 ? 'teal' : 'amber'}
       size="sm"
@@ -180,15 +184,25 @@ export const PaymentBulkResetModal: React.FC<PaymentBulkResetModalProps> = ({ op
               <label className="cust-label" htmlFor="pay-bulk-login">
                 Login Password <span className="cust-req">*</span>
               </label>
-              <input
-                id="pay-bulk-login"
-                type="password"
-                value={bulkLoginPwd}
-                onChange={(e) => setBulkLoginPwd(e.target.value)}
-                placeholder="Confirm your own login password"
-                className="cust-input"
-                autoFocus
-              />
+              <div className="usr-pw-wrap">
+                <input
+                  id="pay-bulk-login"
+                  type={showLoginPwd ? 'text' : 'password'}
+                  value={bulkLoginPwd}
+                  onChange={(e) => setBulkLoginPwd(e.target.value)}
+                  placeholder="Confirm your own login password"
+                  className="cust-input"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPwd((v) => !v)}
+                  className="usr-pw-eye"
+                  aria-label={showLoginPwd ? 'Hide login password' : 'Show login password'}
+                >
+                  {showLoginPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -211,15 +225,25 @@ export const PaymentBulkResetModal: React.FC<PaymentBulkResetModalProps> = ({ op
               <label className="cust-label" htmlFor="pay-bulk-new">
                 New Vault Reveal Password <span className="cust-req">*</span>
               </label>
-              <input
-                id="pay-bulk-new"
-                type="password"
-                value={bulkNewPwd}
-                onChange={(e) => setBulkNewPwd(e.target.value)}
-                placeholder="New vault reveal password (8+ chars)"
-                className="cust-input"
-                autoFocus
-              />
+              <div className="usr-pw-wrap">
+                <input
+                  id="pay-bulk-new"
+                  type={showNewPwd ? 'text' : 'password'}
+                  value={bulkNewPwd}
+                  onChange={(e) => setBulkNewPwd(e.target.value)}
+                  placeholder="New vault reveal password (8+ chars)"
+                  className="cust-input"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPwd((v) => !v)}
+                  className="usr-pw-eye"
+                  aria-label={showNewPwd ? 'Hide new vault password' : 'Show new vault password'}
+                >
+                  {showNewPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
           </form>
         )}

@@ -24,6 +24,39 @@ include(MDASH_BACKEND_ROOT . '/database/connect.php');
 require_once MDASH_BACKEND_ROOT . '/access/SecurityCrypto.php';
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 
+function mdash_parse_payment_exp_ym(string $raw): ?string {
+    $clean = trim($raw);
+    if ($clean === '') {
+        return null;
+    }
+    if (preg_match('/^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/', $clean, $m)) {
+        return $m[1] . '-' . $m[2];
+    }
+    if (preg_match('/^(0?[1-9]|1[0-2])\/(\d{2,4})$/', $clean, $m)) {
+        $yr = strlen($m[2]) === 2 ? ('20' . $m[2]) : $m[2];
+        $mo = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+        return $yr . '-' . $mo;
+    }
+    return null;
+}
+
+function mdash_is_exp_ym_past(string $ym): bool {
+    $tz = new DateTimeZone('America/New_York');
+    $curYm = (new DateTimeImmutable('now', $tz))->format('Y-m');
+    return $ym < $curYm;
+}
+
+function mdash_is_valid_aba_routing(string $raw): bool {
+    $d = preg_replace('/\D+/', '', $raw);
+    if ($d === null || strlen($d) !== 9) {
+        return false;
+    }
+    $sum = 3 * ((int)$d[0] + (int)$d[3] + (int)$d[6])
+         + 7 * ((int)$d[1] + (int)$d[4] + (int)$d[7])
+         + ((int)$d[2] + (int)$d[5] + (int)$d[8]);
+    return $sum > 0 && ($sum % 10) === 0;
+}
+
 // Global Data Collection
 $customer_id = filter_input(INPUT_POST, 'customer_pay_id', FILTER_VALIDATE_INT);
 $global_mop = normalize_upper($_POST['modeofpayment'] ?? '');
@@ -31,8 +64,8 @@ $status = normalize_upper($_POST['status'] ?? '');
 $payment_terms = normalize_upper($_POST['payment_terms'] ?? '');
 
 $allowedPaymentModes = ['ACH', 'CHEQUE', 'CREDIT CARD', 'ACH CHEQUE', 'COD'];
-$allowedStatuses = ['AVAILABLE', 'ON-HOLD', 'CANCELLED', 'TEMPORARY', 'ONE-TIME PAYMENT'];
-$allowedPaymentTerms = ['NET 30', 'NET 15', 'NET 10', 'AUTOPAY ON DUE', 'AUTOPAY COD'];
+$allowedStatuses = ['AVAILABLE', 'ON-HOLD', 'CANCELLED', 'TEMPORARY', 'ONE-TIME PAYMENT', 'EXPIRED', 'DECLINED', 'INACTIVE'];
+$allowedPaymentTerms = ['NET 30', 'NET 15', 'NET 10', 'NET 7', 'NET 60', 'AUTOPAY ON DUE', 'AUTOPAY COD', 'CC', 'ACH', 'COD', 'PREPAID'];
 
 if (!$customer_id || $customer_id <= 0) {
     echo json_encode(['success' => false, 'message' => 'Customer ID is required.']);
@@ -164,11 +197,16 @@ try {
     foreach ($payments_to_process as $payment) {
         $expiration = null;
         if ($payment['expiration'] !== '') {
-            $dateObj = DateTime::createFromFormat('!Y-m', $payment['expiration']);
-            if (!$dateObj || $dateObj->format('Y-m') !== $payment['expiration']) {
-                throw new Exception('Invalid expiration date.');
+            $expYm = mdash_parse_payment_exp_ym($payment['expiration']);
+            if ($expYm === null) {
+                throw new Exception('Invalid expiration date. Use MM/YY or YYYY-MM format.');
             }
-            $expiration = $payment['expiration'] . '-01';
+            if ($payment['type'] === 'CREDIT CARD' && mdash_is_exp_ym_past($expYm)) {
+                throw new Exception('Card expiration date is expired. Please enter a current or future date.');
+            }
+            $expiration = $expYm . '-01';
+        } elseif ($payment['type'] === 'CREDIT CARD') {
+            throw new Exception('Expiration date is required for Credit Card payments.');
         }
 
         $cc_num = '';
@@ -185,20 +223,36 @@ try {
             if (!ctype_digit($ccClean) || strlen($ccClean) < 12 || strlen($ccClean) > 19) {
                 throw new Exception('Invalid credit card number format.');
             }
+            if (trim((string)$payment['cc_billing_address']) === '') {
+                throw new Exception('Billing address is required.');
+            }
             $cc_num = $ccClean;
         } else {
+            $isCod = ($payment['mop'] === 'COD');
             if ($payment['acc_num'] !== '') {
                 $ccClean = preg_replace('/[\s-]+/', '', $payment['acc_num']);
-                if (!ctype_digit($ccClean)) {
+                if (!ctype_digit($ccClean) || (!$isCod && strlen($ccClean) < 4)) {
                     throw new Exception('Invalid account number format.');
                 }
                 $cc_num = $ccClean;
+            } elseif (!$isCod) {
+                throw new Exception('Account number is required for ACH/CHEQUE payments.');
             }
-            if ($payment['bank_name'] === '') {
-                throw new Exception('Bank name is required for ACH/CHEQUE payments.');
-            }
-            if ($payment['routing_number'] === '' || !ctype_digit($payment['routing_number'])) {
-                throw new Exception('Valid routing number is required for ACH/CHEQUE payments.');
+            if (!$isCod) {
+                if (trim((string)$payment['name_on_bank']) === '') {
+                    throw new Exception('Name on bank is required for ACH/CHEQUE payments.');
+                }
+                if ($payment['bank_name'] === '') {
+                    throw new Exception('Bank name is required for ACH/CHEQUE payments.');
+                }
+                $cleanRoute = preg_replace('/\D+/', '', (string)$payment['routing_number']);
+                if ($cleanRoute === '' || !mdash_is_valid_aba_routing($cleanRoute)) {
+                    throw new Exception('Valid 9-digit ABA routing number is required for ACH/CHEQUE payments.');
+                }
+                $payment['routing_number'] = $cleanRoute;
+                if (trim((string)$payment['bank_billing_address']) === '') {
+                    throw new Exception('Billing address is required.');
+                }
             }
         }
 
@@ -322,11 +376,16 @@ try {
     if (isset($conn) && $conn instanceof mysqli) $conn->rollback();
     error_log("add_payment error: " . $e->getMessage());
     $safeMessages = [
-        'Invalid expiration date.',
+        'Invalid expiration date. Use MM/YY or YYYY-MM format.',
+        'Card expiration date is expired. Please enter a current or future date.',
+        'Expiration date is required for Credit Card payments.',
         'Invalid credit card number format.',
         'Invalid account number format.',
+        'Billing address is required.',
+        'Account number is required for ACH/CHEQUE payments.',
+        'Name on bank is required for ACH/CHEQUE payments.',
         'Bank name is required for ACH/CHEQUE payments.',
-        'Valid routing number is required for ACH/CHEQUE payments.',
+        'Valid 9-digit ABA routing number is required for ACH/CHEQUE payments.',
         'Duplicate Credit Card or Account Number found for this pharmacy.'
     ];
     $msg = in_array($e->getMessage(), $safeMessages, true)

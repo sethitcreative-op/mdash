@@ -26,6 +26,7 @@ $inline = isset($_GET['inline']) && $_GET['inline'] === '1';
 $primarySubDir = null;
 $legacyDirs = [];
 $fileName = null;
+$downloadName = null;
 
 if ($type === 'credit_memo' || $type === 'incident_report') {
     if ($id <= 0) {
@@ -34,7 +35,14 @@ if ($type === 'credit_memo' || $type === 'incident_report') {
     }
 
     $col = ($type === 'credit_memo') ? 'creditfile' : 'IRfile';
-    $stmt = $conn->prepare("SELECT {$col} AS fname FROM credit_memo WHERE creditmemo_id = ? LIMIT 1");
+    $stmt = $conn->prepare(
+        "SELECT cm.{$col} AS fname,
+                COALESCE(NULLIF(TRIM(c.customer_name), ''), cm.pharmacy_name, '') AS pharmacy_name,
+                COALESCE(cm.credit_no, '') AS credit_no
+         FROM credit_memo cm
+         LEFT JOIN customer c ON cm.customer_id = c.customer_id
+         WHERE cm.creditmemo_id = ? LIMIT 1"
+    );
     $stmt->bind_param('i', $id);
     $stmt->execute();
     $res = $stmt->get_result();
@@ -47,6 +55,16 @@ if ($type === 'credit_memo' || $type === 'incident_report') {
     }
 
     $fileName = basename(str_replace('\\', '/', (string)$row['fname']));
+    $safePharm = trim((string)preg_replace('/[^A-Za-z0-9_-]+/', '_', (string)($row['pharmacy_name'] ?? '')), '_');
+    $safeCredit = trim((string)preg_replace('/[^A-Za-z0-9_-]+/', '_', (string)($row['credit_no'] ?? '')), '_');
+    $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION)) ?: 'pdf';
+    $kindPrefix = ($type === 'credit_memo') ? 'CM' : 'IR';
+    if ($safePharm !== '' && $safeCredit !== '') {
+        $codePart = preg_match('/^' . $kindPrefix . '[-_]?/i', $safeCredit) ? $safeCredit : ($kindPrefix . '_' . $safeCredit);
+        $downloadName = substr($safePharm, 0, 60) . '_' . $codePart . '.' . $ext;
+    } elseif ($safeCredit !== '') {
+        $downloadName = $kindPrefix . '_' . $safeCredit . '.' . $ext;
+    }
     $primarySubDir = ($type === 'credit_memo') ? 'credit_memos' : 'incident_reports';
     $legacyDirs = ($type === 'credit_memo')
         ? ['uploads/credit_memos', 'credit_memos']
@@ -88,5 +106,5 @@ if ($safePath === null) {
 }
 
 $conn->close();
-mdash_stream_safe_file($safePath, basename($safePath), $inline);
+mdash_stream_safe_file($safePath, $downloadName ?: basename($safePath), $inline);
 exit;

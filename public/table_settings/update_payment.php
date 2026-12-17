@@ -54,13 +54,50 @@ $bank_billing_address = normalize_upper($_POST['bank_billing_address'] ?? '');
 $payment_date         = trim((string)($_POST['payment_date'] ?? ''));
 
 $expirationValue = null;
+$expirationYmInput = null;
 if ($expiration !== '') {
-    if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $expiration)) {
+    if (preg_match('/^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/', $expiration, $m)) {
+        $expirationYmInput = $m[1] . '-' . $m[2];
+    } elseif (preg_match('/^(0?[1-9]|1[0-2])\/(\d{2,4})$/', $expiration, $m)) {
+        $yr = strlen($m[2]) === 2 ? ('20' . $m[2]) : $m[2];
+        $expirationYmInput = $yr . '-' . str_pad($m[1], 2, '0', STR_PAD_LEFT);
+    } else {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Invalid expiration format.']);
+        echo json_encode(['success' => false, 'message' => 'Invalid expiration format. Use MM/YY or YYYY-MM.']);
         exit;
     }
-    $expirationValue = $expiration . '-01';
+    $expirationValue = $expirationYmInput . '-01';
+}
+
+if ($modeofpayment !== 'COD') {
+    $effectiveBill = $modeofpayment === 'CREDIT CARD' ? $cc_billing_address : $bank_billing_address;
+    if ($effectiveBill === '') {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Billing address is required.']);
+        exit;
+    }
+}
+if (!in_array($modeofpayment, ['CREDIT CARD', 'COD'], true)) {
+    $cleanRoute = preg_replace('/\D+/', '', $routing_number);
+    if (strlen($cleanRoute) !== 9) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Valid 9-digit ABA routing number is required for ACH/CHEQUE payments.']);
+        exit;
+    }
+    $abaSum = 3 * ((int)$cleanRoute[0] + (int)$cleanRoute[3] + (int)$cleanRoute[6])
+            + 7 * ((int)$cleanRoute[1] + (int)$cleanRoute[4] + (int)$cleanRoute[7])
+            + ((int)$cleanRoute[2] + (int)$cleanRoute[5] + (int)$cleanRoute[8]);
+    if ($abaSum <= 0 || ($abaSum % 10) !== 0) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Valid 9-digit ABA routing number is required for ACH/CHEQUE payments.']);
+        exit;
+    }
+    $routing_number = $cleanRoute;
+    if ($bank_name === '') {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Bank name is required for ACH/CHEQUE payments.']);
+        exit;
+    }
 }
 
 $payment_date_val = null;
@@ -121,6 +158,18 @@ try {
 
     if ($expirationValue === null) {
         $expirationValue = $oldPayment['customer_exp'];
+    }
+    if ($modeofpayment === 'CREDIT CARD' && $expirationYmInput !== null) {
+        $tz = new DateTimeZone('America/New_York');
+        $curYm = (new DateTimeImmutable('now', $tz))->format('Y-m');
+        $oldExpYm = substr((string)($oldPayment['customer_exp'] ?? ''), 0, 7);
+        $isActiveStatus = in_array($status, ['AVAILABLE', 'TEMPORARY', 'ONE-TIME PAYMENT'], true);
+        if ($expirationYmInput < $curYm && ($expirationYmInput !== $oldExpYm || $isActiveStatus)) {
+            $conn->rollback();
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Card expiration date is expired. Please enter a current or future date.']);
+            exit;
+        }
     }
 
     if ($ccDigitsOnly !== '') {

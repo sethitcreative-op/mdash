@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   DollarSign,
+  Download,
   FileCheck2,
   FileDown,
   FileSpreadsheet,
   FileText,
   Paperclip,
   Pencil,
+  Plus,
   ReceiptText,
   RefreshCw,
   RotateCcw,
@@ -260,6 +262,14 @@ export const CreditMemosPage: React.FC = () => {
               <RefreshCw className={loading ? 'animate-spin' : ''} />
               <span>Refresh</span>
             </button>
+            <Link
+              to="/erp?view=credit_memos"
+              className="cust-btn cust-btn--secondary"
+              title="Create and apply Credit Memos directly in OneUp ERP"
+            >
+              <Plus />
+              <span>Create CM in MDash</span>
+            </Link>
             <button
               type="button"
               onClick={openUploadModal}
@@ -536,7 +546,7 @@ export const CreditMemosPage: React.FC = () => {
                               href={r.generated_download_url || erpService.documentPdfUrl('cm', Number(r.creditmemo_id), true)}
                               download
                               className="cust-icon-btn cust-icon-btn--teal"
-                              title="Download Generated Credit Memo PDF"
+                              title="Download Auto-Generated Credit Memo PDF"
                               aria-label={`Download generated CM PDF for ${r.credit_no || r.pharmacy_name}`}
                             >
                               <FileDown />
@@ -549,7 +559,7 @@ export const CreditMemosPage: React.FC = () => {
                                 title="Download Uploaded Credit Memo PDF"
                                 aria-label={`Download uploaded CM PDF for ${r.credit_no || r.pharmacy_name}`}
                               >
-                                <Upload />
+                                <Download />
                               </a>
                             )}
                             {hasIr && (
@@ -560,7 +570,7 @@ export const CreditMemosPage: React.FC = () => {
                                 title="Download Incident Report PDF"
                                 aria-label={`Download IR PDF for ${r.credit_no || r.pharmacy_name}`}
                               >
-                                <FileDown />
+                                <Paperclip />
                               </a>
                             )}
                             <button

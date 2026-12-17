@@ -448,4 +448,154 @@ class TrackerService
             'total' => (int)($countRow['total'] ?? 0),
         ];
     }
+
+    /**
+     * Stream filtered CSV exports for Process Tracker or Transactions tabs.
+     */
+    public static function exportTabCsv(
+        mysqli $conn,
+        string $tab,
+        string $filterStatus = 'all',
+        string $q = '',
+        string $startDate = '',
+        string $endDate = ''
+    ): void {
+        $cleanTab = strtolower(trim($tab));
+        $cleanQ = trim($q);
+        $cleanStart = preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) ? $startDate : '';
+        $cleanEnd = preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate) ? $endDate : '';
+
+        if ($cleanTab === 'process') {
+            $where = ['1=1'];
+            $types = '';
+            $params = [];
+
+            if ($filterStatus === 'pending') {
+                $where[] = "(status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) IN ('pending', 'unpaid'))";
+            } elseif ($filterStatus === 'processed') {
+                $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('COMPLETED', 'CANCELLED', 'PAID', 'PAID IN ONE UP', 'DECLINED', 'WEBSITE', 'TO PROCESS', 'PAST DUE', 'WEBSITE ORDER', 'WEBSITE PAID', 'PAYLINK', 'PAYLINK PAID', 'SENT')";
+            } elseif ($filterStatus === 'unpaid') {
+                $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'UNPAID', 'DECLINED', 'PAST DUE')";
+            }
+            if ($cleanQ !== '') {
+                $like = '%' . $cleanQ . '%';
+                $where[] = '(pharmacy_name LIKE ? OR inv_number LIKE ? OR ccdigit LIKE ? OR trans_number LIKE ? OR status LIKE ? OR notes LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like, $like);
+                $types .= 'ssssss';
+            }
+            if ($cleanStart !== '') {
+                $where[] = 'DATE(date) >= ?';
+                $params[] = $cleanStart;
+                $types .= 's';
+            }
+            if ($cleanEnd !== '') {
+                $where[] = 'DATE(date) <= ?';
+                $params[] = $cleanEnd;
+                $types .= 's';
+            }
+
+            $whereSql = 'WHERE ' . implode(' AND ', $where);
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT proc_trackerid, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, trans_number, status, email, notes
+                 FROM process_tracker {$whereSql}
+                 ORDER BY date DESC, proc_trackerid DESC",
+                $types,
+                $params
+            );
+
+            $filename = 'process_tracker_' . date('Y-m-d_H-i-s') . '.csv';
+            self::sendCsvHeaders($filename);
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['ID', 'Date', 'Card / Account', 'Pharmacy Name', 'Invoice #', 'Processed Amount', 'Authorization / Rep', 'Transaction #', 'Status', 'Email', 'Notes']);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r['proc_trackerid'] ?? '',
+                    $r['date'] ?? '',
+                    $r['ccdigit'] ?? '',
+                    $r['pharmacy_name'] ?? '',
+                    $r['inv_number'] ?? '',
+                    $r['processed_amount'] ?? '',
+                    $r['authorization_form'] ?? '',
+                    $r['trans_number'] ?? '',
+                    $r['status'] ?? '',
+                    $r['email'] ?? '',
+                    $r['notes'] ?? '',
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
+
+        if ($cleanTab === 'transactions') {
+            $where = ['1=1'];
+            $types = '';
+            $params = [];
+
+            if ($cleanQ !== '') {
+                $like = '%' . $cleanQ . '%';
+                $where[] = '(t.trans_no LIKE ? OR t.trans_invoice LIKE ? OR c.customer_name LIKE ? OR t.customer_name LIKE ? OR t.trans_status LIKE ? OR t.card_used LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like, $like);
+                $types .= 'ssssss';
+            }
+            if ($cleanStart !== '') {
+                $where[] = 'DATE(t.trans_date) >= ?';
+                $params[] = $cleanStart;
+                $types .= 's';
+            }
+            if ($cleanEnd !== '') {
+                $where[] = 'DATE(t.trans_date) <= ?';
+                $params[] = $cleanEnd;
+                $types .= 's';
+            }
+
+            $whereSql = 'WHERE ' . implode(' AND ', $where);
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT t.trans_id, t.trans_date, t.trans_no, t.trans_invoice,
+                        COALESCE(NULLIF(TRIM(c.customer_name), ''), t.customer_name, '') AS pharmacy_name,
+                        t.trans_sales, t.card_used, t.trans_cc, t.trans_status, t.ar_comment
+                 FROM `transaction` t
+                 LEFT JOIN customer c ON t.customer_id = c.customer_id
+                 {$whereSql}
+                 ORDER BY t.trans_date DESC, t.trans_id DESC",
+                $types,
+                $params
+            );
+
+            $filename = 'transactions_' . date('Y-m-d_H-i-s') . '.csv';
+            self::sendCsvHeaders($filename);
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['ID', 'Date', 'Trans #', 'Invoice #', 'Pharmacy Name', 'Amount', 'Payment Method', 'Last 4', 'Status', 'AR Comment']);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r['trans_id'] ?? '',
+                    $r['trans_date'] ?? '',
+                    $r['trans_no'] ?? '',
+                    $r['trans_invoice'] ?? '',
+                    $r['pharmacy_name'] ?? '',
+                    $r['trans_sales'] ?? '',
+                    $r['card_used'] ?? '',
+                    $r['trans_cc'] ?? '',
+                    $r['trans_status'] ?? '',
+                    $r['ar_comment'] ?? '',
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
+
+        throw new \InvalidArgumentException('Unsupported tracker CSV tab.');
+    }
+
+    private static function sendCsvHeaders(string $filename): void
+    {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Pragma: no-cache');
+        header('Expires: 0');
+    }
 }

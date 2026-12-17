@@ -31,6 +31,7 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [parseError, setParseError] = useState('');
   const [rows, setRows] = useState<ImportPreviewRow[]>([]);
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [importResult, setImportResult] = useState<{
@@ -41,6 +42,7 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
 
   const resetState = () => {
     setFile(null);
+    setParseError('');
     setRows([]);
     setSelected({});
     setImportResult(null);
@@ -55,6 +57,7 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
   const handleParse = async (targetFile: File) => {
     setFile(targetFile);
     setParsing(true);
+    setParseError('');
     setImportResult(null);
     try {
       const res = await paymentService.parseImport(targetFile, defaultCustomerId);
@@ -68,8 +71,10 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
       notify(`Parsed ${parsed.length} payment record(s). Review and confirm import.`, 'info');
     } catch (err: any) {
       if (err?.status === 423) triggerPaymentGateLockEvent();
+      const errMsg = err?.message || 'Unable to parse uploaded file.';
       setRows([]);
-      notify(err?.message || 'Unable to parse uploaded file.', 'error');
+      setParseError(errMsg);
+      notify(errMsg, 'error');
     } finally {
       setParsing(false);
     }
@@ -189,6 +194,18 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
             }}
           />
         </label>
+
+        {parseError && (
+          <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-bold">Could not detect fields to import: {parseError}</div>
+              <div className="text-[11px] opacity-90">
+                No records were staged so the Import button is hidden until valid rows are parsed. Scanned/image-only PDFs cannot be read automatically—please upload a text-selectable MGP CC/ACH PDF or use the CSV Template / Excel (.xlsx) format.
+              </div>
+            </div>
+          </div>
+        )}
 
         {importResult && (
           <div className="pay-auth-success space-y-1">

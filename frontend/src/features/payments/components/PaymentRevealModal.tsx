@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Clock, Download, Eye, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Clock, Download, Eye, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { paymentService } from '../../../services';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
@@ -23,12 +23,14 @@ interface RevealedCredentials {
 export const PaymentRevealModal: React.FC<PaymentRevealModalProps> = ({ pay, onClose }) => {
   const { notify } = useToast();
   const [revealPwd, setRevealPwd] = useState('');
+  const [showRevealPwd, setShowRevealPwd] = useState(false);
   const [revealBusy, setRevealBusy] = useState(false);
   const [revealedData, setRevealedData] = useState<RevealedCredentials | null>(null);
   const [revealTab, setRevealTab] = useState<'credentials' | 'history'>('credentials');
 
   useEffect(() => {
     setRevealPwd('');
+    setShowRevealPwd(false);
     setRevealedData(null);
     setRevealBusy(false);
     setRevealTab('credentials');
@@ -36,6 +38,7 @@ export const PaymentRevealModal: React.FC<PaymentRevealModalProps> = ({ pay, onC
 
   const handleClose = () => {
     setRevealPwd('');
+    setShowRevealPwd(false);
     setRevealedData(null);
     setRevealTab('credentials');
     onClose();
@@ -48,8 +51,11 @@ export const PaymentRevealModal: React.FC<PaymentRevealModalProps> = ({ pay, onC
     try {
       const res = await paymentService.reveal(pay.pay_id, revealPwd);
       if (res?.status === 'success' || res?.success) {
+        const rawVal = String(
+          res.card_number || res.ccnum || res.account_number || res.decrypted_value || ''
+        ).trim();
         setRevealedData({
-          card: res.card_number || res.ccnum || res.account_number || res.decrypted_value || 'Verified',
+          card: rawVal,
           card_number: res.card_number,
           account_number: res.account_number,
           decrypted_value: res.decrypted_value,
@@ -73,7 +79,7 @@ export const PaymentRevealModal: React.FC<PaymentRevealModalProps> = ({ pay, onC
     revealedData?.card_number ||
     revealedData?.account_number ||
     revealedData?.decrypted_value ||
-    '—';
+    'Not stored (Legacy record)';
   const titleSuffix =
     pay?.customer_name ||
     (pay ? `${pay.customer_mop || ''} •••• ${pay.customer_cc_last4 || ''}`.trim() : '');
@@ -137,16 +143,26 @@ export const PaymentRevealModal: React.FC<PaymentRevealModalProps> = ({ pay, onC
             <label className="cust-label" htmlFor="pay-reveal-pwd">
               Vault Password <span className="cust-req">*</span>
             </label>
-            <input
-              id="pay-reveal-pwd"
-              type="password"
-              required
-              value={revealPwd}
-              onChange={(e) => setRevealPwd(e.target.value)}
-              placeholder="Enter vault password"
-              className="cust-input"
-              autoFocus
-            />
+            <div className="usr-pw-wrap">
+              <input
+                id="pay-reveal-pwd"
+                type={showRevealPwd ? 'text' : 'password'}
+                required
+                value={revealPwd}
+                onChange={(e) => setRevealPwd(e.target.value)}
+                placeholder="Enter vault password"
+                className="cust-input"
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setShowRevealPwd((v) => !v)}
+                className="usr-pw-eye"
+                aria-label={showRevealPwd ? 'Hide vault password' : 'Show vault password'}
+              >
+                {showRevealPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
         </form>
       ) : (
