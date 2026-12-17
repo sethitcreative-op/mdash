@@ -173,6 +173,28 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
     }
   };
 
+  const parsedAmount = parseFloat(amount);
+  const isSectionOneComplete = Boolean(payId > 0 && Number.isFinite(parsedAmount) && parsedAmount > 0);
+  const isSectionTwoComplete = Boolean(chargeDate.trim() && status.trim() && authorizedBy.trim());
+  const isSectionThreeComplete = !sendEmail || Boolean(recipientEmail.trim());
+
+  const renderStatusBadge = (complete: boolean) => (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition-colors shrink-0 ${
+        complete
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+          : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700'
+      }`}
+    >
+      <CheckCircle2
+        className={`w-3.5 h-3.5 ${
+          complete ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+        }`}
+      />
+      {complete ? 'Complete' : 'Incomplete'}
+    </span>
+  );
+
   return (
     <div className="space-y-4">
       {result && (
@@ -207,9 +229,13 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
       )}
 
       <form id={formId} onSubmit={handleSubmit} className="space-y-4">
-        <div className="cust-modal-panel !mt-0 space-y-3">
-          <div className="cust-modal-section-label">1. Card &amp; Invoice Selection ({customerName})</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+          <div className="cust-modal-panel !mt-0 flex flex-col space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="cust-modal-section-label !mb-0">1. Card &amp; Invoice Selection ({customerName})</div>
+              {renderStatusBadge(isSectionOneComplete)}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
             <div>
               <label className="cust-label" htmlFor="ma-card">
                 Payment Method / Card <span className="cust-req">*</span>
@@ -286,85 +312,90 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
           </div>
         </div>
 
-        <div className="cust-modal-panel space-y-3">
-          <div className="cust-modal-section-label">2. Authorization Details</div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="cust-label" htmlFor="ma-date">Charge Date</label>
-              <input
-                id="ma-date"
-                type="date"
-                required
-                value={chargeDate}
-                onChange={(e) => setChargeDate(e.target.value)}
-                className="cust-input"
-              />
+          <div className="cust-modal-panel !mt-0 flex flex-col space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="cust-modal-section-label !mb-0">2. Authorization Details</div>
+              {renderStatusBadge(isSectionTwoComplete)}
             </div>
-            <div>
-              <label className="cust-label" htmlFor="ma-status">Status</label>
-              <select
-                id="ma-status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                className="cust-select pay-select-full"
-              >
-                <option value="PAID">PAID</option>
-                <option value="PAID IN ONE UP">PAID IN ONE UP</option>
-                <option value="PENDING">PENDING</option>
-                <option value="TO PROCESS">TO PROCESS</option>
-                <option value="DECLINED">DECLINED</option>
-              </select>
-            </div>
-            <div>
-              <label className="cust-label" htmlFor="ma-auth-by">Authorized By</label>
-              <input
-                id="ma-auth-by"
-                type="text"
-                value={authorizedBy}
-                onChange={(e) => setAuthorizedBy(e.target.value)}
-                placeholder="Staff / Authorization source"
-                className="cust-input"
-              />
-            </div>
-            <div>
-              <label className="cust-label" htmlFor="ma-auth-code">Auth Code (auto if blank)</label>
-              <input
-                id="ma-auth-code"
-                type="text"
-                value={authCode}
-                onChange={(e) => setAuthCode(e.target.value)}
-                placeholder="Auto-generated if blank"
-                className="cust-input cust-mono"
-              />
-            </div>
-            <div>
-              <label className="cust-label" htmlFor="ma-trans-no">Transaction # (auto if blank)</label>
-              <input
-                id="ma-trans-no"
-                type="text"
-                value={transNumber}
-                onChange={(e) => setTransNumber(e.target.value)}
-                placeholder="Auto-generated if blank"
-                className="cust-input cust-mono"
-              />
-            </div>
-            <div>
-              <label className="cust-label" htmlFor="ma-notes">Charge Notes</label>
-              <input
-                id="ma-notes"
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Optional remarks..."
-                className="cust-input"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="cust-label" htmlFor="ma-date">Charge Date</label>
+                <input
+                  id="ma-date"
+                  type="date"
+                  required
+                  value={chargeDate}
+                  onChange={(e) => setChargeDate(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="ma-status">Status</label>
+                <select
+                  id="ma-status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="PAID">PAID</option>
+                  <option value="PAID IN ONE UP">PAID IN ONE UP</option>
+                  <option value="PENDING">PENDING</option>
+                  <option value="TO PROCESS">TO PROCESS</option>
+                  <option value="DECLINED">DECLINED</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="cust-label" htmlFor="ma-auth-by">Authorized By</label>
+                <input
+                  id="ma-auth-by"
+                  type="text"
+                  value={authorizedBy}
+                  onChange={(e) => setAuthorizedBy(e.target.value)}
+                  placeholder="Staff / Authorization source"
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="ma-auth-code">Auth Code (auto if blank)</label>
+                <input
+                  id="ma-auth-code"
+                  type="text"
+                  value={authCode}
+                  onChange={(e) => setAuthCode(e.target.value)}
+                  placeholder="Auto-generated if blank"
+                  className="cust-input cust-mono"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="ma-trans-no">Transaction # (auto if blank)</label>
+                <input
+                  id="ma-trans-no"
+                  type="text"
+                  value={transNumber}
+                  onChange={(e) => setTransNumber(e.target.value)}
+                  placeholder="Auto-generated if blank"
+                  className="cust-input cust-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="cust-label" htmlFor="ma-notes">Charge Notes</label>
+                <input
+                  id="ma-notes"
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional remarks..."
+                  className="cust-input"
+                />
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="cust-modal-panel space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="cust-modal-section-label !mb-0">3. Auto-Email CC Receipt &amp; Invoice PDF</div>
+          <div className="cust-modal-panel !mt-0 flex flex-col space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="cust-modal-section-label !mb-0">3. Auto-Email CC Receipt &amp; Invoice PDF</div>
+              {renderStatusBadge(isSectionThreeComplete)}
+            </div>
             <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
@@ -374,73 +405,73 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
               />
               <span>Send email automatically after charging</span>
             </label>
-          </div>
 
-          {sendEmail && (
-            <>
-              <div className="pay-attach-banner">
-                <Mail className="w-4 h-4 shrink-0" />
-                <span>
-                  Auto-attaches <strong>CC Charge Receipt PDF</strong> + <strong>Invoice PDF</strong> to the pharmacy&apos;s registered email.
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="cust-label" htmlFor="ma-email-to">
-                    Pharmacy Registered Email <span className="cust-req">*</span>
-                  </label>
-                  <input
-                    id="ma-email-to"
-                    type="email"
-                    required={sendEmail}
-                    value={recipientEmail}
-                    onChange={(e) => setRecipientEmail(e.target.value)}
-                    placeholder="pharmacy@example.com"
-                    className="cust-input"
-                  />
+            {sendEmail && (
+              <>
+                <div className="pay-attach-banner">
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>
+                    Auto-attaches <strong>CC Charge Receipt PDF</strong> + <strong>Invoice PDF</strong> to the pharmacy&apos;s registered email.
+                  </span>
                 </div>
-                <div>
-                  <label className="cust-label" htmlFor="ma-email-cc">
-                    CC Emails (optional)
-                  </label>
-                  <input
-                    id="ma-email-cc"
-                    type="text"
-                    value={ccEmails}
-                    onChange={(e) => setCcEmails(e.target.value)}
-                    placeholder="Comma-separated CC emails"
-                    className="cust-input"
-                  />
+                <div className="grid grid-cols-1 gap-3">
+                  <div>
+                    <label className="cust-label" htmlFor="ma-email-to">
+                      Pharmacy Registered Email <span className="cust-req">*</span>
+                    </label>
+                    <input
+                      id="ma-email-to"
+                      type="email"
+                      required={sendEmail}
+                      value={recipientEmail}
+                      onChange={(e) => setRecipientEmail(e.target.value)}
+                      placeholder="pharmacy@example.com"
+                      className="cust-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="cust-label" htmlFor="ma-email-cc">
+                      CC Emails (optional)
+                    </label>
+                    <input
+                      id="ma-email-cc"
+                      type="text"
+                      value={ccEmails}
+                      onChange={(e) => setCcEmails(e.target.value)}
+                      placeholder="Comma-separated CC emails"
+                      className="cust-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="cust-label" htmlFor="ma-email-subj">
+                      Email Subject (optional)
+                    </label>
+                    <input
+                      id="ma-email-subj"
+                      type="text"
+                      value={emailSubject}
+                      onChange={(e) => setEmailSubject(e.target.value)}
+                      placeholder={`Defaults to: Payment Receipt & Invoice #... - ${siteCompany.company_name || 'Medical General Products, LLC'}`}
+                      className="cust-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="cust-label" htmlFor="ma-email-msg">
+                      Custom Email Message (optional)
+                    </label>
+                    <textarea
+                      id="ma-email-msg"
+                      rows={2}
+                      value={emailMessage}
+                      onChange={(e) => setEmailMessage(e.target.value)}
+                      placeholder="Leave blank for standard payment confirmation message..."
+                      className="cust-input"
+                    />
+                  </div>
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="cust-label" htmlFor="ma-email-subj">
-                    Email Subject (optional)
-                  </label>
-                  <input
-                    id="ma-email-subj"
-                    type="text"
-                    value={emailSubject}
-                    onChange={(e) => setEmailSubject(e.target.value)}
-                    placeholder={`Defaults to: Payment Receipt & Invoice #... - ${siteCompany.company_name || 'Medical General Products, LLC'}`}
-                    className="cust-input"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="cust-label" htmlFor="ma-email-msg">
-                    Custom Email Message (optional)
-                  </label>
-                  <textarea
-                    id="ma-email-msg"
-                    rows={2}
-                    value={emailMessage}
-                    onChange={(e) => setEmailMessage(e.target.value)}
-                    placeholder="Leave blank for standard payment confirmation message..."
-                    className="cust-input"
-                  />
-                </div>
-              </div>
-            </>
-          )}
+              </>
+            )}
+          </div>
         </div>
 
         {showSubmitButton && (
@@ -503,7 +534,7 @@ export const ManualAuthModal: React.FC<{
       subtitle="Charge card, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
       icon={<CreditCard />}
       tone="indigo"
-      size="lg"
+      size="2xl"
       footer={
         <>
           <button type="button" onClick={onClose} disabled={busy} className="cust-btn cust-btn--secondary">
