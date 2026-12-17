@@ -772,9 +772,10 @@ class PaymentImportExportService
         ]);
 
         $safeCust = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)($row['customer_name'] ?: 'Customer'));
+        $mopPrefix = $mop === 'CREDIT CARD' ? 'CC' : (preg_replace('/[^A-Za-z0-9]+/', '_', $mop) ?: 'ACH');
         return [
             'binary'   => $binary,
-            'filename' => "CC_ACH_Authorization_{$safeCust}.pdf",
+            'filename' => "{$mopPrefix}_Authorization_{$safeCust}.pdf",
         ];
     }
 
@@ -820,6 +821,16 @@ class PaymentImportExportService
         $last4 = $mop === 'CREDIT CARD'
             ? substr(preg_replace('/\D+/', '', $ccNum), -4)
             : substr(preg_replace('/\D+/', '', $accNum), -4);
+        $payId = (int)($input['pay_id'] ?? 0);
+        if ($last4 === '' && $payId > 0) {
+            $existingPay = Connection::fetchOne(
+                $conn,
+                'SELECT customer_cc_last4 FROM payment WHERE pay_id = ? LIMIT 1',
+                'i',
+                [$payId]
+            );
+            $last4 = trim((string)($existingPay['customer_cc_last4'] ?? ''));
+        }
 
         $payDate = $formatPayDate((string)($input['payment_date'] ?? ''));
         $ccBill = normalize_upper((string)($input['cc_billing_address'] ?? $input['billing_address'] ?? ''));
@@ -893,9 +904,10 @@ class PaymentImportExportService
         ]);
 
         $safeCust = preg_replace('/[^A-Za-z0-9_-]/', '_', $payload['customer_name'] ?: 'Customer');
+        $mopPrefix = $mop === 'CREDIT CARD' ? 'CC' : (preg_replace('/[^A-Za-z0-9]+/', '_', $mop) ?: 'ACH');
         return [
             'binary'   => $binary,
-            'filename' => "CC_ACH_Authorization_{$safeCust}.pdf",
+            'filename' => "{$mopPrefix}_Authorization_{$safeCust}.pdf",
         ];
     }
 

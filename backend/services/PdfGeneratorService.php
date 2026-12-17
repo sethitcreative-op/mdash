@@ -1183,71 +1183,78 @@ class PdfGeneratorService
         $drawField($M + 3.0, $b1Y + 29.3, 86.0, 'Contact Person:', (string)($data['customer_contact'] ?? ''));
         $drawField($M + 91.0, $b1Y + 29.3, $W - 94.0, 'Email:', (string)($data['customer_email'] ?? ''));
 
-        // Box 2: Credit Card Information
-        $b2Y = 82.5;
-        $b2H = 46.5;
-        $pdf->SetLineWidth(0.35);
-        $pdf->Rect($M, $b2Y, $W, $b2H, 'D');
-        $pdf->SetXY($M + 3.0, $b2Y + 2.0);
-        $pdf->SetFont('Helvetica', 'B', 9.0);
-        $pdf->SetTextColor(15, 23, 42);
-        $pdf->Cell($W - 6.0, 4.5, 'Credit Card Information', 0, 0, 'L');
-
         $ccRaw = $isCc ? trim((string)($data['cc_num'] ?? '')) : '';
         if ($isCc && $ccRaw === '' && !empty($data['last4'])) {
             $ccRaw = '**** **** **** ' . $data['last4'];
         }
-        $brand = $isCc ? self::detectCardBrand($ccRaw) : '';
-        $brands = [
-            ['MASTER CARD', $M + 8.0],
-            ['VISA', $M + 64.0],
-            ['AMEX', $M + 108.0],
-            ['DISCOVER', $M + 152.0],
-        ];
-        $pdf->SetFont('Helvetica', 'B', 8.0);
-        foreach ($brands as [$bLabel, $bx]) {
-            $drawCheckbox($bx, $b2Y + 7.8, $brand === $bLabel, 3.6);
-            $pdf->SetXY($bx + 5.0, $b2Y + 7.6);
-            $pdf->Cell(34.0, 4.0, $bLabel, 0, 0, 'L');
-        }
-
-        $drawField($M + 3.0, $b2Y + 14.0, 86.0, 'Number:', $ccRaw);
-        $drawField($M + 91.0, $b2Y + 14.0, 52.0, 'Exp. Date:', $isCc ? (string)($data['expiration'] ?? '') : '');
-        $drawField($M + 145.0, $b2Y + 14.0, $W - 148.0, 'CVV:', $isCc ? (string)($data['cvv'] ?? '') : '');
-
-        $drawField($M + 3.0, $b2Y + 20.8, $W - 6.0, 'Name as it appears on the Card:', $isCc ? (string)($data['card_name'] ?? '') : '');
-        $drawField($M + 3.0, $b2Y + 27.6, $W - 6.0, 'Billing Address:', $isCc ? $ccBillParts['street'] : '');
-        $drawField($M + 3.0, $b2Y + 34.4, 86.0, 'City:', $isCc ? $ccBillParts['city'] : '');
-        $drawField($M + 91.0, $b2Y + 34.4, 52.0, 'State:', $isCc ? $ccBillParts['state'] : '');
-        $drawField($M + 145.0, $b2Y + 34.4, $W - 148.0, 'Zip:', $isCc ? $ccBillParts['zip'] : '');
-
-        // Box 3: ACH Information
-        $b3Y = 132.0;
-        $b3H = 35.5;
-        $pdf->SetLineWidth(0.35);
-        $pdf->Rect($M, $b3Y, $W, $b3H, 'D');
-        $pdf->SetXY($M + 3.0, $b3Y + 2.0);
-        $pdf->SetFont('Helvetica', 'B', 9.0);
-        $pdf->SetTextColor(15, 23, 42);
-        $pdf->Cell($W - 6.0, 4.5, 'ACH Information', 0, 0, 'L');
-
         $achRaw = $isAch ? trim((string)($data['acc_num'] ?? '')) : '';
         if ($isAch && $achRaw === '' && !empty($data['last4'])) {
             $achRaw = '****' . $data['last4'];
         }
-        $drawField($M + 3.0, $b3Y + 8.0, $W - 6.0, 'Name on the Account:', $isAch ? (string)($data['name_on_bank'] ?? '') : '');
-        $drawField($M + 3.0, $b3Y + 14.7, 74.0, 'Bank Name:', $isAch ? (string)($data['bank_name'] ?? '') : '');
-        $drawField($M + 79.0, $b3Y + 14.7, 56.0, 'Account No.', $achRaw);
-        $drawField($M + 137.0, $b3Y + 14.7, $W - 140.0, 'Routing No.', $isAch ? (string)($data['routing_number'] ?? '') : '');
-        $drawField($M + 3.0, $b3Y + 21.4, $W - 6.0, 'Bank Address:', $isAch ? $achBillParts['street'] : '');
-        $drawField($M + 3.0, $b3Y + 28.1, 86.0, 'City:', $isAch ? $achBillParts['city'] : '');
-        $drawField($M + 91.0, $b3Y + 28.1, 52.0, 'State:', $isAch ? $achBillParts['state'] : '');
-        $drawField($M + 145.0, $b3Y + 28.1, $W - 148.0, 'Zip:', $isAch ? $achBillParts['zip'] : '');
+
+        if ($isCc) {
+            // Box 2: Credit Card Information
+            $b2Y = 82.5;
+            $b2H = 46.5;
+            $pdf->SetLineWidth(0.35);
+            $pdf->Rect($M, $b2Y, $W, $b2H, 'D');
+            $pdf->SetXY($M + 3.0, $b2Y + 2.0);
+            $pdf->SetFont('Helvetica', 'B', 9.0);
+            $pdf->SetTextColor(15, 23, 42);
+            $pdf->Cell($W - 6.0, 4.5, 'Credit Card Information', 0, 0, 'L');
+
+            $brand = self::detectCardBrand($ccRaw);
+            $brands = [
+                ['MASTER CARD', $M + 8.0],
+                ['VISA', $M + 64.0],
+                ['AMEX', $M + 108.0],
+                ['DISCOVER', $M + 152.0],
+            ];
+            $pdf->SetFont('Helvetica', 'B', 8.0);
+            foreach ($brands as [$bLabel, $bx]) {
+                $drawCheckbox($bx, $b2Y + 7.8, $brand === $bLabel, 3.6);
+                $pdf->SetXY($bx + 5.0, $b2Y + 7.6);
+                $pdf->Cell(34.0, 4.0, $bLabel, 0, 0, 'L');
+            }
+
+            $drawField($M + 3.0, $b2Y + 14.0, 86.0, 'Number:', $ccRaw);
+            $drawField($M + 91.0, $b2Y + 14.0, 52.0, 'Exp. Date:', (string)($data['expiration'] ?? ''));
+            $drawField($M + 145.0, $b2Y + 14.0, $W - 148.0, 'CVV:', (string)($data['cvv'] ?? ''));
+
+            $drawField($M + 3.0, $b2Y + 20.8, $W - 6.0, 'Name as it appears on the Card:', (string)($data['card_name'] ?? ''));
+            $drawField($M + 3.0, $b2Y + 27.6, $W - 6.0, 'Billing Address:', $ccBillParts['street']);
+            $drawField($M + 3.0, $b2Y + 34.4, 86.0, 'City:', $ccBillParts['city']);
+            $drawField($M + 91.0, $b2Y + 34.4, 52.0, 'State:', $ccBillParts['state']);
+            $drawField($M + 145.0, $b2Y + 34.4, $W - 148.0, 'Zip:', $ccBillParts['zip']);
+
+            $nextSectionY = $b2Y + $b2H + 3.0;
+        } else {
+            // Box 3: ACH Information
+            $b3Y = 82.5;
+            $b3H = 35.5;
+            $pdf->SetLineWidth(0.35);
+            $pdf->Rect($M, $b3Y, $W, $b3H, 'D');
+            $pdf->SetXY($M + 3.0, $b3Y + 2.0);
+            $pdf->SetFont('Helvetica', 'B', 9.0);
+            $pdf->SetTextColor(15, 23, 42);
+            $pdf->Cell($W - 6.0, 4.5, 'ACH Information', 0, 0, 'L');
+
+            $drawField($M + 3.0, $b3Y + 8.0, $W - 6.0, 'Name on the Account:', (string)($data['name_on_bank'] ?? ''));
+            $drawField($M + 3.0, $b3Y + 14.7, 74.0, 'Bank Name:', (string)($data['bank_name'] ?? ''));
+            $drawField($M + 79.0, $b3Y + 14.7, 56.0, 'Account No.', $achRaw);
+            $drawField($M + 137.0, $b3Y + 14.7, $W - 140.0, 'Routing No.', (string)($data['routing_number'] ?? ''));
+            $drawField($M + 3.0, $b3Y + 21.4, $W - 6.0, 'Bank Address:', $achBillParts['street']);
+            $drawField($M + 3.0, $b3Y + 28.1, 86.0, 'City:', $achBillParts['city']);
+            $drawField($M + 91.0, $b3Y + 28.1, 52.0, 'State:', $achBillParts['state']);
+            $drawField($M + 145.0, $b3Y + 28.1, $W - 148.0, 'Zip:', $achBillParts['zip']);
+
+            $nextSectionY = $b3Y + $b3H + 3.0;
+        }
 
         // Box 4: Payment Terms
         $b4X = $M + 18.0;
         $b4W = $W - 36.0;
-        $b4Y = 170.5;
+        $b4Y = $nextSectionY;
         $b4H = 22.0;
         $pdf->SetLineWidth(0.35);
         $pdf->Rect($b4X, $b4Y, $b4W, $b4H, 'D');
@@ -1283,17 +1290,18 @@ class PdfGeneratorService
         $pdf->Cell(38.0, 3.0, 'upon confirmation', 0, 0, 'L');
 
         // Box 5: Authorization & Signature
-        $b5Y = 195.5;
+        $b5Y = $b4Y + $b4H + 3.0;
         $b5H = 38.0;
         $pdf->SetLineWidth(0.35);
         $pdf->Rect($M, $b5Y, $W, $b5H, 'D');
         $pdf->SetXY($M + 3.0, $b5Y + 2.5);
         $pdf->SetFont('Helvetica', 'B', 8.4);
         $pdf->SetTextColor(15, 23, 42);
+        $authTarget = $isCc ? 'Credit Card' : 'ACH/Bank Account';
         $pdf->MultiCell(
             $W - 6.0,
             4.0,
-            $safe("I HEREBY AUTHORIZE, {$companyName} to charge my Credit Card/ACH for the payment of invoices or orders/purchases made. By signing this authorization, I acknowledge that I have read and agreed to all the above information."),
+            $safe("I HEREBY AUTHORIZE, {$companyName} to charge my {$authTarget} for the payment of invoices or orders/purchases made. By signing this authorization, I acknowledge that I have read and agreed to all the above information."),
             0,
             'L'
         );
@@ -1303,7 +1311,7 @@ class PdfGeneratorService
         $drawField($M + 3.0, $b5Y + 29.0, 102.0, 'Print Name:', (string)($data['customer_contact'] ?? ''));
 
         // Footer
-        $fY = 237.5;
+        $fY = $b5Y + $b5H + 4.0;
         $pdf->SetXY($M, $fY);
         $pdf->SetFont('Helvetica', 'B', 8.5);
         $pdf->SetTextColor(15, 23, 42);
@@ -1442,39 +1450,41 @@ class PdfGeneratorService
             return $y;
         };
 
-        $ccCols = [
-            ['label' => 'Date', 'w' => 22.0],
-            ['label' => 'CC Number', 'w' => 38.0],
-            ['label' => "Exp.\nDate", 'w' => 18.0],
-            ['label' => 'CVV', 'w' => 14.0],
-            ['label' => 'Name on the Card', 'w' => 36.0],
-            ['label' => 'Billing Address', 'sub' => 'Tick the Box if same as Shipping Address', 'w' => $W - 128.0, 'hasCheckbox' => true],
-        ];
-        $afterCcY = $drawRegisterTable(52.0, $ccCols, $ccRows, static fn(array $r) => [
-            (string)($r['date'] ?? ''),
-            (string)($r['cc_num'] ?? ''),
-            (string)($r['expiration'] ?? ''),
-            (string)($r['cvv'] ?? ''),
-            (string)($r['card_name'] ?? ''),
-            (string)($r['billing_address'] ?? ''),
-        ]);
-
-        $achCols = [
-            ['label' => 'Date', 'w' => 22.0],
-            ['label' => 'ROUTING #', 'w' => 26.0],
-            ['label' => 'ACCOUNT #', 'w' => 28.0],
-            ['label' => 'BANK NAME', 'w' => 24.0],
-            ['label' => "NAME ON THE\nBANK", 'w' => 28.0],
-            ['label' => 'Billing Address', 'sub' => 'Tick the Box if same as Shipping Address', 'w' => $W - 128.0, 'hasCheckbox' => true],
-        ];
-        $drawRegisterTable($afterCcY + 5.5, $achCols, $achRows, static fn(array $r) => [
-            (string)($r['date'] ?? ''),
-            (string)($r['routing_number'] ?? ''),
-            (string)($r['acc_num'] ?? ''),
-            (string)($r['bank_name'] ?? ''),
-            (string)($r['name_on_bank'] ?? ''),
-            (string)($r['billing_address'] ?? ''),
-        ]);
+        if ($isCc) {
+            $ccCols = [
+                ['label' => 'Date', 'w' => 22.0],
+                ['label' => 'CC Number', 'w' => 38.0],
+                ['label' => "Exp.\nDate", 'w' => 18.0],
+                ['label' => 'CVV', 'w' => 14.0],
+                ['label' => 'Name on the Card', 'w' => 36.0],
+                ['label' => 'Billing Address', 'sub' => 'Tick the Box if same as Shipping Address', 'w' => $W - 128.0, 'hasCheckbox' => true],
+            ];
+            $drawRegisterTable(52.0, $ccCols, $ccRows, static fn(array $r) => [
+                (string)($r['date'] ?? ''),
+                (string)($r['cc_num'] ?? ''),
+                (string)($r['expiration'] ?? ''),
+                (string)($r['cvv'] ?? ''),
+                (string)($r['card_name'] ?? ''),
+                (string)($r['billing_address'] ?? ''),
+            ]);
+        } else {
+            $achCols = [
+                ['label' => 'Date', 'w' => 22.0],
+                ['label' => 'ROUTING #', 'w' => 26.0],
+                ['label' => 'ACCOUNT #', 'w' => 28.0],
+                ['label' => 'BANK NAME', 'w' => 24.0],
+                ['label' => "NAME ON THE\nBANK", 'w' => 28.0],
+                ['label' => 'Billing Address', 'sub' => 'Tick the Box if same as Shipping Address', 'w' => $W - 128.0, 'hasCheckbox' => true],
+            ];
+            $drawRegisterTable(52.0, $achCols, $achRows, static fn(array $r) => [
+                (string)($r['date'] ?? ''),
+                (string)($r['routing_number'] ?? ''),
+                (string)($r['acc_num'] ?? ''),
+                (string)($r['bank_name'] ?? ''),
+                (string)($r['name_on_bank'] ?? ''),
+                (string)($r['billing_address'] ?? ''),
+            ]);
+        }
 
         return (string)$pdf->Output('S');
     }

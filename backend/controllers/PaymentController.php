@@ -163,7 +163,7 @@ class PaymentController extends BaseController
 
                 case 'export_auth_form':
                     $payId = (int)($input['pay_id'] ?? 0);
-                    $pdf = $payId > 0 && empty($input['ccnum']) && empty($input['acc_num'])
+                    $pdf = $payId > 0 && empty($input['ccnum']) && empty($input['acc_num']) && empty($input['modeofpayment'])
                         ? PaymentService::buildPaymentAuthFormPdfFromPayId($conn, $payId, !empty($input['include_full']))
                         : PaymentService::buildPaymentAuthFormPdfFromInput($conn, $input);
                     self::streamPdf($pdf['binary'], $pdf['filename'], true);
