@@ -280,30 +280,56 @@ class ErpDirectoryService
         if (!Connection::tableExists($conn, 'products')) {
             throw new \RuntimeException('Products table not found.');
         }
-        $id = (int)($input['id'] ?? $input['product_id'] ?? 0);
+
+        $hasId = Connection::columnExists($conn, 'products', 'id');
+        $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
+        $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
+        $hasCost = Connection::columnExists($conn, 'products', 'unit_cost');
+        $hasCollection = Connection::columnExists($conn, 'products', 'collection');
+
+        $id = $hasId ? (int)($input['id'] ?? $input['product_id'] ?? 0) : 0;
         $name = normalize_upper($input['name'] ?? '');
         if ($name === '') {
             throw new \InvalidArgumentException('Product name is required.');
         }
         $sku = normalize_upper($input['sku'] ?? '');
-        if ($sku === '') {
-            $sku = 'SKU-' . strtoupper(bin2hex(random_bytes(3)));
-        }
         $price = max(0.0, (float)($input['final_price'] ?? 0));
         $unitCost = max(0.0, (float)($input['unit_cost'] ?? 0));
         $stock = max(0, (int)($input['stock_qty'] ?? 0));
         $loc = normalize_upper($input['default_location'] ?? 'MAIN WAREHOUSE') ?: 'MAIN WAREHOUSE';
         $desc = trim((string)($input['description'] ?? ''));
+        $collection = normalize_upper($input['collection'] ?? '') ?: 'GENERAL';
 
-        $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
-        $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
-        $hasCost = Connection::columnExists($conn, 'products', 'unit_cost');
+        if ($sku !== '') {
+            $dupWhere = 'sku = ?';
+            $dupTypes = 's';
+            $dupParams = [$sku];
+            if ($id > 0 && $hasId) {
+                $dupWhere .= ' AND id <> ?';
+                $dupTypes .= 'i';
+                $dupParams[] = $id;
+            }
+            $dup = Connection::fetchOne($conn, "SELECT id FROM products WHERE {$dupWhere} LIMIT 1", $dupTypes, $dupParams);
+            if ($dup) {
+                throw new \InvalidArgumentException('SKU is already used by another product.');
+            }
+        }
 
-        if ($id > 0 && Connection::columnExists($conn, 'products', 'id')) {
-            $sets = ['name = ?', 'sku = ?', 'description = ?', 'final_price = ?'];
-            $vals = [$name, $sku, $desc, $price];
-            $types = 'sssd';
-            if ($hasCost) {
+        if ($id > 0 && $hasId) {
+            $sets = ['name = ?', 'description = ?', 'final_price = ?'];
+            $vals = [$name, $desc, $price];
+            $types = 'ssd';
+            if ($sku !== '') {
+                $sets[] = 'sku = ?';
+                $vals[] = $sku;
+                $types .= 's';
+            }
+            if ($hasCollection && array_key_exists('collection', $input)) {
+                $sets[] = 'collection = ?';
+                $vals[] = $collection;
+                $types .= 's';
+            }
+            if ($hasCost && array_key_exists('unit_cost', $input)) {
                 $sets[] = 'unit_cost = ?';
                 $vals[] = $unitCost;
                 $types .= 'd';
@@ -323,9 +349,17 @@ class ErpDirectoryService
             Connection::execute($conn, 'UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = ?', $types, $vals);
             $newId = $id;
         } else {
-            $cols = ['name', 'sku', 'description', 'collection', 'final_price'];
-            $vals = [$name, $sku, $desc, 'GENERAL', $price];
-            $types = 'ssssd';
+            if ($sku === '') {
+                $sku = 'SKU-' . strtoupper(bin2hex(random_bytes(3)));
+            }
+            $cols = ['name', 'sku', 'description', 'final_price'];
+            $vals = [$name, $sku, $desc, $price];
+            $types = 'sssd';
+            if ($hasCollection) {
+                $cols[] = 'collection';
+                $vals[] = $collection;
+                $types .= 's';
+            }
             if ($hasCost) {
                 $cols[] = 'unit_cost';
                 $vals[] = $unitCost;
@@ -347,12 +381,28 @@ class ErpDirectoryService
             $newId = Connection::insert($conn, "INSERT INTO products ({$colSql}) VALUES ({$placeholders})", $types, $vals);
         }
 
+        if ($hasId && $newId > 0) {
+            $stockSel = $hasStock ? 'stock_qty' : '0 AS stock_qty';
+            $locSel = $hasLoc ? 'default_location' : "'MAIN WAREHOUSE' AS default_location";
+            $costSel = $hasCost ? 'unit_cost' : '0.00 AS unit_cost';
+            $collSel = $hasCollection ? 'collection' : "'GENERAL' AS collection";
+            $row = Connection::fetchOne(
+                $conn,
+                "SELECT id, sku, name, description, {$collSel}, final_price, {$costSel}, {$stockSel}, {$locSel} FROM products WHERE id = ? LIMIT 1",
+                'i',
+                [$newId]
+            );
+            if ($row) {
+                return $row;
+            }
+        }
+
         return [
             'id'               => $newId,
             'sku'              => $sku,
             'name'             => $name,
             'description'      => $desc,
-            'collection'       => 'GENERAL',
+            'collection'       => $collection,
             'final_price'      => $price,
             'unit_cost'        => $unitCost,
             'stock_qty'        => $stock,
@@ -360,111 +410,13 @@ class ErpDirectoryService
         ];
     }
 
+    /**
+     * Backward-compatible alias delegating cleanly to saveProduct() so legacy
+     * callers inherit unit_cost preservation, collection, and duplicate-SKU checks.
+     */
     public static function saveInventoryItem(mysqli $conn, array $input): array
     {
-        if (!Connection::tableExists($conn, 'products')) {
-            throw new \RuntimeException('Products table not found.');
-        }
-        $hasId = Connection::columnExists($conn, 'products', 'id');
-        $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
-        $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
-        $hasCollection = Connection::columnExists($conn, 'products', 'collection');
-
-        $id = $hasId ? (int)($input['id'] ?? $input['product_id'] ?? 0) : 0;
-        $name = normalize_upper($input['name'] ?? '');
-        if ($name === '') {
-            throw new \InvalidArgumentException('Item name is required.');
-        }
-        $sku = normalize_upper($input['sku'] ?? '');
-        $price = max(0.0, (float)($input['final_price'] ?? 0));
-        $stock = max(0, (int)($input['stock_qty'] ?? 0));
-        $loc = normalize_upper($input['default_location'] ?? 'MAIN WAREHOUSE') ?: 'MAIN WAREHOUSE';
-        $desc = trim((string)($input['description'] ?? ''));
-        $collection = normalize_upper($input['collection'] ?? '') ?: 'GENERAL';
-
-        if ($sku !== '') {
-            $dupWhere = 'sku = ?';
-            $dupTypes = 's';
-            $dupParams = [$sku];
-            if ($id > 0 && $hasId) {
-                $dupWhere .= ' AND id <> ?';
-                $dupTypes .= 'i';
-                $dupParams[] = $id;
-            }
-            $dup = Connection::fetchOne($conn, "SELECT id FROM products WHERE {$dupWhere} LIMIT 1", $dupTypes, $dupParams);
-            if ($dup) {
-                throw new \InvalidArgumentException('SKU is already used by another item.');
-            }
-        }
-
-        if ($id <= 0 || !$hasId) {
-            if ($sku === '') {
-                $sku = 'SKU-' . strtoupper(bin2hex(random_bytes(3)));
-            }
-            $cols = ['name', 'sku', 'description', 'final_price'];
-            $vals = [$name, $sku, $desc, (string)$price];
-            $types = 'ssss';
-            if ($hasCollection) {
-                $cols[] = 'collection';
-                $vals[] = $collection;
-                $types .= 's';
-            }
-            if ($hasStock) {
-                $cols[] = 'stock_qty';
-                $vals[] = $stock;
-                $types .= 'i';
-            }
-            if ($hasLoc) {
-                $cols[] = 'default_location';
-                $vals[] = $loc;
-                $types .= 's';
-            }
-            $placeholders = implode(', ', array_fill(0, count($cols), '?'));
-            $id = (int)Connection::insert($conn, 'INSERT INTO products (' . implode(', ', $cols) . ") VALUES ({$placeholders})", $types, $vals);
-        } else {
-            $sets = ['name = ?', 'description = ?', 'final_price = ?'];
-            $types = 'sss';
-            $params = [$name, $desc, (string)$price];
-            if ($sku !== '') {
-                $sets[] = 'sku = ?';
-                $types .= 's';
-                $params[] = $sku;
-            }
-            if ($hasCollection) {
-                $sets[] = 'collection = ?';
-                $types .= 's';
-                $params[] = $collection;
-            }
-            if ($hasStock) {
-                $sets[] = 'stock_qty = ?';
-                $types .= 'i';
-                $params[] = $stock;
-            }
-            if ($hasLoc) {
-                $sets[] = 'default_location = ?';
-                $types .= 's';
-                $params[] = $loc;
-            }
-            $params[] = $id;
-            $types .= 'i';
-            Connection::execute($conn, 'UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = ?', $types, $params);
-        }
-
-        if ($hasId) {
-            $stockSel = $hasStock ? 'stock_qty' : '0 AS stock_qty';
-            $locSel = $hasLoc ? 'default_location' : "'MAIN WAREHOUSE' AS default_location";
-            $collSel = $hasCollection ? 'collection' : "'GENERAL' AS collection";
-            $row = Connection::fetchOne(
-                $conn,
-                "SELECT id, sku, name, description, {$collSel}, final_price, {$stockSel}, {$locSel} FROM products WHERE id = ? LIMIT 1",
-                'i',
-                [$id]
-            );
-            if ($row) {
-                return $row;
-            }
-        }
-        return ['id' => $id, 'name' => $name, 'sku' => $sku];
+        return self::saveProduct($conn, $input);
     }
 
     public static function uploadAttachment(array $file): string
@@ -493,7 +445,7 @@ class ErpDirectoryService
             ['id' => 'act_new_po', 'label' => 'New Purchase Order', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'new_purchase_order', 'hideForAgent' => true],
             ['id' => 'act_new_cust', 'label' => 'New Customer / Lead', 'category' => 'Customers', 'type' => 'modal', 'target' => 'new_customer_modal'],
             ['id' => 'act_new_vnd', 'label' => 'New Vendor', 'category' => 'Purchasing', 'type' => 'modal', 'target' => 'new_vendor_modal', 'hideForAgent' => true],
-            ['id' => 'act_new_prod', 'label' => 'New Product', 'category' => 'Inventory', 'type' => 'modal', 'target' => 'new_product_modal', 'hideForAgent' => true],
+            ['id' => 'act_new_prod', 'label' => 'New Product', 'category' => 'Inventory', 'type' => 'link', 'target' => 'products_new', 'hideForAgent' => true],
             ['id' => 'act_convert_so', 'label' => 'Convert Sales Orders to Invoices', 'category' => 'Accounting', 'type' => 'modal', 'target' => 'convert_so_modal', 'hideForAgent' => true],
             ['id' => 'act_view_inv', 'label' => 'View Invoices Hub', 'category' => 'Accounting', 'type' => 'view', 'target' => 'invoices'],
             ['id' => 'act_view_rn', 'label' => 'Receiving & Vendor Payables', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'payable_report', 'hideForAgent' => true],

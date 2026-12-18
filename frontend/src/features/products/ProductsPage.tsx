@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Pencil, Plus, Search, Tag } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { erpService } from '../../services';
@@ -6,7 +7,7 @@ import { canManagePurchasing } from '../../types';
 import type { ErpProduct } from '../../types';
 import { fmtMoney } from '../../lib/format';
 import { Pagination } from '../../components/Pagination';
-import { ErpProductModal } from '../erp/ErpModals';
+import { ErpProductModal } from './ProductModal';
 
 const PAGE_SIZE = 20;
 
@@ -27,12 +28,25 @@ function avatarToneClass(seed: number | string): string {
 
 export const ProductsPage: React.FC = () => {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canPurchasing = canManagePurchasing(user?.role || 'EMPLOYEE');
   const [products, setProducts] = useState<ErpProduct[]>([]);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [prodModalOpen, setProdModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ErpProduct | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'new') {
+      if (canPurchasing) {
+        setEditingProduct(null);
+        setProdModalOpen(true);
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, canPurchasing, setSearchParams]);
 
   const loadProducts = useCallback((qVal = q) => {
     erpService.listProducts(qVal)

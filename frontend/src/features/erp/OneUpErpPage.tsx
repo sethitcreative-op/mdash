@@ -32,7 +32,6 @@ import {
   ErpConvertSoModal,
   ErpCustomerModal,
   ErpCustomerPickerModal,
-  ErpProductModal,
   ErpProductPickerModal,
   ErpVendorModal,
   ErpVendorPickerModal,
@@ -178,7 +177,6 @@ export const OneUpErpPage: React.FC = () => {
   // Modals
   const [custModal, setCustModal] = useState<{ open: boolean; id: number; pickForSo?: boolean; pickForQuote?: boolean }>({ open: false, id: 0 });
   const [vndModal, setVndModal] = useState<{ open: boolean; vendor: ErpVendor | null; pickForPo?: boolean }>({ open: false, vendor: null });
-  const [prodModalOpen, setProdModalOpen] = useState(false);
   const [statementCustomerId, setStatementCustomerId] = useState<number>(0);
   const [cancelInvModal, setCancelInvModal] = useState<{ open: boolean; invoiceId: number; invoiceNo: string }>({ open: false, invoiceId: 0, invoiceNo: '' });
   const [cancelInvReason, setCancelInvReason] = useState('');
@@ -1194,13 +1192,14 @@ export const OneUpErpPage: React.FC = () => {
     } else if (item.type === 'modal') {
       if (item.target === 'new_customer_modal') setCustModal({ open: true, id: 0 });
       else if (item.target === 'new_vendor_modal') setVndModal({ open: true, vendor: null });
-      else if (item.target === 'new_product_modal') setProdModalOpen(true);
+      else if (item.target === 'new_product_modal') navigate('/products?action=new');
       else if (item.target === 'convert_so_modal') {
         loadCustomers('', 'All');
         setConvertModalOpen(true);
       }
     } else if (item.type === 'link') {
-      if (String(item.id).includes('tracker')) navigate('/trackers');
+      if (item.target === 'products_new') navigate('/products?action=new');
+      else if (String(item.id).includes('tracker')) navigate('/trackers');
       else if (String(item.id).includes('aging')) navigate('/aging');
       else if (String(item.id).includes('credit')) navigate('/credit-memos');
       else if (String(item.id).includes('user')) navigate('/users');
@@ -1624,7 +1623,7 @@ export const OneUpErpPage: React.FC = () => {
             onSetView={setView}
             onNavigateAging={() => navigate('/aging')}
             onOpenNewVendor={() => setVndModal({ open: true, vendor: null })}
-            onOpenNewProduct={() => setProdModalOpen(true)}
+            onOpenNewProduct={() => navigate('/products?action=new')}
             onOpenConvertSo={() => {
               loadCustomers('', 'All');
               setConvertModalOpen(true);
@@ -2049,16 +2048,6 @@ export const OneUpErpPage: React.FC = () => {
           />
         )}
 
-        {canPurchasing && (
-          <ErpProductModal
-            open={prodModalOpen}
-            onClose={() => setProdModalOpen(false)}
-            onSaved={() => {
-              loadSummary();
-            }}
-          />
-        )}
-
         <ErpCustomerPickerModal
           open={customerPickerModal.open}
           selectedCustomerId={customerPickerModal.target === 'quote' ? quoteCustomerId : soCustomerId}
@@ -2085,7 +2074,7 @@ export const OneUpErpPage: React.FC = () => {
           open={pickerModal.open}
           canCreateProduct={canPurchasing}
           onClose={() => setPickerModal({ open: false, target: 'so' })}
-          onOpenNewProduct={() => setProdModalOpen(true)}
+          onOpenNewProduct={() => window.open('/products?action=new', '_blank', 'noopener,noreferrer')}
           onSelect={(p) => {
             const item: ErpLineItem = {
               product_id: p.id,

@@ -2,10 +2,10 @@ export { LoginPage } from './auth/LoginPage';
 export { DashboardPage } from './dashboard/DashboardPage';
 export { OneUpErpPage } from './erp/OneUpErpPage';
 export { ProductsPage } from './products/ProductsPage';
+export { ErpProductModal } from './products/ProductModal';
 export {
   ErpCustomerModal,
   ErpVendorModal,
-  ErpProductModal,
   ErpProductPickerModal,
   ErpConvertSoModal,
 } from './erp/ErpModals';
