@@ -10,34 +10,159 @@ use mysqli;
 require_once MDASH_BACKEND_ROOT . '/access/SessionBootstrap.php';
 
 /**
- * APIVerve Card Validator Integration Service
+ * Local Open-Source Card Validator Service (Zero API Cost)
  *
- * Validates credit/debit card numbers (and optional MM/YYYY expiration) server-side
- * without ever transmitting CVV/CVC or storing raw PANs in logs or session caches.
+ * Implements Braintree `credit-card-type` IIN/BIN network prefix, length, gap, and CVV rules,
+ * Modulus-10 Luhn checksum validation, MM/YYYY expiration checks, and processor test-card detection
+ * strictly on the server with zero external HTTP calls and zero per-request fees.
  */
 class CardValidatorService
 {
-    private const DEFAULT_ENDPOINT = 'https://api.apiverve.com/v1/cardvalidator';
-    private const SETTING_API_KEY = 'card_validator_api_key';
     private const SETTING_BLOCK_TEST = 'card_validator_block_test_cards';
-    private const SETTING_BLOCK_HIGH_RISK = 'card_validator_block_high_risk';
-    private const CACHE_TTL_SECONDS = 900;
-    private const CACHE_MAX_ENTRIES = 50;
 
-    /** @var callable|null Optional transport hook for automated testing */
-    private static $httpTransport = null;
+    /**
+     * Braintree credit-card-type network rules (MIT).
+     * Each pattern is either an exact integer prefix or [min, max] integer prefix range.
+     */
+    private const CARD_TYPES = [
+        [
+            'niceType' => 'Visa',
+            'type'     => 'visa',
+            'patterns' => [4],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [13, 16, 18, 19],
+            'code'     => ['name' => 'CVV', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Mastercard',
+            'type'     => 'mastercard',
+            'patterns' => [[51, 55], [2221, 2229], [223, 229], [23, 26], [270, 271], 2720],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16],
+            'code'     => ['name' => 'CVC', 'size' => 3],
+        ],
+        [
+            'niceType' => 'American Express',
+            'type'     => 'american-express',
+            'patterns' => [34, 37],
+            'gaps'     => [4, 10],
+            'lengths'  => [15],
+            'code'     => ['name' => 'CID', 'size' => 4],
+        ],
+        [
+            'niceType' => 'Discover',
+            'type'     => 'discover',
+            'patterns' => [6011, [644, 649], 65],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16, 19],
+            'code'     => ['name' => 'CID', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Diners Club',
+            'type'     => 'diners-club',
+            'patterns' => [[300, 305], 36, 38, 39],
+            'gaps'     => [4, 10],
+            'lengths'  => [14, 16, 19],
+            'code'     => ['name' => 'CVV', 'size' => 3],
+        ],
+        [
+            'niceType' => 'JCB',
+            'type'     => 'jcb',
+            'patterns' => [2131, 1800, [3528, 3589]],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16, 17, 18, 19],
+            'code'     => ['name' => 'CVV', 'size' => 3],
+        ],
+        [
+            'niceType' => 'UnionPay',
+            'type'     => 'unionpay',
+            'patterns' => [62, [810, 817]],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [14, 15, 16, 17, 18, 19],
+            'code'     => ['name' => 'CVV', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Maestro',
+            'type'     => 'maestro',
+            'patterns' => [493698, [500000, 504174], [504176, 506698], [506779, 508999], [56, 59], 63, 67, 6],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [12, 13, 14, 15, 16, 17, 18, 19],
+            'code'     => ['name' => 'CVC', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Elo',
+            'type'     => 'elo',
+            'patterns' => [
+                401178, 401179, 431274, 438935, 451416, 457393, 457631, 457632,
+                504175, [506699, 506778], [509000, 509999], 627780, 636297, 636368,
+                [650031, 650033], [650035, 650051], [650405, 650439], [650485, 650538],
+                [650541, 650598], [650700, 650718], [650720, 650727], [650901, 650978],
+                [651652, 651679], [655000, 655019], [655021, 655058],
+            ],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16],
+            'code'     => ['name' => 'CVE', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Mir',
+            'type'     => 'mir',
+            'patterns' => [[2200, 2204]],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16, 17, 18, 19],
+            'code'     => ['name' => 'CVP2', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Hiper',
+            'type'     => 'hiper',
+            'patterns' => [637095, 63737423, 63743358, 637568, 637599, 637609, 637612],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16],
+            'code'     => ['name' => 'CVC', 'size' => 3],
+        ],
+        [
+            'niceType' => 'Hipercard',
+            'type'     => 'hipercard',
+            'patterns' => [606282],
+            'gaps'     => [4, 8, 12],
+            'lengths'  => [16],
+            'code'     => ['name' => 'CVC', 'size' => 3],
+        ],
+    ];
 
-    /** @var array<string, array{expires_at:int, result:array}> In-request fallback cache */
-    private static array $requestCache = [];
-
-    public static function setHttpTransport(?callable $transport): void
-    {
-        self::$httpTransport = $transport;
-    }
+    /** Well-known published gateway sandbox/processor test card numbers */
+    private const KNOWN_TEST_CARDS = [
+        '4111111111111111' => true,
+        '4012888888881881' => true,
+        '4000056655665556' => true,
+        '4242424242424242' => true,
+        '4000000000000002' => true,
+        '4000000000000010' => true,
+        '4000000000000051' => true,
+        '4000000000000119' => true,
+        '4000000000000127' => true,
+        '4000000000000259' => true,
+        '4000000000000341' => true,
+        '4000000000000077' => true,
+        '5555555555554444' => true,
+        '5105105105105100' => true,
+        '5500005555555559' => true,
+        '5200828282828210' => true,
+        '2223003122003222' => true,
+        '378282246310005'  => true,
+        '371449635398431'  => true,
+        '378734493671000'  => true,
+        '343434343434343'  => true,
+        '6011111111111117' => true,
+        '6011000990139424' => true,
+        '30569309025904'   => true,
+        '38520000023237'   => true,
+        '3530111333300000' => true,
+        '3566002020360505' => true,
+        '6200000000000005' => true,
+    ];
 
     public static function clearSessionCache(): void
     {
-        self::$requestCache = [];
         if (session_status() === PHP_SESSION_ACTIVE) {
             unset($_SESSION['mdash_card_validator_cache']);
         }
@@ -58,39 +183,23 @@ class CardValidatorService
 
     public static function getConfig(mysqli $conn): array
     {
-        $base = function_exists('mdash_card_validator_config')
-            ? mdash_card_validator_config()
-            : ['api_key' => '', 'endpoint' => self::DEFAULT_ENDPOINT];
-
-        $dbSettings = [];
+        $blockTest = false;
         if (Connection::tableExists($conn, 'system_settings')) {
-            $rows = Connection::fetchAll(
+            $row = Connection::fetchOne(
                 $conn,
-                'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN (?, ?, ?)',
-                'sss',
-                [self::SETTING_API_KEY, self::SETTING_BLOCK_TEST, self::SETTING_BLOCK_HIGH_RISK]
+                'SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1',
+                's',
+                [self::SETTING_BLOCK_TEST]
             );
-            foreach ($rows as $r) {
-                $dbSettings[(string)$r['setting_key']] = trim((string)($r['setting_value'] ?? ''));
-            }
+            $blockTest = trim((string)($row['setting_value'] ?? '0')) === '1';
         }
 
-        $dbKey = $dbSettings[self::SETTING_API_KEY] ?? '';
-        $cfgKey = trim((string)($base['api_key'] ?? ''));
-        $apiKey = $dbKey !== '' ? $dbKey : $cfgKey;
-        $source = $dbKey !== '' ? 'database' : ($cfgKey !== '' ? 'config' : 'none');
-
-        $endpoint = trim((string)($base['endpoint'] ?? '')) ?: self::DEFAULT_ENDPOINT;
-        $blockTest = ($dbSettings[self::SETTING_BLOCK_TEST] ?? '0') === '1';
-        $blockHighRisk = ($dbSettings[self::SETTING_BLOCK_HIGH_RISK] ?? '0') === '1';
-
         return [
-            'api_key'          => $apiKey,
-            'endpoint'         => $endpoint,
-            'configured'       => $apiKey !== '',
-            'source'           => $source,
+            'engine'           => 'local',
+            'configured'       => true,
+            'source'           => 'local',
             'block_test_cards' => $blockTest,
-            'block_high_risk'  => $blockHighRisk,
+            'block_high_risk'  => false,
         ];
     }
 
@@ -98,20 +207,16 @@ class CardValidatorService
     {
         $cfg = self::getConfig($conn);
         return [
-            'configured'       => $cfg['configured'],
-            'masked_key'       => self::maskApiKey($cfg['api_key']),
-            'source'           => $cfg['source'],
-            'endpoint'         => $cfg['endpoint'],
+            'engine'           => 'local',
+            'configured'       => true,
+            'source'           => 'local',
             'block_test_cards' => $cfg['block_test_cards'],
-            'block_high_risk'  => $cfg['block_high_risk'],
         ];
     }
 
     public static function saveConfig(
         mysqli $conn,
-        ?string $apiKey = null,
-        ?bool $blockTestCards = null,
-        ?bool $blockHighRisk = null
+        ?bool $blockTestCards = null
     ): array {
         if (!Connection::tableExists($conn, 'system_settings')) {
             Connection::execute(
@@ -124,33 +229,17 @@ class CardValidatorService
             );
         }
 
-        $upsertSql = 'INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)';
-        $changes = [];
-
-        if ($apiKey !== null) {
-            $cleanKey = trim($apiKey);
-            if ($cleanKey !== '' && strlen($cleanKey) < 8) {
-                throw new \InvalidArgumentException('Card Validator API key appears too short.');
-            }
-            Connection::execute($conn, $upsertSql, 'ss', [self::SETTING_API_KEY, $cleanKey]);
-            $changes[] = $cleanKey !== '' ? 'updated API key' : 'cleared DB API key override';
-        }
         if ($blockTestCards !== null) {
-            Connection::execute($conn, $upsertSql, 'ss', [self::SETTING_BLOCK_TEST, $blockTestCards ? '1' : '0']);
-            $changes[] = 'block_test_cards=' . ($blockTestCards ? 'on' : 'off');
-        }
-        if ($blockHighRisk !== null) {
-            Connection::execute($conn, $upsertSql, 'ss', [self::SETTING_BLOCK_HIGH_RISK, $blockHighRisk ? '1' : '0']);
-            $changes[] = 'block_high_risk=' . ($blockHighRisk ? 'on' : 'off');
-        }
-
-        self::clearSessionCache();
-
-        if (!empty($changes)) {
+            Connection::execute(
+                $conn,
+                'INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)',
+                'ss',
+                [self::SETTING_BLOCK_TEST, $blockTestCards ? '1' : '0']
+            );
             $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
             AuditLogService::writeActivity(
                 $conn,
-                "{$actor} updated Card Validator settings (" . implode(', ', $changes) . ').',
+                "{$actor} updated local Card Validator policy (block_test_cards=" . ($blockTestCards ? 'on' : 'off') . ').',
                 'Payment Settings'
             );
         }
@@ -159,68 +248,63 @@ class CardValidatorService
     }
 
     /**
-     * Validate a credit/debit card number (and optional expiry) via APIVerve Card Validator.
-     * Never transmits CVV/CVC.
+     * Validates a credit/debit card number and optional expiry locally using
+     * network IIN/BIN prefix + length rules, Luhn checksum, expiry date checks,
+     * and known processor test-card detection. Never transmits PAN or CVV externally.
      */
     public static function validateCard(mysqli $conn, string $cardNumber, string $expiryRaw = '', array $options = []): array
     {
         $requireValid = !empty($options['require_valid']);
         $allowExpired = !empty($options['allow_expired']);
-        $forceRefresh = !empty($options['force_refresh']);
         $payId = (int)($options['pay_id'] ?? 0);
         $logActivity = !empty($options['log_activity']);
         $customerId = (int)($options['customer_id'] ?? 0);
 
         $digits = (string)preg_replace('/[\s-]+/', '', trim($cardNumber));
-        if (!ctype_digit($digits) || strlen($digits) < 12 || strlen($digits) > 19) {
-            $msg = 'Credit card number must be 12 to 19 digits.';
-            if ($requireValid) {
-                throw new \InvalidArgumentException($msg);
-            }
-            return self::buildLocalInvalidResult($digits, $msg);
-        }
+        $expiryTrimmed = trim($expiryRaw);
+        $expiryParsed = $expiryTrimmed !== '' ? self::parseExpiry($expiryTrimmed) : null;
 
-        $expiryParsed = self::parseExpiry($expiryRaw);
-        if (trim($expiryRaw) !== '' && $expiryParsed === null) {
+        if ($expiryTrimmed !== '' && $expiryParsed === null) {
             $msg = 'Invalid expiration date format. Use MM/YY, MM/YYYY, or YYYY-MM.';
             if ($requireValid) {
                 throw new \InvalidArgumentException($msg);
             }
-            return self::buildLocalInvalidResult($digits, $msg);
+            return self::buildResult($digits, null, false, false, false, false, $msg);
         }
 
-        $expiryApi = $expiryParsed ? $expiryParsed['api'] : '';
-        $expiryYm = $expiryParsed ? $expiryParsed['ym'] : '';
+        $expiryValid = null;
+        $expired = null;
+        if ($expiryParsed !== null) {
+            $expired = self::isYmPast($expiryParsed['ym']);
+            $expiryValid = !$expired;
+        }
 
         $cfg = self::getConfig($conn);
-        $cacheKey = self::buildCacheKey($digits, $expiryApi);
-        $cachedResult = !$forceRefresh ? self::readSessionCache($cacheKey) : null;
+        $len = strlen($digits);
 
-        if ($cachedResult !== null) {
-            $result = $cachedResult;
-            $result['cached'] = true;
+        if (!ctype_digit($digits) || $len < 12 || $len > 19) {
+            $msg = 'Credit card number must be 12 to 19 digits.';
+            $result = self::buildResult($digits, null, false, false, $expiryValid, $expired, $msg);
+        } elseif (preg_match('/^(\d)\1+$/', $digits)) {
+            $msg = 'Invalid card number pattern.';
+            $result = self::buildResult($digits, null, false, false, $expiryValid, $expired, $msg);
         } else {
-            if ($cfg['api_key'] === '') {
-                throw new \RuntimeException(
-                    'Card Validator API key is not configured. Configure it in config.php or Payment Validator Settings.',
-                    400
-                );
-            }
+            $card = self::detectCardType($digits);
+            $isTest = self::isKnownTestCard($digits);
+            $luhnOk = self::passesLuhn($digits);
 
-            $query = ['number' => $digits];
-            if ($expiryApi !== '') {
-                $query['expiry'] = $expiryApi;
-            }
-            $url = $cfg['endpoint'] . (strpos($cfg['endpoint'], '?') === false ? '?' : '&') . http_build_query($query);
-
-            $resp = self::performGetRequest($url, [
-                'x-api-key: ' . $cfg['api_key'],
-                'Accept: application/json',
-            ]);
-
-            $result = self::parseApiResponse($resp, $digits, $expiryYm, $requireValid);
-            if (!empty($result['is_valid']) || empty($result['error'])) {
-                self::writeSessionCache($cacheKey, $result);
+            if ($card === null) {
+                $msg = 'Unrecognized credit card network prefix.';
+                $result = self::buildResult($digits, null, false, $isTest, $expiryValid, $expired, $msg);
+            } elseif (!in_array($len, $card['lengths'], true)) {
+                $expectedLens = implode('/', $card['lengths']);
+                $msg = "Invalid card number length for {$card['niceType']} (expected {$expectedLens} digits).";
+                $result = self::buildResult($digits, $card, false, $isTest, $expiryValid, $expired, $msg);
+            } elseif (!$luhnOk) {
+                $msg = "Invalid {$card['niceType']} card number (failed Luhn checksum).";
+                $result = self::buildResult($digits, $card, false, $isTest, $expiryValid, $expired, $msg);
+            } else {
+                $result = self::buildResult($digits, $card, true, $isTest, $expiryValid, $expired, null);
             }
         }
 
@@ -232,7 +316,6 @@ class CardValidatorService
             $last4 = $result['last4'] ?: substr($digits, -4);
             $brandLabel = $result['brand'] ?: 'Card';
             $statusLabel = $result['is_valid'] ? 'VALID' : 'INVALID';
-            $riskPart = $result['risk_level'] !== '' ? " | Risk: {$result['risk_level']}" : '';
             $testPart = $result['is_test_card'] ? ' | TEST CARD' : '';
             PaymentVaultGateService::logChargeActivity($conn, [
                 'pay_id'      => $payId > 0 ? $payId : null,
@@ -240,7 +323,7 @@ class CardValidatorService
                 'card_last4'  => $last4,
                 'action_type' => 'CARD_VALIDATED',
                 'status'      => $statusLabel,
-                'details'     => "Validated {$brandLabel} •••• {$last4}: {$statusLabel}{$riskPart}{$testPart}",
+                'details'     => "Validated {$brandLabel} •••• {$last4} locally: {$statusLabel}{$testPart}",
             ]);
         }
 
@@ -342,11 +425,41 @@ class CardValidatorService
         if (!empty($cfg['block_test_cards']) && !empty($result['is_test_card'])) {
             throw new \InvalidArgumentException("Card validation failed: Test card numbers ({$label}) are blocked by payment policy.");
         }
+    }
 
-        if (!empty($cfg['block_high_risk']) && strtolower((string)($result['risk_level'] ?? '')) === 'high') {
-            $score = isset($result['risk_score']) ? (string)$result['risk_score'] : 'N/A';
-            throw new \InvalidArgumentException("Card validation failed: High-risk card ({$label}, risk score {$score}) is blocked by payment policy.");
+    /**
+     * Detects the highest-specificity matching card network using Braintree prefix rules.
+     */
+    public static function detectCardType(string $digits): ?array
+    {
+        if ($digits === '' || !ctype_digit($digits)) {
+            return null;
         }
+
+        $bestCard = null;
+        $bestStrength = 0;
+
+        foreach (self::CARD_TYPES as $card) {
+            $cardStrength = 0;
+            foreach ($card['patterns'] as $pattern) {
+                $strength = self::matchPatternStrength($digits, $pattern);
+                if ($strength > $cardStrength) {
+                    $cardStrength = $strength;
+                }
+            }
+            if ($cardStrength > $bestStrength) {
+                $bestStrength = $cardStrength;
+                $bestCard = $card;
+                $bestCard['matchStrength'] = $cardStrength;
+            }
+        }
+
+        return $bestCard;
+    }
+
+    public static function isKnownTestCard(string $digits): bool
+    {
+        return isset(self::KNOWN_TEST_CARDS[$digits]);
     }
 
     public static function passesLuhn(string $digits): bool
@@ -368,6 +481,27 @@ class CardValidatorService
             $alt = !$alt;
         }
         return ($sum % 10) === 0;
+    }
+
+    private static function matchPatternStrength(string $digits, int|array $pattern): int
+    {
+        if (is_int($pattern)) {
+            $prefixStr = (string)$pattern;
+            $pLen = strlen($prefixStr);
+            if (strlen($digits) >= $pLen && substr($digits, 0, $pLen) === $prefixStr) {
+                return $pLen;
+            }
+            return 0;
+        }
+
+        $min = (int)$pattern[0];
+        $max = (int)$pattern[1];
+        $pLen = strlen((string)$min);
+        if (strlen($digits) < $pLen) {
+            return 0;
+        }
+        $prefixInt = (int)substr($digits, 0, $pLen);
+        return ($prefixInt >= $min && $prefixInt <= $max) ? $pLen : 0;
     }
 
     private static function parseExpiry(string $raw): ?array
@@ -399,258 +533,56 @@ class CardValidatorService
         return $ym < $curYm;
     }
 
-    private static function performGetRequest(string $url, array $headers): array
-    {
-        if (self::$httpTransport !== null) {
-            return (self::$httpTransport)($url, $headers);
-        }
+    private static function buildResult(
+        string $digits,
+        ?array $card,
+        bool $isValid,
+        bool $isTestCard,
+        ?bool $expiryValid,
+        ?bool $expired,
+        ?string $error
+    ): array {
+        $len = strlen($digits);
+        $last4 = $len >= 4 ? substr($digits, -4) : $digits;
+        $bin = $len >= 6 ? substr($digits, 0, 6) : '';
+        $masked = $last4 !== '' ? (str_repeat('*', max(0, $len - 4)) . $last4) : '';
+        $brand = $card['niceType'] ?? '';
+        $code = $card['code'] ?? ['name' => 'CVV', 'size' => 3];
 
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            if ($ch === false) {
-                throw new \RuntimeException('Unable to initialize HTTP client for Card Validator.', 500);
-            }
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_HTTPHEADER     => $headers,
-                CURLOPT_CONNECTTIMEOUT => 6,
-                CURLOPT_TIMEOUT        => 12,
-                CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_USERAGENT      => 'MDash-PaymentValidator/1.0',
-            ]);
-            $body = curl_exec($ch);
-            $errno = curl_errno($ch);
-            $err = curl_error($ch);
-            $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-
-            if ($body === false || $errno !== 0) {
-                throw new \RuntimeException('Card Validator connection failed: ' . ($err ?: 'Network error'), 502);
-            }
-
-            return ['status' => $status, 'body' => (string)$body];
-        }
-
-        $ctx = stream_context_create([
-            'http' => [
-                'method'        => 'GET',
-                'header'        => implode("\r\n", $headers) . "\r\n",
-                'timeout'       => 12,
-                'ignore_errors' => true,
-            ],
-            'ssl' => [
-                'verify_peer'      => true,
-                'verify_peer_name' => true,
-            ],
-        ]);
-        $body = @file_get_contents($url, false, $ctx);
-        if ($body === false) {
-            throw new \RuntimeException('Card Validator request failed over HTTPS.', 502);
-        }
-        $status = 200;
-        if (isset($http_response_header) && is_array($http_response_header)) {
-            foreach ($http_response_header as $hdr) {
-                if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $hdr, $m)) {
-                    $status = (int)$m[1];
-                    break;
-                }
-            }
-        }
-        return ['status' => $status, 'body' => (string)$body];
-    }
-
-    private static function parseApiResponse(array $resp, string $digits, string $expiryYm, bool $throwOnInvalidInput = false): array
-    {
-        $httpCode = (int)($resp['status'] ?? 0);
-        $rawBody = (string)($resp['body'] ?? '');
-        $decoded = json_decode($rawBody, true);
-
-        if ($httpCode === 401 || $httpCode === 403) {
-            throw new \RuntimeException('Card Validator API key was rejected (HTTP ' . $httpCode . '). Please verify the APIVerve key.', 400);
-        }
-        if ($httpCode === 402 || $httpCode === 429) {
-            throw new \RuntimeException('Card Validator API credit/rate limit reached (HTTP ' . $httpCode . ').', 429);
-        }
-        if (!is_array($decoded)) {
-            throw new \RuntimeException('Card Validator returned an invalid response (HTTP ' . $httpCode . ').', 502);
-        }
-
-        $apiStatus = strtolower((string)($decoded['status'] ?? ''));
-        $apiErr = $decoded['error'] ?? null;
-        $errMsg = is_string($apiErr) ? trim($apiErr) : (is_array($apiErr) ? trim((string)($apiErr['message'] ?? json_encode($apiErr))) : '');
-        if ($errMsg === '' && !empty($decoded['message']) && $apiStatus !== 'ok') {
-            $errMsg = trim((string)$decoded['message']);
-        }
-
-        if ($httpCode >= 400 || $apiStatus !== 'ok' || !is_array($decoded['data'] ?? null)) {
-            $msg = $errMsg !== '' ? $errMsg : ('Card Validator request failed (HTTP ' . $httpCode . ').');
-            if ($httpCode >= 500) {
-                throw new \RuntimeException($msg, 502);
-            }
-            if ($throwOnInvalidInput) {
-                throw new \InvalidArgumentException($msg);
-            }
-            return self::buildLocalInvalidResult($digits, $msg);
-        }
-
-        $d = $decoded['data'];
-        $cardMeta = is_array($d['card'] ?? null) ? $d['card'] : [];
-        $codeMeta = is_array($cardMeta['code'] ?? null) ? $cardMeta['code'] : [];
-
-        $last4 = trim((string)($d['last4'] ?? substr($digits, -4)));
-        $brand = trim((string)($d['brand'] ?? $cardMeta['niceType'] ?? ''));
-        $isValid = (bool)($d['isValid'] ?? false);
-        $isPotentiallyValid = (bool)($d['isPotentiallyValid'] ?? false);
-        $isTestCard = (bool)($d['isTestCard'] ?? false);
-        $riskScore = isset($d['riskScore']) && is_numeric($d['riskScore']) ? (int)$d['riskScore'] : null;
-        $riskLevel = strtolower(trim((string)($d['riskLevel'] ?? '')));
-
-        $expiryValid = array_key_exists('expiryValid', $d) ? $d['expiryValid'] : null;
-        $expired = array_key_exists('expired', $d) ? $d['expired'] : null;
-        if ($expiryYm !== '' && $expired === null && $expiryValid === null) {
-            $past = self::isYmPast($expiryYm);
-            $expired = $past;
-            $expiryValid = !$past;
-        }
-
-        $nowUtc = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+        $isPotentiallyValid = $isValid || ($card !== null && $len <= max($card['lengths']));
+        $riskLevel = (!$isValid || $expired === true)
+            ? 'high'
+            : ($isTestCard ? 'medium' : 'low');
 
         return [
-            'is_valid'            => $isValid,
-            'is_potentially_valid'=> $isPotentiallyValid,
-            'brand'               => $brand,
-            'type'                => trim((string)($cardMeta['type'] ?? '')),
-            'nice_type'           => trim((string)($cardMeta['niceType'] ?? $brand)),
-            'masked_number'       => trim((string)($d['cardNumber'] ?? (str_repeat('*', max(0, strlen($digits) - 4)) . $last4))),
-            'bin'                 => trim((string)($d['bin'] ?? substr($digits, 0, 6))),
-            'last4'               => $last4,
-            'is_test_card'        => $isTestCard,
-            'risk_score'          => $riskScore,
-            'risk_level'          => $riskLevel,
-            'issuer_name'         => trim((string)($d['issuerName'] ?? '')),
-            'issuer_country'      => trim((string)($d['issuerCountry'] ?? '')),
-            'issuer_country_code' => trim((string)($d['issuerCountryCode'] ?? '')),
-            'card_type'           => strtoupper(trim((string)($d['cardType'] ?? ''))),
-            'is_prepaid'          => (bool)($d['isPrepaid'] ?? false),
-            'is_commercial'       => (bool)($d['isCommercial'] ?? false),
-            'level'               => strtoupper(trim((string)($d['level'] ?? ''))),
-            'expiry_valid'        => $expiryValid === null ? null : (bool)$expiryValid,
-            'expired'             => $expired === null ? null : (bool)$expired,
-            'code_name'           => trim((string)($codeMeta['name'] ?? 'CVV')),
-            'code_size'           => isset($codeMeta['size']) ? (int)$codeMeta['size'] : 3,
-            'gaps'                => is_array($cardMeta['gaps'] ?? null) ? array_values($cardMeta['gaps']) : [4, 8, 12],
-            'lengths'             => is_array($cardMeta['lengths'] ?? null) ? array_values($cardMeta['lengths']) : [16],
-            'validated_at'        => $nowUtc,
-            'cached'              => false,
-            'error'               => null,
+            'is_valid'             => $isValid,
+            'is_potentially_valid' => $isPotentiallyValid,
+            'brand'                => $brand,
+            'type'                 => $card['type'] ?? '',
+            'nice_type'            => $brand,
+            'masked_number'        => $masked,
+            'bin'                  => $bin,
+            'last4'                => $last4,
+            'is_test_card'         => $isTestCard,
+            'risk_score'           => null,
+            'risk_level'           => $riskLevel,
+            'issuer_name'          => '',
+            'issuer_country'       => '',
+            'issuer_country_code'  => '',
+            'card_type'            => '',
+            'is_prepaid'           => false,
+            'is_commercial'        => false,
+            'level'                => '',
+            'expiry_valid'         => $expiryValid,
+            'expired'              => $expired,
+            'code_name'            => $code['name'],
+            'code_size'            => (int)$code['size'],
+            'gaps'                 => $card['gaps'] ?? [4, 8, 12],
+            'lengths'              => $card['lengths'] ?? [16],
+            'validated_at'         => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
+            'engine'               => 'local',
+            'cached'               => false,
+            'error'                => $error,
         ];
-    }
-
-    private static function buildLocalInvalidResult(string $digits, string $message): array
-    {
-        $last4 = strlen($digits) >= 4 ? substr($digits, -4) : $digits;
-        return [
-            'is_valid'            => false,
-            'is_potentially_valid'=> false,
-            'brand'               => '',
-            'type'                => '',
-            'nice_type'           => '',
-            'masked_number'       => $last4 !== '' ? str_repeat('*', max(0, strlen($digits) - 4)) . $last4 : '',
-            'bin'                 => strlen($digits) >= 6 ? substr($digits, 0, 6) : '',
-            'last4'               => $last4,
-            'is_test_card'        => false,
-            'risk_score'          => null,
-            'risk_level'          => '',
-            'issuer_name'         => '',
-            'issuer_country'      => '',
-            'issuer_country_code' => '',
-            'card_type'           => '',
-            'is_prepaid'          => false,
-            'is_commercial'       => false,
-            'level'               => '',
-            'expiry_valid'        => null,
-            'expired'             => null,
-            'code_name'           => 'CVV',
-            'code_size'           => 3,
-            'gaps'                => [4, 8, 12],
-            'lengths'             => [16],
-            'validated_at'        => gmdate('Y-m-d H:i:s'),
-            'cached'              => false,
-            'error'               => $message,
-        ];
-    }
-
-    private static function buildCacheKey(string $digits, string $expiryApi): string
-    {
-        $secret = defined('MDASH_ENCRYPTION_KEY_HEX') ? (string)MDASH_ENCRYPTION_KEY_HEX : __FILE__;
-        return hash_hmac('sha256', $digits . '|' . $expiryApi, $secret);
-    }
-
-    private static function readSessionCache(string $key): ?array
-    {
-        if (isset(self::$requestCache[$key])) {
-            $reqEntry = self::$requestCache[$key];
-            if ((int)($reqEntry['expires_at'] ?? 0) > time() && is_array($reqEntry['result'] ?? null)) {
-                return $reqEntry['result'];
-            }
-            unset(self::$requestCache[$key]);
-        }
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            return null;
-        }
-        $bucket = $_SESSION['mdash_card_validator_cache'] ?? null;
-        if (!is_array($bucket) || !isset($bucket[$key]) || !is_array($bucket[$key])) {
-            return null;
-        }
-        $entry = $bucket[$key];
-        $expiresAt = (int)($entry['expires_at'] ?? 0);
-        if ($expiresAt <= time() || !is_array($entry['result'] ?? null)) {
-            unset($_SESSION['mdash_card_validator_cache'][$key]);
-            return null;
-        }
-        self::$requestCache[$key] = $entry;
-        return $entry['result'];
-    }
-
-    private static function writeSessionCache(string $key, array $result): void
-    {
-        $entry = [
-            'expires_at' => time() + self::CACHE_TTL_SECONDS,
-            'result'     => $result,
-        ];
-        self::$requestCache[$key] = $entry;
-        if (count(self::$requestCache) > self::CACHE_MAX_ENTRIES) {
-            self::$requestCache = array_slice(self::$requestCache, -self::CACHE_MAX_ENTRIES, null, true);
-        }
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            return;
-        }
-        if (!isset($_SESSION['mdash_card_validator_cache']) || !is_array($_SESSION['mdash_card_validator_cache'])) {
-            $_SESSION['mdash_card_validator_cache'] = [];
-        }
-        $_SESSION['mdash_card_validator_cache'][$key] = $entry;
-        if (count($_SESSION['mdash_card_validator_cache']) > self::CACHE_MAX_ENTRIES) {
-            $_SESSION['mdash_card_validator_cache'] = array_slice(
-                $_SESSION['mdash_card_validator_cache'],
-                -self::CACHE_MAX_ENTRIES,
-                null,
-                true
-            );
-        }
-    }
-
-    private static function maskApiKey(string $key): string
-    {
-        $trimmed = trim($key);
-        if ($trimmed === '') {
-            return '';
-        }
-        $len = strlen($trimmed);
-        if ($len <= 10) {
-            return str_repeat('*', $len);
-        }
-        return substr($trimmed, 0, 8) . str_repeat('*', max(4, $len - 12)) . substr($trimmed, -4);
     }
 }

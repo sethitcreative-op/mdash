@@ -352,16 +352,20 @@ export function passesLuhnCheck(raw: string): boolean {
   return sum % 10 === 0;
 }
 
-/** Lightweight client-side card network hint while typing before APIVerve validation runs. */
+/** Lightweight client-side card network hint while typing before server validation runs. */
 export function detectCardBrandHint(raw: string): string {
   const d = String(raw || '').replace(/\D+/g, '');
   if (!d) return '';
+  if (/^493698/.test(d)) return 'Maestro';
   if (/^4/.test(d)) return 'Visa';
   if (/^(?:5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)/.test(d)) return 'Mastercard';
   if (/^3[47]/.test(d)) return 'American Express';
   if (/^(?:6011|65|64[4-9])/.test(d)) return 'Discover';
-  if (/^35(?:2[89]|[3-8]\d)/.test(d)) return 'JCB';
-  if (/^3(?:0[0-5]|[68])/.test(d)) return 'Diners Club';
+  if (/^(?:2131|1800|35(?:2[89]|[3-8]\d))/.test(d)) return 'JCB';
+  if (/^(?:30[0-5]|3[689])/.test(d)) return 'Diners Club';
+  if (/^(?:62|81[0-7])/.test(d)) return 'UnionPay';
+  if (/^220[0-4]/.test(d)) return 'Mir';
+  if (/^(?:50|5[6-9]|6[37]|6)/.test(d)) return 'Maestro';
   return '';
 }
 

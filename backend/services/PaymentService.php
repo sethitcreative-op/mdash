@@ -178,11 +178,9 @@ class PaymentService
 
     public static function saveCardValidatorConfig(
         mysqli $conn,
-        ?string $apiKey = null,
-        ?bool $blockTestCards = null,
-        ?bool $blockHighRisk = null
+        ?bool $blockTestCards = null
     ): array {
-        return CardValidatorService::saveConfig($conn, $apiKey, $blockTestCards, $blockHighRisk);
+        return CardValidatorService::saveConfig($conn, $blockTestCards);
     }
 
     public static function validateCard(mysqli $conn, string $cardNumber, string $expiryRaw = '', array $options = []): array

@@ -180,14 +180,10 @@ class PaymentController extends BaseController
 
                 case 'save_validator_config':
                     RoleGuard::requireRole(['ADMIN'], true);
-                    $apiKeyParam = array_key_exists('api_key', $input) ? (string)$input['api_key'] : null;
                     $blockTestParam = array_key_exists('block_test_cards', $input)
                         ? filter_var($input['block_test_cards'], FILTER_VALIDATE_BOOLEAN)
                         : null;
-                    $blockHighRiskParam = array_key_exists('block_high_risk', $input)
-                        ? filter_var($input['block_high_risk'], FILTER_VALIDATE_BOOLEAN)
-                        : null;
-                    $cfg = PaymentService::saveCardValidatorConfig($conn, $apiKeyParam, $blockTestParam, $blockHighRiskParam);
+                    $cfg = PaymentService::saveCardValidatorConfig($conn, $blockTestParam);
                     self::jsonSuccess($cfg, 'Card Validator settings saved.');
 
                 default:

@@ -409,10 +409,10 @@ function PaymentsPageInner({
                     type="button"
                     onClick={() => setValidatorCfgOpen(true)}
                     className="cust-btn cust-btn--secondary"
-                    title="Configure APIVerve Card Validator API Key & policies"
+                    title="Configure local Card Validator policies"
                   >
-                    <KeyRound />
-                    <span>Validator Key</span>
+                    <ShieldCheck />
+                    <span>Validator Rules</span>
                   </button>
                 )}
                 <button

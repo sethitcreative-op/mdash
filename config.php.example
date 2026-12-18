@@ -43,10 +43,4 @@ return [
     'google_maps' => [
         'api_key' => getenv('GOOGLE_MAPS_API_KEY') ?: '',
     ],
-
-    // Optional APIVerve Card Validator API key (used across payment card operations)
-    'card_validator' => [
-        'api_key'  => getenv('CARD_VALIDATOR_API_KEY') ?: '',
-        'endpoint' => getenv('CARD_VALIDATOR_ENDPOINT') ?: 'https://api.apiverve.com/v1/cardvalidator',
-    ],
 ];

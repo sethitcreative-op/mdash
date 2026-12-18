@@ -84,7 +84,7 @@ export const CardValidationCard: React.FC<CardValidationCardProps> = ({
     return (
       <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 px-3.5 py-2.5 text-xs text-indigo-700 dark:text-indigo-200 flex items-center gap-2">
         <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-        <span>Validating card number with Card Validator API...</span>
+        <span>Validating card number...</span>
       </div>
     );
   }
@@ -106,8 +106,8 @@ export const CardValidationCard: React.FC<CardValidationCardProps> = ({
     : result.expired === true || result.expiry_valid === false
       ? 'Card expiration is invalid or expired'
       : result.is_test_card
-        ? 'Valid format — Test card detected'
-        : 'Card validated';
+        ? 'Valid Luhn format — Test card detected'
+        : 'Card validated (Luhn + Network Check)';
 
   const brandParts = [result.brand, result.card_type, result.level].filter(Boolean);
   const issuerText = [result.issuer_name, result.issuer_country_code || result.issuer_country]
@@ -126,9 +126,6 @@ export const CardValidationCard: React.FC<CardValidationCardProps> = ({
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           )}
           <span>{statusText}</span>
-          {result.cached && (
-            <span className="text-[10px] font-medium opacity-70">(session verified)</span>
-          )}
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -137,10 +134,14 @@ export const CardValidationCard: React.FC<CardValidationCardProps> = ({
               {brandParts.join(' · ')}
             </span>
           )}
-          {riskNorm && (
+          {result.code_name && result.code_size && (
+            <span className="rounded-md bg-white/80 dark:bg-slate-900/70 border border-current/15 px-2 py-0.5 text-[11px] font-semibold">
+              {result.code_name} ({result.code_size})
+            </span>
+          )}
+          {riskNorm && result.risk_score !== null && result.risk_score !== undefined && (
             <span className="rounded-md bg-white/80 dark:bg-slate-900/70 border border-current/15 px-2 py-0.5 text-[11px] font-semibold uppercase">
-              Risk: {riskNorm}
-              {result.risk_score !== null && result.risk_score !== undefined ? ` (${result.risk_score})` : ''}
+              Risk: {riskNorm} ({result.risk_score})
             </span>
           )}
           {onRevalidate && (

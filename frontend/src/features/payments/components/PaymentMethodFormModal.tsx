@@ -655,7 +655,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   {typedCardDigits.length >= 12 ? (
                     <span className={typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
                       {typedBrandHint ? `${typedBrandHint} · ` : ''}
-                      {typedLuhnValid ? 'Checksum OK — verified via API on save or Validate' : 'Invalid card checksum'}
+                      {typedLuhnValid ? 'Checksum OK — verified locally on save or Validate' : 'Invalid card checksum'}
                     </span>
                   ) : (
                     <>

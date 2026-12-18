@@ -168,9 +168,7 @@ export const paymentService = {
     }),
 
   saveValidatorConfig: (payload: {
-    api_key?: string;
-    block_test_cards?: boolean;
-    block_high_risk?: boolean;
+    block_test_cards: boolean;
   }) =>
     apiPostJson<{ success: boolean; message?: string; data: CardValidatorConfig }>(
       `${API_ENDPOINTS.payments.list}?action=save_validator_config`,

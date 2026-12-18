@@ -624,32 +624,3 @@ if (!function_exists('mdash_google_maps_config')) {
         ];
     }
 }
-
-if (!function_exists('mdash_card_validator_config')) {
-    function mdash_card_validator_config(): array
-    {
-        $cfg = mdash_config();
-        $cv = is_array($cfg['card_validator'] ?? null) ? $cfg['card_validator'] : [];
-        $apv = is_array($cfg['apiverve'] ?? null) ? $cfg['apiverve'] : [];
-
-        $apiKey = trim((string)(
-            $cv['api_key']
-            ?? $apv['api_key']
-            ?? $cfg['card_validator_api_key']
-            ?? $cfg['apiverve_api_key']
-            ?? mdash_env_value(['MDASH_CARD_VALIDATOR_API_KEY', 'CARD_VALIDATOR_API_KEY', 'APIVERVE_API_KEY'], '')
-        ));
-
-        $endpoint = trim((string)(
-            $cv['endpoint']
-            ?? $apv['endpoint']
-            ?? $cfg['card_validator_endpoint']
-            ?? mdash_env_value(['MDASH_CARD_VALIDATOR_ENDPOINT', 'CARD_VALIDATOR_ENDPOINT'], '')
-        ));
-
-        return [
-            'api_key'  => $apiKey,
-            'endpoint' => $endpoint !== '' ? $endpoint : 'https://api.apiverve.com/v1/cardvalidator',
-        ];
-    }
-}

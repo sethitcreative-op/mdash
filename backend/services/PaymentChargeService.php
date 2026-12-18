@@ -626,7 +626,7 @@ class PaymentChargeService
         $mop   = normalize_upper($payment['customer_mop'] ?? 'CREDIT CARD');
         $pharmName = normalize_upper((string)$customer['customer_name']);
 
-        // Validate credit card number & expiration via APIVerve Card Validator before authorizing
+        // Validate credit card number & expiration locally before authorizing
         $cardValidation = null;
         if ($mop === 'CREDIT CARD') {
             $requireValidCard = ($status !== 'DECLINED');

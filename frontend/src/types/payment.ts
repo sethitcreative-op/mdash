@@ -56,17 +56,16 @@ export interface CardValidationResult {
   code_name?: string;
   code_size?: number;
   validated_at?: string;
+  engine?: string;
   cached?: boolean;
   error?: string | null;
 }
 
 export interface CardValidatorConfig {
+  engine: 'local';
   configured: boolean;
-  masked_key: string;
-  source: 'database' | 'config' | 'none';
-  endpoint: string;
+  source: string;
   block_test_cards: boolean;
-  block_high_risk: boolean;
 }
 
 export interface PaymentSecurityStatus {

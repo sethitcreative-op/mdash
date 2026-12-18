@@ -473,12 +473,6 @@ class PaymentImportExportService
                                 $cardMeta['card_validation_error'] = 'Test card numbers are blocked by payment policy';
                             }
                         }
-                        if (strtolower((string)($val['risk_level'] ?? '')) === 'high') {
-                            $warnings[] = 'High risk card (score ' . ($val['risk_score'] ?? 'N/A') . ')';
-                            if (!empty($validatorCfg['block_high_risk'])) {
-                                $cardMeta['card_validation_error'] = 'High-risk card blocked by payment policy';
-                            }
-                        }
                     } catch (\Throwable $valEx) {
                         $cardMeta['card_is_valid'] = null;
                         $cardMeta['card_validation_error'] = $valEx->getMessage();
