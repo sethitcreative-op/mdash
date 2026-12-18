@@ -395,6 +395,7 @@ class PaymentImportExportService
             }
         }
 
+        $validatorCfg = CardValidatorService::getConfig($conn);
         $out = [];
         foreach ($rawRows as $idx => $r) {
             $cid = (int)($r['customer_id'] ?? 0);
@@ -423,6 +424,18 @@ class PaymentImportExportService
             $status = normalize_upper((string)($r['status'] ?? 'AVAILABLE')) ?: 'AVAILABLE';
 
             $warnings = [];
+            $cardMeta = [
+                'card_brand'            => null,
+                'card_type'             => null,
+                'card_level'            => null,
+                'card_issuer'           => null,
+                'card_country'          => null,
+                'card_is_valid'         => null,
+                'card_is_test'          => false,
+                'card_risk_level'       => null,
+                'card_risk_score'       => null,
+                'card_validation_error' => null,
+            ];
             if ($rawCvvIgnored !== '') {
                 $warnings[] = 'CVV/CVC is ignored (not stored per PCI compliance)';
             }
@@ -432,6 +445,45 @@ class PaymentImportExportService
             if ($mop === 'CREDIT CARD') {
                 if (strlen($ccDigits) < 12 || strlen($ccDigits) > 19) {
                     $warnings[] = 'Card number must be 12–19 digits';
+                    $cardMeta['card_is_valid'] = false;
+                    $cardMeta['card_validation_error'] = 'Card number must be 12–19 digits';
+                } else {
+                    try {
+                        $val = CardValidatorService::validateCard($conn, $ccDigits, $expNorm, ['require_valid' => false]);
+                        $cardMeta['card_brand'] = $val['brand'] ?: null;
+                        $cardMeta['card_type'] = $val['card_type'] ?: null;
+                        $cardMeta['card_level'] = $val['level'] ?: null;
+                        $cardMeta['card_issuer'] = $val['issuer_name'] ?: null;
+                        $cardMeta['card_country'] = $val['issuer_country_code'] ?: ($val['issuer_country'] ?: null);
+                        $cardMeta['card_is_valid'] = !empty($val['is_valid']);
+                        $cardMeta['card_is_test'] = !empty($val['is_test_card']);
+                        $cardMeta['card_risk_level'] = $val['risk_level'] ?: null;
+                        $cardMeta['card_risk_score'] = $val['risk_score'];
+                        if (empty($val['is_valid'])) {
+                            $errTxt = $val['error'] ?: 'Invalid credit card number (Card Validator failed)';
+                            $warnings[] = $errTxt;
+                            $cardMeta['card_validation_error'] = $errTxt;
+                        } elseif ($val['expired'] === true || $val['expiry_valid'] === false) {
+                            $warnings[] = 'Card expiration date is expired or invalid';
+                            $cardMeta['card_validation_error'] = 'Card expiration date is expired or invalid';
+                        }
+                        if (!empty($val['is_test_card'])) {
+                            $warnings[] = 'Test card number detected';
+                            if (!empty($validatorCfg['block_test_cards'])) {
+                                $cardMeta['card_validation_error'] = 'Test card numbers are blocked by payment policy';
+                            }
+                        }
+                        if (strtolower((string)($val['risk_level'] ?? '')) === 'high') {
+                            $warnings[] = 'High risk card (score ' . ($val['risk_score'] ?? 'N/A') . ')';
+                            if (!empty($validatorCfg['block_high_risk'])) {
+                                $cardMeta['card_validation_error'] = 'High-risk card blocked by payment policy';
+                            }
+                        }
+                    } catch (\Throwable $valEx) {
+                        $cardMeta['card_is_valid'] = null;
+                        $cardMeta['card_validation_error'] = $valEx->getMessage();
+                        $warnings[] = 'Validator check failed: ' . $valEx->getMessage();
+                    }
                 }
             } else {
                 if (trim((string)($r['bank_name'] ?? '')) === '') {
@@ -445,7 +497,7 @@ class PaymentImportExportService
             $acctForLast4 = ($mop === 'CREDIT CARD') ? $ccDigits : $accDigits;
             $last4 = $acctForLast4 !== '' ? substr($acctForLast4, -4) : '';
 
-            $out[] = [
+            $out[] = array_merge([
                 'row_index'            => $idx + 1,
                 'customer_id'          => $matched ? (int)$matched['customer_id'] : 0,
                 'customer_name'        => $matched ? (string)$matched['customer_name'] : (string)($r['customer_name'] ?? ''),
@@ -464,9 +516,9 @@ class PaymentImportExportService
                 'name_on_bank'         => normalize_upper((string)($r['name_on_bank'] ?? '')),
                 'bank_billing_address' => normalize_upper((string)($r['bank_billing_address'] ?? '')),
                 'last4'                => $last4,
-                'valid'                => empty($warnings),
+                'valid'                => empty($warnings) || ($mop === 'CREDIT CARD' && $cardMeta['card_is_valid'] === true && $cardMeta['card_validation_error'] === null && $matched),
                 'warnings'             => $warnings,
-            ];
+            ], $cardMeta);
         }
         return $out;
     }
@@ -509,69 +561,113 @@ class PaymentImportExportService
         $skipped = 0;
         $errors = [];
 
+        // Pre-validate all rows (including Card Validator HTTP checks) before opening DB transaction
+        $staged = [];
+        foreach ($records as $idx => $rec) {
+            $rowNo = $idx + 1;
+            $custId = (int)($rec['customer_id'] ?? 0);
+            if ($custId <= 0) {
+                $skipped++;
+                $errors[] = "Row #{$rowNo}: Customer is required.";
+                continue;
+            }
+            $mop = normalize_upper((string)($rec['modeofpayment'] ?? 'CREDIT CARD'));
+            if (!in_array($mop, $allowedModes, true)) {
+                $mop = 'CREDIT CARD';
+            }
+            $terms = normalize_upper((string)($rec['payment_terms'] ?? 'NET 30'));
+            if (!in_array($terms, $allowedTerms, true)) {
+                $terms = 'NET 30';
+            }
+            $status = normalize_upper((string)($rec['status'] ?? 'AVAILABLE'));
+            if (!in_array($status, $allowedStatuses, true)) {
+                $status = 'AVAILABLE';
+            }
+
+            $isCc = ($mop === 'CREDIT CARD');
+            $acctPlain = preg_replace('/\D+/', '', (string)($isCc ? ($rec['ccnum'] ?? '') : ($rec['acc_num'] ?? '')));
+            $routing = preg_replace('/\D+/', '', (string)($rec['routing_number'] ?? ''));
+            $bankName = normalize_upper((string)($rec['bank_name'] ?? ''));
+
+            if ($isCc && (strlen($acctPlain) < 12 || strlen($acctPlain) > 19)) {
+                $skipped++;
+                $errors[] = "Row #{$rowNo}: Invalid credit card number.";
+                continue;
+            }
+            if (!$isCc && ($bankName === '' || $routing === '')) {
+                $skipped++;
+                $errors[] = "Row #{$rowNo}: Bank name and routing number are required for ACH/Cheque.";
+                continue;
+            }
+
+            if ($acctPlain !== '' && PaymentMethodMutationService::isDuplicateCustomerAccount($conn, $custId, $acctPlain)) {
+                $skipped++;
+                $errors[] = "Row #{$rowNo}: Duplicate card/account number for this customer.";
+                continue;
+            }
+
+            $expYm = self::normalizeExpYm((string)($rec['expiration'] ?? ''));
+            $cardValidation = null;
+            if ($isCc) {
+                $isActiveStatus = in_array($status, ['AVAILABLE', 'TEMPORARY', 'ONE-TIME PAYMENT'], true);
+                try {
+                    $cardValidation = CardValidatorService::validateCard($conn, $acctPlain, $expYm, [
+                        'require_valid' => true,
+                        'allow_expired' => !$isActiveStatus,
+                    ]);
+                } catch (\Throwable $valEx) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: " . $valEx->getMessage();
+                    continue;
+                }
+            }
+
+            $staged[] = [
+                'rowNo'          => $rowNo,
+                'custId'         => $custId,
+                'mop'            => $mop,
+                'terms'          => $terms,
+                'status'         => $status,
+                'isCc'           => $isCc,
+                'acctPlain'      => $acctPlain,
+                'routing'        => $routing,
+                'bankName'       => $bankName,
+                'expYm'          => $expYm,
+                'cardValidation' => $cardValidation,
+                'rec'            => $rec,
+            ];
+        }
+
+        if (empty($staged)) {
+            return [
+                'imported_count' => 0,
+                'skipped_count'  => $skipped,
+                'errors'         => $errors,
+            ];
+        }
+
         $conn->begin_transaction();
         try {
-            foreach ($records as $idx => $rec) {
-                $rowNo = $idx + 1;
-                $custId = (int)($rec['customer_id'] ?? 0);
-                if ($custId <= 0) {
-                    $skipped++;
-                    $errors[] = "Row #{$rowNo}: Customer is required.";
-                    continue;
-                }
-                $mop = normalize_upper((string)($rec['modeofpayment'] ?? 'CREDIT CARD'));
-                if (!in_array($mop, $allowedModes, true)) {
-                    $mop = 'CREDIT CARD';
-                }
-                $terms = normalize_upper((string)($rec['payment_terms'] ?? 'NET 30'));
-                if (!in_array($terms, $allowedTerms, true)) {
-                    $terms = 'NET 30';
-                }
-                $status = normalize_upper((string)($rec['status'] ?? 'AVAILABLE'));
-                if (!in_array($status, $allowedStatuses, true)) {
-                    $status = 'AVAILABLE';
-                }
-
-                $isCc = ($mop === 'CREDIT CARD');
-                $acctPlain = preg_replace('/\D+/', '', (string)($isCc ? ($rec['ccnum'] ?? '') : ($rec['acc_num'] ?? '')));
-                $routing = preg_replace('/\D+/', '', (string)($rec['routing_number'] ?? ''));
-                $bankName = normalize_upper((string)($rec['bank_name'] ?? ''));
-
-                if ($isCc && (strlen($acctPlain) < 12 || strlen($acctPlain) > 19)) {
-                    $skipped++;
-                    $errors[] = "Row #{$rowNo}: Invalid credit card number.";
-                    continue;
-                }
-                if (!$isCc && ($bankName === '' || $routing === '')) {
-                    $skipped++;
-                    $errors[] = "Row #{$rowNo}: Bank name and routing number are required for ACH/Cheque.";
-                    continue;
-                }
+            foreach ($staged as $item) {
+                $rowNo = $item['rowNo'];
+                $custId = $item['custId'];
+                $mop = $item['mop'];
+                $terms = $item['terms'];
+                $status = $item['status'];
+                $acctPlain = $item['acctPlain'];
+                $routing = $item['routing'];
+                $bankName = $item['bankName'];
+                $expYm = $item['expYm'];
+                $cardValidation = $item['cardValidation'];
+                $rec = $item['rec'];
 
                 // Duplicate account check for customer
-                if ($acctPlain !== '') {
-                    $dupRows = Connection::fetchAll(
-                        $conn,
-                        "SELECT customer_cc, customer_cc_encrypted FROM payment WHERE customer_id = ? AND customer_status != 'CANCELLED'",
-                        'i',
-                        [$custId]
-                    );
-                    $isDup = false;
-                    foreach ($dupRows as $dr) {
-                        $existingVal = PaymentVaultGateService::safeDecryptField((string)($dr['customer_cc'] ?? ''), !empty($dr['customer_cc_encrypted']) ? 1 : 0);
-                        if (preg_replace('/\D+/', '', $existingVal) === $acctPlain) {
-                            $isDup = true;
-                            break;
-                        }
-                    }
-                    if ($isDup) {
-                        $skipped++;
-                        $errors[] = "Row #{$rowNo}: Duplicate card/account number for this customer.";
-                        continue;
-                    }
+                if ($acctPlain !== '' && PaymentMethodMutationService::isDuplicateCustomerAccount($conn, $custId, $acctPlain)) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: Duplicate card/account number for this customer.";
+                    continue;
                 }
 
-                $expYm = self::normalizeExpYm((string)($rec['expiration'] ?? ''));
                 $expDate = $expYm !== '' ? ($expYm . '-01') : null;
 
                 $ccEnc = $acctPlain !== '' ? encrypt_sensitive_value($acctPlain) : null;
@@ -618,13 +714,21 @@ class PaymentImportExportService
                     ]
                 );
 
+                if (is_array($cardValidation)) {
+                    CardValidatorService::persistValidationResult($conn, $payId, $cardValidation);
+                }
+
+                $valNote = is_array($cardValidation)
+                    ? (' [' . ($cardValidation['brand'] ?: 'Card') . ' | Risk: ' . ($cardValidation['risk_level'] ?: 'n/a') . ']')
+                    : '';
+
                 PaymentVaultGateService::logChargeActivity($conn, [
                     'pay_id'      => $payId,
                     'customer_id' => $custId,
                     'card_last4'  => $last4 ?: '',
                     'action_type' => 'IMPORT_CC_ACH',
                     'status'      => 'IMPORTED',
-                    'details'     => "Imported {$mop} method (•••• " . ($last4 ?: 'N/A') . ') into vault.',
+                    'details'     => "Imported {$mop} method (•••• " . ($last4 ?: 'N/A') . ") into vault.{$valNote}",
                 ]);
                 $imported++;
             }

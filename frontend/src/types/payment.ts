@@ -19,6 +19,54 @@ export interface PaymentRow {
   payment_date?: string;
   can_reveal?: boolean;
   processed_by?: string;
+  card_brand?: string | null;
+  card_type?: string | null;
+  card_level?: string | null;
+  card_issuer?: string | null;
+  card_country?: string | null;
+  card_bin?: string | null;
+  card_is_valid?: boolean | null;
+  card_is_test?: boolean;
+  card_risk_level?: string | null;
+  card_risk_score?: number | null;
+  card_validated_at?: string | null;
+}
+
+export interface CardValidationResult {
+  is_valid: boolean;
+  is_potentially_valid?: boolean;
+  brand: string;
+  type?: string;
+  nice_type?: string;
+  masked_number?: string;
+  bin?: string;
+  last4?: string;
+  is_test_card?: boolean;
+  risk_score?: number | null;
+  risk_level?: string;
+  issuer_name?: string;
+  issuer_country?: string;
+  issuer_country_code?: string;
+  card_type?: string;
+  is_prepaid?: boolean;
+  is_commercial?: boolean;
+  level?: string;
+  expiry_valid?: boolean | null;
+  expired?: boolean | null;
+  code_name?: string;
+  code_size?: number;
+  validated_at?: string;
+  cached?: boolean;
+  error?: string | null;
+}
+
+export interface CardValidatorConfig {
+  configured: boolean;
+  masked_key: string;
+  source: 'database' | 'config' | 'none';
+  endpoint: string;
+  block_test_cards: boolean;
+  block_high_risk: boolean;
 }
 
 export interface PaymentSecurityStatus {
@@ -162,6 +210,16 @@ export interface ImportPreviewRow {
   last4: string;
   valid: boolean;
   warnings: string[];
+  card_brand?: string | null;
+  card_type?: string | null;
+  card_level?: string | null;
+  card_issuer?: string | null;
+  card_country?: string | null;
+  card_is_valid?: boolean | null;
+  card_is_test?: boolean;
+  card_risk_level?: string | null;
+  card_risk_score?: number | null;
+  card_validation_error?: string | null;
 }
 
 export interface ManualAuthPayload {

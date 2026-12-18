@@ -4,6 +4,28 @@
  * Resolves config.ini safely from outside the public web root with optional env/.env fallback.
  */
 
+if (!function_exists('mdash_file_is_readable')) {
+    /**
+     * Checks file readability reliably on both POSIX and Windows ACL/AppContainer setups
+     * where PHP is_readable() can return false despite readable handles.
+     */
+    function mdash_file_is_readable(string $path): bool
+    {
+        if (!@is_file($path)) {
+            return false;
+        }
+        if (@is_readable($path)) {
+            return true;
+        }
+        $fh = @fopen($path, 'rb');
+        if ($fh === false) {
+            return false;
+        }
+        @fclose($fh);
+        return true;
+    }
+}
+
 if (!function_exists('mdash_dotenv_map')) {
     function mdash_dotenv_map(): array
     {
@@ -28,7 +50,7 @@ if (!function_exists('mdash_dotenv_map')) {
         foreach (array_unique($candidates) as $path) {
             $real = @realpath($path);
             $target = ($real !== false) ? $real : $path;
-            if (!@is_file($target) || !@is_readable($target)) {
+            if (!mdash_file_is_readable($target)) {
                 continue;
             }
             $lines = @file($target, FILE_IGNORE_NEW_LINES);
@@ -228,7 +250,7 @@ if (!function_exists('mdash_find_php_config_file')) {
             if ($target === $selfReal) {
                 continue;
             }
-            if (@is_file($target) && @is_readable($target)) {
+            if (mdash_file_is_readable($target)) {
                 return $target;
             }
         }
@@ -268,10 +290,10 @@ if (!function_exists('mdash_find_config_file')) {
                 continue;
             }
             $real = @realpath($path);
-            if ($real !== false && @is_file($real) && @is_readable($real)) {
+            if ($real !== false && mdash_file_is_readable($real)) {
                 return $real;
             }
-            if (@is_file($path) && @is_readable($path)) {
+            if (mdash_file_is_readable($path)) {
                 return $path;
             }
         }
@@ -599,6 +621,35 @@ if (!function_exists('mdash_google_maps_config')) {
         $cfg = mdash_maps_config();
         return [
             'api_key' => $cfg['google_maps_api_key'],
+        ];
+    }
+}
+
+if (!function_exists('mdash_card_validator_config')) {
+    function mdash_card_validator_config(): array
+    {
+        $cfg = mdash_config();
+        $cv = is_array($cfg['card_validator'] ?? null) ? $cfg['card_validator'] : [];
+        $apv = is_array($cfg['apiverve'] ?? null) ? $cfg['apiverve'] : [];
+
+        $apiKey = trim((string)(
+            $cv['api_key']
+            ?? $apv['api_key']
+            ?? $cfg['card_validator_api_key']
+            ?? $cfg['apiverve_api_key']
+            ?? mdash_env_value(['MDASH_CARD_VALIDATOR_API_KEY', 'CARD_VALIDATOR_API_KEY', 'APIVERVE_API_KEY'], '')
+        ));
+
+        $endpoint = trim((string)(
+            $cv['endpoint']
+            ?? $apv['endpoint']
+            ?? $cfg['card_validator_endpoint']
+            ?? mdash_env_value(['MDASH_CARD_VALIDATOR_ENDPOINT', 'CARD_VALIDATOR_ENDPOINT'], '')
+        ));
+
+        return [
+            'api_key'  => $apiKey,
+            'endpoint' => $endpoint !== '' ? $endpoint : 'https://api.apiverve.com/v1/cardvalidator',
         ];
     }
 }

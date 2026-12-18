@@ -28,3 +28,7 @@ api_key = ""
 
 [google_maps]
 api_key = ""
+
+[card_validator]
+api_key = ""
+endpoint = "https://api.apiverve.com/v1/cardvalidator"

@@ -31,6 +31,7 @@ import { ChargeHistoryPanel } from './ChargeHistoryPanel';
 import { ImportPaymentModal } from './ImportPaymentModal';
 import { ManualAuthPanel } from './ManualAuthModal';
 import { getInitials, isExpirationInPast, parseExpirationMmYy } from './paymentHelpers';
+import { CardValidationPill } from './components/CardValidationBadge';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
 import { VaultPasswordModal } from './components/VaultPasswordModal';
 import './payment.css';
@@ -447,7 +448,15 @@ function CustomerPaymentPageInner({
                               {p.bank_name || 'Bank'} • ****{p.customer_cc_last4 || '0000'}
                             </span>
                           ) : (
-                            <span>•••• {p.customer_cc_last4 || '0000'}</span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span>•••• {p.customer_cc_last4 || '0000'}</span>
+                              <CardValidationPill
+                                brand={p.card_brand}
+                                isValid={p.card_is_valid}
+                                isTest={p.card_is_test}
+                                riskLevel={p.card_risk_level}
+                              />
+                            </div>
                           )}
                         </td>
                         <td className="font-mono text-xs">

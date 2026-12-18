@@ -180,88 +180,97 @@ class PaymentMethodMutationService
             throw new \RuntimeException('Customer not found.', 404);
         }
 
+        // Validate all inputs and run Card Validator API checks before opening a DB transaction
+        $preparedPayments = [];
+        foreach ($paymentsToProcess as $payment) {
+            $expiration = null;
+            $expYm = null;
+            if ($payment['expiration'] !== '') {
+                $expYm = self::parseExpYm($payment['expiration']);
+                if ($expYm === null) {
+                    throw new \InvalidArgumentException('Invalid expiration date. Use MM/YY or YYYY-MM format.');
+                }
+                if ($payment['type'] === 'CREDIT CARD' && self::isExpYmPast($expYm)) {
+                    throw new \InvalidArgumentException('Card expiration date is expired. Please enter a current or future date.');
+                }
+                $expiration = $expYm . '-01';
+            } elseif ($payment['type'] === 'CREDIT CARD') {
+                throw new \InvalidArgumentException('Expiration date is required for Credit Card payments.');
+            }
+
+            $ccNum = '';
+            $cardValidation = null;
+
+            if ($payment['type'] === 'CREDIT CARD') {
+                $ccClean = (string)preg_replace('/[\s-]+/', '', $payment['cc_num']);
+                if (!ctype_digit($ccClean) || strlen($ccClean) < 12 || strlen($ccClean) > 19) {
+                    throw new \InvalidArgumentException('Invalid credit card number format.');
+                }
+                if (trim((string)$payment['cc_billing_address']) === '') {
+                    throw new \InvalidArgumentException('Billing address is required.');
+                }
+                if (self::isDuplicateCustomerAccount($conn, (int)$customerId, $ccClean)) {
+                    throw new \InvalidArgumentException('Duplicate Credit Card or Account Number found for this pharmacy.');
+                }
+                $cardValidation = CardValidatorService::validateCard($conn, $ccClean, (string)$expYm, [
+                    'require_valid' => true,
+                    'allow_expired' => false,
+                ]);
+                $ccNum = $ccClean;
+            } else {
+                $isCod = ($payment['mop'] === 'COD');
+                if ($payment['acc_num'] !== '') {
+                    $accClean = (string)preg_replace('/[\s-]+/', '', $payment['acc_num']);
+                    if (!ctype_digit($accClean) || (!$isCod && strlen($accClean) < 4)) {
+                        throw new \InvalidArgumentException('Invalid account number format.');
+                    }
+                    $ccNum = $accClean;
+                } elseif (!$isCod) {
+                    throw new \InvalidArgumentException('Account number is required for ACH/CHEQUE payments.');
+                }
+
+                if (!$isCod) {
+                    if (trim((string)$payment['name_on_bank']) === '') {
+                        throw new \InvalidArgumentException('Name on bank is required for ACH/CHEQUE payments.');
+                    }
+                    if ($payment['bank_name'] === '') {
+                        throw new \InvalidArgumentException('Bank name is required for ACH/CHEQUE payments.');
+                    }
+                    $cleanRoute = (string)preg_replace('/\D+/', '', (string)$payment['routing_number']);
+                    if ($cleanRoute === '' || !self::isValidAbaRouting($cleanRoute)) {
+                        throw new \InvalidArgumentException('Valid 9-digit ABA routing number is required for ACH/CHEQUE payments.');
+                    }
+                    $payment['routing_number'] = $cleanRoute;
+                    if (trim((string)$payment['bank_billing_address']) === '') {
+                        throw new \InvalidArgumentException('Billing address is required.');
+                    }
+                }
+            }
+
+            $payment['_expiration'] = $expiration;
+            $payment['_ccNum'] = $ccNum;
+            $payment['_validation'] = $cardValidation;
+            $preparedPayments[] = $payment;
+        }
+
         $conn->begin_transaction();
         try {
             $lastPayId = null;
             $successCount = 0;
 
-            foreach ($paymentsToProcess as $payment) {
-                $expiration = null;
-                if ($payment['expiration'] !== '') {
-                    $expYm = self::parseExpYm($payment['expiration']);
-                    if ($expYm === null) {
-                        throw new \InvalidArgumentException('Invalid expiration date. Use MM/YY or YYYY-MM format.');
-                    }
-                    if ($payment['type'] === 'CREDIT CARD' && self::isExpYmPast($expYm)) {
-                        throw new \InvalidArgumentException('Card expiration date is expired. Please enter a current or future date.');
-                    }
-                    $expiration = $expYm . '-01';
-                } elseif ($payment['type'] === 'CREDIT CARD') {
-                    throw new \InvalidArgumentException('Expiration date is required for Credit Card payments.');
-                }
-
-                $ccNum = '';
+            foreach ($preparedPayments as $payment) {
+                $expiration = $payment['_expiration'];
+                $ccNum = $payment['_ccNum'];
+                $cardValidation = $payment['_validation'];
                 $encryptedValue = null;
                 $last4 = null;
                 $encryptedFlag = 0;
                 $securityCodeNull = null;
                 $securityCodeFlag = 0;
 
-                if ($payment['type'] === 'CREDIT CARD') {
-                    $ccClean = (string)preg_replace('/[\s-]+/', '', $payment['cc_num']);
-                    if (!ctype_digit($ccClean) || strlen($ccClean) < 12 || strlen($ccClean) > 19) {
-                        throw new \InvalidArgumentException('Invalid credit card number format.');
-                    }
-                    if (trim((string)$payment['cc_billing_address']) === '') {
-                        throw new \InvalidArgumentException('Billing address is required.');
-                    }
-                    $ccNum = $ccClean;
-                } else {
-                    $isCod = ($payment['mop'] === 'COD');
-                    if ($payment['acc_num'] !== '') {
-                        $accClean = (string)preg_replace('/[\s-]+/', '', $payment['acc_num']);
-                        if (!ctype_digit($accClean) || (!$isCod && strlen($accClean) < 4)) {
-                            throw new \InvalidArgumentException('Invalid account number format.');
-                        }
-                        $ccNum = $accClean;
-                    } elseif (!$isCod) {
-                        throw new \InvalidArgumentException('Account number is required for ACH/CHEQUE payments.');
-                    }
-
-                    if (!$isCod) {
-                        if (trim((string)$payment['name_on_bank']) === '') {
-                            throw new \InvalidArgumentException('Name on bank is required for ACH/CHEQUE payments.');
-                        }
-                        if ($payment['bank_name'] === '') {
-                            throw new \InvalidArgumentException('Bank name is required for ACH/CHEQUE payments.');
-                        }
-                        $cleanRoute = (string)preg_replace('/\D+/', '', (string)$payment['routing_number']);
-                        if ($cleanRoute === '' || !self::isValidAbaRouting($cleanRoute)) {
-                            throw new \InvalidArgumentException('Valid 9-digit ABA routing number is required for ACH/CHEQUE payments.');
-                        }
-                        $payment['routing_number'] = $cleanRoute;
-                        if (trim((string)$payment['bank_billing_address']) === '') {
-                            throw new \InvalidArgumentException('Billing address is required.');
-                        }
-                    }
-                }
-
                 if ($ccNum !== '') {
-                    $existingRows = Connection::fetchAll(
-                        $conn,
-                        "SELECT customer_cc, customer_cc_encrypted FROM payment WHERE customer_id = ? AND customer_status != 'CANCELLED'",
-                        'i',
-                        [(int)$customerId]
-                    );
-                    $cleanNew = (string)preg_replace('/\s+/', '', $ccNum);
-                    foreach ($existingRows as $existing) {
-                        $existingVal = (string)($existing['customer_cc'] ?? '');
-                        if (!empty($existing['customer_cc_encrypted']) && $existingVal !== '') {
-                            $existingVal = (string)(decrypt_sensitive_value($existingVal) ?? '');
-                        }
-                        if ((string)preg_replace('/\s+/', '', $existingVal) === $cleanNew) {
-                            throw new \InvalidArgumentException('Duplicate Credit Card or Account Number found for this pharmacy.');
-                        }
+                    if (self::isDuplicateCustomerAccount($conn, (int)$customerId, $ccNum)) {
+                        throw new \InvalidArgumentException('Duplicate Credit Card or Account Number found for this pharmacy.');
                     }
 
                     $encryptedValue = encrypt_sensitive_value($ccNum);
@@ -303,8 +312,15 @@ class PaymentMethodMutationService
                     ]
                 );
 
+                if (is_array($cardValidation)) {
+                    CardValidatorService::persistValidationResult($conn, $lastPayId, $cardValidation);
+                }
+
                 $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User');
-                $logDescription = "{$actor} registered payment for {$customer['customer_name']} (Inherited security password). Last 4: " . ($last4 ?: 'N/A');
+                $valNote = is_array($cardValidation)
+                    ? (' [' . ($cardValidation['brand'] ?: 'Card') . ' | Risk: ' . ($cardValidation['risk_level'] ?: 'n/a') . ']')
+                    : '';
+                $logDescription = "{$actor} registered payment for {$customer['customer_name']} (Inherited security password). Last 4: " . ($last4 ?: 'N/A') . $valNote;
                 AuditLogService::writeActivity($conn, $logDescription, 'Payment Vault');
 
                 PaymentVaultGateService::logChargeActivity($conn, [
@@ -407,33 +423,60 @@ class PaymentMethodMutationService
             }
         }
 
-        $conn->begin_transaction();
-        try {
-            $oldPayment = Connection::fetchOne(
-                $conn,
-                'SELECT pay_id, customer_id, customer_cc_last4, customer_mop, payment_terms, customer_status, customer_exp
-                 FROM payment WHERE pay_id = ? LIMIT 1',
-                'i',
-                [$payId]
-            );
-            if (!$oldPayment) {
-                $conn->rollback();
-                throw new \RuntimeException('Payment record not found.', 404);
-            }
+        $oldPayment = Connection::fetchOne(
+            $conn,
+            'SELECT * FROM payment WHERE pay_id = ? LIMIT 1',
+            'i',
+            [$payId]
+        );
+        if (!$oldPayment) {
+            throw new \RuntimeException('Payment record not found.', 404);
+        }
 
-            $securityCodeNull = null;
-            $securityCodeFlag = 0;
+        if ($expirationValue === null) {
+            $expirationValue = $oldPayment['customer_exp'] ?? null;
+        }
+        $oldExpYm = self::parseExpYm((string)($oldPayment['customer_exp'] ?? '')) ?? '';
+        $effectiveExpYm = $expirationYmInput ?? $oldExpYm;
+        $isActiveStatus = in_array($status, ['AVAILABLE', 'TEMPORARY', 'ONE-TIME PAYMENT'], true);
 
-            if ($expirationValue === null) {
-                $expirationValue = $oldPayment['customer_exp'];
+        if ($modeOfPayment === 'CREDIT CARD' && $expirationYmInput !== null) {
+            if (self::isExpYmPast($expirationYmInput) && ($expirationYmInput !== $oldExpYm || $isActiveStatus)) {
+                throw new \InvalidArgumentException('Card expiration date is expired. Please enter a current or future date.');
             }
-            if ($modeOfPayment === 'CREDIT CARD' && $expirationYmInput !== null) {
-                $oldExpYm = substr((string)($oldPayment['customer_exp'] ?? ''), 0, 7);
-                $isActiveStatus = in_array($status, ['AVAILABLE', 'TEMPORARY', 'ONE-TIME PAYMENT'], true);
-                if (self::isExpYmPast($expirationYmInput) && ($expirationYmInput !== $oldExpYm || $isActiveStatus)) {
-                    throw new \InvalidArgumentException('Card expiration date is expired. Please enter a current or future date.');
+        }
+
+        // Run Card Validator API outside the DB transaction whenever a credit card number or active card expiry is updated/validated
+        $cardValidation = null;
+        if ($modeOfPayment === 'CREDIT CARD') {
+            $allowExpired = !$isActiveStatus && ($expirationYmInput === null || $expirationYmInput === $oldExpYm);
+            if ($ccDigitsOnly !== '') {
+                $cardValidation = CardValidatorService::validateCard($conn, $ccDigitsOnly, $effectiveExpYm, [
+                    'require_valid' => true,
+                    'allow_expired' => $allowExpired,
+                ]);
+            } else {
+                $wasDifferentMop = strtoupper(trim((string)($oldPayment['customer_mop'] ?? ''))) !== 'CREDIT CARD';
+                $expChanged = ($expirationYmInput !== null && $expirationYmInput !== $oldExpYm);
+                $needsInitialValidation = $isActiveStatus && empty($oldPayment['card_validated_at']);
+                if ($wasDifferentMop || $expChanged || $needsInitialValidation) {
+                    $cardValidation = CardValidatorService::validateStoredPaymentMethod(
+                        $conn,
+                        array_merge($oldPayment, ['customer_mop' => 'CREDIT CARD']),
+                        $effectiveExpYm,
+                        [
+                            'require_valid' => $isActiveStatus,
+                            'allow_expired' => $allowExpired,
+                        ]
+                    );
                 }
             }
+        }
+
+        $conn->begin_transaction();
+        try {
+            $securityCodeNull = null;
+            $securityCodeFlag = 0;
 
             if ($ccDigitsOnly !== '') {
                 $encryptedVal = encrypt_sensitive_value($ccDigitsOnly);
@@ -499,8 +542,22 @@ class PaymentMethodMutationService
                 );
             }
 
+            if ($modeOfPayment === 'CREDIT CARD' && is_array($cardValidation)) {
+                CardValidatorService::persistValidationResult($conn, $payId, $cardValidation);
+            } elseif ($modeOfPayment !== 'CREDIT CARD' && CardValidatorService::hasValidatorColumns($conn)) {
+                Connection::execute(
+                    $conn,
+                    'UPDATE payment SET card_brand = NULL, card_type = NULL, card_level = NULL, card_issuer = NULL, card_country = NULL, card_bin = NULL, card_is_valid = NULL, card_is_test = 0, card_risk_level = NULL, card_risk_score = NULL, card_validated_at = NULL WHERE pay_id = ?',
+                    'i',
+                    [$payId]
+                );
+            }
+
             $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User');
-            $logDescription = "{$actor} updated payment ID {$payId}. Mode: {$modeOfPayment}, Terms: {$paymentTerms}, Status: {$status}.";
+            $valNote = is_array($cardValidation)
+                ? (' [' . ($cardValidation['brand'] ?: 'Card') . ' | Risk: ' . ($cardValidation['risk_level'] ?: 'n/a') . ']')
+                : '';
+            $logDescription = "{$actor} updated payment ID {$payId}. Mode: {$modeOfPayment}, Terms: {$paymentTerms}, Status: {$status}.{$valNote}";
             AuditLogService::writeActivity($conn, $logDescription, 'Payment Vault');
 
             PaymentVaultGateService::logChargeActivity($conn, [
@@ -811,6 +868,30 @@ class PaymentMethodMutationService
              + 7 * ((int)$d[1] + (int)$d[4] + (int)$d[7])
              + ((int)$d[2] + (int)$d[5] + (int)$d[8]);
         return $sum > 0 && ($sum % 10) === 0;
+    }
+
+    public static function isDuplicateCustomerAccount(mysqli $conn, int $customerId, string $accountNumber): bool
+    {
+        $cleanNew = (string)preg_replace('/\D+/', '', $accountNumber);
+        if ($customerId <= 0 || $cleanNew === '') {
+            return false;
+        }
+        $existingRows = Connection::fetchAll(
+            $conn,
+            "SELECT customer_cc, customer_cc_encrypted FROM payment WHERE customer_id = ? AND customer_status != 'CANCELLED'",
+            'i',
+            [$customerId]
+        );
+        foreach ($existingRows as $existing) {
+            $existingVal = PaymentVaultGateService::safeDecryptField(
+                (string)($existing['customer_cc'] ?? ''),
+                !empty($existing['customer_cc_encrypted']) ? 1 : 0
+            );
+            if ((string)preg_replace('/\D+/', '', $existingVal) === $cleanNew) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function toArray($val): array

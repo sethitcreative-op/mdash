@@ -30,13 +30,27 @@ class PaymentVaultGateService
         }
         self::$schemaEnsured = true;
 
-        Connection::runSchemaOnce($conn, 'schema_v_payment_module', '1', static function (mysqli $db): void {
+        Connection::runSchemaOnce($conn, 'schema_v_payment_module', '2', static function (mysqli $db): void {
             $statements = [];
             if (!Connection::columnExists($db, 'user', 'payment_security_code')) {
                 $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `payment_security_code` VARCHAR(255) NULL, ADD COLUMN IF NOT EXISTS `payment_security_code_updated_at` DATETIME NULL";
             }
             if (!Connection::columnExists($db, 'user', 'can_manage_aging_periods')) {
                 $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `can_manage_aging_periods` TINYINT(1) NOT NULL DEFAULT 0";
+            }
+            if (Connection::tableExists($db, 'payment') && !Connection::columnExists($db, 'payment', 'card_brand')) {
+                $statements[] = "ALTER TABLE `payment`
+                    ADD COLUMN IF NOT EXISTS `card_brand` VARCHAR(60) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_type` VARCHAR(40) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_level` VARCHAR(60) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_issuer` VARCHAR(160) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_country` VARCHAR(16) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_bin` VARCHAR(12) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_is_valid` TINYINT(1) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_is_test` TINYINT(1) NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS `card_risk_level` VARCHAR(30) NULL,
+                    ADD COLUMN IF NOT EXISTS `card_risk_score` INT NULL,
+                    ADD COLUMN IF NOT EXISTS `card_validated_at` DATETIME NULL";
             }
             if (
                 Connection::tableExists($db, 'process_tracker') &&
@@ -124,6 +138,40 @@ class PaymentVaultGateService
             return "{$prefix}expiration AS expiration";
         }
         return "'' AS expiration";
+    }
+
+    public static function paymentValidatorSelectExpr(mysqli $conn, string $tableAlias = ''): string
+    {
+        $prefix = $tableAlias !== '' ? rtrim($tableAlias, '.') . '.' : '';
+        if (CardValidatorService::hasValidatorColumns($conn)) {
+            return implode(', ', [
+                "{$prefix}card_brand",
+                "{$prefix}card_type",
+                "{$prefix}card_level",
+                "{$prefix}card_issuer",
+                "{$prefix}card_country",
+                "{$prefix}card_bin",
+                "{$prefix}card_is_valid",
+                "{$prefix}card_is_test",
+                "{$prefix}card_risk_level",
+                "{$prefix}card_risk_score",
+                "{$prefix}card_validated_at",
+            ]);
+        }
+        return "NULL AS card_brand, NULL AS card_type, NULL AS card_level, NULL AS card_issuer, "
+            . "NULL AS card_country, NULL AS card_bin, NULL AS card_is_valid, 0 AS card_is_test, "
+            . "NULL AS card_risk_level, NULL AS card_risk_score, NULL AS card_validated_at";
+    }
+
+    public static function normalizeValidatorRowFields(array &$row): void
+    {
+        $row['card_is_valid'] = array_key_exists('card_is_valid', $row) && $row['card_is_valid'] !== null
+            ? ((int)$row['card_is_valid'] === 1)
+            : null;
+        $row['card_is_test'] = !empty($row['card_is_test']);
+        $row['card_risk_score'] = array_key_exists('card_risk_score', $row) && $row['card_risk_score'] !== null && $row['card_risk_score'] !== ''
+            ? (int)$row['card_risk_score']
+            : null;
     }
 
     // ------------------------------------------------------------------
@@ -431,6 +479,7 @@ class PaymentVaultGateService
         $total = (int)($countRow['total'] ?? 0);
 
         $expExpr = self::paymentExpSelectExpr($conn, 'p');
+        $valExpr = self::paymentValidatorSelectExpr($conn, 'p');
 
         $rows = Connection::fetchAll(
             $conn,
@@ -442,7 +491,7 @@ class PaymentVaultGateService
                 p.customer_mop, p.payment_terms, p.customer_cc_last4,
                 p.card_name, {$expExpr}, p.bank_name, p.routing_number,
                 p.name_on_bank, p.cc_billing_address, p.bank_billing_address,
-                p.customer_status, p.payment_date
+                p.customer_status, p.payment_date, {$valExpr}
              FROM payment p
              LEFT JOIN customer c ON p.customer_id = c.customer_id
              {$whereSql}
@@ -502,6 +551,7 @@ class PaymentVaultGateService
             $r['exp_ym'] = $expYm;
             $r['expiration'] = $expDisp ?: $expRaw;
             $r['can_reveal'] = $canReveal;
+            self::normalizeValidatorRowFields($r);
             $pid = (int)$r['pay_id'];
             $cid = (int)$r['customer_id'];
             $r['processed_by'] = $actorByPay[$pid] ?? ($actorByCust[$cid] ?? '');
@@ -557,6 +607,7 @@ class PaymentVaultGateService
         $role = strtoupper(trim((string)($_SESSION['user_type'] ?? '')));
         $canReveal = in_array($role, ['ADMIN', 'ACCOUNTING'], true);
         $expExpr = self::paymentExpSelectExpr($conn, 'p');
+        $valExpr = self::paymentValidatorSelectExpr($conn, 'p');
 
         $row = Connection::fetchOne(
             $conn,
@@ -568,7 +619,7 @@ class PaymentVaultGateService
                 p.customer_mop, p.payment_terms, p.customer_cc_last4,
                 p.card_name, {$expExpr}, p.bank_name, p.routing_number,
                 p.name_on_bank, p.cc_billing_address, p.bank_billing_address,
-                p.customer_status, p.payment_date
+                p.customer_status, p.payment_date, {$valExpr}
              FROM payment p
              LEFT JOIN customer c ON p.customer_id = c.customer_id
              WHERE p.pay_id = ?
@@ -592,6 +643,7 @@ class PaymentVaultGateService
         $row['exp_ym'] = $expYm;
         $row['expiration'] = $expDisp ?: $expRaw;
         $row['can_reveal'] = $canReveal;
+        self::normalizeValidatorRowFields($row);
 
         $processedBy = '';
         if (Connection::tableExists($conn, 'payment_charge_logs')) {

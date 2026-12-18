@@ -170,4 +170,32 @@ class PaymentService
     {
         return PaymentMethodMutationService::handleBulkPasswordReset($conn, $action, $input);
     }
+
+    public static function getCardValidatorConfig(mysqli $conn): array
+    {
+        return CardValidatorService::getPublicConfig($conn);
+    }
+
+    public static function saveCardValidatorConfig(
+        mysqli $conn,
+        ?string $apiKey = null,
+        ?bool $blockTestCards = null,
+        ?bool $blockHighRisk = null
+    ): array {
+        return CardValidatorService::saveConfig($conn, $apiKey, $blockTestCards, $blockHighRisk);
+    }
+
+    public static function validateCard(mysqli $conn, string $cardNumber, string $expiryRaw = '', array $options = []): array
+    {
+        return CardValidatorService::validateCard($conn, $cardNumber, $expiryRaw, $options);
+    }
+
+    public static function validateStoredPaymentMethod(
+        mysqli $conn,
+        array $paymentRow,
+        string $overrideExpiry = '',
+        array $options = []
+    ): ?array {
+        return CardValidatorService::validateStoredPaymentMethod($conn, $paymentRow, $overrideExpiry, $options);
+    }
 }

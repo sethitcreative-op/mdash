@@ -15,7 +15,9 @@ import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { triggerPaymentGateLockEvent } from './PaymentSecurityGate';
-import type { OpenInvoiceOption, PaymentRow } from '../../types';
+import { CardValidationCard } from './components/CardValidationBadge';
+import { paymentRowToValidationPreview } from './paymentHelpers';
+import type { CardValidationResult, OpenInvoiceOption, PaymentRow } from '../../types';
 
 interface ManualAuthPanelProps {
   customerId: number;
@@ -65,11 +67,14 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
   const [emailMessage, setEmailMessage] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [validatingCard, setValidatingCard] = useState(false);
+  const [cardValidation, setCardValidation] = useState<CardValidationResult | null>(null);
   const [result, setResult] = useState<{
     proc_trackerid: number;
     auth_code: string;
     trans_number: string;
     amount: number;
+    card_validation?: CardValidationResult | null;
     email_sent: boolean;
     email_to: string;
     email_error?: string;
@@ -90,6 +95,45 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
       setRecipientEmail(customerEmail);
     }
   }, [customerEmail, recipientEmail]);
+
+  const selectedPay = payments.find((p) => p.pay_id === payId) || null;
+  const isSelectedCreditCard = String(selectedPay?.customer_mop || '').toUpperCase() === 'CREDIT CARD';
+
+  useEffect(() => {
+    if (selectedPay && String(selectedPay.customer_mop || '').toUpperCase() === 'CREDIT CARD') {
+      setCardValidation(paymentRowToValidationPreview(selectedPay));
+    } else {
+      setCardValidation(null);
+    }
+  }, [payId, selectedPay]);
+
+  const handleValidateSelectedCard = async () => {
+    if (!payId || !isSelectedCreditCard) return;
+    setValidatingCard(true);
+    try {
+      const res = await paymentService.validateCard({ pay_id: payId, force_refresh: true });
+      if (res?.success && res.data) {
+        setCardValidation(res.data);
+        if (!res.data.is_valid) {
+          notify(res.data.error || 'Selected card failed validation.', 'error');
+        } else if (res.data.expired || res.data.expiry_valid === false) {
+          notify('Card expiration date is expired or invalid.', 'warning');
+        } else if (res.data.is_test_card) {
+          notify(`${res.data.brand || 'Card'} validated (Test card detected).`, 'warning');
+        } else {
+          notify(`${res.data.brand || 'Card'} validated successfully.`, 'success');
+        }
+      }
+    } catch (err: any) {
+      if (err?.status === 423) {
+        triggerPaymentGateLockEvent();
+        return;
+      }
+      notify(err?.message || 'Card validation failed.', 'error');
+    } finally {
+      setValidatingCard(false);
+    }
+  };
 
   const setBusyState = (next: boolean) => {
     setBusy(next);
@@ -150,6 +194,9 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
 
       if (res?.success && res.data) {
         setResult(res.data);
+        if (res.data.card_validation) {
+          setCardValidation(res.data.card_validation);
+        }
         if (sendEmail) {
           if (res.data.email_sent) {
             notify(`Card charged (${fmtMoney(res.data.amount)}) & CC/Invoice PDFs emailed to ${res.data.email_to}.`, 'success');
@@ -237,9 +284,22 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
             <div>
-              <label className="cust-label" htmlFor="ma-card">
-                Payment Method / Card <span className="cust-req">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="cust-label !mb-0" htmlFor="ma-card">
+                  Payment Method / Card <span className="cust-req">*</span>
+                </label>
+                {isSelectedCreditCard && (
+                  <button
+                    type="button"
+                    onClick={handleValidateSelectedCard}
+                    disabled={validatingCard || !payId}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{validatingCard ? 'Validating...' : 'Validate Card'}</span>
+                  </button>
+                )}
+              </div>
               <select
                 id="ma-card"
                 required
@@ -250,10 +310,21 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
                 <option value="">-- Select Card / Account --</option>
                 {payments.map((p) => (
                   <option key={p.pay_id} value={p.pay_id}>
-                    {p.customer_mop} · {p.card_name || p.bank_name || 'Holder'} · •••• {p.customer_cc_last4 || 'XXXX'} ({p.customer_status})
+                    {p.customer_mop} · {p.card_brand ? `${p.card_brand} · ` : ''}{p.card_name || p.bank_name || 'Holder'} · •••• {p.customer_cc_last4 || 'XXXX'} ({p.customer_status})
                   </option>
                 ))}
               </select>
+              {isSelectedCreditCard && (cardValidation || validatingCard) && (
+                <div className="mt-2">
+                  <CardValidationCard
+                    result={cardValidation}
+                    loading={validatingCard}
+                    onRevalidate={handleValidateSelectedCard}
+                    revalidateLabel="Re-check"
+                    compact
+                  />
+                </div>
+              )}
             </div>
 
             <div>

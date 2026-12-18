@@ -1,5 +1,6 @@
 import React from 'react';
 import { CreditCard, Landmark, Wallet } from 'lucide-react';
+import type { CardValidationResult, PaymentRow } from '../../types';
 
 export const BULK_STEPS: ReadonlyArray<{ step: 1 | 2 | 3 | 4; label: string }> = [
   { step: 1, label: 'Send OTP' },
@@ -331,4 +332,60 @@ export function lookupBankNameByRouting(rawRouting: string): string {
     }
   }
   return '';
+}
+
+/** Instant client-side Luhn check (no API credits spent while typing). */
+export function passesLuhnCheck(raw: string): boolean {
+  const digits = String(raw || '').replace(/\D+/g, '');
+  if (digits.length < 12 || digits.length > 19) return false;
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = Number(digits[i]);
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+/** Lightweight client-side card network hint while typing before APIVerve validation runs. */
+export function detectCardBrandHint(raw: string): string {
+  const d = String(raw || '').replace(/\D+/g, '');
+  if (!d) return '';
+  if (/^4/.test(d)) return 'Visa';
+  if (/^(?:5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)/.test(d)) return 'Mastercard';
+  if (/^3[47]/.test(d)) return 'American Express';
+  if (/^(?:6011|65|64[4-9])/.test(d)) return 'Discover';
+  if (/^35(?:2[89]|[3-8]\d)/.test(d)) return 'JCB';
+  if (/^3(?:0[0-5]|[68])/.test(d)) return 'Diners Club';
+  return '';
+}
+
+/** Map stored PaymentRow validation columns into a CardValidationResult preview if available. */
+export function paymentRowToValidationPreview(pay?: PaymentRow | null): CardValidationResult | null {
+  if (!pay) return null;
+  if (
+    pay.card_is_valid === null ||
+    pay.card_is_valid === undefined
+  ) {
+    if (!pay.card_validated_at && !pay.card_brand) return null;
+  }
+  return {
+    is_valid: pay.card_is_valid !== false,
+    brand: pay.card_brand || '',
+    bin: pay.card_bin || '',
+    last4: pay.customer_cc_last4 || '',
+    is_test_card: Boolean(pay.card_is_test),
+    risk_level: pay.card_risk_level || '',
+    risk_score: pay.card_risk_score ?? null,
+    issuer_name: pay.card_issuer || '',
+    issuer_country_code: pay.card_country || '',
+    card_type: pay.card_type || '',
+    level: pay.card_level || '',
+    validated_at: pay.card_validated_at || undefined,
+  };
 }

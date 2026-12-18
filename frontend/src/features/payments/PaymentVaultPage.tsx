@@ -24,10 +24,11 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { StatusBadge } from '../../components/StatusBadge';
 import { AppHeaderSlot } from '../../components/AppShell';
-import type { PaymentRow } from '../../types';
+import type { CardValidationResult, PaymentRow } from '../../types';
 import { PaymentSecurityGate, triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { ChargeHistoryPanel } from './ChargeHistoryPanel';
-import { getInitials, getMopMeta, isExpirationInPast, parseExpirationMmYy } from './paymentHelpers';
+import { CardValidationCard } from './components/CardValidationBadge';
+import { getInitials, getMopMeta, isExpirationInPast, parseExpirationMmYy, paymentRowToValidationPreview } from './paymentHelpers';
 import { VaultPasswordModal, type RevealedCredentials } from './components/VaultPasswordModal';
 import './payment.css';
 
@@ -58,6 +59,8 @@ function PaymentVaultPageInner({
   const [notFound, setNotFound] = useState(false);
   const [revealedData, setRevealedData] = useState<RevealedCredentials | null>(initialRevealed);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [validatingCard, setValidatingCard] = useState(false);
+  const [liveValidation, setLiveValidation] = useState<CardValidationResult | null>(null);
 
   const loadMethod = useCallback(async () => {
     if (!numericPayId) {
@@ -71,6 +74,11 @@ function PaymentVaultPageInner({
       const res = await paymentService.getMethodDetail(numericPayId);
       if (res?.success && res.data) {
         setPay(res.data);
+        setLiveValidation(
+          String(res.data.customer_mop || '').toUpperCase() === 'CREDIT CARD'
+            ? paymentRowToValidationPreview(res.data)
+            : null
+        );
       } else {
         setNotFound(true);
       }
@@ -119,13 +127,44 @@ function PaymentVaultPageInner({
     '';
   const hasStoredNumber = Boolean(rawRevealedNumber && rawRevealedNumber !== 'Verified');
   const revealedNumber = hasStoredNumber ? rawRevealedNumber : 'Not stored (Legacy record)';
-  const isAch = String(pay?.customer_mop || '').toUpperCase() === 'ACH';
+  const isAch = String(pay?.customer_mop || '').toUpperCase() !== 'CREDIT CARD';
   const parsedCardExp = !isAch ? parseExpirationMmYy(pay?.exp_ym || pay?.expiration || '') : null;
   const isExpiredCard = Boolean(parsedCardExp && isExpirationInPast(parsedCardExp.year, parsedCardExp.month));
   const cardStatusDisplay = isExpiredCard
     ? `${pay?.customer_status || 'AVAILABLE'} · EXPIRED`
     : (pay?.customer_status || 'AVAILABLE');
   const mopMeta = getMopMeta(pay?.customer_mop);
+
+  const handleValidateVaultCard = async () => {
+    if (!pay || isAch) return;
+    setValidatingCard(true);
+    try {
+      const res = await paymentService.validateCard({
+        pay_id: pay.pay_id,
+        force_refresh: true,
+      });
+      if (res?.success && res.data) {
+        setLiveValidation(res.data);
+        if (!res.data.is_valid) {
+          notify(res.data.error || 'Card failed validation.', 'error');
+        } else if (res.data.expired || res.data.expiry_valid === false) {
+          notify('Card number is valid, but expiration is expired or invalid.', 'warning');
+        } else if (res.data.is_test_card) {
+          notify(`${res.data.brand || 'Card'} validated (Test card detected).`, 'warning');
+        } else {
+          notify(`${res.data.brand || 'Card'} validated successfully.`, 'success');
+        }
+      }
+    } catch (err: any) {
+      if (err?.status === 423) {
+        triggerPaymentGateLockEvent();
+        return;
+      }
+      notify(err?.message || 'Unable to validate card.', 'error');
+    } finally {
+      setValidatingCard(false);
+    }
+  };
 
   return (
     <>
@@ -561,6 +600,36 @@ function PaymentVaultPageInner({
                           </div>
                         </div>
                       </div>
+
+                      {!isAch && (
+                        <div className="space-y-2">
+                          {liveValidation || validatingCard ? (
+                            <CardValidationCard
+                              result={liveValidation}
+                              loading={validatingCard}
+                              onRevalidate={hasStoredNumber ? handleValidateVaultCard : undefined}
+                              revalidateLabel="Re-validate Card"
+                            />
+                          ) : (
+                            hasStoredNumber && (
+                              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Card Validator check has not been recorded for this card yet.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={handleValidateVaultCard}
+                                  disabled={validatingCard}
+                                  className="cust-btn cust-btn--secondary cust-btn--sm"
+                                >
+                                  <ShieldCheck />
+                                  <span>Run Card Validator</span>
+                                </button>
+                              </div>
+                            )
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                         <div className="cust-warning-banner flex-1 min-w-[260px]">

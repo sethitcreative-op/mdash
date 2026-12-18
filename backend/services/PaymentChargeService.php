@@ -626,6 +626,28 @@ class PaymentChargeService
         $mop   = normalize_upper($payment['customer_mop'] ?? 'CREDIT CARD');
         $pharmName = normalize_upper((string)$customer['customer_name']);
 
+        // Validate credit card number & expiration via APIVerve Card Validator before authorizing
+        $cardValidation = null;
+        if ($mop === 'CREDIT CARD') {
+            $requireValidCard = ($status !== 'DECLINED');
+            $cardValidation = CardValidatorService::validateStoredPaymentMethod(
+                $conn,
+                $payment,
+                '',
+                [
+                    'require_valid' => $requireValidCard,
+                    'allow_expired' => !$requireValidCard,
+                    'log_activity'  => false,
+                ]
+            );
+            if ($cardValidation === null && $requireValidCard) {
+                $expYmFallback = PaymentMethodMutationService::parseExpYm((string)($payment['customer_exp'] ?? $payment['expiration'] ?? ''));
+                if ($expYmFallback !== null && PaymentMethodMutationService::isExpYmPast($expYmFallback)) {
+                    throw new \InvalidArgumentException('Card expiration date is expired. Please update the card before charging.');
+                }
+            }
+        }
+
         // Auto-resolve erp_invoice_id by invoice number if not passed
         if ($erpInvoiceId <= 0 && $invNumber !== '' && Connection::tableExists($conn, 'erp_invoices')) {
             $invMatch = Connection::fetchOne(
@@ -671,9 +693,12 @@ class PaymentChargeService
                 ]
             );
 
+            $valSummary = is_array($cardValidation)
+                ? (' | Validator: ' . ($cardValidation['brand'] ?: 'Card') . ' (' . ($cardValidation['is_valid'] ? 'VALID' : 'INVALID') . ($cardValidation['risk_level'] ? ', Risk: ' . $cardValidation['risk_level'] : '') . ')')
+                : '';
             $ptLogDesc = strtoupper($actorName) . " processed Manual Authorization ({$mop} •••• {$last4}) for {$pharmName}: $" . number_format($amount, 2)
                 . ($invNumber !== '' ? " | Inv: {$invNumber}" : '')
-                . " | Auth: {$authCode} | Trans #: {$transNumDb} | Status: {$status}";
+                . " | Auth: {$authCode} | Trans #: {$transNumDb} | Status: {$status}{$valSummary}";
             if (Connection::tableExists($conn, 'process_tracker_logs')) {
                 Connection::execute(
                     $conn,
@@ -785,6 +810,7 @@ class PaymentChargeService
             'auth_code'       => $authCode,
             'amount'          => $amount,
             'status'          => $status,
+            'card_validation' => $cardValidation,
             'email_sent'      => $emailSent,
             'email_to'        => $emailTo,
             'email_error'     => $emailError,

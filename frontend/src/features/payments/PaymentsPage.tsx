@@ -43,6 +43,8 @@ import { PaymentBulkResetModal } from './components/PaymentBulkResetModal';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
 import { PaymentNotesModal } from './components/PaymentNotesModal';
 import { VaultPasswordModal } from './components/VaultPasswordModal';
+import { CardValidationPill } from './components/CardValidationBadge';
+import { CardValidatorSettingsModal } from './components/CardValidatorSettingsModal';
 import './payment.css';
 
 interface ColumnFilters {
@@ -93,6 +95,7 @@ function PaymentsPageInner({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
+  const isAdmin = user?.role === 'ADMIN';
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
 
@@ -131,6 +134,7 @@ function PaymentsPageInner({
   const [methodModalOpen, setMethodModalOpen] = useState(false);
   const [editPay, setEditPay] = useState<PaymentRow | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [validatorCfgOpen, setValidatorCfgOpen] = useState(false);
 
   // Enhanced modals & triggers
   const [importOpen, setImportOpen] = useState(false);
@@ -400,6 +404,17 @@ function PaymentsPageInner({
             </div>
             {canModify && (
               <div className="cust-header__actions">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setValidatorCfgOpen(true)}
+                    className="cust-btn cust-btn--secondary"
+                    title="Configure APIVerve Card Validator API Key & policies"
+                  >
+                    <KeyRound />
+                    <span>Validator Key</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setBulkOpen(true)}
@@ -809,6 +824,14 @@ function PaymentsPageInner({
                                 {expired ? ' · EXPIRED' : ''}
                               </span>
                             )}
+                            {String(p.customer_mop || '').toUpperCase() === 'CREDIT CARD' && (
+                              <CardValidationPill
+                                brand={p.card_brand}
+                                isValid={p.card_is_valid}
+                                isTest={p.card_is_test}
+                                riskLevel={p.card_risk_level}
+                              />
+                            )}
                           </div>
                         </td>
 
@@ -999,6 +1022,11 @@ function PaymentsPageInner({
       />
 
       <PaymentBulkResetModal open={bulkOpen} onClose={() => setBulkOpen(false)} />
+
+      <CardValidatorSettingsModal
+        open={validatorCfgOpen}
+        onClose={() => setValidatorCfgOpen(false)}
+      />
     </div>
 
     {manualAuthTarget && (

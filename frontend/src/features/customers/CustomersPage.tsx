@@ -30,6 +30,7 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { ErpCustomerModal } from '../erp/ErpModals';
+import { CardValidationPill } from '../payments/components/CardValidationBadge';
 import { canManageQuotes } from '../../types';
 import type { CustomerRow } from '../../types';
 import './customer.css';
@@ -950,7 +951,17 @@ export const CustomersPage: React.FC = () => {
                             </td>
                             <td>
                               {p.customer_cc_last4 ? (
-                                <span className="cust-mono">•••• {p.customer_cc_last4}</span>
+                                <div className="flex flex-col items-start gap-1">
+                                  <span className="cust-mono">•••• {p.customer_cc_last4}</span>
+                                  {String(p.customer_mop || '').toUpperCase() === 'CREDIT CARD' && (
+                                    <CardValidationPill
+                                      brand={p.card_brand}
+                                      isValid={p.card_is_valid}
+                                      isTest={p.card_is_test}
+                                      riskLevel={p.card_risk_level}
+                                    />
+                                  )}
+                                </div>
                               ) : p.routing_number ? (
                                 <span className="cust-mono">{p.routing_number}</span>
                               ) : (

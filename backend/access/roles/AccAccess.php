@@ -5,6 +5,7 @@ namespace Mdash\Access\Roles;
 use Mdash\Access\AuthGuard;
 use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
+use Mdash\Services\CardValidatorService;
 use mysqli;
 
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
@@ -93,6 +94,13 @@ class AccAccess
         }
 
         $digitsCc = preg_replace('/\D+/', '', trim((string)($input['customer_cc'] ?? '')));
+        $customerExp = trim((string)($input['customer_exp'] ?? ''));
+        if ($digitsCc !== '' && (strpos($customerMop, 'CARD') !== false || $customerMop === 'CC')) {
+            CardValidatorService::validateCard($conn, $digitsCc, $customerExp, [
+                'require_valid' => true,
+                'allow_expired' => false,
+            ]);
+        }
         $customerCc = $digitsCc !== '' ? ('****-' . substr($digitsCc, -4)) : '';
 
         Connection::execute(

@@ -10,6 +10,7 @@ import { paymentService } from '../../services';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { triggerPaymentGateLockEvent } from './PaymentSecurityGate';
+import { CardValidationPill } from './components/CardValidationBadge';
 import type { CustomerRow, ImportPreviewRow } from '../../types';
 
 interface ImportPaymentModalProps {
@@ -65,7 +66,8 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
       setRows(parsed);
       const selMap: Record<number, boolean> = {};
       parsed.forEach((r) => {
-        selMap[r.row_index] = r.customer_id > 0;
+        const cardOk = r.modeofpayment !== 'CREDIT CARD' || (r.card_is_valid !== false && !r.card_validation_error);
+        selMap[r.row_index] = r.customer_id > 0 && cardOk;
       });
       setSelected(selMap);
       notify(`Parsed ${parsed.length} payment record(s). Review and confirm import.`, 'info');
@@ -90,13 +92,17 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
               customer_id: customerId,
               customer_name: cust?.customer_name || '',
               warnings: r.warnings.filter((w) => !w.includes('Customer not auto-matched')),
-              valid: customerId > 0,
+              valid: customerId > 0 && (r.modeofpayment !== 'CREDIT CARD' || (r.card_is_valid !== false && !r.card_validation_error)),
             }
           : r
       )
     );
     if (customerId > 0) {
-      setSelected((prev) => ({ ...prev, [rowIndex]: true }));
+      const targetRow = rows.find((r) => r.row_index === rowIndex);
+      const cardOk = !targetRow || targetRow.modeofpayment !== 'CREDIT CARD' || (targetRow.card_is_valid !== false && !targetRow.card_validation_error);
+      if (cardOk) {
+        setSelected((prev) => ({ ...prev, [rowIndex]: true }));
+      }
     }
   };
 
@@ -283,6 +289,22 @@ export const ImportPaymentModal: React.FC<ImportPaymentModalProps> = ({
                       <div className="text-xs font-semibold">
                         {r.card_name || r.bank_name || r.name_on_bank || '—'}
                       </div>
+                      {r.modeofpayment === 'CREDIT CARD' && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <CardValidationPill
+                            brand={r.card_brand}
+                            isValid={r.card_is_valid}
+                            isTest={r.card_is_test}
+                            riskLevel={r.card_risk_level}
+                            cardType={r.card_type}
+                          />
+                          {r.card_issuer && (
+                            <span className="text-[10px] text-slate-500 truncate max-w-[160px]" title={r.card_issuer}>
+                              {r.card_issuer}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {r.routing_number && (
                         <div className="text-[11px] cust-mono text-slate-500">Routing: {r.routing_number}</div>
                       )}

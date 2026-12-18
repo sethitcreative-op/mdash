@@ -153,17 +153,22 @@ class CustomerService
         }
 
         $expExpr = PaymentService::paymentExpSelectExpr($conn);
+        $valExpr = PaymentVaultGateService::paymentValidatorSelectExpr($conn);
         $payments = Connection::fetchAll(
             $conn,
             "SELECT pay_id, customer_id, customer_mop, payment_terms, customer_cc_last4,
                     card_name, {$expExpr}, bank_name, routing_number, name_on_bank,
-                    cc_billing_address, bank_billing_address, customer_status, payment_date
+                    cc_billing_address, bank_billing_address, customer_status, payment_date, {$valExpr}
              FROM payment
              WHERE customer_id = ?
              ORDER BY pay_id DESC",
             'i',
             [$customerId]
         );
+        foreach ($payments as &$p) {
+            PaymentVaultGateService::normalizeValidatorRowFields($p);
+        }
+        unset($p);
 
         $salesOrders = [];
         if (Connection::tableExists($conn, 'sales_order')) {

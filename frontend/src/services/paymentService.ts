@@ -7,6 +7,8 @@ import {
   getCsrfToken,
 } from '../lib/api';
 import type {
+  CardValidationResult,
+  CardValidatorConfig,
   ChargeHistoryResponse,
   CustomerPaymentProfile,
   ImportPreviewRow,
@@ -106,6 +108,7 @@ export const paymentService = {
         auth_code: string;
         amount: number;
         status: string;
+        card_validation?: CardValidationResult | null;
         email_sent: boolean;
         email_to: string;
         email_error?: string;
@@ -158,6 +161,33 @@ export const paymentService = {
 
   exportAuthFormUrl: (payId: number, includeFull = false, download = true) =>
     `${API_ENDPOINTS.payments.list}?action=export_auth_form&pay_id=${payId}${includeFull ? '&include_full=1' : ''}${download ? '&download=1' : ''}`,
+
+  getValidatorConfig: () =>
+    apiGet<{ success: boolean; data: CardValidatorConfig }>(API_ENDPOINTS.payments.list, {
+      action: 'validator_config',
+    }),
+
+  saveValidatorConfig: (payload: {
+    api_key?: string;
+    block_test_cards?: boolean;
+    block_high_risk?: boolean;
+  }) =>
+    apiPostJson<{ success: boolean; message?: string; data: CardValidatorConfig }>(
+      `${API_ENDPOINTS.payments.list}?action=save_validator_config`,
+      { action: 'save_validator_config', ...payload }
+    ),
+
+  validateCard: (payload: {
+    ccnum?: string;
+    expiration?: string;
+    pay_id?: number;
+    customer_id?: number;
+    force_refresh?: boolean;
+  }) =>
+    apiPostJson<{ success: boolean; message?: string; data: CardValidationResult }>(
+      `${API_ENDPOINTS.payments.list}?action=validate_card`,
+      { action: 'validate_card', ...payload }
+    ),
 
   exportAuthFormFromInput: async (fields: Record<string, string | number | boolean>) => {
     const res = await fetch(`${API_ENDPOINTS.payments.list}?action=export_auth_form`, {

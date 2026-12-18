@@ -1,22 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileDown, Pencil, Plus } from 'lucide-react';
+import { CheckCircle2, FileDown, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import { paymentService } from '../../../services';
 import { todayYmd } from '../../../lib/format';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
 import { CustomerSelect } from '../../../components/CustomerSelect';
-import type { CustomerRow, PaymentRow } from '../../../types';
+import type { CardValidationResult, CustomerRow, PaymentRow } from '../../../types';
 import { triggerPaymentGateLockEvent } from '../PaymentSecurityGate';
+import { CardValidationCard } from './CardValidationBadge';
 import {
   PAYMENT_MOP_OPTIONS,
   PAYMENT_STATUS_OPTIONS,
   PAYMENT_TERMS_OPTIONS,
+  detectCardBrandHint,
   formatCardNumberGroups,
   formatExpMmYyInput,
   isExpirationInPast,
   isValidAbaRouting,
   lookupBankNameByRouting,
   parseExpirationMmYy,
+  passesLuhnCheck,
+  paymentRowToValidationPreview,
   ymToMmYy,
 } from '../paymentHelpers';
 
@@ -68,6 +72,8 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
   const [sameAsShipping, setSameAsShipping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [validationResult, setValidationResult] = useState<CardValidationResult | null>(null);
 
   const resolvedCustObj = customers.find(
     (c) => Number(c.customer_id) === Number(editingPay?.customer_id || fixedCustomer?.customer_id || custId || 0)
@@ -101,6 +107,11 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setNameOnBank(editingPay.name_on_bank || '');
       setBillAddr(existingBill);
       setSameAsShipping(Boolean(shipForCust && existingBill && shipForCust.toUpperCase() === existingBill.toUpperCase()));
+      setValidationResult(
+        String(editingPay.customer_mop || '').toUpperCase() === 'CREDIT CARD'
+          ? paymentRowToValidationPreview(editingPay)
+          : null
+      );
     } else if (fixedCustomer) {
       const ship = (fixedCustomer.defaultShippingAddress || '').trim();
       setCustId(String(fixedCustomer.customer_id));
@@ -117,6 +128,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setNameOnBank(fixedCustomer.customer_name || '');
       setBillAddr(ship || fixedCustomer.defaultBillingAddress || '');
       setSameAsShipping(Boolean(ship));
+      setValidationResult(null);
     } else {
       setCustId('');
       setMop('CREDIT CARD');
@@ -132,7 +144,9 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setNameOnBank('');
       setBillAddr('');
       setSameAsShipping(false);
+      setValidationResult(null);
     }
+    setValidating(false);
     setBusy(false);
   }, [open, editingPay, fixedCustomer, customers]);
 
@@ -157,6 +171,53 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setBankAutoMatched(true);
     } else {
       setBankAutoMatched(false);
+    }
+  };
+
+  const handleValidateCard = async () => {
+    const cleanDigits = cardNum.replace(/\D+/g, '');
+    if (!isEdit && (cleanDigits.length < 12 || cleanDigits.length > 19)) {
+      notify('Enter a 12 to 19 digit card number before validating.', 'warning');
+      return;
+    }
+    if (isEdit && cleanDigits !== '' && (cleanDigits.length < 12 || cleanDigits.length > 19)) {
+      notify('Enter a 12 to 19 digit card number before validating.', 'warning');
+      return;
+    }
+    const parsedExp = exp.trim() ? parseExpirationMmYy(exp) : null;
+    if (exp.trim() && !parsedExp) {
+      notify('Enter a valid expiration date in MM/YY format before validating.', 'warning');
+      return;
+    }
+
+    setValidating(true);
+    try {
+      const res = await paymentService.validateCard({
+        ...(cleanDigits !== '' ? { ccnum: cleanDigits } : {}),
+        ...(editingPay?.pay_id ? { pay_id: editingPay.pay_id } : {}),
+        ...(parsedExp ? { expiration: parsedExp.ym } : {}),
+        force_refresh: true,
+      });
+      if (res?.success && res.data) {
+        setValidationResult(res.data);
+        if (!res.data.is_valid) {
+          notify(res.data.error || 'Card number failed validation.', 'error');
+        } else if (res.data.expired || res.data.expiry_valid === false) {
+          notify('Card number is valid, but the expiration date is expired or invalid.', 'warning');
+        } else if (res.data.is_test_card) {
+          notify(`${res.data.brand || 'Card'} validated (Test card detected).`, 'warning');
+        } else {
+          notify(`${res.data.brand || 'Card'} validated successfully.`, 'success');
+        }
+      }
+    } catch (err: any) {
+      if (err?.status === 423) {
+        triggerPaymentGateLockEvent();
+        return;
+      }
+      notify(err?.message || 'Unable to validate card.', 'error');
+    } finally {
+      setValidating(false);
     }
   };
 
@@ -342,6 +403,9 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
   const isExpMalformed = Boolean(exp.trim().length >= 4 && !parsedExpPreview);
   const routingDigits = routing.replace(/\D+/g, '');
   const isRoutingFormatInvalid = Boolean(routingDigits.length === 9 && !isValidAbaRouting(routingDigits));
+  const typedCardDigits = cardNum.replace(/\D+/g, '');
+  const typedBrandHint = isCardMode ? detectCardBrandHint(typedCardDigits) : '';
+  const typedLuhnValid = isCardMode && typedCardDigits.length >= 12 ? passesLuhnCheck(typedCardDigits) : null;
 
   const isSectionOneComplete =
     (!showCustomerPicker || Boolean(custId.trim())) &&
@@ -559,9 +623,20 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                 />
               </div>
               <div>
-                <label className="cust-label" htmlFor="pay-form-ccnum">
-                  Card Number <span className="cust-req">*</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-form-ccnum">
+                    Card Number <span className="cust-req">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleValidateCard}
+                    disabled={validating || typedCardDigits.length < 12}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45 disabled:no-underline"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{validating ? 'Validating...' : 'Validate Card'}</span>
+                  </button>
+                </div>
                 <input
                   id="pay-form-ccnum"
                   type="text"
@@ -570,11 +645,24 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   maxLength={23}
                   placeholder="1234 5678 9012 3456"
                   value={cardNum}
-                  onChange={(e) => setCardNum(formatCardNumberGroups(e.target.value))}
-                  className="cust-input cust-mono"
+                  onChange={(e) => {
+                    setCardNum(formatCardNumberGroups(e.target.value));
+                    setValidationResult(null);
+                  }}
+                  className={`cust-input cust-mono ${typedLuhnValid === false ? 'border-rose-500 focus:border-rose-500' : ''}`}
                 />
                 <span className="text-[11px] text-slate-400 mt-0.5 block">
-                  Auto-spaced by 4s · 15 digits (Amex) or 16–19 digits
+                  {typedCardDigits.length >= 12 ? (
+                    <span className={typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
+                      {typedBrandHint ? `${typedBrandHint} · ` : ''}
+                      {typedLuhnValid ? 'Checksum OK — verified via API on save or Validate' : 'Invalid card checksum'}
+                    </span>
+                  ) : (
+                    <>
+                      {typedBrandHint ? `${typedBrandHint} detected · ` : ''}
+                      Auto-spaced by 4s · 15 digits (Amex) or 16–19 digits
+                    </>
+                  )}
                 </span>
               </div>
               <div>
@@ -603,8 +691,18 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   </span>
                 )}
               </div>
+              {(validationResult || validating) && (
+                <div className="sm:col-span-2">
+                  <CardValidationCard
+                    result={validationResult}
+                    loading={validating}
+                    onRevalidate={typedCardDigits.length >= 12 ? handleValidateCard : undefined}
+                    revalidateLabel="Re-check"
+                  />
+                </div>
+              )}
               <div className="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
-                For PCI security, CVV/CVC is never stored in the Payment Vault.
+                For PCI security, CVV/CVC is never stored in the Payment Vault or sent to the Card Validator.
               </div>
             </div>
           )}
@@ -704,9 +802,22 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
                 <div>
-                  <label className="cust-label" htmlFor="pay-edit-ccnum">
-                    New Card/Acc #
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-edit-ccnum">
+                      New Card/Acc #
+                    </label>
+                    {isCardMode && (
+                      <button
+                        type="button"
+                        onClick={handleValidateCard}
+                        disabled={validating || (typedCardDigits !== '' && typedCardDigits.length < 12)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45 disabled:no-underline"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>{validating ? 'Validating...' : 'Validate Card'}</span>
+                      </button>
+                    )}
+                  </div>
                   <input
                     id="pay-edit-ccnum"
                     type="text"
@@ -718,15 +829,24 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                         : 'New Card/Acc # (optional)'
                     }
                     value={cardNum}
-                    onChange={(e) =>
-                      setCardNum(
-                        isCardMode
-                          ? formatCardNumberGroups(e.target.value)
-                          : e.target.value.replace(/\D+/g, '').slice(0, 20)
-                      )
-                    }
-                    className="cust-input cust-mono"
+                    onChange={(e) => {
+                      const nextVal = isCardMode
+                        ? formatCardNumberGroups(e.target.value)
+                        : e.target.value.replace(/\D+/g, '').slice(0, 20);
+                      setCardNum(nextVal);
+                      if (isCardMode) {
+                        const cleanNext = nextVal.replace(/\D+/g, '');
+                        setValidationResult(cleanNext === '' ? paymentRowToValidationPreview(editingPay) : null);
+                      }
+                    }}
+                    className={`cust-input cust-mono ${isCardMode && typedLuhnValid === false ? 'border-rose-500' : ''}`}
                   />
+                  {isCardMode && typedCardDigits.length >= 12 && (
+                    <span className={`text-[11px] font-semibold mt-0.5 block ${typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {typedBrandHint ? `${typedBrandHint} · ` : ''}
+                      {typedLuhnValid ? 'Checksum OK' : 'Invalid card checksum'}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <label className="cust-label" htmlFor="pay-edit-exp">
@@ -749,6 +869,16 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   )}
                 </div>
               </div>
+              {isCardMode && (validationResult || validating) && (
+                <div className="mt-2.5">
+                  <CardValidationCard
+                    result={validationResult}
+                    loading={validating}
+                    onRevalidate={handleValidateCard}
+                    revalidateLabel="Re-validate"
+                  />
+                </div>
+              )}
               <div className="mt-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
                 For PCI security, CVV/CVC is not retained in the vault and is cleared on update.
               </div>

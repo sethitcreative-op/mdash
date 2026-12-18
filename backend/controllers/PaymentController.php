@@ -128,6 +128,9 @@ class PaymentController extends BaseController
                         echo $csv;
                         exit;
 
+                    case 'validator_config':
+                        self::jsonSuccess(PaymentService::getCardValidatorConfig($conn));
+
                     default:
                         self::jsonError('Unsupported payment GET action.', 400);
                 }
@@ -170,6 +173,22 @@ class PaymentController extends BaseController
                         : PaymentService::buildPaymentAuthFormPdfFromInput($conn, $input);
                     self::streamPdf($pdf['binary'], $pdf['filename'], true);
                     exit;
+
+                case 'validate_card':
+                    $res = self::runCardValidationAction($conn, $input);
+                    self::jsonSuccess($res, !empty($res['is_valid']) ? 'Card validated successfully.' : 'Card validation completed with warnings.');
+
+                case 'save_validator_config':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    $apiKeyParam = array_key_exists('api_key', $input) ? (string)$input['api_key'] : null;
+                    $blockTestParam = array_key_exists('block_test_cards', $input)
+                        ? filter_var($input['block_test_cards'], FILTER_VALIDATE_BOOLEAN)
+                        : null;
+                    $blockHighRiskParam = array_key_exists('block_high_risk', $input)
+                        ? filter_var($input['block_high_risk'], FILTER_VALIDATE_BOOLEAN)
+                        : null;
+                    $cfg = PaymentService::saveCardValidatorConfig($conn, $apiKeyParam, $blockTestParam, $blockHighRiskParam);
+                    self::jsonSuccess($cfg, 'Card Validator settings saved.');
 
                 default:
                     self::jsonError('Unsupported payment POST action.', 400);
@@ -364,5 +383,50 @@ class PaymentController extends BaseController
         header('Content-Length: ' . strlen($binary));
         header('Cache-Control: private, max-age=0, must-revalidate');
         echo $binary;
+    }
+
+    private static function runCardValidationAction(\mysqli $conn, array $input): array
+    {
+        $payId = (int)($input['pay_id'] ?? 0);
+        $ccnum = trim((string)($input['ccnum'] ?? ''));
+        $expiration = trim((string)($input['expiration'] ?? ''));
+        $forceRefresh = !empty($input['force_refresh']);
+
+        if ($ccnum !== '') {
+            $customerId = (int)($input['customer_id'] ?? 0);
+            if ($payId > 0 && $customerId <= 0) {
+                $existing = Connection::fetchOne($conn, 'SELECT customer_id FROM payment WHERE pay_id = ? LIMIT 1', 'i', [$payId]);
+                $customerId = (int)($existing['customer_id'] ?? 0);
+            }
+            return PaymentService::validateCard($conn, $ccnum, $expiration, [
+                'pay_id'        => $payId,
+                'customer_id'   => $customerId,
+                'force_refresh' => $forceRefresh,
+                'log_activity'  => true,
+                'require_valid' => false,
+            ]);
+        }
+
+        if ($payId <= 0) {
+            throw new \InvalidArgumentException('Please enter a card number or select a saved card to validate.');
+        }
+
+        $row = Connection::fetchOne($conn, 'SELECT * FROM payment WHERE pay_id = ? LIMIT 1', 'i', [$payId]);
+        if (!$row) {
+            throw new \RuntimeException('Payment method not found.', 404);
+        }
+        if (strtoupper(trim((string)($row['customer_mop'] ?? ''))) !== 'CREDIT CARD') {
+            throw new \InvalidArgumentException('Card Validator only applies to Credit Card payment methods.');
+        }
+
+        $res = PaymentService::validateStoredPaymentMethod($conn, $row, $expiration, [
+            'force_refresh' => $forceRefresh,
+            'log_activity'  => true,
+            'require_valid' => false,
+        ]);
+        if ($res === null) {
+            throw new \InvalidArgumentException('No full card number is stored for this legacy record. Enter the full card number to validate.');
+        }
+        return $res;
     }
 }
