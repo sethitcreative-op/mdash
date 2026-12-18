@@ -275,6 +275,119 @@
     overflow-y: auto;
 }
 
+/* Paid invoice mailer attachments */
+.cust-modal__body .trk-mail-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    padding: 16px 14px;
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 12px;
+    background: #f8fafc;
+    color: #475569;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.cust-modal__body .trk-mail-dropzone:hover,
+.cust-modal__body .trk-mail-dropzone--active {
+    border-color: #6366f1;
+    background: #eef2ff;
+    color: #4338ca;
+}
+
+.dark .cust-modal__body .trk-mail-dropzone {
+    border-color: rgba(148, 163, 184, 0.3);
+    background: rgba(15, 23, 42, 0.55);
+    color: #cbd5e1;
+}
+
+.dark .cust-modal__body .trk-mail-dropzone:hover,
+.dark .cust-modal__body .trk-mail-dropzone--active {
+    border-color: #818cf8;
+    background: rgba(99, 102, 241, 0.16);
+    color: #c7d2fe;
+}
+
+.cust-modal__body .trk-mail-file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.cust-modal__body .trk-mail-file-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    font-size: 0.8rem;
+    color: #1e293b;
+}
+
+.dark .cust-modal__body .trk-mail-file-item {
+    border-color: rgba(148, 163, 184, 0.22);
+    background: rgba(30, 41, 59, 0.72);
+    color: #e2e8f0;
+}
+
+.cust-modal__body .trk-mail-file-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.cust-modal__body .trk-mail-file-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cust-modal__body .trk-mail-file-size {
+    flex-shrink: 0;
+    font-size: 0.73rem;
+    color: #64748b;
+}
+
+.dark .cust-modal__body .trk-mail-file-size {
+    color: #94a3b8;
+}
+
+.cust-modal__body .trk-mail-file-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.cust-modal__body .trk-mail-file-remove:hover {
+    background: #ffe4e6;
+    color: #e11d48;
+}
+
+.dark .cust-modal__body .trk-mail-file-remove:hover {
+    background: rgba(244, 63, 94, 0.2);
+    color: #fda4af;
+}
+
 /* Responsive adjustments */
 @media (max-width: 767px) {
     .mt-page .trk-tabs {

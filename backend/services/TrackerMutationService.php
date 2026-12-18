@@ -7,6 +7,7 @@ use Mdash\Database\Connection;
 use mysqli;
 
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
+require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
 /**
  * Pure-PHP Main Tracker & Process Tracker Mutation / Legacy Helper Service
@@ -947,5 +948,402 @@ class TrackerMutationService
             $l1->close();
         }
         AuditLogService::writeActivity($conn, $logDesc, 'Main_tracker', $username);
+    }
+
+    public static function sendPaidInvoiceEmail(mysqli $conn, array $input, array $files = []): array
+    {
+        $trackerId = (int)($input['tracker_id'] ?? $input['id'] ?? 0);
+        if ($trackerId <= 0) {
+            throw new \InvalidArgumentException('Tracker ID is required.');
+        }
+
+        $row = Connection::fetchOne(
+            $conn,
+            'SELECT * FROM mgp_maintracker WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'i',
+            [$trackerId]
+        );
+        if (!$row) {
+            throw new \RuntimeException('Processed invoice record not found.', 404);
+        }
+
+        $payStatus = trim((string)($row['payment_status'] ?? ''));
+        $invNo = trim((string)($row['inv_no'] ?? ''));
+        $isPaid = InvoiceSyncService::isTrackerPaidStatus($payStatus)
+            || self::isLinkedErpInvoicePaid($conn, (int)($row['erp_invoice_id'] ?? 0), $invNo, false);
+        if (!$isPaid) {
+            throw new \InvalidArgumentException('Only paid/processed invoices can send a paid invoice notification email.');
+        }
+
+        $toList = self::parseValidatedEmailList((string)($input['to_email'] ?? ''), 'recipient email');
+        if (empty($toList)) {
+            throw new \InvalidArgumentException('Please enter at least one valid recipient email address.');
+        }
+        $ccList = self::parseValidatedEmailList((string)($input['cc_emails'] ?? ''), 'CC email');
+
+        $uploadedAttachments = self::collectValidatedEmailAttachments($files['attachments'] ?? null);
+
+        $attachInvoicePdf = in_array(
+            strtolower(trim((string)($input['attach_invoice_pdf'] ?? ''))),
+            ['1', 'true', 'yes', 'on'],
+            true
+        );
+
+        $company = CompanySettingsService::getSettings($conn);
+        $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+
+        $accountName = trim((string)($row['account_name'] ?? '')) ?: 'Customer';
+        $amtFloat = (float)str_replace([',', '$', ' '], '', (string)($row['total_amount'] ?? '0'));
+        $amtStr = '$' . number_format($amtFloat, 2);
+        $dateStr = trim((string)($row['date'] ?? date('Y-m-d')));
+
+        $invoiceAttachment = null;
+        if ($attachInvoicePdf) {
+            $invoiceAttachment = self::resolveTrackerInvoicePdfAttachment($conn, $row, $company, $amtStr);
+        }
+
+        $emailCfg = function_exists('mdash_email_config')
+            ? mdash_email_config()
+            : ['host' => '', 'port' => 587, 'username' => '', 'password' => ''];
+        if (empty($emailCfg['username']) || empty($emailCfg['password'])) {
+            throw new \RuntimeException('SMTP email credentials are not configured on the server.');
+        }
+        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+            throw new \RuntimeException('PHPMailer library is not available.');
+        }
+
+        $defaultSubject = 'Payment Confirmation: ' . ($invNo !== '' ? "Invoice #{$invNo} Paid" : 'Invoice Paid') . " — {$companyName}";
+        $rawSubject = trim((string)($input['subject'] ?? ''));
+        $cleanSubject = str_replace(["\r", "\n"], ' ', mb_substr($rawSubject !== '' ? $rawSubject : $defaultSubject, 0, 200));
+
+        $defaultBody = "Hello {$accountName},\n\n"
+            . 'This is to notify you that '
+            . ($invNo !== '' ? "your Invoice #{$invNo}" : 'your invoice')
+            . " in the amount of {$amtStr}"
+            . ($payStatus !== '' ? " ({$payStatus})" : '')
+            . ($dateStr !== '' ? " dated {$dateStr}" : '')
+            . " has been marked as paid.\n\n"
+            . "Thank you for your business!\n\n"
+            . "Best regards,\n{$companyName}";
+        $rawMessage = trim((string)($input['message'] ?? ''));
+        $bodyText = $rawMessage !== '' ? $rawMessage : $defaultBody;
+
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = (string)$emailCfg['host'];
+            $mail->SMTPAuth   = true;
+            $mail->Username   = (string)$emailCfg['username'];
+            $mail->Password   = (string)$emailCfg['password'];
+            $mail->SMTPSecure = ((int)($emailCfg['port'] ?? 587) === 465)
+                ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+                : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port       = (int)($emailCfg['port'] ?? 587);
+            $mail->Timeout    = 25;
+            $mail->CharSet    = 'UTF-8';
+            $mail->setFrom((string)$emailCfg['username'], $companyName);
+
+            foreach ($toList as $toAddr) {
+                $mail->addAddress($toAddr);
+            }
+            foreach ($ccList as $ccAddr) {
+                $mail->addCC($ccAddr);
+            }
+
+            $mail->isHTML(true);
+            $mail->Subject = $cleanSubject;
+            $mail->Body    = nl2br(htmlspecialchars($bodyText, ENT_QUOTES, 'UTF-8'));
+            $mail->AltBody = $bodyText;
+
+            $attachedNames = [];
+            if ($invoiceAttachment !== null && !empty($invoiceAttachment['binary'])) {
+                $mail->addStringAttachment(
+                    (string)$invoiceAttachment['binary'],
+                    (string)$invoiceAttachment['filename'],
+                    'base64',
+                    'application/pdf'
+                );
+                $attachedNames[] = (string)$invoiceAttachment['filename'];
+            }
+            foreach ($uploadedAttachments as $att) {
+                $mail->addAttachment($att['tmp_name'], $att['name'], 'base64', $att['mime']);
+                $attachedNames[] = $att['name'];
+            }
+
+            $mail->send();
+        } catch (\Throwable $e) {
+            error_log('TrackerMutationService::sendPaidInvoiceEmail failed: ' . $e->getMessage());
+            throw new \RuntimeException('Failed to send email: ' . $e->getMessage());
+        }
+
+        $actorDisplay = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'));
+        $actorUser = (string)($_SESSION['username'] ?? '');
+        $toSummary = implode(', ', $toList);
+        $attachSummary = !empty($attachedNames) ? (' [Attachments: ' . implode(', ', $attachedNames) . ']') : '';
+        $logDesc = "{$actorDisplay} SENT PAID INVOICE EMAIL for " . strtoupper($accountName)
+            . ($invNo !== '' ? " (INV# {$invNo})" : '')
+            . " to {$toSummary}{$attachSummary}";
+        self::writeMainTrackerLogs($conn, $trackerId, $logDesc, $actorUser);
+
+        return [
+            'success' => true,
+            'message' => 'Paid invoice notification email sent to ' . $toSummary . '.',
+            'data'    => [
+                'sent_to'     => $toSummary,
+                'cc'          => implode(', ', $ccList),
+                'attachments' => $attachedNames,
+            ],
+        ];
+    }
+
+    /**
+     * @return string[]
+     */
+    private static function parseValidatedEmailList(string $raw, string $fieldLabel): array
+    {
+        $clean = trim($raw);
+        if ($clean === '') {
+            return [];
+        }
+        $parts = preg_split('/[,;\s]+/', $clean) ?: [];
+        $valid = [];
+        $seen = [];
+        foreach ($parts as $part) {
+            $addr = normalize_email($part);
+            if ($addr === '') {
+                continue;
+            }
+            if (!filter_var($addr, FILTER_VALIDATE_EMAIL)) {
+                throw new \InvalidArgumentException("Invalid {$fieldLabel} address: {$part}");
+            }
+            if (!isset($seen[$addr])) {
+                $seen[$addr] = true;
+                $valid[] = $addr;
+            }
+        }
+        return $valid;
+    }
+
+    /**
+     * @return array<int, array{tmp_name: string, name: string, mime: string, size: int}>
+     */
+    private static function collectValidatedEmailAttachments($fileInput): array
+    {
+        if (!is_array($fileInput) || !isset($fileInput['name'])) {
+            return [];
+        }
+
+        $entries = [];
+        if (is_array($fileInput['name'])) {
+            $count = count($fileInput['name']);
+            for ($i = 0; $i < $count; $i++) {
+                $err = (int)($fileInput['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+                if ($err === UPLOAD_ERR_NO_FILE) {
+                    continue;
+                }
+                $entries[] = [
+                    'name'     => (string)($fileInput['name'][$i] ?? ''),
+                    'type'     => (string)($fileInput['type'][$i] ?? ''),
+                    'tmp_name' => (string)($fileInput['tmp_name'][$i] ?? ''),
+                    'error'    => $err,
+                    'size'     => (int)($fileInput['size'][$i] ?? 0),
+                ];
+            }
+        } else {
+            $err = (int)($fileInput['error'] ?? UPLOAD_ERR_NO_FILE);
+            if ($err !== UPLOAD_ERR_NO_FILE) {
+                $entries[] = [
+                    'name'     => (string)($fileInput['name'] ?? ''),
+                    'type'     => (string)($fileInput['type'] ?? ''),
+                    'tmp_name' => (string)($fileInput['tmp_name'] ?? ''),
+                    'error'    => $err,
+                    'size'     => (int)($fileInput['size'] ?? 0),
+                ];
+            }
+        }
+
+        if (empty($entries)) {
+            return [];
+        }
+        if (count($entries) > 10) {
+            throw new \InvalidArgumentException('You can attach at most 10 files per email.');
+        }
+
+        $maxPerFile = 10 * 1024 * 1024;
+        $maxTotal = 20 * 1024 * 1024;
+        $totalBytes = 0;
+        $validated = [];
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+
+        $officeMimes = [
+            'doc'  => ['application/msword', 'application/x-ole-storage', 'application/octet-stream'],
+            'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip', 'application/octet-stream'],
+            'xls'  => ['application/vnd.ms-excel', 'application/x-ole-storage', 'application/octet-stream'],
+            'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip', 'application/octet-stream'],
+        ];
+        $textMimes = ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'];
+
+        foreach ($entries as $file) {
+            if ($file['error'] !== UPLOAD_ERR_OK) {
+                throw new \InvalidArgumentException('One of the attached files failed to upload. Please try again.');
+            }
+            if ($file['tmp_name'] === '' || !is_uploaded_file($file['tmp_name'])) {
+                throw new \InvalidArgumentException('Invalid uploaded attachment.');
+            }
+            $size = (int)$file['size'];
+            if ($size <= 0 || $size > $maxPerFile) {
+                throw new \InvalidArgumentException("Attachment \"{$file['name']}\" must be between 1 byte and 10 MB.");
+            }
+            $totalBytes += $size;
+            if ($totalBytes > $maxTotal) {
+                throw new \InvalidArgumentException('Total attachment size exceeds the 20 MB limit.');
+            }
+
+            $baseName = basename(str_replace('\\', '/', $file['name']));
+            $safeName = preg_replace('/[^A-Za-z0-9._ -]/', '_', $baseName) ?: 'attachment';
+            $ext = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
+            $detectedMime = strtolower(trim(explode(';', (string)$finfo->file($file['tmp_name']))[0]));
+
+            if ($ext === 'pdf') {
+                $check = mdash_validate_pdf_upload($file, $maxPerFile);
+                if (empty($check['ok'])) {
+                    throw new \InvalidArgumentException($check['error'] ?? "Invalid PDF attachment: {$safeName}");
+                }
+                $mime = 'application/pdf';
+            } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
+                $check = mdash_validate_image_upload($file, $maxPerFile);
+                if (empty($check['ok'])) {
+                    throw new \InvalidArgumentException($check['error'] ?? "Invalid image attachment: {$safeName}");
+                }
+                $mime = (string)$check['mime'];
+            } elseif (in_array($ext, ['txt', 'csv'], true)) {
+                if (!in_array($detectedMime, $textMimes, true)) {
+                    throw new \InvalidArgumentException("Attachment \"{$safeName}\" is not a valid {$ext} file.");
+                }
+                $mime = $ext === 'csv' ? 'text/csv' : 'text/plain';
+            } elseif (isset($officeMimes[$ext])) {
+                if (!in_array($detectedMime, $officeMimes[$ext], true)) {
+                    throw new \InvalidArgumentException("Attachment \"{$safeName}\" has an unsupported file format.");
+                }
+                $fh = @fopen($file['tmp_name'], 'rb');
+                $head = $fh ? (string)fread($fh, 4) : '';
+                if ($fh) {
+                    fclose($fh);
+                }
+                $isZip = ($head === "PK\x03\x04");
+                $isOle = ($head === "\xD0\xCF\x11\xE0");
+                if (in_array($ext, ['docx', 'xlsx'], true) && !$isZip) {
+                    throw new \InvalidArgumentException("Attachment \"{$safeName}\" is not a valid Office Open XML document.");
+                }
+                if (in_array($ext, ['doc', 'xls'], true) && !$isOle) {
+                    throw new \InvalidArgumentException("Attachment \"{$safeName}\" is not a valid Office document.");
+                }
+                $mimeMap = [
+                    'doc'  => 'application/msword',
+                    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'xls'  => 'application/vnd.ms-excel',
+                    'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                ];
+                $mime = $mimeMap[$ext];
+            } else {
+                throw new \InvalidArgumentException(
+                    "Unsupported file type for \"{$safeName}\". Allowed: PDF, JPG, PNG, GIF, WEBP, CSV, TXT, DOC, DOCX, XLS, XLSX."
+                );
+            }
+
+            $validated[] = [
+                'tmp_name' => $file['tmp_name'],
+                'name'     => $safeName,
+                'mime'     => $mime,
+                'size'     => $size,
+            ];
+        }
+
+        return $validated;
+    }
+
+    private static function resolveTrackerInvoicePdfAttachment(mysqli $conn, array $row, array $company, string $amtStr): ?array
+    {
+        $invNo = trim((string)($row['inv_no'] ?? ''));
+        $custId = (int)($row['customerID'] ?? 0);
+        $isAgent = (RoleGuard::currentRole() === 'EMPLOYEE');
+
+        $erpInvId = (int)($row['erp_invoice_id'] ?? 0);
+        if ($erpInvId <= 0 && $invNo !== '' && Connection::tableExists($conn, 'erp_invoices')) {
+            $normKey = ErpService::normalizeInvoiceNoKey($invNo);
+            if ($normKey !== '') {
+                $mInv = $custId > 0
+                    ? Connection::fetchOne(
+                        $conn,
+                        "SELECT erp_invoice_id, status, COALESCE(is_verified, 1) AS is_verified
+                         FROM erp_invoices
+                         WHERE customer_id = ? AND REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?
+                         ORDER BY erp_invoice_id DESC LIMIT 1",
+                        'is',
+                        [$custId, $normKey]
+                    )
+                    : Connection::fetchOne(
+                        $conn,
+                        "SELECT erp_invoice_id, status, COALESCE(is_verified, 1) AS is_verified
+                         FROM erp_invoices
+                         WHERE REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?
+                         ORDER BY erp_invoice_id DESC LIMIT 1",
+                        's',
+                        [$normKey]
+                    );
+                if ($mInv) {
+                    $canUse = !$isAgent || ((int)$mInv['is_verified'] === 1 && strcasecmp((string)$mInv['status'], 'Draft') !== 0);
+                    if ($canUse) {
+                        $erpInvId = (int)$mInv['erp_invoice_id'];
+                    }
+                }
+            }
+        }
+
+        if ($erpInvId > 0) {
+            try {
+                return ErpService::generateDocumentPdf($conn, 'inv', $erpInvId, $isAgent);
+            } catch (\Throwable $e) {
+                error_log('Tracker paid email ERP PDF fallback: ' . $e->getMessage());
+            }
+        }
+
+        if ($invNo !== '' && Connection::tableExists($conn, 'invoice')) {
+            $legInv = Connection::fetchOne(
+                $conn,
+                "SELECT invoice_file FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file != '' AND UPPER(TRIM(invoice_no)) = ? ORDER BY invoice_id DESC LIMIT 1",
+                's',
+                [strtoupper($invNo)]
+            );
+            if ($legInv && !empty($legInv['invoice_file'])) {
+                $safeFile = mdash_resolve_storage_file('invoices', (string)$legInv['invoice_file'], ['uploads/invoices', 'uploads', 'invoices']);
+                if ($safeFile !== null && is_file($safeFile)) {
+                    return [
+                        'filename' => basename($safeFile),
+                        'binary'   => (string)file_get_contents($safeFile),
+                    ];
+                }
+            }
+        }
+
+        $safeInvFile = preg_replace('/[^A-Za-z0-9_-]/', '_', $invNo !== '' ? $invNo : (string)($row['mgptracker_id'] ?? 'Invoice'));
+        $fallbackBinary = PdfGeneratorService::buildSimpleDocumentPdf(
+            'PAID INVOICE CONFIRMATION' . ($invNo !== '' ? ' #' . $invNo : ''),
+            [
+                'Account: ' . (string)($row['account_name'] ?? 'Customer'),
+                'Invoice Date: ' . (string)($row['date'] ?? date('Y-m-d')),
+                'Payment Status: ' . (string)($row['payment_status'] ?? 'PAID'),
+            ],
+            ['Invoice #', 'Amount Paid', 'Status'],
+            [[$invNo !== '' ? $invNo : 'N/A', $amtStr, (string)($row['payment_status'] ?? 'PAID')]],
+            ['Total Paid: ' . $amtStr],
+            $company
+        );
+
+        return [
+            'filename' => "Invoice_{$safeInvFile}_Paid.pdf",
+            'binary'   => $fallbackBinary,
+        ];
     }
 }

@@ -80,6 +80,7 @@ class TrackerService
         );
 
         self::attachTrackerInvoiceUrls($conn, $rows);
+        self::attachTrackerCustomerEmails($conn, $rows);
 
         return [
             'rows'  => $rows,
@@ -251,6 +252,118 @@ class TrackerService
                 $r['invoice_view_url'] = '';
                 $r['invoice_download_url'] = '';
             }
+        }
+        unset($r);
+    }
+
+    /**
+     * Resolve customer email addresses for paginated main tracker rows.
+     */
+    private static function attachTrackerCustomerEmails(mysqli $conn, array &$rows): void
+    {
+        if (empty($rows) || !Connection::tableExists($conn, 'customer')) {
+            return;
+        }
+
+        $custIds = [];
+        $accountNames = [];
+        $invNos = [];
+        foreach ($rows as $r) {
+            $cid = (int)($r['customerID'] ?? 0);
+            if ($cid > 0) {
+                $custIds[$cid] = true;
+            }
+            $acct = strtoupper(trim((string)($r['account_name'] ?? '')));
+            if ($acct !== '') {
+                $accountNames[$acct] = true;
+            }
+            $inv = strtoupper(trim((string)($r['inv_no'] ?? '')));
+            if ($inv !== '') {
+                $invNos[$inv] = true;
+            }
+        }
+
+        $emailById = [];
+        $emailByName = [];
+
+        if (!empty($custIds)) {
+            $ids = array_keys($custIds);
+            $ph = implode(', ', array_fill(0, count($ids), '?'));
+            $custRows = Connection::fetchAll(
+                $conn,
+                "SELECT customer_id, customer_name, customer_email FROM customer WHERE customer_id IN ({$ph})",
+                str_repeat('i', count($ids)),
+                $ids
+            );
+            foreach ($custRows as $cr) {
+                $em = trim((string)($cr['customer_email'] ?? ''));
+                if ($em !== '') {
+                    $emailById[(int)$cr['customer_id']] = $em;
+                    $nameKey = strtoupper(trim((string)($cr['customer_name'] ?? '')));
+                    if ($nameKey !== '' && !isset($emailByName[$nameKey])) {
+                        $emailByName[$nameKey] = $em;
+                    }
+                }
+            }
+        }
+
+        $missingNames = [];
+        foreach (array_keys($accountNames) as $nameKey) {
+            if (!isset($emailByName[$nameKey])) {
+                $missingNames[] = $nameKey;
+            }
+        }
+        if (!empty($missingNames)) {
+            $ph = implode(', ', array_fill(0, count($missingNames), '?'));
+            $namedRows = Connection::fetchAll(
+                $conn,
+                "SELECT customer_id, customer_name, customer_email
+                 FROM customer
+                 WHERE (is_deleted = 0 OR is_deleted IS NULL)
+                   AND UPPER(TRIM(customer_name)) IN ({$ph})",
+                str_repeat('s', count($missingNames)),
+                $missingNames
+            );
+            foreach ($namedRows as $nr) {
+                $em = trim((string)($nr['customer_email'] ?? ''));
+                $nameKey = strtoupper(trim((string)($nr['customer_name'] ?? '')));
+                if ($em !== '' && $nameKey !== '' && !isset($emailByName[$nameKey])) {
+                    $emailByName[$nameKey] = $em;
+                }
+            }
+        }
+
+        $ptEmailByInv = [];
+        if (!empty($invNos) && Connection::tableExists($conn, 'process_tracker')) {
+            $invList = array_keys($invNos);
+            $ph = implode(', ', array_fill(0, count($invList), '?'));
+            $ptRows = Connection::fetchAll(
+                $conn,
+                "SELECT inv_number, email
+                 FROM process_tracker
+                 WHERE email IS NOT NULL AND TRIM(email) != ''
+                   AND UPPER(TRIM(inv_number)) IN ({$ph})
+                 ORDER BY proc_trackerid DESC",
+                str_repeat('s', count($invList)),
+                $invList
+            );
+            foreach ($ptRows as $pr) {
+                $ik = strtoupper(trim((string)($pr['inv_number'] ?? '')));
+                $em = trim((string)($pr['email'] ?? ''));
+                if ($ik !== '' && $em !== '' && !isset($ptEmailByInv[$ik])) {
+                    $ptEmailByInv[$ik] = $em;
+                }
+            }
+        }
+
+        foreach ($rows as &$r) {
+            $cid = (int)($r['customerID'] ?? 0);
+            $acct = strtoupper(trim((string)($r['account_name'] ?? '')));
+            $inv = strtoupper(trim((string)($r['inv_no'] ?? '')));
+            $r['customer_email'] = $emailById[$cid]
+                ?? $emailByName[$acct]
+                ?? $ptEmailByInv[$inv]
+                ?? '';
         }
         unset($r);
     }
@@ -829,5 +942,10 @@ class TrackerService
     public static function fetchProcessTrackerDataTable(mysqli $conn, array $req): array
     {
         return TrackerMutationService::fetchProcessTrackerDataTable($conn, $req);
+    }
+
+    public static function sendPaidInvoiceEmail(mysqli $conn, array $input, array $files = []): array
+    {
+        return TrackerMutationService::sendPaidInvoiceEmail($conn, $input, $files);
     }
 }

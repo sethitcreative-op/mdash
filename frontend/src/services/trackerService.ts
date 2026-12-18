@@ -1,5 +1,5 @@
 import { API_ENDPOINTS } from '../config/endpoints';
-import { apiGet, apiPostFormUrlEncoded } from '../lib/api';
+import { apiGet, apiPostFormData, apiPostFormUrlEncoded } from '../lib/api';
 
 export const trackerService = {
   list: (action: string, params: Record<string, string | number | boolean | null | undefined>) =>
@@ -34,6 +34,13 @@ export const trackerService = {
 
   addTransaction: (payload: Record<string, string>) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.trackers.addTransaction, payload),
+
+  sendPaidEmail: (formData: FormData) =>
+    apiPostFormData<{
+      success: boolean;
+      message?: string;
+      data?: { sent_to: string; cc?: string; attachments?: string[] };
+    }>(API_ENDPOINTS.trackers.sendPaidEmail, formData),
 
   exportSalesOrdersCsvUrl: (q = '', startDate = '', endDate = '') =>
     `${API_ENDPOINTS.trackers.list}?action=export_csv&tab=sales_orders&q=${encodeURIComponent(q)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,

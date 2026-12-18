@@ -27,6 +27,7 @@ class TrackerController extends BaseController
             'main_delete'    => 'handleMainDelete',
             'process_mutate' => 'handleProcessMutation',
             'add_transaction' => 'handleAddTransaction',
+            'send_paid_email' => 'handleSendPaidEmail',
             'export_sales_orders_csv' => 'handleSalesOrdersCsvShim',
         ];
         if (isset($delegated[$action])) {
@@ -253,5 +254,28 @@ class TrackerController extends BaseController
         string $mode = ''
     ): void {
         TrackerService::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode);
+    }
+
+    public static function handleSendPaidEmail(): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+        self::requirePost();
+        verify_csrf_token();
+
+        $input = !empty($_POST) ? $_POST : self::readJsonOrPost();
+        try {
+            $conn = Connection::getConnection();
+            self::jsonRaw(TrackerService::sendPaidInvoiceEmail($conn, $input, $_FILES));
+        } catch (\InvalidArgumentException $e) {
+            self::jsonRaw(['success' => false, 'message' => $e->getMessage()], 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [400, 403, 404, 409], true) ? $code : 500;
+            self::jsonRaw(['success' => false, 'message' => $e->getMessage()], $httpCode);
+        } catch (\Throwable $e) {
+            error_log('TrackerController::handleSendPaidEmail error: ' . $e->getMessage());
+            self::jsonRaw(['success' => false, 'message' => 'Failed to send paid invoice email.'], 500);
+        }
     }
 }

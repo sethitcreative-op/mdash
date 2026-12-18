@@ -30,6 +30,7 @@ export const API_ENDPOINTS = {
     deleteMain: '/api/trackers?action=main_delete',
     processTracker: '/api/trackers?action=process_mutate',
     addTransaction: '/api/trackers?action=add_transaction',
+    sendPaidEmail: '/api/trackers?action=send_paid_email',
     exportSalesOrdersCsv: '/api/trackers?action=export_csv&tab=sales_orders',
   },
   aging: {

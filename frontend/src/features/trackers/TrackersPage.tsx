@@ -20,20 +20,25 @@ import {
   History,
   Mail,
   PackageCheck,
+  Paperclip,
   PenLine,
   Pencil,
   Plus,
   Receipt,
   Search,
+  Send,
   Shield,
   Trash2,
   Truck,
+  Upload,
   UserCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { erpService, trackerService } from '../../services';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { AppHeaderSlot } from '../../components';
 import { Pagination } from '../../components/Pagination';
@@ -218,6 +223,8 @@ function isPaidOrCollectedStatusValue(status?: string | null): boolean {
 
 export const TrackersPage: React.FC = () => {
   const { user } = useAuth();
+  const { settings: companySettings } = useCompanySettings();
+  const companyDisplay = (companySettings.company_name || 'Medical General Products, LLC').trim();
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -343,6 +350,18 @@ export const TrackersPage: React.FC = () => {
   const [trLast4, setTrLast4] = useState('');
   const [trSign, setTrSign] = useState(user?.full_name || '');
   const [trNotes, setTrNotes] = useState('');
+
+  // Paid Invoice Mailer Modal
+  const [mailModal, setMailModal] = useState<{ open: boolean; row: any | null }>({ open: false, row: null });
+  const [mailTo, setMailTo] = useState('');
+  const [mailCc, setMailCc] = useState('');
+  const [mailSubject, setMailSubject] = useState('');
+  const [mailMessage, setMailMessage] = useState('');
+  const [mailAttachInvoice, setMailAttachInvoice] = useState(false);
+  const [mailFiles, setMailFiles] = useState<File[]>([]);
+  const [mailDragActive, setMailDragActive] = useState(false);
+  const [mailBusy, setMailBusy] = useState(false);
+  const mailFileInputRef = useRef<HTMLInputElement>(null);
 
   const loadRows = useCallback(async () => {
     setLoading(true);
@@ -592,6 +611,162 @@ export const TrackersPage: React.FC = () => {
       notify(err?.message || 'Failed to save transaction.', 'error');
     } finally {
       setMtBusy(false);
+    }
+  };
+
+  const formatAttachmentSize = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const resolveCustomerEmailForRow = useCallback(
+    (r: any, customerList: CustomerRow[]): string => {
+      const direct = String(r?.customer_email || '').trim();
+      if (direct) return direct;
+      const cid = Number(r?.customerID || 0);
+      if (cid > 0) {
+        const byId = customerList.find((c) => Number(c.customer_id) === cid && String(c.customer_email || '').trim());
+        if (byId?.customer_email) return String(byId.customer_email).trim();
+      }
+      const acctNorm = String(r?.account_name || '').trim().toUpperCase();
+      if (acctNorm) {
+        const byName = customerList.find(
+          (c) => String(c.customer_name || '').trim().toUpperCase() === acctNorm && String(c.customer_email || '').trim(),
+        );
+        if (byName?.customer_email) return String(byName.customer_email).trim();
+      }
+      return '';
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!mailModal.open || !mailModal.row || mailTo.trim() !== '' || !customers.length) return;
+    const resolved = resolveCustomerEmailForRow(mailModal.row, customers);
+    if (resolved) {
+      setMailTo(resolved);
+    }
+  }, [mailModal, mailTo, customers, resolveCustomerEmailForRow]);
+
+  const openPaidMailer = (r: any) => {
+    ensureCustomers();
+    const invNo = String(r?.inv_no || '').trim();
+    const accountName = String(r?.account_name || '').trim() || 'Customer';
+    const amtFmt = fmtMoney(String(r?.total_amount || '0').replace(/,/g, ''));
+    const payStatus = String(r?.payment_status || 'PAID').trim();
+    const dateFmt = fmtDate(r?.date) || todayYmd();
+    const initialEmail = resolveCustomerEmailForRow(r, customers);
+
+    setMailModal({ open: true, row: r });
+    setMailTo(initialEmail);
+    setMailCc('');
+    setMailSubject(
+      `Payment Confirmation: ${invNo ? `Invoice #${invNo} Paid` : 'Invoice Paid'} — ${companyDisplay}`,
+    );
+    setMailMessage(
+      `Hello ${accountName},\n\n` +
+        `This is to notify you that ${invNo ? `your Invoice #${invNo}` : 'your invoice'} ` +
+        `in the amount of ${amtFmt}${payStatus ? ` (${payStatus})` : ''} dated ${dateFmt} has been marked as paid.\n\n` +
+        `Thank you for your business!\n\n` +
+        `Best regards,\n${companyDisplay}`,
+    );
+    setMailAttachInvoice(false);
+    setMailFiles([]);
+    setMailDragActive(false);
+  };
+
+  const closePaidMailer = () => {
+    if (mailBusy) return;
+    setMailModal({ open: false, row: null });
+    setMailFiles([]);
+    setMailDragActive(false);
+  };
+
+  const addMailerFiles = (incoming: FileList | File[]) => {
+    const picked = Array.from(incoming || []);
+    if (!picked.length) return;
+    const maxPerFile = 10 * 1024 * 1024;
+    const maxTotal = 20 * 1024 * 1024;
+    const allowedExt = new Set(['pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'csv', 'txt', 'doc', 'docx', 'xls', 'xlsx']);
+
+    setMailFiles((prev) => {
+      const next = [...prev];
+      let totalSize = next.reduce((acc, f) => acc + f.size, 0);
+      for (const file of picked) {
+        if (next.length >= 10) {
+          notify('You can attach at most 10 files per email.', 'warning');
+          break;
+        }
+        const ext = file.name.split('.').pop()?.toLowerCase() || '';
+        if (!allowedExt.has(ext)) {
+          notify(
+            `Unsupported file "${file.name}". Allowed: PDF, JPG, PNG, GIF, WEBP, CSV, TXT, DOC, DOCX, XLS, XLSX.`,
+            'warning',
+          );
+          continue;
+        }
+        if (file.size <= 0 || file.size > maxPerFile) {
+          notify(`"${file.name}" must be between 1 byte and 10 MB.`, 'warning');
+          continue;
+        }
+        if (totalSize + file.size > maxTotal) {
+          notify('Total attachment size cannot exceed 20 MB.', 'warning');
+          break;
+        }
+        const dup = next.some(
+          (f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified,
+        );
+        if (!dup) {
+          next.push(file);
+          totalSize += file.size;
+        }
+      }
+      return next;
+    });
+  };
+
+  const removeMailerFile = (idx: number) => {
+    setMailFiles((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const sendPaidInvoiceEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mailModal.row) return;
+    if (!mailTo.trim()) {
+      notify('Please enter at least one recipient email address.', 'warning');
+      return;
+    }
+    setMailBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('tracker_id', String(mailModal.row.mgptracker_id));
+      fd.append('to_email', mailTo.trim());
+      fd.append('cc_emails', mailCc.trim());
+      fd.append('subject', mailSubject.trim());
+      fd.append('message', mailMessage);
+      fd.append('attach_invoice_pdf', mailAttachInvoice ? '1' : '0');
+      mailFiles.forEach((file) => {
+        fd.append('attachments[]', file, file.name);
+      });
+
+      const res = await trackerService.sendPaidEmail(fd);
+      if (res?.success) {
+        const attCount = res.data?.attachments?.length || 0;
+        notify(
+          res.message ||
+            `Paid invoice notification sent to ${mailTo.trim()}${attCount ? ` (${attCount} attachment${attCount === 1 ? '' : 's'})` : ''}.`,
+          'success',
+        );
+        setMailModal({ open: false, row: null });
+        setMailFiles([]);
+      } else {
+        notify(res?.message || 'Unable to send paid invoice email.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Failed to send paid invoice email.', 'error');
+    } finally {
+      setMailBusy(false);
     }
   };
 
@@ -1029,6 +1204,17 @@ export const TrackersPage: React.FC = () => {
                                     <FileDown />
                                   </a>
                                 </>
+                              )}
+                                {(orderMode === 'processed' || isPaidOrCollectedStatusValue(r.payment_status)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openPaidMailer(r)}
+                                  className="cust-icon-btn cust-icon-btn--primary"
+                                  title="Send paid invoice email to customer"
+                                  aria-label={`Send paid invoice email for ${r.inv_no || r.account_name || ''}`}
+                                >
+                                  <Mail />
+                                </button>
                               )}
                               {(canVerifyPaid || (!isPaidOrCollectedStatusValue(r.payment_status) && String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID')) && (
                                 <button
@@ -2063,6 +2249,228 @@ export const TrackersPage: React.FC = () => {
                   />
                 </div>
               </div>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Paid Invoice Mailer Modal */}
+        <Modal
+          open={mailModal.open}
+          onClose={closePaidMailer}
+          title={`Paid Invoice Mailer — ${mailModal.row?.inv_no || mailModal.row?.account_name || ''}`}
+          subtitle={`Notify ${mailModal.row?.account_name || 'customer'} that their invoice has been paid`}
+          icon={<Mail />}
+          tone="indigo"
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={mailBusy}
+                onClick={closePaidMailer}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="trk-paid-mailer-form"
+                disabled={mailBusy}
+                className="cust-btn cust-btn--primary"
+              >
+                <Send />
+                <span>{mailBusy ? 'Sending...' : 'Send Email'}</span>
+              </button>
+            </>
+          }
+        >
+          <form id="trk-paid-mailer-form" onSubmit={sendPaidInvoiceEmail} className="space-y-3.5">
+            {mailModal.row && (
+              <div className="cust-info-banner">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
+                  <span>
+                    Account: <strong>{mailModal.row.account_name || '—'}</strong>
+                  </span>
+                  {mailModal.row.inv_no && (
+                    <span>
+                      Invoice: <strong className="cust-mono">{mailModal.row.inv_no}</strong>
+                    </span>
+                  )}
+                  <span>
+                    Amount:{' '}
+                    <strong>{fmtMoney(String(mailModal.row.total_amount || '0').replace(/,/g, ''))}</strong>
+                  </span>
+                  <span>
+                    Status: <strong>{mailModal.row.payment_status || 'PAID'}</strong>
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="cust-label" htmlFor="trk-mail-to">
+                <Mail className="trk-label-icon" />
+                <span>
+                  Customer / Account Email <span className="cust-req">*</span>
+                </span>
+              </label>
+              <input
+                id="trk-mail-to"
+                type="email"
+                multiple
+                required
+                disabled={mailBusy}
+                value={mailTo}
+                onChange={(e) => setMailTo(e.target.value)}
+                placeholder="billing@pharmacy.com (comma-separated for multiple)"
+                className="cust-input"
+                autoFocus
+              />
+              {!mailTo.trim() && (
+                <span className="trk-field-hint">
+                  No registered email found on this account — enter the recipient email address above.
+                </span>
+              )}
+            </div>
+
+            <div>
+              <label className="cust-label" htmlFor="trk-mail-cc">
+                <Mail className="trk-label-icon" />
+                <span>CC Emails (optional, comma-separated)</span>
+              </label>
+              <input
+                id="trk-mail-cc"
+                type="text"
+                disabled={mailBusy}
+                value={mailCc}
+                onChange={(e) => setMailCc(e.target.value)}
+                placeholder="accounting@mgpwholesale.com, manager@pharmacy.com"
+                className="cust-input"
+              />
+            </div>
+
+            <div>
+              <label className="cust-label" htmlFor="trk-mail-subject">
+                <FileText className="trk-label-icon" />
+                <span>
+                  Subject <span className="cust-req">*</span>
+                </span>
+              </label>
+              <input
+                id="trk-mail-subject"
+                type="text"
+                required
+                disabled={mailBusy}
+                value={mailSubject}
+                onChange={(e) => setMailSubject(e.target.value)}
+                className="cust-input"
+              />
+            </div>
+
+            <div>
+              <label className="cust-label" htmlFor="trk-mail-message">
+                <PenLine className="trk-label-icon" />
+                <span>
+                  Message <span className="cust-req">*</span>
+                </span>
+              </label>
+              <textarea
+                id="trk-mail-message"
+                rows={5}
+                required
+                disabled={mailBusy}
+                value={mailMessage}
+                onChange={(e) => setMailMessage(e.target.value)}
+                className="cust-input"
+              />
+            </div>
+
+            <div className="cust-modal-panel">
+              <p className="cust-modal-section-label">Attachments (optional)</p>
+
+              {mailModal.row && (
+                <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-200 mb-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={mailAttachInvoice}
+                    disabled={mailBusy}
+                    onChange={(e) => setMailAttachInvoice(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    {mailModal.row.invoice_view_url || mailModal.row.invoice_download_url
+                      ? `Attach linked Invoice PDF (${mailModal.row.inv_no || 'Document'})`
+                      : `Attach Paid Invoice Confirmation PDF (${mailModal.row.inv_no || 'Summary'})`}
+                  </span>
+                </label>
+              )}
+
+              <input
+                ref={mailFileInputRef}
+                type="file"
+                multiple
+                disabled={mailBusy}
+                accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.csv,.txt,.doc,.docx,.xls,.xlsx"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    addMailerFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+
+              <button
+                type="button"
+                disabled={mailBusy}
+                onClick={() => mailFileInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!mailBusy) setMailDragActive(true);
+                }}
+                onDragLeave={() => setMailDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setMailDragActive(false);
+                  if (!mailBusy && e.dataTransfer.files?.length) {
+                    addMailerFiles(e.dataTransfer.files);
+                  }
+                }}
+                className={`trk-mail-dropzone ${mailDragActive ? 'trk-mail-dropzone--active' : ''}`}
+              >
+                <Upload className="w-5 h-5" />
+                <span className="text-sm font-semibold">Click to attach files or drag &amp; drop here</span>
+                <span className="text-xs opacity-80">
+                  PDF, Images, CSV, TXT, Word, Excel — up to 10 files (10 MB each, 20 MB total)
+                </span>
+              </button>
+
+              {mailFiles.length > 0 && (
+                <div className="trk-mail-file-list" aria-label="Attached files">
+                  {mailFiles.map((file, idx) => (
+                    <div key={`${file.name}-${file.size}-${file.lastModified}`} className="trk-mail-file-item">
+                      <div className="trk-mail-file-meta">
+                        <Paperclip className="w-4 h-4 shrink-0 text-indigo-500" />
+                        <span className="trk-mail-file-name" title={file.name}>
+                          {file.name}
+                        </span>
+                        <span className="trk-mail-file-size">{formatAttachmentSize(file.size)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={mailBusy}
+                        onClick={() => removeMailerFile(idx)}
+                        className="trk-mail-file-remove"
+                        title={`Remove ${file.name}`}
+                        aria-label={`Remove ${file.name}`}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </form>
         </Modal>
