@@ -43,6 +43,8 @@ class ErpInvoiceService
         $hasCancelCols = Connection::columnExists($conn, 'erp_invoices', 'cancellation_reason');
         $hasMainTrackerJoin = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
             && Connection::tableExists($conn, 'mgp_maintracker');
+        $hasMtTrackCol = $hasMainTrackerJoin
+            && Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
 
         $baseWhere = ['1=1'];
         if ($verifiedOnly) {
@@ -81,10 +83,14 @@ class ErpInvoiceService
         }
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
-            if ($hasMainTrackerJoin) {
-                $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR mt.account_name LIKE ? OR i.source_so_code LIKE ?)';
-                array_push($params, $like, $like, $like, $like);
-                $types .= 'ssss';
+            if ($hasMtTrackCol) {
+                $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR mt.account_name LIKE ? OR i.source_so_code LIKE ? OR mt.tracking_number LIKE ? OR mt.delivery_status LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like, $like);
+                $types .= 'ssssss';
+            } elseif ($hasMainTrackerJoin) {
+                $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR mt.account_name LIKE ? OR i.source_so_code LIKE ? OR mt.delivery_status LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like);
+                $types .= 'sssss';
             } else {
                 $where[] = '(i.invoice_no LIKE ? OR c.customer_name LIKE ? OR i.source_so_code LIKE ?)';
                 array_push($params, $like, $like, $like);
@@ -106,6 +112,8 @@ class ErpInvoiceService
             : "COALESCE(NULLIF(TRIM(c.customer_name), ''), 'Unknown')";
         $mtJoinSql = $hasMainTrackerJoin ? 'LEFT JOIN mgp_maintracker mt ON mt.mgptracker_id = i.main_tracker_id' : '';
         $mtPayStatExpr = $hasMainTrackerJoin ? "COALESCE(mt.payment_status, '') AS tracker_payment_status" : "'' AS tracker_payment_status";
+        $mtDelivExpr = $hasMainTrackerJoin ? "COALESCE(mt.delivery_status, '') AS delivery_status" : "'' AS delivery_status";
+        $mtTrackExpr = $hasMtTrackCol ? "COALESCE(mt.tracking_number, '') AS tracking_number" : "'' AS tracking_number";
 
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $rows = Connection::fetchAll(
@@ -114,7 +122,7 @@ class ErpInvoiceService
                     {$custNameExpr} AS customer_name,
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
-                    {$mtPayStatExpr},
+                    {$mtPayStatExpr}, {$mtDelivExpr}, {$mtTrackExpr},
                     so.verified_by_name, so.verified_at,
                     COALESCE(so.cancel_request_status, '') AS cancel_request_status
              FROM erp_invoices i
@@ -231,9 +239,10 @@ class ErpInvoiceService
         $hasCancelCols = Connection::columnExists($conn, 'erp_invoices', 'cancellation_reason');
         $hasCustBilling = Connection::columnExists($conn, 'customer', 'billing_address');
         $hasCustShipping = Connection::columnExists($conn, 'customer', 'shipping_address');
-        $hasCustAddr = Connection::columnExists($conn, 'customer', 'address');
         $hasMainTrackerJoin = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
             && Connection::tableExists($conn, 'mgp_maintracker');
+        $hasMtTrackCol = $hasMainTrackerJoin
+            && Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
 
         $custFallbackAddr = $hasCustAddr ? 'COALESCE(c.address, "")' : "''";
         $billingCol = $hasCustBilling ? 'c.billing_address' : "{$custFallbackAddr} AS billing_address";
@@ -243,6 +252,8 @@ class ErpInvoiceService
             : "COALESCE(NULLIF(TRIM(c.customer_name), ''), 'Unknown')";
         $mtJoinSql = $hasMainTrackerJoin ? 'LEFT JOIN mgp_maintracker mt ON mt.mgptracker_id = i.main_tracker_id' : '';
         $mtPayStatExpr = $hasMainTrackerJoin ? "COALESCE(mt.payment_status, '') AS tracker_payment_status" : "'' AS tracker_payment_status";
+        $mtDelivExpr = $hasMainTrackerJoin ? "COALESCE(mt.delivery_status, '') AS delivery_status" : "'' AS delivery_status";
+        $mtTrackExpr = $hasMtTrackCol ? "COALESCE(mt.tracking_number, '') AS tracking_number" : "'' AS tracking_number";
 
         $extraSelect = implode(', ', [
             $hasIsVerified ? 'i.is_verified' : '1 AS is_verified',
@@ -260,7 +271,7 @@ class ErpInvoiceService
                     {$custNameExpr} AS customer_name, {$billingCol}, {$shippingCol},
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
-                    {$mtPayStatExpr},
+                    {$mtPayStatExpr}, {$mtDelivExpr}, {$mtTrackExpr},
                     so.verified_by_name, so.verified_at,
                     COALESCE(so.cancel_request_status, '') AS cancel_request_status,
                     COALESCE(so.cancel_request_reason, '') AS cancel_request_reason
@@ -348,16 +359,25 @@ class ErpInvoiceService
         $inv['available_store_credits'] = CreditMemoService::listCustomerAvailableCredits($conn, (int)$inv['customer_id']);
         $trackerId = (int)($inv['main_tracker_id'] ?? 0);
         if ($trackerId <= 0 && Connection::tableExists($conn, 'mgp_maintracker') && Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id')) {
+            $mtCols = $hasMtTrackCol ? 'mgptracker_id, delivery_status, tracking_number' : 'mgptracker_id, delivery_status';
             $mtMatch = Connection::fetchOne(
                 $conn,
-                'SELECT mgptracker_id FROM mgp_maintracker WHERE (is_deleted = 0 OR is_deleted IS NULL) AND erp_invoice_id = ? ORDER BY mgptracker_id DESC LIMIT 1',
+                "SELECT {$mtCols} FROM mgp_maintracker WHERE (is_deleted = 0 OR is_deleted IS NULL) AND erp_invoice_id = ? ORDER BY mgptracker_id DESC LIMIT 1",
                 'i',
                 [$id]
             );
             if ($mtMatch) {
                 $trackerId = (int)$mtMatch['mgptracker_id'];
+                if (trim((string)($inv['delivery_status'] ?? '')) === '') {
+                    $inv['delivery_status'] = (string)($mtMatch['delivery_status'] ?? '');
+                }
+                if ($hasMtTrackCol && trim((string)($inv['tracking_number'] ?? '')) === '') {
+                    $inv['tracking_number'] = (string)($mtMatch['tracking_number'] ?? '');
+                }
             }
         }
+        $inv['delivery_status'] = (string)($inv['delivery_status'] ?? '');
+        $inv['tracking_number'] = (string)($inv['tracking_number'] ?? '');
         $inv['tracker_id'] = $trackerId;
         $inv['tracker_url'] = $trackerId > 0
             ? ('/trackers?tab=all&q=' . urlencode((string)$inv['invoice_no']))
@@ -679,6 +699,15 @@ class ErpInvoiceService
         }
 
         InvoiceSyncService::syncErpInvoiceToTrackers($conn, $id);
+        if (strcasecmp($status, 'Draft') !== 0
+            && (array_key_exists('delivery_status', $input) || array_key_exists('tracking_number', $input))) {
+            self::updateInvoiceTracking(
+                $conn,
+                $id,
+                array_key_exists('delivery_status', $input) ? (string)$input['delivery_status'] : null,
+                array_key_exists('tracking_number', $input) ? (string)$input['tracking_number'] : null
+            );
+        }
         AuditLogService::writeActivity($conn, "{$actorName} saved Invoice {$invNo} ({$status}, Total: $" . number_format($calc['total'], 2) . ').', 'Invoice');
         return self::getInvoiceDetail($conn, $id, false) ?: [];
     }
@@ -918,6 +947,125 @@ class ErpInvoiceService
             'id'   => (int)($_SESSION['user_id'] ?? 0),
             'name' => (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'),
         ]);
+    }
+
+    /**
+     * Update delivery_status and tracking_number on the Main Tracker row linked to an ERP Invoice.
+     * Accessible inline inside Invoice Detail without unlocking payment/line-item billing fields.
+     */
+    public static function updateInvoiceTracking(
+        mysqli $conn,
+        int $invoiceId,
+        ?string $deliveryStatus = null,
+        ?string $trackingNumber = null
+    ): array {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if ($invoiceId <= 0 || !Connection::tableExists($conn, 'erp_invoices')) {
+            throw new \InvalidArgumentException('Invalid invoice ID.');
+        }
+
+        $inv = Connection::fetchOne(
+            $conn,
+            'SELECT erp_invoice_id, invoice_no, status, is_verified, main_tracker_id FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
+            'i',
+            [$invoiceId]
+        );
+        if (!$inv) {
+            throw new \RuntimeException('Invoice not found.', 404);
+        }
+
+        $role = RoleGuard::currentRole();
+        $isDraft = strcasecmp((string)($inv['status'] ?? ''), 'Draft') === 0;
+        if ($role === 'EMPLOYEE' && ((int)($inv['is_verified'] ?? 1) !== 1 || $isDraft)) {
+            throw new \RuntimeException('You do not have permission to update this invoice.', 403);
+        }
+        if ($isDraft) {
+            throw new \RuntimeException('Draft invoices do not have a delivery tracker record yet. Confirm the invoice first.', 409);
+        }
+        if (!Connection::tableExists($conn, 'mgp_maintracker')) {
+            throw new \RuntimeException('Main Tracker table is unavailable.', 500);
+        }
+
+        $trackerId = (int)($inv['main_tracker_id'] ?? 0);
+        if ($trackerId <= 0 && Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id')) {
+            $mtMatch = Connection::fetchOne(
+                $conn,
+                'SELECT mgptracker_id FROM mgp_maintracker WHERE (is_deleted = 0 OR is_deleted IS NULL) AND erp_invoice_id = ? ORDER BY mgptracker_id DESC LIMIT 1',
+                'i',
+                [$invoiceId]
+            );
+            if ($mtMatch) {
+                $trackerId = (int)$mtMatch['mgptracker_id'];
+            }
+        }
+        if ($trackerId <= 0) {
+            $syncRes = InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invoiceId);
+            $trackerId = (int)($syncRes['main_tracker_id'] ?? 0);
+        }
+        if ($trackerId <= 0) {
+            throw new \RuntimeException('Unable to resolve Main Tracker record for this invoice.', 500);
+        }
+
+        $hasTrackCol = Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
+
+        $oldCols = $hasTrackCol
+            ? 'account_name, inv_no, delivery_status, tracking_number'
+            : 'account_name, inv_no, delivery_status';
+        $old = Connection::fetchOne($conn, "SELECT {$oldCols} FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1", 'i', [$trackerId]);
+        if (!$old) {
+            throw new \RuntimeException('Linked Main Tracker record not found.', 404);
+        }
+
+        $oldDel = trim((string)($old['delivery_status'] ?? ''));
+        $oldTrk = $hasTrackCol ? trim((string)($old['tracking_number'] ?? '')) : '';
+        $cleanDelivery = $deliveryStatus !== null ? mb_substr(trim($deliveryStatus), 0, 100) : $oldDel;
+        $cleanTracking = $trackingNumber !== null ? mb_substr(trim($trackingNumber), 0, 255) : $oldTrk;
+
+        $diffs = [];
+        if ($oldDel !== $cleanDelivery) {
+            $diffs[] = 'Delivery Status from ' . ($oldDel === '' ? 'N/A' : $oldDel) . ' to ' . ($cleanDelivery === '' ? 'N/A' : $cleanDelivery);
+        }
+        if ($hasTrackCol) {
+            if ($oldTrk !== $cleanTracking) {
+                $diffs[] = 'Tracking Number from ' . ($oldTrk === '' ? 'N/A' : $oldTrk) . ' to ' . ($cleanTracking === '' ? 'N/A' : $cleanTracking);
+            }
+            Connection::execute(
+                $conn,
+                'UPDATE mgp_maintracker SET delivery_status = ?, tracking_number = ? WHERE mgptracker_id = ?',
+                'ssi',
+                [$cleanDelivery, $cleanTracking, $trackerId]
+            );
+        } else {
+            Connection::execute(
+                $conn,
+                'UPDATE mgp_maintracker SET delivery_status = ? WHERE mgptracker_id = ?',
+                'si',
+                [$cleanDelivery, $trackerId]
+            );
+        }
+
+        if (!empty($diffs)) {
+            $actorUpper = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'));
+            $actorUser = (string)($_SESSION['username'] ?? '');
+            $acctUpper = strtoupper((string)($old['account_name'] ?? ''));
+            $invNoUpper = strtoupper((string)($inv['invoice_no'] ?? $old['inv_no'] ?? ''));
+            $logDesc = "{$actorUpper} UPDATED {$acctUpper} (INV# {$invNoUpper}): " . implode(', ', $diffs);
+
+            if (Connection::tableExists($conn, 'mgptracker_logs')) {
+                Connection::execute($conn, 'INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)', 'is', [$trackerId, $logDesc]);
+            }
+            if (Connection::tableExists($conn, 'log_entries')) {
+                Connection::execute($conn, "INSERT INTO log_entries (date, description, log_type, username) VALUES (NOW(), ?, 'Main_tracker', ?)", 'ss', [$logDesc, $actorUser]);
+            }
+            AuditLogService::writeActivity($conn, $logDesc, 'Invoice');
+        }
+
+        return [
+            'erp_invoice_id'  => $invoiceId,
+            'tracker_id'      => $trackerId,
+            'delivery_status' => $cleanDelivery,
+            'tracking_number' => $hasTrackCol ? $cleanTracking : '',
+        ];
     }
 
     /**

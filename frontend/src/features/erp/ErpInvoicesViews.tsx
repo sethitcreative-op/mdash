@@ -7,6 +7,7 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
+  PackageCheck,
   Pencil,
   PieChart,
   RefreshCw,
@@ -156,7 +157,7 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
             <Search />
             <input
               type="text"
-              placeholder="Search Invoices, Customer, SO#..."
+              placeholder="Search Invoices, Customer, SO#, Tracking #..."
               value={invQ}
               onChange={(e) => {
                 onInvQChange(e.target.value);
@@ -266,6 +267,15 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
                             {r.cancellation_reason}
                           </div>
                         )}
+                        {(r.delivery_status || r.tracking_number) && (
+                          <div
+                            className="cust-sub text-slate-600 dark:text-slate-300 truncate max-w-[180px]"
+                            title={`${r.delivery_status || ''}${r.tracking_number ? ` · Tracking: ${r.tracking_number}` : ''}`}
+                          >
+                            {r.delivery_status || 'Shipping'}
+                            {r.tracking_number ? ` · ${r.tracking_number}` : ''}
+                          </div>
+                        )}
                       </td>
                       <td>
                         {rowVerified ? (
@@ -369,6 +379,9 @@ interface ErpInvoiceEditorViewProps {
   invIsVerified: boolean;
   invDiscRate: number;
   invDocNote: string;
+  invDeliveryStatus: string;
+  invTrackingNumber: string;
+  invTrackingBusy?: boolean;
   invItems: ErpLineItem[];
   invVerifiedByName: string;
   invVerifiedAt: string;
@@ -388,6 +401,9 @@ interface ErpInvoiceEditorViewProps {
   onIsVerifiedChange: (val: boolean) => void;
   onDiscRateChange: (val: number) => void;
   onDocNoteChange: (val: string) => void;
+  onDeliveryStatusChange: (val: string) => void;
+  onTrackingNumberChange: (val: string) => void;
+  onSaveTracking: () => void;
   onItemsChange: (items: ErpLineItem[]) => void;
   onViewPdf: (docId: number) => void;
   onBackToList: () => void;
@@ -416,6 +432,9 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
   invIsVerified,
   invDiscRate,
   invDocNote,
+  invDeliveryStatus,
+  invTrackingNumber,
+  invTrackingBusy = false,
   invItems,
   invVerifiedByName,
   invVerifiedAt,
@@ -435,6 +454,9 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
   onIsVerifiedChange,
   onDiscRateChange,
   onDocNoteChange,
+  onDeliveryStatusChange,
+  onTrackingNumberChange,
+  onSaveTracking,
   onItemsChange,
   onViewPdf,
   onBackToList,
@@ -787,6 +809,77 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
                 className="cust-input erp-textarea"
               />
             </div>
+
+            {invId > 0 && invStatus !== 'Draft' && invOriginalStatus !== 'Draft' ? (
+              <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="cust-info-card__label !mb-0 flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>Delivery &amp; Fulfillment Tracking</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={invTrackingBusy}
+                    onClick={onSaveTracking}
+                    className="cust-btn cust-btn--secondary cust-btn--sm"
+                  >
+                    <PackageCheck />
+                    <span>{invTrackingBusy ? 'Saving Tracking...' : 'Save Delivery & Tracking'}</span>
+                  </button>
+                </div>
+                <div className="erp-field-row2">
+                  <div>
+                    <label className="cust-label" htmlFor="erpInvDeliveryStatus">
+                      Delivery Status
+                    </label>
+                    <input
+                      id="erpInvDeliveryStatus"
+                      type="text"
+                      list="erpInvDelStatList"
+                      placeholder="e.g. OUT FOR DELIVERY, RECEIVED ORDER"
+                      value={invDeliveryStatus}
+                      onChange={(e) => onDeliveryStatusChange(e.target.value)}
+                      className="cust-input"
+                    />
+                    <datalist id="erpInvDelStatList">
+                      <option value="TO SHIP" />
+                      <option value="ON THE WAY" />
+                      <option value="OUT FOR DELIVERY" />
+                      <option value="RECEIVED ORDER" />
+                      <option value="DELAYED ORDER" />
+                      <option value="CANCELLED ORDER" />
+                      <option value="WITH ISSUE" />
+                      <option value="MISSING ITEM" />
+                      <option value="REACH THE PHARMACY TO CONFIRM" />
+                      <option value="NO RESPONSE YET" />
+                      <option value="EMAILED WAITING FOR THE REPLY" />
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="cust-label" htmlFor="erpInvTrackingNo">
+                      Tracking #
+                    </label>
+                    <input
+                      id="erpInvTrackingNo"
+                      type="text"
+                      placeholder="Carrier / FedEx / UPS tracking #"
+                      value={invTrackingNumber}
+                      onChange={(e) => onTrackingNumberChange(e.target.value)}
+                      className="cust-input cust-mono"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Syncs directly with Main Tracker so delivery and tracking updates stay in one place without leaving OneUp ERP.
+                </p>
+              </div>
+            ) : (
+              invId > 0 && (
+                <div className="text-xs text-slate-500 dark:text-slate-400 pt-1">
+                  Delivery tracking activates automatically once this invoice is moved out of Draft status.
+                </div>
+              )
+            )}
           </div>
 
           <div className="erp-totals-card">

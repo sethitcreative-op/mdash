@@ -196,6 +196,15 @@ class ErpService
         return ErpInvoiceService::cancelInvoice($conn, $invoiceId, $reason);
     }
 
+    public static function updateInvoiceTracking(
+        mysqli $conn,
+        int $invoiceId,
+        string $deliveryStatus,
+        string $trackingNumber = ''
+    ): array {
+        return ErpInvoiceService::updateInvoiceTracking($conn, $invoiceId, $deliveryStatus, $trackingNumber);
+    }
+
     public static function normalizeInvoiceNoKey(string $invNo): string
     {
         return ErpInvoiceService::normalizeInvoiceNoKey($invNo);

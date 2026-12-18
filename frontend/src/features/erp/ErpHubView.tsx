@@ -2,7 +2,6 @@ import React from 'react';
 import {
   BookOpen,
   CreditCard,
-  DollarSign,
   FileSpreadsheet,
   FileText,
   LayoutGrid,
@@ -197,7 +196,9 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
                 <span>Convert SO</span>
               </button>
             )}
-            <span className="cust-count-pill cust-count-pill--teal">{canPurchasing ? '9 Modules' : '5 Modules'}</span>
+            <span className="cust-count-pill cust-count-pill--teal">
+              {canPurchasing ? (canAccounting ? '8 Modules' : '7 Modules') : '5 Modules'}
+            </span>
           </div>
         </div>
 
@@ -295,20 +296,22 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
 
             {canPurchasing && (
               <div className="erp-app-tile erp-app-tile--amber">
-                <button type="button" onClick={() => onSetView('receiving_notes')} className="erp-app-tile__main">
+                <button type="button" onClick={() => onSetView('payable_report')} className="erp-app-tile__main">
                   <div className="erp-app-tile__top">
                     <span className="erp-app-tile__icon">
                       <Package />
                     </span>
-                    <span className="erp-app-tile__badge">{summary?.pending_rn_count ?? 0}</span>
+                    <span className="erp-app-tile__badge">
+                      {summary?.unpaid_payables_count ?? summary?.pending_rn_count ?? 0}
+                    </span>
                   </div>
                   <div className="erp-app-tile__body">
-                    <h3 className="erp-app-tile__title">Inventory</h3>
-                    <p className="erp-app-tile__desc">Receiving notes &amp; supplier billing</p>
+                    <h3 className="erp-app-tile__title">Receiving Notes &amp; Payables</h3>
+                    <p className="erp-app-tile__desc">Confirm supplier deliveries, AP aging &amp; vendor payments</p>
                   </div>
                 </button>
                 <div className="erp-app-tile__footer">
-                  <span className="erp-app-tile__open">Open receiving →</span>
+                  <span className="erp-app-tile__open">Open payables →</span>
                   <button type="button" onClick={() => onSetView('vendors')} className="erp-app-tile__quick">
                     Vendors
                   </button>
@@ -373,26 +376,6 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
                 </button>
                 <div className="erp-app-tile__footer">
                   <span className="erp-app-tile__open">Open financial reports →</span>
-                </div>
-              </div>
-            )}
-
-            {canPurchasing && (
-              <div className="erp-app-tile erp-app-tile--violet">
-                <button type="button" onClick={() => onSetView('payable_report')} className="erp-app-tile__main">
-                  <div className="erp-app-tile__top">
-                    <span className="erp-app-tile__icon">
-                      <DollarSign />
-                    </span>
-                    <span className="erp-app-tile__badge">{summary?.unpaid_payables_count ?? 0}</span>
-                  </div>
-                  <div className="erp-app-tile__body">
-                    <h3 className="erp-app-tile__title">Purchasing — Payable Report</h3>
-                    <p className="erp-app-tile__desc">Vendor bills, due dates, AP aging &amp; paid status</p>
-                  </div>
-                </button>
-                <div className="erp-app-tile__footer">
-                  <span className="erp-app-tile__open">Open payable report →</span>
                 </div>
               </div>
             )}

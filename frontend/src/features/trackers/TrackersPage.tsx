@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Archive,
   Building2,
   Calendar,
   Check,
@@ -13,12 +14,12 @@ import {
   ExternalLink,
   Eye,
   FileDown,
-  FileSpreadsheet,
   FileText,
   Flag,
   Hash,
   History,
   Mail,
+  PackageCheck,
   PenLine,
   Pencil,
   Plus,
@@ -42,11 +43,16 @@ import { canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
 
-type TabKey = 'all' | 'open' | 'processed' | 'process' | 'sales_orders' | 'transactions';
+type TopTabKey = 'orders' | 'process' | 'transactions';
+type OrderFilterMode = 'all' | 'open' | 'processed' | 'sales_orders';
 
-interface TabMeta {
-  key: TabKey;
+interface TopTabMeta {
+  key: TopTabKey;
   label: string;
+  icon: React.ReactNode;
+}
+
+interface ViewMeta {
   cardTitle: string;
   cardSub: string;
   icon: React.ReactNode;
@@ -58,51 +64,70 @@ interface TabMeta {
   emptyDesc: string;
 }
 
-const TAB_META: Record<TabKey, TabMeta> = {
+const TOP_TABS: TopTabMeta[] = [
+  { key: 'orders', label: 'Orders & Delivery', icon: <Truck /> },
+  { key: 'process', label: 'Payment Queue', icon: <CreditCard /> },
+  { key: 'transactions', label: 'Transaction History', icon: <Receipt /> },
+];
+
+const ORDER_MODE_FILTERS: { key: OrderFilterMode; label: string; icon: React.ReactNode }[] = [
+  { key: 'all', label: 'All Orders', icon: <Truck /> },
+  { key: 'open', label: 'Open Invoices', icon: <Clock /> },
+  { key: 'processed', label: 'Processed', icon: <CheckCircle2 /> },
+  { key: 'sales_orders', label: 'Legacy SO Archive', icon: <Archive /> },
+];
+
+const ORDER_VIEW_META: Record<OrderFilterMode, ViewMeta> = {
   all: {
-    key: 'all',
-    label: 'Main Tracker',
-    cardTitle: 'Main tracker entries',
-    cardSub: 'Track customer invoices, payment statuses, delivery updates, and modification logs',
+    cardTitle: 'Orders & delivery tracker',
+    cardSub: 'Track customer invoices, payment statuses, delivery updates, tracking numbers, and modification logs',
     icon: <Truck />,
     cardIconMod: '',
     countPillMod: '',
     emptyIconMod: '',
-    searchPlaceholder: 'Search account, invoice #, status, notes...',
+    searchPlaceholder: 'Search account, invoice #, tracking #, status, notes...',
     emptyTitle: 'No tracker entries found',
     emptyDesc: 'Customer invoices, payment statuses, and delivery updates will appear here.',
   },
   open: {
-    key: 'open',
-    label: 'Open Invoices',
     cardTitle: 'Open invoices',
     cardSub: 'Pending and unsettled tracker invoices awaiting payment or delivery follow-up',
     icon: <Clock />,
     cardIconMod: 'cust-card-icon--amber',
     countPillMod: 'cust-count-pill--amber',
     emptyIconMod: 'trk-empty-icon--amber',
-    searchPlaceholder: 'Search open accounts, invoice #, delivery status...',
+    searchPlaceholder: 'Search open accounts, invoice #, tracking #, delivery status...',
     emptyTitle: 'No open invoices found',
     emptyDesc: 'Unsettled or pending tracker entries matching your filters will appear here.',
   },
   processed: {
-    key: 'processed',
-    label: 'Processed Invoices',
     cardTitle: 'Processed invoices',
     cardSub: 'Settled, paid, and reconciled main tracker invoice records',
     icon: <CheckCircle2 />,
     cardIconMod: 'cust-card-icon--teal',
     countPillMod: 'cust-count-pill--teal',
     emptyIconMod: 'trk-empty-icon--teal',
-    searchPlaceholder: 'Search processed accounts, invoice #, notes...',
+    searchPlaceholder: 'Search processed accounts, invoice #, tracking #, notes...',
     emptyTitle: 'No processed invoices found',
     emptyDesc: 'Paid and completed tracker records will appear here.',
   },
+  sales_orders: {
+    cardTitle: 'Legacy sales orders (Archive)',
+    cardSub: 'Historical sales order records, status snapshots, and downloadable PDFs',
+    icon: <Archive />,
+    cardIconMod: 'cust-card-icon--sky',
+    countPillMod: '',
+    emptyIconMod: 'trk-empty-icon--sky',
+    searchPlaceholder: 'Search order #, account, payment or delivery status...',
+    emptyTitle: 'No legacy sales orders found',
+    emptyDesc: 'Historical sales order archives matching your criteria will appear here.',
+  },
+};
+
+const EXTRA_VIEW_META: Record<'process' | 'transactions', ViewMeta> = {
   process: {
-    key: 'process',
-    label: 'Process Tracker',
-    cardTitle: 'Process tracker',
-    cardSub: 'Monitor payment authorizations, processed amounts, and invoice transactions',
+    cardTitle: 'Payment queue (Process Tracker)',
+    cardSub: 'Monitor payment authorizations, processed amounts, and invoice settlement status',
     icon: <CreditCard />,
     cardIconMod: 'cust-card-icon--pink',
     countPillMod: '',
@@ -111,23 +136,8 @@ const TAB_META: Record<TabKey, TabMeta> = {
     emptyTitle: 'No process tracker records found',
     emptyDesc: 'Payment authorizations and card processing records will appear here.',
   },
-  sales_orders: {
-    key: 'sales_orders',
-    label: 'Legacy Sales Orders',
-    cardTitle: 'Legacy sales orders',
-    cardSub: 'Historical sales order records, status snapshots, and downloadable PDFs',
-    icon: <FileSpreadsheet />,
-    cardIconMod: 'cust-card-icon--sky',
-    countPillMod: '',
-    emptyIconMod: 'trk-empty-icon--sky',
-    searchPlaceholder: 'Search order #, account, payment or delivery status...',
-    emptyTitle: 'No legacy sales orders found',
-    emptyDesc: 'Historical sales order archives matching your criteria will appear here.',
-  },
   transactions: {
-    key: 'transactions',
-    label: 'Transactions',
-    cardTitle: 'Transaction records',
+    cardTitle: 'Transaction history',
     cardSub: 'Card and ACH payment logs, authorization numbers, and settlement statuses',
     icon: <Receipt />,
     cardIconMod: 'cust-card-icon--teal',
@@ -139,7 +149,20 @@ const TAB_META: Record<TabKey, TabMeta> = {
   },
 };
 
-const TABS_ORDER: TabKey[] = ['all', 'open', 'processed', 'process', 'sales_orders', 'transactions'];
+function parseTrackerUrl(params: URLSearchParams): { topTab: TopTabKey; orderMode: OrderFilterMode } {
+  const rawTab = String(params.get('tab') || '').toLowerCase();
+  const rawMode = String(params.get('mode') || '').toLowerCase();
+
+  if (rawTab === 'process') return { topTab: 'process', orderMode: 'all' };
+  if (rawTab === 'transactions') return { topTab: 'transactions', orderMode: 'all' };
+  if (rawTab === 'open' || rawTab === 'processed' || rawTab === 'sales_orders') {
+    return { topTab: 'orders', orderMode: rawTab };
+  }
+  if (rawTab === 'orders' && (rawMode === 'open' || rawMode === 'processed' || rawMode === 'sales_orders')) {
+    return { topTab: 'orders', orderMode: rawMode };
+  }
+  return { topTab: 'orders', orderMode: 'all' };
+}
 
 const SKEL_WIDTHS = [
   ['72%', '84%', '66%', '62%', '70%', '78%', '74%', '64%', '56%', '60%'],
@@ -198,12 +221,31 @@ export const TrackersPage: React.FC = () => {
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTabState] = useState<TabKey>((searchParams.get('tab') as TabKey) || 'all');
+  const initialRoute = parseTrackerUrl(searchParams);
+  const [tab, setTabState] = useState<TopTabKey>(initialRoute.topTab);
+  const [orderMode, setOrderModeState] = useState<OrderFilterMode>(initialRoute.orderMode);
 
-  const setTab = (t: TabKey) => {
+  const syncTrackerUrl = (nextTab: TopTabKey, nextMode: OrderFilterMode) => {
+    const next = new URLSearchParams();
+    next.set('tab', nextTab);
+    if (nextTab === 'orders' && nextMode !== 'all') {
+      next.set('mode', nextMode);
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const setTab = (t: TopTabKey) => {
     setPage(1);
     setTabState(t);
-    setSearchParams({ tab: t }, { replace: true });
+    const nextMode = t === 'orders' ? orderMode : 'all';
+    syncTrackerUrl(t, nextMode);
+  };
+
+  const setOrderMode = (m: OrderFilterMode) => {
+    setPage(1);
+    setTabState('orders');
+    setOrderModeState(m);
+    syncTrackerUrl('orders', m);
   };
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
@@ -211,20 +253,26 @@ export const TrackersPage: React.FC = () => {
   const [endDate, setEndDate] = useState(() => searchParams.get('end_date') || '');
 
   useEffect(() => {
-    const qp = searchParams.get('q') || '';
-    const tp = searchParams.get('tab') as TabKey | null;
-    const sd = searchParams.get('start_date') || '';
-    const ed = searchParams.get('end_date') || '';
-    if (tp && TABS_ORDER.includes(tp) && tp !== tab) {
-      setTabState(tp);
+    const parsed = parseTrackerUrl(searchParams);
+    if (searchParams.has('tab')) {
+      if (parsed.topTab !== tab) setTabState(parsed.topTab);
+      if (parsed.topTab === 'orders' && parsed.orderMode !== orderMode) {
+        setOrderModeState(parsed.orderMode);
+      }
     }
-    if (qp) {
+    const qp = searchParams.get('q');
+    const sd = searchParams.get('start_date');
+    const ed = searchParams.get('end_date');
+    if (qp !== null) {
       setPage(1);
       setQ(qp);
     }
-    if (sd || ed) {
+    if (sd !== null) {
       setPage(1);
       setStartDate(sd);
+    }
+    if (ed !== null) {
+      setPage(1);
       setEndDate(ed);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -261,6 +309,7 @@ export const TrackersPage: React.FC = () => {
   const [mtAmt, setMtAmt] = useState('0.00');
   const [mtPayStat, setMtPayStat] = useState('PENDING');
   const [mtDelStat, setMtDelStat] = useState('');
+  const [mtTracking, setMtTracking] = useState('');
   const [mtNotes, setMtNotes] = useState('');
   const [mtBusy, setMtBusy] = useState(false);
 
@@ -300,14 +349,16 @@ export const TrackersPage: React.FC = () => {
     try {
       let action = 'main_tracker';
       const params: Record<string, any> = { q, start_date: startDate, end_date: endDate, page, limit };
-      if (tab === 'all' || tab === 'open' || tab === 'processed') {
-        action = 'main_tracker';
-        params.mode = tab;
+      if (tab === 'orders') {
+        if (orderMode === 'sales_orders') {
+          action = 'sales_orders';
+        } else {
+          action = 'main_tracker';
+          params.mode = orderMode;
+        }
       } else if (tab === 'process') {
         action = 'process_tracker';
         params.filter_status = ptFilter;
-      } else if (tab === 'sales_orders') {
-        action = 'sales_orders';
       } else if (tab === 'transactions') {
         action = 'transactions';
       }
@@ -322,7 +373,7 @@ export const TrackersPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [tab, q, startDate, endDate, ptFilter, page, notify]);
+  }, [tab, orderMode, q, startDate, endDate, ptFilter, page, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadRows, 160);
@@ -344,6 +395,7 @@ export const TrackersPage: React.FC = () => {
     setMtAmt(String(r?.total_amount ?? '0.00'));
     setMtPayStat(r?.payment_status || 'PENDING');
     setMtDelStat(r?.delivery_status || '');
+    setMtTracking(r?.tracking_number || '');
     setMtNotes(r?.notes || '');
   };
 
@@ -384,6 +436,7 @@ export const TrackersPage: React.FC = () => {
         total_amount: mtAmt,
         payment_status: mtPayStat,
         delivery_status: mtDelStat,
+        tracking_number: mtTracking,
         notes: mtNotes,
       };
       if (mtModal.row) {
@@ -542,8 +595,10 @@ export const TrackersPage: React.FC = () => {
     }
   };
 
-  const activeMeta = TAB_META[tab] || TAB_META.all;
-  const isMainTab = tab === 'all' || tab === 'open' || tab === 'processed';
+  const isMainTab = tab === 'orders' && orderMode !== 'sales_orders';
+  const isSalesOrdersView = tab === 'orders' && orderMode === 'sales_orders';
+  const activeMeta: ViewMeta =
+    tab === 'orders' ? ORDER_VIEW_META[orderMode] : EXTRA_VIEW_META[tab];
   const hasActiveFilters = Boolean(q || startDate || endDate || (tab === 'process' && ptFilter !== 'all'));
 
   const clearFilters = () => {
@@ -552,8 +607,8 @@ export const TrackersPage: React.FC = () => {
     setStartDate('');
     setEndDate('');
     setPtFilter('all');
-    if (searchParams.get('q')) {
-      setSearchParams({ tab }, { replace: true });
+    if (searchParams.get('q') || searchParams.get('start_date') || searchParams.get('end_date')) {
+      syncTrackerUrl(tab, orderMode);
     }
   };
 
@@ -598,16 +653,15 @@ export const TrackersPage: React.FC = () => {
       role="tablist"
       aria-label="Tracker views"
     >
-      {TABS_ORDER.map((tKey) => {
-        const tMeta = TAB_META[tKey];
-        const isActive = tab === tKey;
+      {TOP_TABS.map((tMeta) => {
+        const isActive = tab === tMeta.key;
         return (
           <button
-            key={tKey}
+            key={tMeta.key}
             type="button"
             role="tab"
             aria-selected={isActive}
-            onClick={() => setTab(tKey)}
+            onClick={() => setTab(tMeta.key)}
             className={`cust-tab trk-tab ${isActive ? 'cust-tab--active' : ''}`}
           >
             {tMeta.icon}
@@ -638,7 +692,7 @@ export const TrackersPage: React.FC = () => {
         <header className="cust-header">
           <div className="cust-header__titles">
             <h1 className="cust-title">Trackers &amp; Order Logs</h1>
-            <p className="cust-subtitle">Main Tracker, Open Invoices, Process Queue, Legacy SOs &amp; Transactions</p>
+            <p className="cust-subtitle">Orders &amp; Delivery, Payment Queue &amp; Transaction History</p>
           </div>
 
           <div className="cust-actions">
@@ -649,10 +703,10 @@ export const TrackersPage: React.FC = () => {
                     q,
                     startDate,
                     endDate,
-                    tab === 'open' ? 'open' : tab === 'processed' ? 'processed' : 'all',
+                    orderMode === 'open' ? 'open' : orderMode === 'processed' ? 'processed' : 'all',
                   )}
                   className="cust-btn cust-btn--export"
-                  title={`Download ${activeMeta.label} CSV`}
+                  title={`Download ${activeMeta.cardTitle} CSV`}
                 >
                   <Download />
                   <span>CSV</span>
@@ -672,7 +726,7 @@ export const TrackersPage: React.FC = () => {
                 <a
                   href={trackerService.exportProcessTrackerCsvUrl(ptFilter, q, startDate, endDate)}
                   className="cust-btn cust-btn--export"
-                  title="Download Process Tracker CSV"
+                  title="Download Payment Queue CSV"
                 >
                   <Download />
                   <span>CSV</span>
@@ -687,11 +741,11 @@ export const TrackersPage: React.FC = () => {
                 </button>
               </>
             )}
-            {tab === 'sales_orders' && (
+            {isSalesOrdersView && (
               <a
-                href={trackerService.exportSalesOrdersCsvUrl()}
+                href={trackerService.exportSalesOrdersCsvUrl(q, startDate, endDate)}
                 className="cust-btn cust-btn--export"
-                title="Export Sales Orders CSV"
+                title="Export Legacy Sales Orders CSV"
               >
                 <Download />
                 <span>Export SO CSV</span>
@@ -804,6 +858,27 @@ export const TrackersPage: React.FC = () => {
               />
             </div>
 
+            {tab === 'orders' && (
+              <div className="cust-tabs" role="tablist" aria-label="Filter order tracker status">
+                {ORDER_MODE_FILTERS.map((f) => {
+                  const active = orderMode === f.key;
+                  return (
+                    <button
+                      key={f.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setOrderMode(f.key)}
+                      className={`cust-tab ${active ? 'cust-tab--active' : ''}`}
+                    >
+                      {f.icon}
+                      <span>{f.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {tab === 'process' && (
               <select
                 value={ptFilter}
@@ -881,13 +956,20 @@ export const TrackersPage: React.FC = () => {
                             <StatusBadge status={r.payment_status} />
                           </td>
                           <td>
-                            {r.delivery_status ? (
-                              <span className={`cust-status-pill cust-status-pill--${getDeliveryPillTone(r.delivery_status)}`}>
-                                {r.delivery_status}
-                              </span>
-                            ) : (
-                              <span className="cust-empty-dash">—</span>
-                            )}
+                            <div className="space-y-1">
+                              {r.delivery_status ? (
+                                <span className={`cust-status-pill cust-status-pill--${getDeliveryPillTone(r.delivery_status)}`}>
+                                  {r.delivery_status}
+                                </span>
+                              ) : (
+                                !r.tracking_number && <span className="cust-empty-dash">—</span>
+                              )}
+                              {r.tracking_number && (
+                                <div className="cust-sub cust-mono" title={`Tracking #: ${r.tracking_number}`}>
+                                  Trk: {r.tracking_number}
+                                </div>
+                              )}
+                            </div>
                           </td>
                           <td>
                             {r.notes ? (
@@ -1094,7 +1176,7 @@ export const TrackersPage: React.FC = () => {
               </table>
             )}
 
-            {tab === 'sales_orders' && (
+            {isSalesOrdersView && (
               <table className="cust-table trk-table">
                 <thead>
                   <tr className="cust-col-row">
@@ -1374,7 +1456,7 @@ export const TrackersPage: React.FC = () => {
 
             <div className="cust-modal-panel">
               <p className="cust-modal-section-label">Payment, delivery &amp; notes</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="cust-label" htmlFor="mt-amt">
                     <DollarSign className="trk-label-icon" />
@@ -1453,7 +1535,21 @@ export const TrackersPage: React.FC = () => {
                     <option value="EMAILED WAITING FOR THE REPLY" />
                   </datalist>
                 </div>
-                <div className="sm:col-span-3">
+                <div>
+                  <label className="cust-label" htmlFor="mt-tracking">
+                    <PackageCheck className="trk-label-icon" />
+                    <span>Tracking #</span>
+                  </label>
+                  <input
+                    id="mt-tracking"
+                    type="text"
+                    placeholder="Carrier / FedEx / UPS tracking #"
+                    value={mtTracking}
+                    onChange={(e) => setMtTracking(e.target.value)}
+                    className="cust-input cust-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
                   <label className="cust-label" htmlFor="mt-notes">
                     <FileText className="trk-label-icon" />
                     <span>Notes</span>

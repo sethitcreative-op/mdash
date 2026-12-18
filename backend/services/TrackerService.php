@@ -42,9 +42,16 @@ class TrackerService
 
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
-            $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.notes LIKE ?)';
-            array_push($params, $like, $like, $like, $like, $like);
-            $types .= 'sssss';
+            $hasTracking = Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
+            if ($hasTracking) {
+                $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.tracking_number LIKE ? OR m.notes LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like, $like);
+                $types .= 'ssssss';
+            } else {
+                $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.notes LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like);
+                $types .= 'sssss';
+            }
         }
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
             $where[] = 'DATE(m.date) >= ?';
@@ -450,7 +457,8 @@ class TrackerService
     }
 
     /**
-     * Stream filtered CSV exports for Process Tracker or Transactions tabs.
+     * Stream filtered CSV exports for Main Tracker (all/open/processed),
+     * Legacy Sales Orders, Process Tracker, or Transactions tabs.
      */
     public static function exportTabCsv(
         mysqli $conn,
@@ -458,12 +466,183 @@ class TrackerService
         string $filterStatus = 'all',
         string $q = '',
         string $startDate = '',
-        string $endDate = ''
+        string $endDate = '',
+        string $mode = ''
     ): void {
         $cleanTab = strtolower(trim($tab));
+        $cleanMode = strtolower(trim($mode !== '' ? $mode : $cleanTab));
+        if (!in_array($cleanMode, ['all', 'open', 'processed'], true)) {
+            $cleanMode = 'all';
+        }
         $cleanQ = trim($q);
         $cleanStart = preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) ? $startDate : '';
         $cleanEnd = preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate) ? $endDate : '';
+
+        if (in_array($cleanTab, ['main', 'orders', 'all', 'open', 'processed'], true)) {
+            try {
+                ErpService::syncMissingInvoicesToTracker($conn);
+            } catch (\Throwable $e) {
+                error_log('TrackerService::exportTabCsv main ERP sync skipped: ' . $e->getMessage());
+            }
+
+            $where = ['(m.is_deleted = 0 OR m.is_deleted IS NULL)'];
+            $types = '';
+            $params = [];
+
+            if ($cleanMode === 'open') {
+                $where[] = "UPPER(TRIM(COALESCE(m.payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'DECLINE', 'CANCELLED')";
+            } elseif ($cleanMode === 'processed') {
+                $where[] = "UPPER(TRIM(COALESCE(m.payment_status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID')";
+            }
+
+            if ($cleanQ !== '') {
+                $like = '%' . $cleanQ . '%';
+                $hasTracking = Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
+                if ($hasTracking) {
+                    $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.tracking_number LIKE ? OR m.notes LIKE ?)';
+                    array_push($params, $like, $like, $like, $like, $like, $like);
+                    $types .= 'ssssss';
+                } else {
+                    $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.notes LIKE ?)';
+                    array_push($params, $like, $like, $like, $like, $like);
+                    $types .= 'sssss';
+                }
+            }
+            if ($cleanStart !== '') {
+                $where[] = 'DATE(m.date) >= ?';
+                $params[] = $cleanStart;
+                $types .= 's';
+            }
+            if ($cleanEnd !== '') {
+                $where[] = 'DATE(m.date) <= ?';
+                $params[] = $cleanEnd;
+                $types .= 's';
+            }
+
+            $whereSql = 'WHERE ' . implode(' AND ', $where);
+            $hasTracking = Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
+            $trackSel = $hasTracking ? 'm.tracking_number' : "'' AS tracking_number";
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT m.mgptracker_id AS id, m.date, m.account_name, m.inv_no, m.total_amount,
+                        m.payment_status, m.delivery_status, {$trackSel}, m.notes,
+                        COALESCE(u.emp_name, m.uploaded_by, 'N/A') AS uploaded_by
+                 FROM mgp_maintracker m
+                 LEFT JOIN user u ON m.uploaded_by COLLATE utf8mb4_unicode_ci = u.emp_user COLLATE utf8mb4_unicode_ci
+                 {$whereSql}
+                 ORDER BY m.date DESC, m.mgptracker_id DESC",
+                $types,
+                $params
+            );
+
+            $prefix = $cleanMode === 'open'
+                ? 'open_invoices'
+                : ($cleanMode === 'processed' ? 'processed_invoices' : 'maintracker_data');
+            $filename = self::buildCsvFilename($prefix, $cleanStart, $cleanEnd, $cleanQ !== '');
+            $out = self::openCsvOutput($filename);
+            fputcsv($out, [
+                'ID',
+                'Date',
+                'Account Name',
+                'Invoice No',
+                'Total Amount',
+                'Payment Status',
+                'Delivery Status',
+                'Tracking Number',
+                'Notes',
+                'Uploaded By',
+            ]);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r['id'] ?? '',
+                    $r['date'] ?? '',
+                    $r['account_name'] ?? '',
+                    $r['inv_no'] ?? '',
+                    $r['total_amount'] ?? '',
+                    $r['payment_status'] ?? '',
+                    $r['delivery_status'] ?? '',
+                    $r['tracking_number'] ?? '',
+                    $r['notes'] ?? '',
+                    $r['uploaded_by'] ?? 'N/A',
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
+
+        if ($cleanTab === 'sales_orders') {
+            $where = ['(so.is_deleted = 0 OR so.is_deleted IS NULL)'];
+            $types = '';
+            $params = [];
+
+            if ($cleanQ !== '') {
+                $like = '%' . $cleanQ . '%';
+                $where[] = '(so.sales_date LIKE ? OR c.customer_name LIKE ? OR so.order_no LIKE ? OR so.order_file LIKE ? OR so.notes LIKE ? OR so.assigned_to LIKE ? OR so.tracking_number LIKE ? OR so.payment_status LIKE ? OR so.delivery_status LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+                $types .= 'sssssssss';
+            }
+            if ($cleanStart !== '') {
+                $where[] = 'DATE(so.sales_date) >= ?';
+                $params[] = $cleanStart;
+                $types .= 's';
+            }
+            if ($cleanEnd !== '') {
+                $where[] = 'DATE(so.sales_date) <= ?';
+                $params[] = $cleanEnd;
+                $types .= 's';
+            }
+
+            $whereSql = 'WHERE ' . implode(' AND ', $where);
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT so.sales_date, c.customer_name, so.order_no, so.total_amount, so.order_file,
+                        so.notes, so.assigned_to, so.tracking_number, so.payment_status, so.delivery_status, so.date_uploaded
+                 FROM sales_order so
+                 LEFT JOIN customer c ON so.customerID = c.customer_id
+                 {$whereSql}
+                 ORDER BY so.sales_date DESC, so.sales_order DESC",
+                $types,
+                $params
+            );
+
+            $filename = self::buildCsvFilename('sales_orders', $cleanStart, $cleanEnd, $cleanQ !== '');
+            $out = self::openCsvOutput($filename);
+            fputcsv($out, [
+                'Sales Date',
+                'Account Name',
+                'Order Number',
+                'Total Amount',
+                'File Name',
+                'Notes',
+                'Assigned To',
+                'Tracking Number',
+                'Payment Status',
+                'Delivery Status',
+                'Date Uploaded',
+            ]);
+            foreach ($rows as $r) {
+                $salesDate = !empty($r['sales_date']) ? date('m/d/Y', strtotime((string)$r['sales_date'])) : 'N/A';
+                $uploadedAt = !empty($r['date_uploaded']) ? date('m/d/Y h:i A', strtotime((string)$r['date_uploaded'])) : 'N/A';
+                $totalFmt = isset($r['total_amount']) && $r['total_amount'] !== '' && $r['total_amount'] !== null
+                    ? '$' . number_format((float)$r['total_amount'], 2)
+                    : '$0.00';
+                fputcsv($out, [
+                    $salesDate,
+                    $r['customer_name'] ?? 'N/A',
+                    $r['order_no'] ?? 'N/A',
+                    $totalFmt,
+                    $r['order_file'] ?? 'N/A',
+                    $r['notes'] ?? '',
+                    $r['assigned_to'] ?? 'N/A',
+                    $r['tracking_number'] ?? 'N/A',
+                    $r['payment_status'] ?? 'N/A',
+                    $r['delivery_status'] ?? 'Pending',
+                    $uploadedAt,
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
 
         if ($cleanTab === 'process') {
             $where = ['1=1'];
@@ -504,9 +683,8 @@ class TrackerService
                 $params
             );
 
-            $filename = 'process_tracker_' . date('Y-m-d_H-i-s') . '.csv';
-            self::sendCsvHeaders($filename);
-            $out = fopen('php://output', 'w');
+            $filename = self::buildCsvFilename('process_tracker', $cleanStart, $cleanEnd, $cleanQ !== '');
+            $out = self::openCsvOutput($filename);
             fputcsv($out, ['ID', 'Date', 'Card / Account', 'Pharmacy Name', 'Invoice #', 'Processed Amount', 'Authorization / Rep', 'Transaction #', 'Status', 'Email', 'Notes']);
             foreach ($rows as $r) {
                 fputcsv($out, [
@@ -563,9 +741,8 @@ class TrackerService
                 $params
             );
 
-            $filename = 'transactions_' . date('Y-m-d_H-i-s') . '.csv';
-            self::sendCsvHeaders($filename);
-            $out = fopen('php://output', 'w');
+            $filename = self::buildCsvFilename('transactions', $cleanStart, $cleanEnd, $cleanQ !== '');
+            $out = self::openCsvOutput($filename);
             fputcsv($out, ['ID', 'Date', 'Trans #', 'Invoice #', 'Pharmacy Name', 'Amount', 'Payment Method', 'Last 4', 'Status', 'AR Comment']);
             foreach ($rows as $r) {
                 fputcsv($out, [
@@ -586,6 +763,31 @@ class TrackerService
         }
 
         throw new \InvalidArgumentException('Unsupported tracker CSV tab.');
+    }
+
+    private static function buildCsvFilename(string $prefix, string $startDate, string $endDate, bool $isFiltered): string
+    {
+        $name = $prefix;
+        if ($startDate !== '' && $endDate !== '') {
+            $name .= '_' . $startDate . '_to_' . $endDate;
+        }
+        if ($isFiltered) {
+            $name .= '_filtered';
+        }
+        return $name . '_' . date('Y-m-d_H-i-s') . '.csv';
+    }
+
+    /**
+     * Emit standard CSV headers and return output stream seeded with UTF-8 BOM.
+     *
+     * @return resource
+     */
+    private static function openCsvOutput(string $filename)
+    {
+        self::sendCsvHeaders($filename);
+        $out = fopen('php://output', 'w');
+        fwrite($out, "\xEF\xBB\xBF");
+        return $out;
     }
 
     private static function sendCsvHeaders(string $filename): void

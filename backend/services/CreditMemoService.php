@@ -25,7 +25,7 @@ class CreditMemoService
     ];
 
     public static function listCreditMemos(
-        mysqli $conn,
+        mysqli $conn,   
         string $q = '',
         string $statusFilter = 'All',
         int $customerId = 0,

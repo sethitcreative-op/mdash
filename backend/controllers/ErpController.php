@@ -241,6 +241,17 @@ class ErpController extends BaseController
                 case 'save_invoice':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     self::jsonSuccess(ErpService::saveInvoice($conn, $input), 'Invoice saved.');
+                case 'update_invoice_tracking':
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                    self::jsonSuccess(
+                        ErpService::updateInvoiceTracking(
+                            $conn,
+                            (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0),
+                            (string)($input['delivery_status'] ?? ''),
+                            (string)($input['tracking_number'] ?? '')
+                        ),
+                        'Delivery & tracking details saved.'
+                    );
                 case 'verify_invoice_paid':
                     RoleGuard::requireRole(RoleGuard::INVOICE_PAYMENT_VERIFIERS, true);
                     self::jsonSuccess(

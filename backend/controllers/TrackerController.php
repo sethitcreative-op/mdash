@@ -18,7 +18,7 @@ class TrackerController extends BaseController
         RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
 
         $action = strtolower(trim((string)($_GET['action'] ?? 'main_tracker')));
-        $q = (string)($_GET['q'] ?? '');
+        $q = (string)($_GET['q'] ?? $_GET['search'] ?? '');
         $startDate = (string)($_GET['start_date'] ?? '');
         $endDate = (string)($_GET['end_date'] ?? '');
         $page = (int)($_GET['page'] ?? 1);
@@ -49,7 +49,8 @@ class TrackerController extends BaseController
                 case 'export_csv':
                     $tab = strtolower(trim((string)($_GET['tab'] ?? 'process')));
                     $filterStatus = strtolower(trim((string)($_GET['filter_status'] ?? 'all')));
-                    TrackerService::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate);
+                    $mode = strtolower(trim((string)($_GET['mode'] ?? '')));
+                    self::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode);
                     exit;
 
                 default:
@@ -59,5 +60,17 @@ class TrackerController extends BaseController
             error_log('TrackerController error: ' . $e->getMessage());
             self::jsonError('Unable to load tracker records.', 500);
         }
+    }
+
+    public static function exportTabCsv(
+        \mysqli $conn,
+        string $tab,
+        string $filterStatus = 'all',
+        string $q = '',
+        string $startDate = '',
+        string $endDate = '',
+        string $mode = ''
+    ): void {
+        TrackerService::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode);
     }
 }

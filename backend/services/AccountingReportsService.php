@@ -634,7 +634,9 @@ class AccountingReportsService
             $where = ['1=1'];
             $types = '';
             $params = [];
-            if ($hasAp && $statusFilter === 'unpaid') {
+            if ($statusFilter === 'to_bill') {
+                $where[] = "rn.status = 'To Bill'";
+            } elseif ($hasAp && $statusFilter === 'unpaid') {
                 $where[] = "rn.payment_status IN ('Unpaid', 'Partial')";
             } elseif ($hasAp && $statusFilter === 'paid') {
                 $where[] = "rn.payment_status = 'Paid'";
@@ -709,6 +711,9 @@ class AccountingReportsService
         $openPoRow = Connection::tableExists($conn, 'erp_purchase_orders')
             ? Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS tot FROM erp_purchase_orders WHERE status IN ('Not Received', 'Partially Received')")
             : ['cnt' => 0, 'tot' => 0];
+        $toBillRow = Connection::tableExists($conn, 'erp_receiving_notes')
+            ? Connection::fetchOne($conn, "SELECT COUNT(*) AS cnt FROM erp_receiving_notes WHERE status = 'To Bill'")
+            : ['cnt' => 0];
 
         usort($byVendor, static fn($a, $b) => $b['balance_due'] <=> $a['balance_due']);
 
@@ -716,6 +721,7 @@ class AccountingReportsService
             'as_of_date'         => $asOf,
             'total_payable'      => $totalPayable,
             'total_paid'         => $totalPaid,
+            'to_bill_count'      => (int)($toBillRow['cnt'] ?? 0),
             'buckets'            => $buckets,
             'open_po_count'      => (int)($openPoRow['cnt'] ?? 0),
             'open_po_commitment' => round((float)($openPoRow['tot'] ?? 0), 2),

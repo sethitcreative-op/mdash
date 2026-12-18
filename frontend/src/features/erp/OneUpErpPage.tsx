@@ -16,7 +16,6 @@ import {
   Users,
   Building2,
   CreditCard,
-  DollarSign,
   Landmark,
   Scale,
   TrendingUp,
@@ -74,7 +73,6 @@ import { ErpInvoiceEditorView, ErpInvoicesListView } from './ErpInvoicesViews';
 import {
   ErpPurchaseOrderEditorView,
   ErpPurchaseOrdersListView,
-  ErpReceivingNotesListView,
 } from './ErpPurchasingViews';
 import { ErpWorkflowModals } from './ErpWorkflowModals';
 import './erp.css';
@@ -169,16 +167,12 @@ export const OneUpErpPage: React.FC = () => {
   const [poList, setPoList] = useState<any[]>([]);
   const [poQ, setPoQ] = useState('');
   const [poStatusFilter, setPoStatusFilter] = useState('All');
-  const [rnList, setRnList] = useState<any[]>([]);
-  const [rnQ, setRnQ] = useState('');
-  const [rnStatusFilter, setRnStatusFilter] = useState('All');
 
   // Client-side pagination per directory/table view
   const [quotePage, setQuotePage] = useState(1);
   const [soPage, setSoPage] = useState(1);
   const [invPage, setInvPage] = useState(1);
   const [poPage, setPoPage] = useState(1);
-  const [rnPage, setRnPage] = useState(1);
   const [vndPage, setVndPage] = useState(1);
 
   // Modals
@@ -296,6 +290,9 @@ export const OneUpErpPage: React.FC = () => {
   const [invIsVerified, setInvIsVerified] = useState(true);
   const [invDiscRate, setInvDiscRate] = useState(0);
   const [invDocNote, setInvDocNote] = useState('');
+  const [invDeliveryStatus, setInvDeliveryStatus] = useState('');
+  const [invTrackingNumber, setInvTrackingNumber] = useState('');
+  const [invTrackingBusy, setInvTrackingBusy] = useState(false);
   const [invItems, setInvItems] = useState<ErpLineItem[]>([]);
   const [invVerifiedByName, setInvVerifiedByName] = useState('');
   const [invVerifiedAt, setInvVerifiedAt] = useState('');
@@ -365,13 +362,6 @@ export const OneUpErpPage: React.FC = () => {
       .catch(() => { });
   }, [canPurchasing, poQ, poStatusFilter]);
 
-  const loadReceivingNotes = useCallback(() => {
-    if (!canPurchasing) return;
-    erpService.listReceivingNotes(rnQ, rnStatusFilter)
-      .then((res) => setRnList(res?.data || []))
-      .catch(() => { });
-  }, [canPurchasing, rnQ, rnStatusFilter]);
-
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
@@ -388,11 +378,10 @@ export const OneUpErpPage: React.FC = () => {
       loadCustomers('', 'All');
       loadInvoices();
     } else if (view === 'purchase_orders') loadPurchaseOrders();
-    else if (view === 'receiving_notes') loadReceivingNotes();
     else if (view === 'customer_statement' || view === 'new_quote' || view === 'new_sales_order') {
       loadCustomers('', 'All');
     }
-  }, [view, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
+  }, [view, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders]);
 
   // Products, Customers & Credit Memos moved to canonical pages — redirect legacy ?view=* links
   useEffect(() => {
@@ -677,6 +666,8 @@ export const OneUpErpPage: React.FC = () => {
       setInvIsVerified(Number(d.is_verified ?? 1) === 1);
       setInvDiscRate(Number(d.discount_rate || 0));
       setInvDocNote(d.document_note || '');
+      setInvDeliveryStatus(d.delivery_status || '');
+      setInvTrackingNumber(d.tracking_number || '');
       setInvItems(d.items || []);
       setInvVerifiedByName(d.verified_by_name || '');
       setInvVerifiedAt(d.verified_at || '');
@@ -1051,6 +1042,9 @@ export const OneUpErpPage: React.FC = () => {
         is_verified: invStatus === 'Draft' ? 0 : (invIsVerified ? 1 : 0),
         discount_rate: invDiscRate,
         document_note: invDocNote,
+        ...(invStatus !== 'Draft'
+          ? { delivery_status: invDeliveryStatus, tracking_number: invTrackingNumber }
+          : {}),
         items: validItems,
       });
       if (res?.success) {
@@ -1062,6 +1056,27 @@ export const OneUpErpPage: React.FC = () => {
       notify(err?.message || 'Unable to save invoice.', 'error');
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleSaveInvoiceTracking = async () => {
+    if (invId <= 0) return;
+    setInvTrackingBusy(true);
+    try {
+      const res = await erpService.updateInvoiceTracking(invId, invDeliveryStatus, invTrackingNumber);
+      if (res?.success) {
+        if (res.data?.tracker_id) {
+          setInvTrackerId(Number(res.data.tracker_id));
+        }
+        notify(res.message || 'Delivery & tracking details saved.', 'success');
+        loadInvoices();
+      } else {
+        notify(res?.message || 'Unable to update tracking details.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to update tracking details.', 'error');
+    } finally {
+      setInvTrackingBusy(false);
     }
   };
 
@@ -1156,22 +1171,6 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const handleMarkRnBilled = async (rnId: number) => {
-    setBusyAction(true);
-    try {
-      const res = await erpService.markRnBilled(rnId);
-      if (res?.success) {
-        notify(res.message || 'Marked Billed.', 'success');
-        loadSummary();
-        loadReceivingNotes();
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Failed to mark Billed.', 'error');
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
   const combinedCmdList = [
     ...cmdData.actions.map((a) => ({ kind: 'action', ...a })),
     ...cmdData.records.map((r) => ({ kind: 'record', ...r })),
@@ -1260,8 +1259,13 @@ export const OneUpErpPage: React.FC = () => {
       icon: <Package />,
       items: [
         { key: 'purchase_orders', label: 'Purchase Orders', icon: <Receipt />, count: summary?.open_po_count, matches: ['purchase_orders', 'new_purchase_order'] },
-        { key: 'receiving_notes', label: 'Receiving Notes', icon: <Package />, count: summary?.pending_rn_count },
-        { key: 'payable_report', label: 'Payables', icon: <DollarSign />, count: summary?.unpaid_payables_count },
+        {
+          key: 'payable_report',
+          label: 'Receiving & Payables',
+          icon: <Package />,
+          count: summary?.unpaid_payables_count || summary?.pending_rn_count || undefined,
+          matches: ['payable_report', 'receiving_notes'],
+        },
         { key: 'vendors', label: 'Vendors', icon: <Building2 />, count: vendors.length > 0 ? vendors.length : undefined },
       ],
     },
@@ -1843,6 +1847,9 @@ export const OneUpErpPage: React.FC = () => {
             invIsVerified={invIsVerified}
             invDiscRate={invDiscRate}
             invDocNote={invDocNote}
+            invDeliveryStatus={invDeliveryStatus}
+            invTrackingNumber={invTrackingNumber}
+            invTrackingBusy={invTrackingBusy}
             invItems={invItems}
             invVerifiedByName={invVerifiedByName}
             invVerifiedAt={invVerifiedAt}
@@ -1862,6 +1869,9 @@ export const OneUpErpPage: React.FC = () => {
             onIsVerifiedChange={setInvIsVerified}
             onDiscRateChange={setInvDiscRate}
             onDocNoteChange={setInvDocNote}
+            onDeliveryStatusChange={setInvDeliveryStatus}
+            onTrackingNumberChange={setInvTrackingNumber}
+            onSaveTracking={handleSaveInvoiceTracking}
             onItemsChange={setInvItems}
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'inv', docId })}
             onBackToList={() => setView('invoices')}
@@ -1957,20 +1967,6 @@ export const OneUpErpPage: React.FC = () => {
           />
         )}
 
-        {view === 'receiving_notes' && canPurchasing && (
-          <ErpReceivingNotesListView
-            rnList={rnList}
-            rnQ={rnQ}
-            rnStatusFilter={rnStatusFilter}
-            rnPage={rnPage}
-            busyAction={busyAction}
-            onRnQChange={setRnQ}
-            onRnStatusFilterChange={setRnStatusFilter}
-            onRnPageChange={setRnPage}
-            onMarkRnBilled={handleMarkRnBilled}
-          />
-        )}
-
         {view === 'vendors' && canPurchasing && (
           <ErpVendorsView
             vendors={vendors}
@@ -1992,8 +1988,11 @@ export const OneUpErpPage: React.FC = () => {
           />
         )}
 
-        {view === 'payable_report' && canPurchasing && (
-          <ErpPayableReportView onUpdated={() => loadSummary()} />
+        {(view === 'payable_report' || view === 'receiving_notes') && canPurchasing && (
+          <ErpPayableReportView
+            initialFilter={view === 'receiving_notes' ? 'to_bill' : 'all'}
+            onUpdated={() => loadSummary()}
+          />
         )}
 
         {view === 'payment_breakdown' && canAccounting && <ErpPaymentBreakdownView />}

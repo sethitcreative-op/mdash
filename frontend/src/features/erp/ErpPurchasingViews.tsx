@@ -1,11 +1,9 @@
 import React from 'react';
 import {
   ArrowDownToLine,
-  CheckCircle2,
   Eye,
   FileDown,
   FileText,
-  Package,
   Paperclip,
   Pencil,
   Plus,
@@ -713,151 +711,6 @@ export const ErpPurchaseOrdersListView: React.FC<ErpPurchaseOrdersListViewProps>
         </table>
       </div>
       <Pagination page={poPaged.safePage} limit={ERP_PAGE_SIZE} total={poList.length} onPageChange={onPoPageChange} />
-    </section>
-  );
-};
-
-interface ErpReceivingNotesListViewProps {
-  rnList: any[];
-  rnQ: string;
-  rnStatusFilter: string;
-  rnPage: number;
-  busyAction: boolean;
-  onRnQChange: (val: string) => void;
-  onRnStatusFilterChange: (val: string) => void;
-  onRnPageChange: (page: number) => void;
-  onMarkRnBilled: (rnId: number) => void;
-}
-
-export const ErpReceivingNotesListView: React.FC<ErpReceivingNotesListViewProps> = ({
-  rnList,
-  rnQ,
-  rnStatusFilter,
-  rnPage,
-  busyAction,
-  onRnQChange,
-  onRnStatusFilterChange,
-  onRnPageChange,
-  onMarkRnBilled,
-}) => {
-  const rnPaged = paginateItems(rnList, rnPage);
-
-  return (
-    <section className="cust-card">
-      <div className="cust-card-head">
-        <div className="cust-card-head__left">
-          <span className="cust-card-icon cust-card-icon--amber">
-            <Package />
-          </span>
-          <div>
-            <h2 className="cust-card-title">Receiving Notes (Inventory)</h2>
-            <p className="cust-card-sub">Confirm supplier deliveries and mark received inventory notes as billed</p>
-          </div>
-          <span className="cust-count-pill cust-count-pill--amber">{rnList.length} notes</span>
-        </div>
-      </div>
-
-      <div className="cust-toolbar">
-        <div className="cust-search">
-          <Search />
-          <input
-            type="text"
-            placeholder="Search RN#, PO#, Supplier Inv..."
-            value={rnQ}
-            onChange={(e) => {
-              onRnQChange(e.target.value);
-              onRnPageChange(1);
-            }}
-            className="cust-input"
-          />
-        </div>
-        <select
-          value={rnStatusFilter}
-          onChange={(e) => {
-            onRnStatusFilterChange(e.target.value);
-            onRnPageChange(1);
-          }}
-          className="cust-select"
-        >
-          <option value="All">All Statuses</option>
-          <option value="To Bill">To Bill</option>
-          <option value="Billed">Billed</option>
-        </select>
-      </div>
-
-      <div className="cust-table-scroll">
-        <table className="cust-table">
-          <thead>
-            <tr className="cust-col-row">
-              <th>RN Code</th>
-              <th>Receive Date</th>
-              <th>PO Code</th>
-              <th>Vendor</th>
-              <th>Supplier Inv #</th>
-              <th className="cust-right">Total</th>
-              <th>Status</th>
-              <th className="cust-right">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {!rnPaged.pageItems.length ? (
-              <tr>
-                <td colSpan={8} className="cust-empty-cell">
-                  <div className="cust-empty-box">No receiving notes found.</div>
-                </td>
-              </tr>
-            ) : (
-              rnPaged.pageItems.map((r, idx) => (
-                <tr key={r.rn_id}>
-                  <td>
-                    <span className="cust-no-chip">{r.rn_code}</span>
-                  </td>
-                  <td>
-                    <span className="cust-plain">{r.receive_date}</span>
-                  </td>
-                  <td>
-                    <span className="cust-no-chip">{r.po_code}</span>
-                  </td>
-                  <td>
-                    <div className="cust-pharm-cell">
-                      <span className={`cust-avatar ${avatarToneClass(r.vendor_name || idx)}`}>
-                        {getInitials(r.vendor_name)}
-                      </span>
-                      <span className="cust-pharm-name">{r.vendor_name}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="cust-mono">{r.supplier_invoice_no}</span>
-                  </td>
-                  <td className="cust-right cust-num">{fmtMoney(r.total_amount)}</td>
-                  <td>
-                    <StatusBadge status={r.status} />
-                  </td>
-                  <td className="cust-right">
-                    {r.status === 'To Bill' ? (
-                      <div className="cust-row-actions">
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => onMarkRnBilled(r.rn_id)}
-                          className="cust-icon-btn cust-icon-btn--teal erp-icon-btn--teal-rest"
-                          title="Mark Billed"
-                          aria-label="Mark Billed"
-                        >
-                          <CheckCircle2 />
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="cust-status-pill cust-status-pill--active">Billed</span>
-                    )}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-      <Pagination page={rnPaged.safePage} limit={ERP_PAGE_SIZE} total={rnList.length} onPageChange={onRnPageChange} />
     </section>
   );
 };

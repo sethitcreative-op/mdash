@@ -71,137 +71,17 @@ if (isset($_POST['action']) && $_POST['action'] === 'fetch_history') {
 }
 
 // ======================================================
-// CSV EXPORT (Preserves live Tracking Number column)
+// CSV EXPORT (Backward-compatible alias delegating to TrackerController)
 // ======================================================
 if ((isset($_GET['export']) && $_GET['export'] === 'csv') || (isset($_GET['action']) && $_GET['action'] === 'export_csv')) {
-    $mode        = strtolower(safe_trim($_GET['mode'] ?? 'all'));
+    $mode = strtolower(safe_trim($_GET['mode'] ?? 'all'));
     if (!in_array($mode, ['all', 'open', 'processed'], true)) {
         $mode = 'all';
     }
     $searchValue = safe_trim($_GET['search'] ?? $_GET['q'] ?? '');
     $startDate   = safe_trim($_GET['start_date'] ?? '');
     $endDate     = safe_trim($_GET['end_date'] ?? '');
-
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) { $startDate = ''; }
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) { $endDate = ''; }
-
-    $filename = $mode === 'open'
-        ? 'open_invoices'
-        : ($mode === 'processed' ? 'processed_invoices' : 'maintracker_data');
-    if ($startDate !== '' && $endDate !== '') {
-        $filename .= '_' . $startDate . '_to_' . $endDate;
-    }
-    if ($searchValue !== '') {
-        $filename .= '_filtered';
-    }
-    $filename .= '_' . date('Y-m-d_H-i-s') . '.csv';
-
-    header('Content-Type: text/csv; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="' . $filename . '"');
-    header('Pragma: no-cache');
-    header('Expires: 0');
-
-    $output = fopen('php://output', 'w');
-
-    fputcsv($output, [
-        'ID',
-        'Date',
-        'Account Name',
-        'Invoice No',
-        'Total Amount',
-        'Payment Status',
-        'Delivery Status',
-        'Tracking Number',
-        'Notes',
-        'Uploaded By'
-    ]);
-
-    $whereConditions = ['(is_deleted = 0 OR is_deleted IS NULL)'];
-    if ($mode === 'open') {
-        $whereConditions[] = "UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'DECLINE', 'CANCELLED')";
-    } elseif ($mode === 'processed') {
-        $whereConditions[] = "UPPER(TRIM(COALESCE(payment_status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID')";
-    }
-    $params = [];
-    $types = '';
-
-    if ($searchValue !== '') {
-        $likeSearch = '%' . $searchValue . '%';
-        $whereConditions[] = "(account_name LIKE ? OR inv_no LIKE ? OR payment_status LIKE ? OR delivery_status LIKE ? OR tracking_number LIKE ? OR notes LIKE ?)";
-        array_push($params, $likeSearch, $likeSearch, $likeSearch, $likeSearch, $likeSearch, $likeSearch);
-        $types .= 'ssssss';
-    }
-
-    if ($startDate !== '' && $endDate !== '') {
-        $whereConditions[] = "DATE(date) BETWEEN ? AND ?";
-        array_push($params, $startDate, $endDate);
-        $types .= 'ss';
-    }
-
-    $whereClause = 'WHERE ' . implode(' AND ', $whereConditions);
-
-    $sql = "
-        SELECT
-            mgptracker_id AS id,
-            date,
-            account_name,
-            inv_no,
-            total_amount,
-            payment_status,
-            delivery_status,
-            tracking_number,
-            notes,
-            uploaded_by
-        FROM mgp_maintracker
-        {$whereClause}
-        ORDER BY date DESC
-    ";
-
-    if (!empty($params)) {
-        $stmt = $conn->prepare($sql);
-        if (!$stmt) {
-            error_log('update_tracker CSV prepare failed: ' . $conn->error);
-            fclose($output);
-            exit;
-        }
-        $stmt->bind_param($types, ...$params);
-        if (!$stmt->execute()) {
-            error_log('update_tracker CSV execute failed: ' . $stmt->error);
-            $stmt->close();
-            fclose($output);
-            exit;
-        }
-        $result = $stmt->get_result();
-    } else {
-        $result = $conn->query($sql);
-        if (!$result) {
-            error_log('update_tracker CSV query failed: ' . $conn->error);
-            fclose($output);
-            exit;
-        }
-    }
-
-    while ($row = $result->fetch_assoc()) {
-        fputcsv($output, [
-            $row['id'],
-            $row['date'],
-            $row['account_name'],
-            $row['inv_no'],
-            $row['total_amount'],
-            $row['payment_status'],
-            $row['delivery_status'],
-            $row['tracking_number'] ?? '',
-            $row['notes'] ?? '',
-            $row['uploaded_by'] ?? 'N/A'
-        ]);
-    }
-
-    if (isset($stmt) && $stmt instanceof mysqli_stmt) {
-        $stmt->close();
-    }
-
-    fclose($output);
-    $conn->close();
+    \Mdash\Controllers\TrackerController::exportTabCsv($conn, 'main', 'all', $searchValue, $startDate, $endDate, $mode);
     exit;
 }
 

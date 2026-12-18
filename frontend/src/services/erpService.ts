@@ -150,6 +150,14 @@ export const erpService = {
       ...payload,
     }),
 
+  updateInvoiceTracking: (erpInvoiceId: number, deliveryStatus: string, trackingNumber: string) =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=update_invoice_tracking`, {
+      action: 'update_invoice_tracking',
+      erp_invoice_id: erpInvoiceId,
+      delivery_status: deliveryStatus,
+      tracking_number: trackingNumber,
+    }),
+
   verifyInvoicePaid: (erpInvoiceId: number, paymentMethod = '', notes = '', paymentRef = '') =>
     apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=verify_invoice_paid`, {
       action: 'verify_invoice_paid',
