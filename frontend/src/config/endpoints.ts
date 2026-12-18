@@ -47,7 +47,7 @@ export const API_ENDPOINTS = {
     markRead: '/table_settings/mark_notification_read.php',
   },
   logs: {
-    base: '/table_settings/get_log_entries.php',
+    base: '/api/logs',
   },
   adminOps: {
     base: '/api/admin_ops',

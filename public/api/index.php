@@ -36,6 +36,9 @@ switch ($path) {
     case 'erp':
         \Mdash\Controllers\ErpController::handleApi();
         break;
+    case 'logs':
+        \Mdash\Controllers\LogsController::handle();
+        break;
     case 'company_settings':
         \Mdash\Controllers\CompanySettingsController::handle();
         break;
@@ -51,6 +54,6 @@ switch ($path) {
     default:
         \Mdash\Controllers\BaseController::jsonSuccess([
             'service' => 'MDash Pure PHP API',
-            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'company_settings', 'notifications'],
+            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'logs', 'company_settings', 'notifications'],
         ]);
 }
