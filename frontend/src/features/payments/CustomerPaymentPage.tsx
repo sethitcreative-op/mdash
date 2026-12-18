@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CreditCard,
@@ -16,6 +16,7 @@ import {
   Phone,
   Plus,
   Send,
+  Upload,
   Wallet,
 } from 'lucide-react';
 import { erpService, paymentService } from '../../services';
@@ -27,6 +28,7 @@ import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerPaymentProfile, CustomerRow, PaymentRow } from '../../types';
 import { PaymentSecurityGate, triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { ChargeHistoryPanel } from './ChargeHistoryPanel';
+import { ImportPaymentModal } from './ImportPaymentModal';
 import { ManualAuthPanel } from './ManualAuthModal';
 import { getInitials, isExpirationInPast, parseExpirationMmYy } from './paymentHelpers';
 import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
@@ -44,6 +46,7 @@ function CustomerPaymentPageInner({
 }) {
   const { customerId } = useParams<{ customerId: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { notify } = useToast();
 
@@ -56,10 +59,22 @@ function CustomerPaymentPageInner({
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [selectedPayIdForAuth, setSelectedPayIdForAuth] = useState<number>(0);
 
-  // Add / Edit and Vault Password modals
+  // Add / Edit, Import, and Vault Password modals
   const [formOpen, setFormOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editingPay, setEditingPay] = useState<PaymentRow | null>(null);
   const [vaultPromptPay, setVaultPromptPay] = useState<PaymentRow | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'import') {
+      if (canModify) {
+        setImportOpen(true);
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, canModify, setSearchParams]);
 
   const loadCustomersList = useCallback(async () => {
     try {
@@ -167,6 +182,14 @@ function CustomerPaymentPageInner({
             </div>
             {canModify && (
               <div className="cust-header__actions">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="cust-btn cust-btn--secondary"
+                >
+                  <Upload />
+                  <span>Import ACH/CC</span>
+                </button>
                 <button
                   type="button"
                   onClick={openAddModal}
@@ -306,6 +329,13 @@ function CustomerPaymentPageInner({
               <Send className="w-3.5 h-3.5" /> Manual Authorization
             </button>
           </div>
+      <ImportPaymentModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        customers={customers}
+        defaultCustomerId={custId}
+        onImported={loadProfile}
+      />
       <VaultPasswordModal
         pay={vaultPromptPay}
         onClose={() => setVaultPromptPay(null)}
@@ -537,6 +567,13 @@ function CustomerPaymentPageInner({
         }
         onClose={() => setFormOpen(false)}
         onSaved={loadProfile}
+      />
+      <ImportPaymentModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        customers={customers}
+        defaultCustomerId={custId}
+        onImported={loadProfile}
       />
       <VaultPasswordModal
         pay={vaultPromptPay}

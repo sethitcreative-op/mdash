@@ -91,7 +91,7 @@ function PaymentsPageInner({
   const { user } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
@@ -102,7 +102,15 @@ function PaymentsPageInner({
       setPage(1);
       setQ(qp);
     }
-  }, [searchParams]);
+    if (searchParams.get('action') === 'import') {
+      if (canModify) {
+        setImportOpen(true);
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, canModify, setSearchParams]);
   const [status, setStatus] = useState('All');
   const [mop, setMop] = useState('All');
   const [page, setPage] = useState(1);
