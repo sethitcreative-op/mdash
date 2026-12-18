@@ -19,7 +19,6 @@ import {
   KeyRound,
   Menu,
   X,
-  ExternalLink,
   Settings,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -31,6 +30,25 @@ import { ChangePasswordModal } from './ChangePasswordModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 const AppHeaderSlotContext = createContext<HTMLElement | null>(null);
+
+const resolveNotificationTarget = (rawLink?: string | null): string | null => {
+  const link = (rawLink || '').trim();
+  if (!link || !link.startsWith('/') || link.startsWith('//')) {
+    return null;
+  }
+  const qIdx = link.indexOf('?');
+  const pathPart = (qIdx >= 0 ? link.slice(0, qIdx) : link).toLowerCase();
+  const queryPart = qIdx >= 0 ? link.slice(qIdx) : '';
+
+  if (pathPart.startsWith('/access/')) {
+    if (pathPart.includes('aging_report')) return `/aging${queryPart}`;
+    if (pathPart.includes('credit_memo')) return '/credit-memos';
+    if (pathPart.includes('mgp_maintracker') || pathPart.includes('tracker')) return '/trackers';
+    if (pathPart.includes('customer')) return '/customers';
+    return '/dashboard';
+  }
+  return link;
+};
 
 /** Portals page-specific controls (such as sub-navigation tabs) into the AppShell top bar. */
 export const AppHeaderSlot: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -103,6 +121,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     }
   };
 
+  const handleNotificationClick = (n: NotificationItem) => {
+    void markNotifRead(n.notif_id);
+    const target = resolveNotificationTarget(n.link);
+    if (target) {
+      setNotifOpen(false);
+      navigate(target);
+    }
+  };
+
   const handleLogout = async () => {
     await logout();
     navigate('/login');
@@ -117,7 +144,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
     { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },
-    { to: '/training', label: 'Training', icon: GraduationCap, show: role === 'ADMIN' || role === 'ADMIN_SALES' || role === 'EMPLOYEE' },
+    { to: '/training', label: 'Training', icon: GraduationCap, show: true },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
     { to: '/junk-files', label: 'Junk Files', icon: Trash2, show: role === 'ADMIN' },
@@ -166,14 +193,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             );
           })}
         </nav>
-        <div className="p-4 border-t border-slate-200/60 dark:border-slate-800/60 bg-gradient-to-t from-slate-50/80 dark:from-slate-900/80 to-transparent">
-          <a
-            href={`${user?.portal_prefix || '/access/operations'}/index`}
-            className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 hover:text-slate-900 dark:hover:text-slate-200 transition-all duration-200 shadow-sm hover:shadow-md"
-          >
-            <ExternalLink className="w-3.5 h-3.5" /> Open Legacy PHP View
-          </a>
-        </div>
       </aside>
 
       {/* Mobile Drawer */}
@@ -287,7 +306,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       notifications.map((n) => (
                         <div
                           key={n.notif_id}
-                          onClick={() => markNotifRead(n.notif_id)}
+                          onClick={() => handleNotificationClick(n)}
                           className={`p-3 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/70 ${n.is_read ? 'opacity-70' : 'bg-blue-50/40 dark:bg-brand-950/40'
                             }`}
                         >

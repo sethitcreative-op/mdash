@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -44,13 +45,38 @@ import { AgingPeriodModals } from './components/AgingPeriodModals';
 import { AgingReviewModal } from './components/AgingReviewModal';
 import './aging.css';
 
+const MONTH_PARAM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 export const AgingReportPage: React.FC = () => {
   const { notify } = useToast();
   const { settings: siteCompany } = useCompanySettings();
   const companyNameDisplay = (siteCompany.company_name || 'Medical General Products, LLC').trim();
   const agingTitlePrefix = /medical general/i.test(companyNameDisplay) ? 'MGP' : companyNameDisplay;
   const agingSummaryHeader = companyNameDisplay.toUpperCase();
-  const [month, setMonth] = useState(currentMonthYm());
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlMonthParam = searchParams.get('month');
+  const [month, setMonth] = useState(() =>
+    urlMonthParam && MONTH_PARAM_RE.test(urlMonthParam) ? urlMonthParam : currentMonthYm()
+  );
+
+  useEffect(() => {
+    if (urlMonthParam && MONTH_PARAM_RE.test(urlMonthParam)) {
+      setMonth((prev) => (prev === urlMonthParam ? prev : urlMonthParam));
+    }
+  }, [urlMonthParam]);
+
+  const updateMonth = useCallback(
+    (nextOrUpdater: string | ((prev: string) => string)) => {
+      const nextMonth = typeof nextOrUpdater === 'function' ? nextOrUpdater(month) : nextOrUpdater;
+      setMonth(nextMonth);
+      if (searchParams.has('month')) {
+        const updated = new URLSearchParams(searchParams);
+        updated.set('month', nextMonth);
+        setSearchParams(updated, { replace: true });
+      }
+    },
+    [month, searchParams, setSearchParams]
+  );
   const [search, setSearch] = useState('');
   const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('nonzero_balance');
@@ -398,7 +424,7 @@ export const AgingReportPage: React.FC = () => {
       <span className="ar-period-label">Report Period:</span>
       <button
         type="button"
-        onClick={() => setMonth((prev) => shiftMonth(prev, -1))}
+        onClick={() => updateMonth((prev) => shiftMonth(prev, -1))}
         className="cust-btn cust-btn--secondary cust-btn--sm"
         title="Previous Month"
         aria-label="Previous Month"
@@ -408,7 +434,7 @@ export const AgingReportPage: React.FC = () => {
 
       <select
         value={selMonth}
-        onChange={(e) => setMonth(`${selYear}-${e.target.value}`)}
+        onChange={(e) => updateMonth(`${selYear}-${e.target.value}`)}
         className="ar-select"
         aria-label="Select Month"
       >
@@ -421,7 +447,7 @@ export const AgingReportPage: React.FC = () => {
 
       <select
         value={String(selYear)}
-        onChange={(e) => setMonth(`${e.target.value}-${selMonth}`)}
+        onChange={(e) => updateMonth(`${e.target.value}-${selMonth}`)}
         className="ar-select"
         aria-label="Select Year"
       >
@@ -434,7 +460,7 @@ export const AgingReportPage: React.FC = () => {
 
       <button
         type="button"
-        onClick={() => setMonth((prev) => shiftMonth(prev, 1))}
+        onClick={() => updateMonth((prev) => shiftMonth(prev, 1))}
         className="cust-btn cust-btn--secondary cust-btn--sm"
         title="Next Month"
         aria-label="Next Month"

@@ -828,8 +828,8 @@ function agingBuildReviewResolvedNotificationPayload(array $resolved, array $act
         'message'    => mb_substr($message, 0, 255),
         'created_by' => mb_substr($actorName, 0, 255),
         'links'      => [
-            'ADMIN'      => '/access/admin/aging_report.php' . $querySuffix,
-            'ACCOUNTING' => '/access/receivable/aging_report.php' . $querySuffix,
+            'ADMIN'      => '/aging' . $querySuffix,
+            'ACCOUNTING' => '/aging' . $querySuffix,
         ],
     ];
 }

@@ -7,7 +7,7 @@ require_once MDASH_BACKEND_ROOT . '/access/auth_check.php';
 require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 
-require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
+require_role(\Mdash\Access\RoleGuard::ACCOUNTING_MANAGERS);
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -18,6 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 verify_csrf_token();
 include(MDASH_BACKEND_ROOT . '/database/connect.php');
+\Mdash\Services\PaymentService::requirePaymentGateUnlocked($conn);
 
 $pay_id = isset($_POST['pay_id']) ? intval($_POST['pay_id']) : 0;
 $notes = isset($_POST['notes']) ? trim($_POST['notes']) : '';

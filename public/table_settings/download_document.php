@@ -16,19 +16,23 @@ require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
 require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
 
-include(MDASH_BACKEND_ROOT . '/database/connect.php');
-
 $type   = strtolower(trim((string)($_GET['type'] ?? '')));
 $id     = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 $file   = trim((string)($_GET['file'] ?? ''));
 $inline = isset($_GET['inline']) && $_GET['inline'] === '1';
 
+if ($type === 'junk') {
+    require_role(['ADMIN']);
+}
+
 $primarySubDir = null;
 $legacyDirs = [];
 $fileName = null;
 $downloadName = null;
+$conn = null;
 
 if ($type === 'credit_memo' || $type === 'incident_report') {
+    include(MDASH_BACKEND_ROOT . '/database/connect.php');
     if ($id <= 0) {
         http_response_code(400);
         exit('Invalid document ID.');
@@ -82,7 +86,7 @@ if ($type === 'credit_memo' || $type === 'incident_report') {
     $primarySubDir = 'training';
     $legacyDirs = ['uploads/training', 'training', 'img', 'uploads/img'];
 } elseif ($type === 'junk') {
-    require_role(['ADMIN', 'ACCOUNTING']);
+    require_role(['ADMIN']);
     if ($file === '') {
         http_response_code(400);
         exit('Invalid filename.');
@@ -105,6 +109,8 @@ if ($safePath === null) {
     exit('File not found on server.');
 }
 
-$conn->close();
+if ($conn instanceof mysqli) {
+    $conn->close();
+}
 mdash_stream_safe_file($safePath, $downloadName ?: basename($safePath), $inline);
 exit;

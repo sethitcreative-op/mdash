@@ -764,7 +764,7 @@ try {
                                     continue;
                                 }
                                 $recRole = strtoupper(trim((string)($uRow['emp_type'] ?? '')));
-                                $recLink = ($recRole === 'ADMIN' ? '/access/admin/aging_report.php' : '/access/receivable/aging_report.php') . $querySuffix;
+                                $recLink = '/aging' . $querySuffix;
                                 $insNotif->bind_param('isssss', $recId, $notifType, $notifTitle, $notifMsg, $recLink, $actorName);
                                 if (@$insNotif->execute()) {
                                     $notificationsSent++;

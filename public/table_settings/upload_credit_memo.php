@@ -8,7 +8,7 @@ require_once MDASH_BACKEND_ROOT . '/access/RoleGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
-require_role(\Mdash\Access\RoleGuard::ALL_ROLES);
+require_role(\Mdash\Access\RoleGuard::INVOICE_MANAGERS);
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -224,7 +224,7 @@ try {
         $current_user_id = (int)($_SESSION['user_id'] ?? 0);
         $notif_title = 'New Credit Memo Uploaded';
         $notif_message = "{$uploaded_by} uploaded credit memo #{$creditNo} for {$pharmacy_name}. Amount: \$" . number_format($balance_numeric, 2);
-        $notif_link = '/access/receivable/credit_memo.php';
+        $notif_link = '/credit-memos';
         $notif_type = 'credit_memo';
 
         $users_stmt = @$conn->prepare("SELECT emp_id FROM user WHERE emp_type IN ('ACCOUNTING', 'ADMIN_SALES') AND emp_id != ?");

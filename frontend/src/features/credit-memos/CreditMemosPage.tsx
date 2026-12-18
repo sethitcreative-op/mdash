@@ -26,7 +26,7 @@ import { Pagination } from '../../components/Pagination';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ErpDocumentViewerModal } from '../erp/ErpDocumentViewerModal';
-import { canDeleteCreditMemo } from '../../types';
+import { canDeleteCreditMemo, canManageCreditMemos } from '../../types';
 import type { CustomerRow } from '../../types';
 import './credit-memos.css';
 
@@ -66,6 +66,7 @@ export const CreditMemosPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const canManage = canManageCreditMemos(user?.role);
   const canDelete = canDeleteCreditMemo(user?.role);
   const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [page, setPage] = useState(1);
@@ -165,7 +166,9 @@ export const CreditMemosPage: React.FC = () => {
       setQ(qp);
     }
     if (searchParams.get('action') === 'upload') {
-      openUploadModal();
+      if (canManage) {
+        openUploadModal();
+      }
       const next = new URLSearchParams(searchParams);
       next.delete('action');
       setSearchParams(next, { replace: true });
@@ -262,22 +265,26 @@ export const CreditMemosPage: React.FC = () => {
               <RefreshCw className={loading ? 'animate-spin' : ''} />
               <span>Refresh</span>
             </button>
-            <Link
-              to="/erp?view=credit_memos"
-              className="cust-btn cust-btn--secondary"
-              title="Create and apply Credit Memos directly in OneUp ERP"
-            >
-              <Plus />
-              <span>Create CM in MDash</span>
-            </Link>
-            <button
-              type="button"
-              onClick={openUploadModal}
-              className="cust-btn cust-btn--primary"
-            >
-              <Upload />
-              <span>Upload Credit Memo PDF</span>
-            </button>
+            {canManage && (
+              <>
+                <Link
+                  to="/erp?view=credit_memos"
+                  className="cust-btn cust-btn--secondary"
+                  title="Create and apply Credit Memos directly in OneUp ERP"
+                >
+                  <Plus />
+                  <span>Create CM in MDash</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={openUploadModal}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Upload />
+                  <span>Upload Credit Memo PDF</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -573,15 +580,17 @@ export const CreditMemosPage: React.FC = () => {
                                 <Paperclip />
                               </a>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(r)}
-                              className="cust-icon-btn cust-icon-btn--warning"
-                              title="Edit Credit Memo"
-                              aria-label={`Edit credit memo ${r.credit_no || r.creditmemo_id}`}
-                            >
-                              <Pencil />
-                            </button>
+                            {canManage && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(r)}
+                                className="cust-icon-btn cust-icon-btn--warning"
+                                title="Edit Credit Memo"
+                                aria-label={`Edit credit memo ${r.credit_no || r.creditmemo_id}`}
+                              >
+                                <Pencil />
+                              </button>
+                            )}
                             {canDelete && (
                               <button
                                 type="button"
