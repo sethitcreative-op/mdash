@@ -15,6 +15,9 @@ switch ($path) {
     case 'login':
         \Mdash\Controllers\AuthController::handleLogin();
         break;
+    case 'change_password':
+        \Mdash\Controllers\AuthController::handleChangeOwnPassword();
+        break;
     case 'dashboard':
         \Mdash\Controllers\DashboardController::handle();
         break;
@@ -54,6 +57,6 @@ switch ($path) {
     default:
         \Mdash\Controllers\BaseController::jsonSuccess([
             'service' => 'MDash Pure PHP API',
-            'routes'  => ['session', 'login', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'logs', 'company_settings', 'notifications'],
+            'routes'  => ['session', 'login', 'change_password', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'logs', 'company_settings', 'notifications'],
         ]);
 }

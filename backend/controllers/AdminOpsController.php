@@ -22,6 +22,11 @@ class AdminOpsController extends BaseController
         $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
         $action = strtolower(trim((string)($_GET['action'] ?? $input['action'] ?? '')));
 
+        if ($action === 'user_add' || $action === 'user_update') {
+            self::handleDirectUserAction($action === 'user_update');
+            return;
+        }
+
         try {
             $conn = Connection::getConnection();
 
@@ -97,5 +102,46 @@ class AdminOpsController extends BaseController
             error_log('AdminOpsController error: ' . $e->getMessage());
             self::jsonError($e->getMessage() ?: 'Operation failed.', 500);
         }
+    }
+
+    public static function addUser(): void
+    {
+        self::handleDirectUserAction(false);
+    }
+
+    public static function updateUser(): void
+    {
+        self::handleDirectUserAction(true);
+    }
+
+    private static function handleDirectUserAction(bool $isUpdate): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(['ADMIN'], true);
+        self::requirePost();
+        verify_csrf_token();
+
+        $input = self::readJsonOrPost();
+        try {
+            $conn = Connection::getConnection();
+            self::dispatchUserSave($conn, $input, $isUpdate);
+        } catch (\InvalidArgumentException $e) {
+            self::jsonError($e->getMessage(), 400);
+        } catch (\Throwable $e) {
+            error_log('AdminOpsController user save error: ' . $e->getMessage());
+            self::jsonError($e->getMessage() ?: 'Operation failed.', 500);
+        }
+    }
+
+    private static function dispatchUserSave(\mysqli $conn, array $input, bool $isUpdate): void
+    {
+        $photoFile = $_FILES['photo'] ?? null;
+        if ($isUpdate) {
+            $empId = (int)($input['emp_id'] ?? 0);
+            $res = AdminOpsService::updateUser($conn, $empId, $input, $photoFile);
+            self::jsonSuccess(['emp_id' => $res['emp_id'], 'affected' => $res['affected']], (string)$res['message']);
+        }
+        $res = AdminOpsService::addUser($conn, $input, $photoFile);
+        self::jsonSuccess(['emp_id' => $res['emp_id']], (string)$res['message']);
     }
 }

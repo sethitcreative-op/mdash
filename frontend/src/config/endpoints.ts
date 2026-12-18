@@ -3,7 +3,7 @@ export const API_ENDPOINTS = {
     login: '/api/login',
     session: '/api/session',
     logout: '/api/session?action=logout',
-    changePassword: '/table_settings/change_user_password.php',
+    changePassword: '/api/change_password',
   },
   dashboard: {
     base: '/api/dashboard',
@@ -43,16 +43,16 @@ export const API_ENDPOINTS = {
     delete: '/table_settings/delete_credit_memo_row.php',
   },
   notifications: {
-    list: '/table_settings/get_notifications.php',
-    markRead: '/table_settings/mark_notification_read.php',
+    list: '/api/notifications',
+    markRead: '/api/notifications?action=mark_read',
   },
   logs: {
     base: '/api/logs',
   },
   adminOps: {
     base: '/api/admin_ops',
-    addUser: '/table_settings/add_user.php',
-    updateUser: '/table_settings/update_user_info.php',
+    addUser: '/api/admin_ops?action=user_add',
+    updateUser: '/api/admin_ops?action=user_update',
   },
   erp: {
     api: '/table_settings/erp_api.php',
