@@ -212,12 +212,12 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
                   <span className="erp-app-tile__badge">{summary?.customers_count ?? 0}</span>
                 </div>
                 <div className="erp-app-tile__body">
-                  <h3 className="erp-app-tile__title">Opportunities</h3>
-                  <p className="erp-app-tile__desc">Leads, pharmacies &amp; customer profiles</p>
+                  <h3 className="erp-app-tile__title">Customers &amp; Leads</h3>
+                  <p className="erp-app-tile__desc">Unified Customer 360, terms &amp; accounts</p>
                 </div>
               </button>
               <div className="erp-app-tile__footer">
-                <span className="erp-app-tile__open">Open directory →</span>
+                <span className="erp-app-tile__open">Open /customers →</span>
                 <button type="button" onClick={onOpenNewCustomer} className="erp-app-tile__quick">
                   <Plus /> New Customer
                 </button>

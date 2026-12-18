@@ -13,60 +13,15 @@ use mysqli;
  */
 class AdminOpsService
 {
-    public static function listCreditMemos(mysqli $conn, string $q = '', int $page = 1, int $limit = 25): array
-    {
-        $page = max(1, $page);
-        $limit = max(1, min(200, $limit));
-        $offset = ($page - 1) * $limit;
-
-        $where = ['1=1'];
-        $types = '';
-        $params = [];
-        if (trim($q) !== '') {
-            $like = '%' . trim($q) . '%';
-            $where[] = '(pharmacy_name LIKE ? OR credit_no LIKE ? OR date LIKE ?)';
-            array_push($params, $like, $like, $like);
-            $types .= 'sss';
-        }
-
-        $whereSql = 'WHERE ' . implode(' AND ', $where);
-        $countRow = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM credit_memo {$whereSql}", $types, $params);
-        $rows = Connection::fetchAll(
-            $conn,
-            "SELECT creditmemo_id, customer_id, date, pharmacy_name, credit_no, balance_credit, creditfile, IRfile
-             FROM credit_memo
-             {$whereSql}
-             ORDER BY date DESC, creditmemo_id DESC
-             LIMIT ?, ?",
-            $types . 'ii',
-            array_merge($params, [$offset, $limit])
-        );
-
-        foreach ($rows as &$r) {
-            $id = (int)$r['creditmemo_id'];
-            $hasCm = !empty($r['creditfile']);
-            $hasIr = !empty($r['IRfile']);
-            $r['cm_view_url'] = $hasCm
-                ? '/table_settings/download_document.php?type=credit_memo&id=' . $id . '&inline=1'
-                : '';
-            $r['cm_download_url'] = $hasCm
-                ? '/table_settings/download_document.php?type=credit_memo&id=' . $id
-                : '';
-            $r['generated_pdf_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id;
-            $r['generated_download_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id . '&download=1';
-            $r['ir_view_url'] = $hasIr
-                ? '/table_settings/download_document.php?type=incident_report&id=' . $id . '&inline=1'
-                : '';
-            $r['ir_download_url'] = $hasIr
-                ? '/table_settings/download_document.php?type=incident_report&id=' . $id
-                : '';
-        }
-        unset($r);
-
-        return [
-            'rows'  => $rows,
-            'total' => (int)($countRow['total'] ?? 0),
-        ];
+    public static function listCreditMemos(
+        mysqli $conn,
+        string $q = '',
+        int $page = 1,
+        int $limit = 25,
+        string $status = 'All',
+        int $customerId = 0
+    ): array {
+        return CreditMemoService::listCreditMemos($conn, $q, $status, $customerId, $page, $limit);
     }
 
     public static function listUsers(mysqli $conn): array

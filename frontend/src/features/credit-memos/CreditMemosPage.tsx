@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
-  DollarSign,
+  ArrowRight,
+  CheckCircle2,
   Download,
   FileCheck2,
   FileDown,
   FileSpreadsheet,
   FileText,
+  History,
   Paperclip,
   Pencil,
   Plus,
@@ -17,6 +19,8 @@ import {
   Search,
   Trash2,
   Upload,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { creditMemoService, erpService } from '../../services';
 import { fmtDate, fmtMoney } from '../../lib/format';
@@ -28,6 +32,12 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { ErpDocumentViewerModal } from '../erp/ErpDocumentViewerModal';
 import { canDeleteCreditMemo, canManageCreditMemos } from '../../types';
 import type { CustomerRow } from '../../types';
+import {
+  ApplyCreditMemoModal,
+  CreditMemoHistoryModal,
+  NewCreditMemoModal,
+} from './CreditMemoModals';
+import '../erp/erp.css';
 import './credit-memos.css';
 
 interface DeleteTarget {
@@ -36,6 +46,9 @@ interface DeleteTarget {
   pharmacy_name: string;
   date?: string;
   balance_credit?: string | number;
+  applied_amount?: string | number;
+  remaining_credit?: string | number;
+  active_apps: number;
 }
 
 interface EditTarget {
@@ -68,18 +81,30 @@ export const CreditMemosPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const canManage = canManageCreditMemos(user?.role);
   const canDelete = canDeleteCreditMemo(user?.role);
+
   const [q, setQ] = useState(() => searchParams.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'All');
+  const [customerFilter, setCustomerFilter] = useState(() =>
+    Number(searchParams.get('customer_id') || 0)
+  );
   const [page, setPage] = useState(1);
   const limit = 25;
+
   const [rows, setRows] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState<any>({});
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
 
+  const [createOpen, setCreateOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [custName, setCustName] = useState('');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  const [applyTargetCm, setApplyTargetCm] = useState<any>(null);
+  const [historyCm, setHistoryCm] = useState<any>(null);
 
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [editIrFile, setEditIrFile] = useState<File | null>(null);
@@ -89,25 +114,85 @@ export const CreditMemosPage: React.FC = () => {
   const [deleting, setDeleting] = useState(false);
   const [cmViewerId, setCmViewerId] = useState<number>(0);
 
+  const ensureCustomersLoaded = useCallback(() => {
+    if (customers.length > 0) return;
+    erpService
+      .listCustomers('', 'All')
+      .then((r) => setCustomers(r?.data || []))
+      .catch(() => {});
+  }, [customers.length]);
+
   const loadRows = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await creditMemoService.list({ q, page, limit });
+      const res = await creditMemoService.list({
+        q,
+        status: statusFilter,
+        customer_id: customerFilter > 0 ? customerFilter : undefined,
+        page,
+        limit,
+      });
       if (res?.success && res.data) {
         setRows(res.data.rows || []);
         setTotal(res.data.total || 0);
+        setSummary(res.data.summary || {});
       }
     } catch (err: any) {
       notify(err?.message || 'Unable to load credit memos.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [q, page, notify]);
+  }, [q, statusFilter, customerFilter, page, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadRows, 150);
     return () => window.clearTimeout(t);
   }, [loadRows]);
+
+  useEffect(() => {
+    if (customerFilter > 0) ensureCustomersLoaded();
+  }, [customerFilter, ensureCustomersLoaded]);
+
+  const openCreateModal = () => {
+    ensureCustomersLoaded();
+    setCreateOpen(true);
+  };
+
+  const openUploadModal = () => {
+    ensureCustomersLoaded();
+    setUploadOpen(true);
+  };
+
+  useEffect(() => {
+    const qp = searchParams.get('q');
+    const sp = searchParams.get('status');
+    const cp = Number(searchParams.get('customer_id') || 0);
+    const actionParam = searchParams.get('action');
+
+    if (qp !== null) {
+      setPage(1);
+      setQ(qp);
+    }
+    if (sp !== null) {
+      setPage(1);
+      setStatusFilter(sp || 'All');
+    }
+    if (cp > 0) {
+      setPage(1);
+      setCustomerFilter(cp);
+      ensureCustomersLoaded();
+    }
+    if (actionParam === 'upload' || actionParam === 'new') {
+      if (canManage) {
+        if (actionParam === 'upload') openUploadModal();
+        else openCreateModal();
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,6 +206,7 @@ export const CreditMemosPage: React.FC = () => {
       if (res?.success) {
         notify(res.message || 'Credit memo uploaded.', 'success');
         setUploadOpen(false);
+        setCustName('');
         setPdfFile(null);
         loadRows();
       } else {
@@ -133,53 +219,25 @@ export const CreditMemosPage: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: number, creditNo: string) => {
-    if (!id) return;
-    setDeleting(true);
+  const handleActivateLegacy = async (cmId: number) => {
+    setBusy(true);
     try {
-      const res = await creditMemoService.deleteRow(id);
+      const res = await erpService.activateLegacyCm(cmId);
       if (res?.success) {
-        notify(`Credit memo ${creditNo || `#${id}`} deleted.`, 'success');
-        setDeleteTarget(null);
+        notify('Historical Credit Memo activated as Available Store Credit.', 'success');
         loadRows();
       } else {
-        notify(res?.message || 'Delete failed.', 'error');
+        notify(res?.message || 'Unable to activate Legacy Credit Memo.', 'error');
       }
     } catch (err: any) {
-      notify(err?.message || 'Delete failed.', 'error');
+      notify(err?.message || 'Unable to activate Legacy Credit Memo.', 'error');
     } finally {
-      setDeleting(false);
+      setBusy(false);
     }
   };
-
-  const openUploadModal = () => {
-    if (!customers.length) {
-      erpService.listCustomers('').then((r) => setCustomers(r?.data || []));
-    }
-    setUploadOpen(true);
-  };
-
-  useEffect(() => {
-    const qp = searchParams.get('q') || '';
-    if (qp) {
-      setPage(1);
-      setQ(qp);
-    }
-    if (searchParams.get('action') === 'upload') {
-      if (canManage) {
-        openUploadModal();
-      }
-      const next = new URLSearchParams(searchParams);
-      next.delete('action');
-      setSearchParams(next, { replace: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
 
   const openEditModal = (r: any) => {
-    if (!customers.length) {
-      erpService.listCustomers('').then((res) => setCustomers(res?.data || []));
-    }
+    ensureCustomersLoaded();
     setEditTarget({
       creditmemo_id: Number(r.creditmemo_id),
       pharmacy_name: String(r.pharmacy_name || ''),
@@ -213,7 +271,10 @@ export const CreditMemosPage: React.FC = () => {
       if (editIrFile) {
         const irRes = await creditMemoService.uploadIr(editTarget.creditmemo_id, editIrFile);
         if (!irRes?.success) {
-          notify(irRes?.message || 'Credit memo updated, but Incident Report upload failed.', 'warning');
+          notify(
+            irRes?.message || 'Credit memo updated, but Incident Report upload failed.',
+            'warning'
+          );
           setEditTarget(null);
           loadRows();
           return;
@@ -230,29 +291,76 @@ export const CreditMemosPage: React.FC = () => {
     }
   };
 
-  const clearFilters = () => {
-    setQ('');
-    setPage(1);
+  const handleDelete = async (id: number, creditNo: string) => {
+    if (!id) return;
+    setDeleting(true);
+    try {
+      const res = await creditMemoService.deleteRow(id);
+      if (res?.success) {
+        notify(`Credit memo ${creditNo || `#${id}`} deleted.`, 'success');
+        setDeleteTarget(null);
+        loadRows();
+      } else {
+        notify(res?.message || 'Delete failed.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Delete failed.', 'error');
+    } finally {
+      setDeleting(false);
+    }
   };
 
-  const stats = useMemo(() => {
-    const pageBalance = rows.reduce((acc, r) => acc + parseBalance(r.balance_credit), 0);
+  const stripFilterUrlParams = (keys: string[]) => {
+    let changed = false;
+    const next = new URLSearchParams(searchParams);
+    keys.forEach((k) => {
+      if (next.has(k)) {
+        next.delete(k);
+        changed = true;
+      }
+    });
+    if (changed) setSearchParams(next, { replace: true });
+  };
+
+  const clearCustomerFilter = () => {
+    setCustomerFilter(0);
+    setPage(1);
+    stripFilterUrlParams(['customer_id']);
+  };
+
+  const clearFilters = () => {
+    setQ('');
+    setStatusFilter('All');
+    setCustomerFilter(0);
+    setPage(1);
+    stripFilterUrlParams(['q', 'status', 'customer_id']);
+  };
+
+  const pageFileStats = useMemo(() => {
     const cmCount = rows.filter((r) => Boolean(r.cm_view_url || r.cm_download_url)).length;
     const irCount = rows.filter((r) => Boolean(r.ir_view_url || r.ir_download_url)).length;
-    return { pageBalance, cmCount, irCount };
+    return { cmCount, irCount };
   }, [rows]);
 
-  const hasActiveFilter = q.trim().length > 0;
+  const filteredCustomerName = useMemo(() => {
+    if (customerFilter <= 0) return '';
+    const match = customers.find((c) => Number(c.customer_id) === customerFilter);
+    return match ? match.display_label || match.customer_name : `Customer #${customerFilter}`;
+  }, [customers, customerFilter]);
+
+  const hasActiveFilter =
+    q.trim().length > 0 || statusFilter !== 'All' || customerFilter > 0;
 
   return (
-    <div className="cust-page">
+    <div className="cust-page erp-page">
       <div className="cust-inner">
         <header className="cust-header">
           <div className="cust-header__titles">
             <span className="cust-kicker">Receivables &amp; Credits</span>
-            <h1 className="cust-title">Credit Memos &amp; Incident Reports</h1>
+            <h1 className="cust-title">Credit Memos &amp; Store Credit</h1>
             <p className="cust-subtitle">
-              Authenticated credit memo downloads, balances, and supporting PDF imports
+              Create credit memos, apply customer store credit to unpaid invoices, and manage OneUp
+              PDF imports &amp; incident reports
             </p>
           </div>
           <div className="cust-actions">
@@ -267,77 +375,81 @@ export const CreditMemosPage: React.FC = () => {
             </button>
             {canManage && (
               <>
-                <Link
-                  to="/erp?view=credit_memos"
-                  className="cust-btn cust-btn--secondary"
-                  title="Create and apply Credit Memos directly in OneUp ERP"
-                >
-                  <Plus />
-                  <span>Create CM in MDash</span>
-                </Link>
                 <button
                   type="button"
                   onClick={openUploadModal}
-                  className="cust-btn cust-btn--primary"
+                  className="cust-btn cust-btn--secondary"
+                  title="Import and parse a OneUp Credit Memo PDF into Store Credit"
                 >
                   <Upload />
-                  <span>Upload Credit Memo PDF</span>
+                  <span>Upload OneUp PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Plus />
+                  <span>New Credit Memo</span>
                 </button>
               </>
             )}
           </div>
         </header>
 
-        <section className="cust-stat-grid" aria-label="Credit memo summary">
-          <div className="cust-stat">
+        <section className="cust-stat-grid" aria-label="Credit memo and store credit summary">
+          <div className="cust-stat cust-stat--violet">
             <span className="cust-stat__icon">
               <ReceiptText />
             </span>
             <div className="min-w-0">
-              <div className="cust-stat__label">Total Records</div>
-              <div className="cust-stat__value">{total.toLocaleString()}</div>
+              <div className="cust-stat__label">Total Credit Issued</div>
+              <div className="cust-stat__value">{fmtMoney(summary.total_issued || 0)}</div>
               <div className="cust-stat__hint">
-                {hasActiveFilter ? 'Matching current search' : 'Across credit memo archive'}
-              </div>
-            </div>
-          </div>
-
-          <div className="cust-stat cust-stat--amber">
-            <span className="cust-stat__icon">
-              <DollarSign />
-            </span>
-            <div className="min-w-0">
-              <div className="cust-stat__label">Page Balance Total</div>
-              <div className="cust-stat__value">{fmtMoney(stats.pageBalance)}</div>
-              <div className="cust-stat__hint">
-                Across {rows.length} {rows.length === 1 ? 'row' : 'rows'} on page {page}
+                {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
+                {hasActiveFilter ? ' matching filter' : ' across ledger'}
               </div>
             </div>
           </div>
 
           <div className="cust-stat cust-stat--teal">
             <span className="cust-stat__icon">
-              <FileCheck2 />
+              <Wallet />
             </span>
             <div className="min-w-0">
-              <div className="cust-stat__label">CM PDFs Ready</div>
-              <div className="cust-stat__value">
-                {stats.cmCount} / {rows.length}
+              <div className="cust-stat__label">
+                Available Store Credit ({Number(summary.available_count || 0).toLocaleString()})
               </div>
-              <div className="cust-stat__hint">Credit memo files on current page</div>
+              <div className="cust-stat__value">
+                {fmtMoney(summary.available_store_credit || 0)}
+              </div>
+              <div className="cust-stat__hint">Ready to apply to open or future invoices</div>
             </div>
           </div>
 
-          <div className="cust-stat cust-stat--violet">
+          <div className="cust-stat cust-stat--amber">
             <span className="cust-stat__icon">
-              <Paperclip />
+              <CheckCircle2 />
             </span>
             <div className="min-w-0">
-              <div className="cust-stat__label">Incident Reports</div>
+              <div className="cust-stat__label">Applied to Invoices</div>
+              <div className="cust-stat__value">{fmtMoney(summary.applied_total || 0)}</div>
+              <div className="cust-stat__hint">Credited directly or from store credit</div>
+            </div>
+          </div>
+
+          <div className="cust-stat">
+            <span className="cust-stat__icon">
+              <FileCheck2 />
+            </span>
+            <div className="min-w-0">
+              <div className="cust-stat__label">Uploaded PDFs &amp; IRs (Page)</div>
               <div className="cust-stat__value">
-                {stats.irCount} / {rows.length}
+                {pageFileStats.cmCount} CM · {pageFileStats.irCount} IR
               </div>
-              <div className="cust-stat__hint">Supporting IR PDFs on page</div>
+              <div className="cust-stat__hint">
+                Across {rows.length} {rows.length === 1 ? 'row' : 'rows'} on page {page}
+              </div>
             </div>
           </div>
         </section>
@@ -345,20 +457,32 @@ export const CreditMemosPage: React.FC = () => {
         <section className="cust-card" aria-labelledby="cmRecordsTitle">
           <div className="cust-card-head">
             <div className="cust-card-head__left">
-              <span className="cust-card-icon cust-card-icon--amber">
+              <span className="cust-card-icon cust-card-icon--pink">
                 <FileSpreadsheet />
               </span>
               <div>
                 <h2 id="cmRecordsTitle" className="cust-card-title">
-                  Credit Memo Records
+                  Credit Memos &amp; Store Credit Ledger
                 </h2>
                 <p className="cust-card-sub">
-                  Search pharmacy name, credit #, or issue date to inspect and download PDFs
+                  Direct deduction on Unpaid invoices, or held as Available Customer Store Credit on
+                  Paid invoices (no cash refunds)
                 </p>
               </div>
               <span className="cust-count-pill cust-count-pill--amber">
                 {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
               </span>
+              {customerFilter > 0 && (
+                <button
+                  type="button"
+                  onClick={clearCustomerFilter}
+                  className="cust-status-pill cust-status-pill--info inline-flex items-center gap-1"
+                  title="Clear customer filter"
+                >
+                  <span>Customer: {filteredCustomerName}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
 
             <div className="cust-card-head__right">
@@ -385,11 +509,27 @@ export const CreditMemosPage: React.FC = () => {
                   setPage(1);
                   setQ(e.target.value);
                 }}
-                placeholder="Search pharmacy name, credit #, or date..."
+                placeholder="Search pharmacy, credit #, source inv #, reason, or date..."
                 className="cust-input"
                 aria-label="Search credit memos"
               />
             </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setPage(1);
+                setStatusFilter(e.target.value);
+              }}
+              className="cust-select"
+              aria-label="Filter by credit memo status"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Available Store Credit">Available Store Credit</option>
+              <option value="Available">Available</option>
+              <option value="Partially Applied">Partially Applied</option>
+              <option value="Fully Applied">Fully Applied</option>
+              <option value="Legacy">Legacy Reference</option>
+            </select>
           </div>
 
           <div className="cust-table-scroll erp-scroll-thin">
@@ -397,9 +537,12 @@ export const CreditMemosPage: React.FC = () => {
               <thead>
                 <tr className="cust-col-row">
                   <th>Date</th>
-                  <th>Pharmacy Name</th>
+                  <th>Pharmacy</th>
                   <th>Credit #</th>
-                  <th className="cust-right">Balance Credit</th>
+                  <th>Reason &amp; Source</th>
+                  <th className="cust-right">Total Credit</th>
+                  <th className="cust-right">Applied</th>
+                  <th className="cust-right">Store Credit Left</th>
                   <th>Status</th>
                   <th>Files</th>
                   <th className="cust-right">Actions</th>
@@ -413,22 +556,19 @@ export const CreditMemosPage: React.FC = () => {
                         <span className="cust-skel-bar" style={{ width: '82px' }} />
                       </td>
                       <td>
-                        <span className="cust-skel-bar" style={{ width: '190px' }} />
+                        <span className="cust-skel-bar" style={{ width: '175px' }} />
                       </td>
                       <td>
-                        <span className="cust-skel-bar" style={{ width: '96px' }} />
+                        <span className="cust-skel-bar" style={{ width: '92px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '140px' }} />
                       </td>
                       <td className="cust-right">
                         <span
                           className="cust-skel-bar"
-                          style={{ width: '78px', marginLeft: 'auto' }}
+                          style={{ width: '74px', marginLeft: 'auto' }}
                         />
-                      </td>
-                      <td>
-                        <span className="cust-skel-bar" style={{ width: '84px' }} />
-                      </td>
-                      <td>
-                        <span className="cust-skel-bar" style={{ width: '120px' }} />
                       </td>
                       <td className="cust-right">
                         <span
@@ -436,11 +576,29 @@ export const CreditMemosPage: React.FC = () => {
                           style={{ width: '68px', marginLeft: 'auto' }}
                         />
                       </td>
+                      <td className="cust-right">
+                        <span
+                          className="cust-skel-bar"
+                          style={{ width: '74px', marginLeft: 'auto' }}
+                        />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '96px' }} />
+                      </td>
+                      <td>
+                        <span className="cust-skel-bar" style={{ width: '128px' }} />
+                      </td>
+                      <td className="cust-right">
+                        <span
+                          className="cust-skel-bar"
+                          style={{ width: '96px', marginLeft: 'auto' }}
+                        />
+                      </td>
                     </tr>
                   ))
                 ) : !rows.length ? (
                   <tr>
-                    <td colSpan={7} className="cust-empty-cell">
+                    <td colSpan={10} className="cust-empty-cell">
                       <div className="cust-empty-box">
                         <div className="cm-empty-icon">
                           <FileText />
@@ -448,8 +606,8 @@ export const CreditMemosPage: React.FC = () => {
                         <div>No credit memos found.</div>
                         <p className="cm-empty-sub">
                           {hasActiveFilter
-                            ? 'Try adjusting or clearing your search filter.'
-                            : 'Upload a credit memo PDF to create the first record.'}
+                            ? 'Try adjusting or clearing your search or status filter.'
+                            : 'Create a credit memo or upload a OneUp PDF to get started.'}
                         </p>
                       </div>
                     </td>
@@ -458,6 +616,14 @@ export const CreditMemosPage: React.FC = () => {
                   rows.map((r, idx) => {
                     const hasCm = Boolean(r.cm_view_url || r.cm_download_url);
                     const hasIr = Boolean(r.ir_view_url || r.ir_download_url);
+                    const apps: any[] = Array.isArray(r.applications) ? r.applications : [];
+                    const activeApps = apps.filter((a: any) => Number(a.is_reversed) !== 1).length;
+                    const remaining = parseBalance(r.remaining_credit);
+                    const canApply =
+                      canManage &&
+                      (r.status === 'Available' || r.status === 'Partially Applied') &&
+                      remaining > 0.004;
+
                     return (
                       <tr key={r.creditmemo_id}>
                         <td>
@@ -486,14 +652,45 @@ export const CreditMemosPage: React.FC = () => {
                             <span className="cust-empty-dash">—</span>
                           )}
                         </td>
+                        <td>
+                          <div className="min-w-0">
+                            <span className="cust-plain">{r.reason || 'Damaged Items'}</span>
+                            {r.source_invoice_no && (
+                              <div className="mt-0.5">
+                                <span className="cust-no-chip text-[11px]">
+                                  From {r.source_invoice_no}
+                                </span>
+                              </div>
+                            )}
+                            {r.notes && (
+                              <div className="cust-sub truncate max-w-[200px]" title={r.notes}>
+                                {r.notes}
+                              </div>
+                            )}
+                          </div>
+                        </td>
                         <td className="cust-right">
                           <span className="cust-num cm-amount">
                             {fmtMoney(parseBalance(r.balance_credit))}
                           </span>
                         </td>
+                        <td className="cust-right">
+                          <span className="cust-num">{fmtMoney(parseBalance(r.applied_amount))}</span>
+                        </td>
+                        <td className="cust-right">
+                          <span
+                            className={`cust-num font-semibold ${
+                              remaining > 0.004
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {fmtMoney(remaining)}
+                          </span>
+                        </td>
                         <td>
                           <div className="cm-status-stack">
-                            <StatusBadge status={hasCm ? 'AVAILABLE' : 'PENDING'} />
+                            <StatusBadge status={r.status || 'Legacy'} />
                             {hasIr && (
                               <span className="cust-status-pill cust-status-pill--info">
                                 IR Attached
@@ -503,6 +700,15 @@ export const CreditMemosPage: React.FC = () => {
                         </td>
                         <td>
                           <div className="cm-file-pills">
+                            <button
+                              type="button"
+                              onClick={() => setCmViewerId(Number(r.creditmemo_id))}
+                              className="cm-pdf-pill cm-pdf-pill--cm"
+                              title="View / Customize Auto-Generated Credit Memo PDF"
+                            >
+                              <ReceiptText />
+                              <span>Auto CM PDF</span>
+                            </button>
                             {hasCm && (
                               <a
                                 href={r.cm_view_url || r.cm_download_url}
@@ -515,15 +721,6 @@ export const CreditMemosPage: React.FC = () => {
                                 <span>Uploaded CM</span>
                               </a>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => setCmViewerId(Number(r.creditmemo_id))}
-                              className="cm-pdf-pill cm-pdf-pill--cm"
-                              title="View / Customize Auto-Generated Credit Memo PDF"
-                            >
-                              <ReceiptText />
-                              <span>Auto CM PDF</span>
-                            </button>
                             {hasIr && (
                               <a
                                 href={r.ir_view_url || r.ir_download_url}
@@ -540,6 +737,44 @@ export const CreditMemosPage: React.FC = () => {
                         </td>
                         <td className="cust-right">
                           <div className="cust-row-actions">
+                            {canApply && (
+                              <button
+                                type="button"
+                                onClick={() => setApplyTargetCm(r)}
+                                className="cust-btn cust-btn--secondary cust-btn--sm"
+                                title="Apply Store Credit to an Unpaid Invoice"
+                              >
+                                <ArrowRight />
+                                <span>Apply</span>
+                              </button>
+                            )}
+                            {canManage && r.status === 'Legacy' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleActivateLegacy(Number(r.creditmemo_id))}
+                                className="cust-btn cust-btn--secondary cust-btn--sm"
+                                title="Activate historical Credit Memo as Available Store Credit"
+                              >
+                                <CheckCircle2 />
+                                <span>Activate</span>
+                              </button>
+                            )}
+                            {apps.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setHistoryCm(r)}
+                                className="cust-icon-btn cust-icon-btn--teal"
+                                title={
+                                  canManage
+                                    ? 'View / Reverse Applications'
+                                    : 'View Applications History'
+                                }
+                                aria-label={`View applications for ${r.credit_no || r.creditmemo_id}`}
+                              >
+                                <History />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setCmViewerId(Number(r.creditmemo_id))}
@@ -550,7 +785,10 @@ export const CreditMemosPage: React.FC = () => {
                               <FileText />
                             </button>
                             <a
-                              href={r.generated_download_url || erpService.documentPdfUrl('cm', Number(r.creditmemo_id), true)}
+                              href={
+                                r.generated_download_url ||
+                                erpService.documentPdfUrl('cm', Number(r.creditmemo_id), true)
+                              }
                               download
                               className="cust-icon-btn cust-icon-btn--teal"
                               title="Download Auto-Generated Credit Memo PDF"
@@ -585,7 +823,7 @@ export const CreditMemosPage: React.FC = () => {
                                 type="button"
                                 onClick={() => openEditModal(r)}
                                 className="cust-icon-btn cust-icon-btn--warning"
-                                title="Edit Credit Memo"
+                                title="Edit Credit Memo & Attach IR PDF"
                                 aria-label={`Edit credit memo ${r.credit_no || r.creditmemo_id}`}
                               >
                                 <Pencil />
@@ -596,11 +834,14 @@ export const CreditMemosPage: React.FC = () => {
                                 type="button"
                                 onClick={() =>
                                   setDeleteTarget({
-                                    creditmemo_id: r.creditmemo_id,
+                                    creditmemo_id: Number(r.creditmemo_id),
                                     credit_no: r.credit_no || '',
                                     pharmacy_name: r.pharmacy_name || '',
                                     date: r.date,
                                     balance_credit: r.balance_credit,
+                                    applied_amount: r.applied_amount,
+                                    remaining_credit: r.remaining_credit,
+                                    active_apps: activeApps,
                                   })
                                 }
                                 className="cust-icon-btn cust-icon-btn--danger"
@@ -623,11 +864,38 @@ export const CreditMemosPage: React.FC = () => {
           <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
         </section>
 
+        <datalist id="cmCustList">
+          {customers.map((c) => (
+            <option key={c.customer_id} value={c.customer_name} />
+          ))}
+        </datalist>
+
+        <NewCreditMemoModal
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          customers={customers}
+          initialCustomerId={customerFilter}
+          onSaved={loadRows}
+        />
+
+        <ApplyCreditMemoModal
+          creditMemo={applyTargetCm}
+          onClose={() => setApplyTargetCm(null)}
+          onApplied={loadRows}
+        />
+
+        <CreditMemoHistoryModal
+          creditMemo={historyCm}
+          canManage={canManage}
+          onClose={() => setHistoryCm(null)}
+          onReversed={loadRows}
+        />
+
         <Modal
           open={uploadOpen}
           onClose={() => setUploadOpen(false)}
-          title="Upload Credit Memo PDF"
-          subtitle="Import a pharmacy credit memo PDF record"
+          title="Upload OneUp Credit Memo PDF"
+          subtitle="Import and auto-parse a pharmacy credit memo PDF into Store Credit"
           size="sm"
           icon={<Upload />}
           tone="indigo"
@@ -668,11 +936,6 @@ export const CreditMemosPage: React.FC = () => {
                 className="cust-input"
                 placeholder="Start typing pharmacy..."
               />
-              <datalist id="cmCustList">
-                {customers.map((c) => (
-                  <option key={c.customer_id} value={c.customer_name} />
-                ))}
-              </datalist>
             </div>
 
             <div className="cust-modal-panel">
@@ -753,7 +1016,9 @@ export const CreditMemosPage: React.FC = () => {
                       list="cmCustList"
                       value={editTarget.pharmacy_name}
                       onChange={(e) =>
-                        setEditTarget((prev) => (prev ? { ...prev, pharmacy_name: e.target.value } : prev))
+                        setEditTarget((prev) =>
+                          prev ? { ...prev, pharmacy_name: e.target.value } : prev
+                        )
                       }
                       className="cust-input"
                     />
@@ -783,14 +1048,16 @@ export const CreditMemosPage: React.FC = () => {
                       required
                       value={editTarget.credit_no}
                       onChange={(e) =>
-                        setEditTarget((prev) => (prev ? { ...prev, credit_no: e.target.value } : prev))
+                        setEditTarget((prev) =>
+                          prev ? { ...prev, credit_no: e.target.value } : prev
+                        )
                       }
                       className="cust-input"
                     />
                   </div>
                   <div className="sm:col-span-2">
                     <label htmlFor="cmEditBalance" className="cust-label">
-                      Balance Credit ($) <span className="cust-req">*</span>
+                      Total Credit Amount ($) <span className="cust-req">*</span>
                     </label>
                     <input
                       id="cmEditBalance"
@@ -800,7 +1067,9 @@ export const CreditMemosPage: React.FC = () => {
                       required
                       value={editTarget.balance_credit}
                       onChange={(e) =>
-                        setEditTarget((prev) => (prev ? { ...prev, balance_credit: e.target.value } : prev))
+                        setEditTarget((prev) =>
+                          prev ? { ...prev, balance_credit: e.target.value } : prev
+                        )
                       }
                       className="cust-input"
                     />
@@ -816,7 +1085,9 @@ export const CreditMemosPage: React.FC = () => {
                   onChange={(e) => setEditIrFile(e.target.files?.[0] || null)}
                   className="cm-file-input"
                 />
-                <div className="cm-helper-text">Attach or replace supporting Incident Report PDF (max 20MB)</div>
+                <div className="cm-helper-text">
+                  Attach or replace supporting Incident Report PDF (max 20MB)
+                </div>
               </div>
             </form>
           )}
@@ -844,28 +1115,45 @@ export const CreditMemosPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={deleting}
+                disabled={deleting || (deleteTarget?.active_apps || 0) > 0}
                 onClick={() =>
                   deleteTarget && handleDelete(deleteTarget.creditmemo_id, deleteTarget.credit_no)
                 }
                 className="cust-btn cust-btn--danger"
               >
                 <Trash2 />
-                <span>{deleting ? 'Deleting...' : 'Delete Credit Memo'}</span>
+                <span>
+                  {deleting
+                    ? 'Deleting...'
+                    : (deleteTarget?.active_apps || 0) > 0
+                      ? 'Reverse Applications First'
+                      : 'Delete Credit Memo'}
+                </span>
               </button>
             </>
           }
         >
           {deleteTarget && (
             <div className="space-y-4">
-              <div className="cust-warning-banner">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  Are you sure you want to delete Credit Memo{' '}
-                  <strong>{deleteTarget.credit_no || `#${deleteTarget.creditmemo_id}`}</strong>?
-                  This will remove the record and associated files and cannot be undone.
+              {deleteTarget.active_apps > 0 ? (
+                <div className="cust-warning-banner">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    This Credit Memo currently has{' '}
+                    <strong>{deleteTarget.active_apps} active invoice application(s)</strong>.
+                    Reverse active applications from the row&apos;s History action before deleting.
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="cust-warning-banner">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    Are you sure you want to delete Credit Memo{' '}
+                    <strong>{deleteTarget.credit_no || `#${deleteTarget.creditmemo_id}`}</strong>?
+                    This will remove the record and associated files and cannot be undone.
+                  </div>
+                </div>
+              )}
 
               <div className="cust-modal-panel">
                 <div className="cust-modal-section-label">Record Summary</div>
@@ -882,8 +1170,16 @@ export const CreditMemosPage: React.FC = () => {
                   <span className="cust-mono">{fmtDate(deleteTarget.date)}</span>
                 </div>
                 <div className="cust-kv">
-                  <span>Balance</span>
+                  <span>Total Credit</span>
                   <span>{fmtMoney(parseBalance(deleteTarget.balance_credit))}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Applied to Invoices</span>
+                  <span>{fmtMoney(parseBalance(deleteTarget.applied_amount))}</span>
+                </div>
+                <div className="cust-kv">
+                  <span>Remaining Store Credit</span>
+                  <span>{fmtMoney(parseBalance(deleteTarget.remaining_credit))}</span>
                 </div>
               </div>
             </div>

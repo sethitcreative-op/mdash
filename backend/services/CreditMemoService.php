@@ -63,13 +63,13 @@ class CreditMemoService
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
             if ($hasExt) {
-                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.source_invoice_no LIKE ? OR cm.reason LIKE ?)';
-                array_push($params, $like, $like, $like, $like);
-                $types .= 'ssss';
+                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.source_invoice_no LIKE ? OR cm.reason LIKE ? OR cm.date LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like);
+                $types .= 'sssss';
             } else {
-                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ?)';
-                array_push($params, $like, $like);
-                $types .= 'ss';
+                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.date LIKE ?)';
+                array_push($params, $like, $like, $like);
+                $types .= 'sss';
             }
         }
 
@@ -108,16 +108,22 @@ class CreditMemoService
 
         foreach ($rows as &$r) {
             $id = (int)$r['creditmemo_id'];
-            $r['cm_download_url'] = !empty($r['creditfile'])
+            $hasCm = !empty($r['creditfile']);
+            $hasIr = !empty($r['IRfile']);
+            $r['cm_view_url'] = $hasCm
                 ? '/table_settings/download_document.php?type=credit_memo&id=' . $id . '&inline=1'
                 : '';
-            $r['cm_uploaded_download_url'] = !empty($r['creditfile'])
+            $r['cm_download_url'] = $hasCm
                 ? '/table_settings/download_document.php?type=credit_memo&id=' . $id
                 : '';
+            $r['cm_uploaded_download_url'] = $r['cm_download_url'];
             $r['generated_pdf_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id;
             $r['generated_download_url'] = '/table_settings/erp_so_pdf.php?type=cm&id=' . $id . '&download=1';
-            $r['ir_download_url'] = !empty($r['IRfile'])
+            $r['ir_view_url'] = $hasIr
                 ? '/table_settings/download_document.php?type=incident_report&id=' . $id . '&inline=1'
+                : '';
+            $r['ir_download_url'] = $hasIr
+                ? '/table_settings/download_document.php?type=incident_report&id=' . $id
                 : '';
             $r['applications'] = $appMap[$id] ?? [];
         }
@@ -624,7 +630,7 @@ class CreditMemoService
             'credit_memo',
             "New Credit Memo #{$creditNo}",
             "{$actorName} recorded Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}).",
-            '/erp?view=credit_memos',
+            '/credit-memos',
             $actorName
         );
 

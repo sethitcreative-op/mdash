@@ -55,7 +55,7 @@ import {
   computeCreditPlanPreview,
   round2,
 } from './ErpCreditPlanSelector';
-import { ErpCreditMemosView, ErpCustomerStatementView } from './ErpStatementAndCreditView';
+import { ErpCustomerStatementView } from './ErpStatementAndCreditView';
 import {
   ErpAccountingSetupView,
   ErpBalanceSheetView,
@@ -67,7 +67,7 @@ import {
 import { ErpPayableReportView } from './ErpPayableReportView';
 import { computeTotals } from './erpHelpers';
 import { ErpHubView } from './ErpHubView';
-import { ErpCustomersView, ErpVendorsView } from './ErpDirectoryViews';
+import { ErpVendorsView } from './ErpDirectoryViews';
 import { ErpQuoteEditorView, ErpQuotesListView } from './ErpQuotesViews';
 import { ErpSalesOrderEditorView, ErpSalesOrdersListView } from './ErpSalesOrdersViews';
 import { ErpInvoiceEditorView, ErpInvoicesListView } from './ErpInvoicesViews';
@@ -99,11 +99,9 @@ export const OneUpErpPage: React.FC = () => {
     v === 'purchase_orders' || v === 'new_purchase_order' || v === 'receiving_notes' || v === 'vendors' || v === 'payable_report';
   const isAccountingView = (v: ErpView) =>
     v === 'payment_breakdown' || v === 'income_breakdown' || v === 'accounting_setup' || v === 'profit_loss' || v === 'cash_flow' || v === 'balance_sheet';
-  const isCreditMemoView = (v: ErpView) => v === 'credit_memos';
   const initialView: ErpView =
     (!canPurchasing && isPurchasingView(initialViewParam)) ||
-    (!canAccounting && isAccountingView(initialViewParam)) ||
-    (!canConvert && isCreditMemoView(initialViewParam))
+    (!canAccounting && isAccountingView(initialViewParam))
       ? 'hub'
       : initialViewParam;
   const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(null);
@@ -113,9 +111,22 @@ export const OneUpErpPage: React.FC = () => {
   const [view, setViewState] = useState<ErpView>(initialView);
 
   const loadedUrlInvIdRef = useRef(0);
+  const loadedUrlCustActionRef = useRef('');
 
   const setView = useCallback(
     (next: ErpView) => {
+      if (next === 'customers') {
+        setNewDropdownOpen(false);
+        setOpenNavGroup(null);
+        navigate('/customers');
+        return;
+      }
+      if (next === 'credit_memos') {
+        setNewDropdownOpen(false);
+        setOpenNavGroup(null);
+        navigate('/credit-memos');
+        return;
+      }
       if (!canPurchasing && isPurchasingView(next)) {
         notify('Purchasing modules are restricted from Sales Agents.', 'warning');
         return;
@@ -124,17 +135,13 @@ export const OneUpErpPage: React.FC = () => {
         notify('Accounting financial reports are restricted to Accounting and Admin.', 'warning');
         return;
       }
-      if (!canConvert && isCreditMemoView(next)) {
-        notify('Credit Memo management is restricted from Sales Agents.', 'warning');
-        return;
-      }
       if (next !== 'edit_invoice') {
         loadedUrlInvIdRef.current = 0;
       }
       setViewState(next);
       setSearchParams({ view: next }, { replace: true });
     },
-    [canPurchasing, canAccounting, canConvert, notify, setSearchParams]
+    [canPurchasing, canAccounting, canConvert, navigate, notify, setSearchParams]
   );
 
   // Hub state
@@ -149,8 +156,6 @@ export const OneUpErpPage: React.FC = () => {
   const [vendors, setVendors] = useState<ErpVendor[]>([]);
 
   // Lists & filters
-  const [custQ, setCustQ] = useState('');
-  const [custStageFilter, setCustStageFilter] = useState('All');
   const [vndQ, setVndQ] = useState('');
   const [quoteList, setQuoteList] = useState<any[]>([]);
   const [quoteQ, setQuoteQ] = useState('');
@@ -169,7 +174,6 @@ export const OneUpErpPage: React.FC = () => {
   const [rnStatusFilter, setRnStatusFilter] = useState('All');
 
   // Client-side pagination per directory/table view
-  const [custPage, setCustPage] = useState(1);
   const [quotePage, setQuotePage] = useState(1);
   const [soPage, setSoPage] = useState(1);
   const [invPage, setInvPage] = useState(1);
@@ -323,11 +327,11 @@ export const OneUpErpPage: React.FC = () => {
       .catch(() => { });
   }, []);
 
-  const loadCustomers = useCallback((qVal = custQ, stageVal = custStageFilter) => {
+  const loadCustomers = useCallback((qVal = '', stageVal = 'All') => {
     erpService.listCustomers(qVal, stageVal)
       .then((res) => setCustomers(res?.data || []))
       .catch(() => { });
-  }, [custQ, custStageFilter]);
+  }, []);
 
   const loadQuotes = useCallback(() => {
     erpService.listQuotes(quoteQ, quoteStatusFilter)
@@ -373,8 +377,7 @@ export const OneUpErpPage: React.FC = () => {
   }, [loadSummary]);
 
   useEffect(() => {
-    if (view === 'customers') loadCustomers(custQ, custStageFilter);
-    else if (view === 'quotes') {
+    if (view === 'quotes') {
       loadCustomers('', 'All');
       loadQuotes();
     } else if (view === 'vendors') loadVendors(vndQ);
@@ -386,15 +389,49 @@ export const OneUpErpPage: React.FC = () => {
       loadInvoices();
     } else if (view === 'purchase_orders') loadPurchaseOrders();
     else if (view === 'receiving_notes') loadReceivingNotes();
-    else if (view === 'customer_statement' || view === 'credit_memos' || view === 'new_quote' || view === 'new_sales_order') {
+    else if (view === 'customer_statement' || view === 'new_quote' || view === 'new_sales_order') {
       loadCustomers('', 'All');
     }
-  }, [view, custQ, custStageFilter, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
+  }, [view, quoteQ, quoteStatusFilter, vndQ, soQ, soStatusFilter, invBucket, invQ, poQ, poStatusFilter, rnQ, rnStatusFilter, loadCustomers, loadQuotes, loadVendors, loadSalesOrders, loadInvoices, loadPurchaseOrders, loadReceivingNotes]);
 
-  // Products moved to its own page — redirect legacy ?view=products links
+  // Products, Customers & Credit Memos moved to canonical pages — redirect legacy ?view=* links
   useEffect(() => {
-    if (view === 'products') navigate('/products', { replace: true });
-  }, [view, navigate]);
+    if (view === 'products') {
+      navigate('/products', { replace: true });
+      return;
+    }
+    if (view === 'credit_memos') {
+      const forward = new URLSearchParams();
+      const cidParam = Number(searchParams.get('customer_id') || 0);
+      if (cidParam > 0) forward.set('customer_id', String(cidParam));
+      const qParam = searchParams.get('q');
+      if (qParam) forward.set('q', qParam);
+      const statusParam = searchParams.get('status');
+      if (statusParam) forward.set('status', statusParam);
+      const actionParam = searchParams.get('action');
+      if (actionParam) forward.set('action', actionParam);
+      const qs = forward.toString();
+      navigate(`/credit-memos${qs ? `?${qs}` : ''}`, { replace: true });
+      return;
+    }
+    if (view === 'customers') {
+      const actionParam = searchParams.get('action');
+      const cidParam = Number(searchParams.get('customer_id') || 0);
+      if (actionParam === 'statement' && cidParam > 0) {
+        setStatementCustomerId(cidParam);
+        setView('customer_statement');
+        return;
+      }
+      const forward = new URLSearchParams();
+      if (cidParam > 0) forward.set('customer_id', String(cidParam));
+      const qParam = searchParams.get('q');
+      if (qParam) forward.set('q', qParam);
+      const stageParam = searchParams.get('stage');
+      if (stageParam) forward.set('stage', stageParam);
+      const qs = forward.toString();
+      navigate(`/customers${qs ? `?${qs}` : ''}`, { replace: true });
+    }
+  }, [view, searchParams, navigate, setView]);
 
   // Command Search effect
   useEffect(() => {
@@ -673,12 +710,30 @@ export const OneUpErpPage: React.FC = () => {
   useEffect(() => {
     const viewParam = searchParams.get('view') as ErpView | null;
     const rawInvParam = Number(searchParams.get('invoice_id') || searchParams.get('id') || 0);
+    const rawCustParam = Number(searchParams.get('customer_id') || 0);
+
     if (viewParam === 'edit_invoice' && rawInvParam > 0 && loadedUrlInvIdRef.current !== rawInvParam) {
       openInvoiceDetail(rawInvParam, false);
     } else if (viewParam === 'edit_invoice' && rawInvParam <= 0 && invId <= 0) {
       setView('invoices');
     }
-  }, [searchParams, invId, openInvoiceDetail, setView]);
+
+    const custActionKey = rawCustParam > 0 ? `${viewParam || ''}:${rawCustParam}` : '';
+    if (custActionKey && loadedUrlCustActionRef.current !== custActionKey) {
+      if (viewParam === 'new_sales_order') {
+        loadedUrlCustActionRef.current = custActionKey;
+        openNewSalesOrder(rawCustParam);
+      } else if (viewParam === 'new_quote' && canEditQuotes) {
+        loadedUrlCustActionRef.current = custActionKey;
+        openNewQuote(rawCustParam);
+      } else if (viewParam === 'customer_statement') {
+        loadedUrlCustActionRef.current = custActionKey;
+        setStatementCustomerId(rawCustParam);
+        setViewState('customer_statement');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, invId, openInvoiceDetail, setView, canEditQuotes]);
 
   const handleCustomerSelectChange = async (cid: number, force = false) => {
     const changed = Number(cid) !== Number(soCustomerId);
@@ -1916,25 +1971,6 @@ export const OneUpErpPage: React.FC = () => {
           />
         )}
 
-        {view === 'customers' && (
-          <ErpCustomersView
-            customers={customers}
-            custQ={custQ}
-            custStageFilter={custStageFilter}
-            custPage={custPage}
-            onCustQChange={setCustQ}
-            onCustStageFilterChange={setCustStageFilter}
-            onCustPageChange={setCustPage}
-            onOpenNewCustomer={() => setCustModal({ open: true, id: 0 })}
-            onEditCustomer={(cid) => setCustModal({ open: true, id: cid })}
-            onNewSalesOrder={(cid) => openNewSalesOrder(cid)}
-            onViewStatement={(cid) => {
-              setStatementCustomerId(cid);
-              setView('customer_statement');
-            }}
-          />
-        )}
-
         {view === 'vendors' && canPurchasing && (
           <ErpVendorsView
             vendors={vendors}
@@ -1956,14 +1992,6 @@ export const OneUpErpPage: React.FC = () => {
           />
         )}
 
-        {view === 'credit_memos' && canConvert && (
-          <ErpCreditMemosView
-            customers={customers}
-            canManage={canConvert}
-            onChanged={() => loadSummary()}
-          />
-        )}
-
         {view === 'payable_report' && canPurchasing && (
           <ErpPayableReportView onUpdated={() => loadSummary()} />
         )}
@@ -1981,7 +2009,7 @@ export const OneUpErpPage: React.FC = () => {
           customerId={custModal.id}
           onClose={() => setCustModal({ open: false, id: 0 })}
           onSaved={(saved) => {
-            loadCustomers(custQ, custStageFilter);
+            loadCustomers('', 'All');
             loadSummary();
             if (custModal.pickForSo && saved?.customer_id) {
               handleCustomerSelectChange(saved.customer_id, true);

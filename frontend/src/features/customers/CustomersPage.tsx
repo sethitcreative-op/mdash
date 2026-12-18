@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftRight,
+  BookOpen,
   Building2,
   CreditCard,
   ExternalLink,
   Eye,
   FileDown,
+  FilePlus2,
   FileText,
   MessageSquare,
   MessageSquarePlus,
@@ -28,6 +30,7 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { ErpCustomerModal } from '../erp/ErpModals';
+import { canManageQuotes } from '../../types';
 import type { CustomerRow } from '../../types';
 import './customer.css';
 
@@ -57,8 +60,15 @@ export const CustomersPage: React.FC = () => {
   const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const canDelete = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
+  const canEditQuotes = canManageQuotes(user?.role);
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
+
+  const [status, setStatus] = useState('All');
+  const [stage, setStage] = useState(() => {
+    const s = String(searchParams.get('stage') || '').toUpperCase();
+    return s === 'CUSTOMER' || s === 'LEAD' ? s : 'All';
+  });
 
   useEffect(() => {
     const qp = searchParams.get('q') || '';
@@ -66,9 +76,12 @@ export const CustomersPage: React.FC = () => {
       setPage(1);
       setQ(qp);
     }
+    const sp = String(searchParams.get('stage') || '').toUpperCase();
+    if (sp === 'CUSTOMER' || sp === 'LEAD') {
+      setPage(1);
+      setStage(sp);
+    }
   }, [searchParams]);
-  const [status, setStatus] = useState('All');
-  const [stage, setStage] = useState('All');
   const [rep, setRep] = useState('All');
   const [page, setPage] = useState(1);
   const [colFilters, setColFilters] = useState(EMPTY_COL_FILTERS);
@@ -190,6 +203,12 @@ export const CustomersPage: React.FC = () => {
     setRep('All');
     setPage(1);
     setColFilters(EMPTY_COL_FILTERS);
+    if (searchParams.has('q') || searchParams.has('stage')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('q');
+      next.delete('stage');
+      setSearchParams(next, { replace: true });
+    }
   };
 
   const displayedRows = useMemo(() => {
@@ -473,6 +492,9 @@ export const CustomersPage: React.FC = () => {
                               {String(c.customer_stage || '').toUpperCase() === 'LEAD' && (
                                 <span className="cust-status-pill cust-status-pill--pending ml-2">LEAD</span>
                               )}
+                              {c.payment_terms_label && (
+                                <span className="cust-sub ml-2">({c.payment_terms_label})</span>
+                              )}
                             </span>
                             {c.dba && <span className="cust-sub">DBA: {c.dba}</span>}
                           </span>
@@ -536,6 +558,36 @@ export const CustomersPage: React.FC = () => {
                               <CreditCard />
                             </Link>
                           )}
+                          {Number(c.is_deleted) !== 1 && canEditQuotes && (
+                            <Link
+                              to={`/erp?view=new_quote&customer_id=${c.customer_id}`}
+                              className="cust-icon-btn"
+                              title="New Quote (+ Quote)"
+                              aria-label={`New quote for ${c.customer_name}`}
+                            >
+                              <FileText />
+                            </Link>
+                          )}
+                          {Number(c.is_deleted) !== 1 && (
+                            <Link
+                              to={`/erp?view=new_sales_order&customer_id=${c.customer_id}`}
+                              className="cust-icon-btn cust-icon-btn--teal"
+                              title="New Sales Order (+ SO)"
+                              aria-label={`New sales order for ${c.customer_name}`}
+                            >
+                              <FilePlus2 />
+                            </Link>
+                          )}
+                          {Number(c.is_deleted) !== 1 && (
+                            <Link
+                              to={`/erp?view=customer_statement&customer_id=${c.customer_id}`}
+                              className="cust-icon-btn"
+                              title="View Customer Statement"
+                              aria-label={`View statement for ${c.customer_name}`}
+                            >
+                              <BookOpen />
+                            </Link>
+                          )}
                           {Number(c.is_deleted) !== 1 && (
                             <button
                               type="button"
@@ -596,6 +648,33 @@ export const CustomersPage: React.FC = () => {
           tone="indigo"
           footer={
             <>
+              {detailData?.customer && Number(detailData.customer.is_deleted) !== 1 && (
+                <>
+                  {canEditQuotes && (
+                    <Link
+                      to={`/erp?view=new_quote&customer_id=${detailId}`}
+                      className="cust-btn cust-btn--secondary"
+                    >
+                      <FileText />
+                      <span>+ Quote</span>
+                    </Link>
+                  )}
+                  <Link
+                    to={`/erp?view=new_sales_order&customer_id=${detailId}`}
+                    className="cust-btn cust-btn--secondary"
+                  >
+                    <FilePlus2 />
+                    <span>+ SO</span>
+                  </Link>
+                  <Link
+                    to={`/erp?view=customer_statement&customer_id=${detailId}`}
+                    className="cust-btn cust-btn--secondary"
+                  >
+                    <BookOpen />
+                    <span>Statement</span>
+                  </Link>
+                </>
+              )}
               {detailData?.customer && (
                 <button
                   type="button"

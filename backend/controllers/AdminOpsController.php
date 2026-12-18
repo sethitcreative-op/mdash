@@ -29,9 +29,11 @@ class AdminOpsController extends BaseController
                 case 'credit_memos':
                     RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     $q = (string)($_GET['q'] ?? '');
+                    $status = (string)($_GET['status'] ?? 'All');
+                    $customerId = (int)($_GET['customer_id'] ?? 0);
                     $page = (int)($_GET['page'] ?? 1);
                     $limit = (int)($_GET['limit'] ?? 25);
-                    self::jsonSuccess(AdminOpsService::listCreditMemos($conn, $q, $page, $limit));
+                    self::jsonSuccess(AdminOpsService::listCreditMemos($conn, $q, $page, $limit, $status, $customerId));
 
                 case 'junk_files':
                     RoleGuard::requireRole(['ADMIN'], true);

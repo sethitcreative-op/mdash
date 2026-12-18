@@ -2,11 +2,14 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { apiGet, apiPostFormData, apiPostFormUrlEncoded } from '../lib/api';
 
 export const creditMemoService = {
-  list: (params: { q: string; page: number; limit: number }) =>
-    apiGet<{ success: boolean; data: { rows: any[]; total: number } }>(API_ENDPOINTS.creditMemos.adminOps, {
-      action: 'credit_memos',
-      ...params,
-    }),
+  list: (params: { q: string; status?: string; customer_id?: number; page: number; limit: number }) =>
+    apiGet<{ success: boolean; data: { rows: any[]; total: number; summary?: any } }>(
+      API_ENDPOINTS.creditMemos.adminOps,
+      {
+        action: 'credit_memos',
+        ...params,
+      }
+    ),
 
   uploadPdf: (customerName: string, file: File) => {
     const fd = new FormData();
