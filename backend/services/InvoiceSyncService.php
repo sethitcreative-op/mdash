@@ -68,11 +68,12 @@ class InvoiceSyncService
         }
         self::$schemaEnsured = true;
 
-        if (!Connection::tableExists($conn, 'erp_invoices')) {
-            return;
-        }
+        Connection::runSchemaOnce($conn, 'schema_v_accounting_sync', '1', static function (mysqli $db): void {
+            if (!Connection::tableExists($db, 'erp_invoices')) {
+                return;
+            }
 
-        $ddlStatements = [
+            $ddlStatements = [
             "ALTER TABLE `erp_invoices`
                 ADD COLUMN IF NOT EXISTS `main_tracker_id` INT NULL AFTER `source_so_code`,
                 ADD COLUMN IF NOT EXISTS `amount_paid` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `total_amount`,
@@ -197,24 +198,25 @@ class InvoiceSyncService
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         ];
 
-        $needsMigration = !Connection::columnExists($conn, 'erp_invoices', 'balance_due')
-            || !Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
-            || (Connection::tableExists($conn, 'mgp_maintracker') && !Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id'))
-            || !Connection::tableExists($conn, 'erp_credit_memo_applications')
-            || !Connection::tableExists($conn, 'erp_expenses')
-            || !Connection::tableExists($conn, 'erp_cash_adjustments')
-            || !Connection::columnExists($conn, 'erp_receiving_notes', 'payment_status')
-            || !Connection::columnExists($conn, 'products', 'unit_cost');
+            $needsMigration = !Connection::columnExists($db, 'erp_invoices', 'balance_due')
+                || !Connection::columnExists($db, 'erp_invoices', 'main_tracker_id')
+                || (Connection::tableExists($db, 'mgp_maintracker') && !Connection::columnExists($db, 'mgp_maintracker', 'erp_invoice_id'))
+                || !Connection::tableExists($db, 'erp_credit_memo_applications')
+                || !Connection::tableExists($db, 'erp_expenses')
+                || !Connection::tableExists($db, 'erp_cash_adjustments')
+                || !Connection::columnExists($db, 'erp_receiving_notes', 'payment_status')
+                || !Connection::columnExists($db, 'products', 'unit_cost');
 
-        if ($needsMigration) {
-            foreach ($ddlStatements as $sql) {
-                try {
-                    @$conn->query($sql);
-                } catch (\Throwable $e) {
-                    // Skip gracefully if DB role lacks DDL privilege
+            if ($needsMigration) {
+                foreach ($ddlStatements as $sql) {
+                    try {
+                        @$db->query($sql);
+                    } catch (\Throwable $e) {
+                        // Skip gracefully if DB role lacks DDL privilege
+                    }
                 }
             }
-        }
+        });
     }
 
     /**

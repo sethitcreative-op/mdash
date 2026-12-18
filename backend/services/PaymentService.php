@@ -140,4 +140,34 @@ class PaymentService
     {
         return PaymentImportExportService::buildPaymentAuthFormPdfFromInput($conn, $input);
     }
+
+    public static function listNotes(mysqli $conn, int $payId): array
+    {
+        return PaymentMethodMutationService::listNotes($conn, $payId);
+    }
+
+    public static function addNote(mysqli $conn, int $payId, int $userId, string $noteText): void
+    {
+        PaymentMethodMutationService::addNote($conn, $payId, $userId, $noteText);
+    }
+
+    public static function addPayments(mysqli $conn, array $input): array
+    {
+        return PaymentMethodMutationService::addPayments($conn, $input);
+    }
+
+    public static function updatePayment(mysqli $conn, array $input): array
+    {
+        return PaymentMethodMutationService::updatePayment($conn, $input);
+    }
+
+    public static function deletePayment(mysqli $conn, string $payIdRaw): array
+    {
+        return PaymentMethodMutationService::deletePayment($conn, $payIdRaw);
+    }
+
+    public static function handleBulkPasswordReset(mysqli $conn, string $action, array $input): array
+    {
+        return PaymentMethodMutationService::handleBulkPasswordReset($conn, $action, $input);
+    }
 }

@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   Check,
   Copy,
+  CreditCard,
   Eye,
   FileSpreadsheet,
   FileText,
@@ -30,6 +31,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { Pagination } from '../../components/Pagination';
+import { DatePresetFilter, type DatePresetKey } from '../../components/DatePresetFilter';
 import './logs.css';
 
 interface SourceMeta {
@@ -70,6 +72,22 @@ const SOURCE_META: Record<string, SourceMeta> = {
       '': 'All',
       security: 'Authorized',
       failed: 'Failed / Error',
+    },
+  },
+  payment_charges: {
+    title: 'Payment charges & vault lifecycle',
+    subtitle: 'Accounting & Admin payment audit: card charges, manual authorizations, receipt emails, and method changes',
+    pill: 'Payment Charges',
+    securityLabel: 'Charges & emails',
+    securitySub: 'Authorizations, reveals & receipts',
+    failedSub: 'Declined & failed attempts',
+    chips: {
+      '': 'All',
+      security: 'Charges / Auth',
+      create: 'Method Added',
+      update: 'Method Updated',
+      delete: 'Deleted / Voided',
+      failed: 'Declined / Failed',
     },
   },
   aging: {
@@ -241,6 +259,7 @@ export const LogsPage: React.FC = () => {
   const sources = [
     { key: 'activity', label: 'Activity Trail', icon: Activity, show: true },
     { key: 'sensitive', label: 'Card Access', icon: ShieldAlert, show: canViewSensitive },
+    { key: 'payment_charges', label: 'Payment Charges', icon: CreditCard, show: canViewSensitive },
     { key: 'aging', label: 'Aging Audits', icon: CalendarCheck, show: true },
     { key: 'main_tracker', label: 'Main Tracker', icon: Kanban, show: true },
     { key: 'process_tracker', label: 'Process Tracker', icon: Repeat, show: true },
@@ -254,7 +273,7 @@ export const LogsPage: React.FC = () => {
   const today = getEasternTodayYmd();
   const weekStart = shiftYmd(today, -6);
   const monthStart = `${today.slice(0, 8)}01`;
-  let activePreset = '';
+  let activePreset: DatePresetKey = '';
   if (startDate === '' && endDate === '') activePreset = 'all';
   else if (startDate === today && endDate === today) activePreset = 'today';
   else if (startDate === weekStart && endDate === today) activePreset = '7d';
@@ -534,62 +553,21 @@ export const LogsPage: React.FC = () => {
               })}
             </div>
 
-            <div className="log-date-controls" aria-label="Filter logs by Eastern Time date range">
-              <div className="log-presets" role="group" aria-label="Quick date presets">
-                <button
-                  type="button"
-                  onClick={() => applyPreset('all')}
-                  className={`log-preset-btn${activePreset === 'all' ? ' is-active' : ''}`}
-                >
-                  All dates
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPreset('today')}
-                  className={`log-preset-btn${activePreset === 'today' ? ' is-active' : ''}`}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPreset('7d')}
-                  className={`log-preset-btn${activePreset === '7d' ? ' is-active' : ''}`}
-                >
-                  7D
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPreset('month')}
-                  className={`log-preset-btn${activePreset === 'month' ? ' is-active' : ''}`}
-                >
-                  Month
-                </button>
-              </div>
-
-              <div className="cust-date-range">
-                <span className="cust-date-range__label">From</span>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setPage(1);
-                    setStartDate(e.target.value);
-                  }}
-                  aria-label="Start date (Eastern Time)"
-                />
-                <span className="cust-date-range__arrow" aria-hidden="true">→</span>
-                <span className="cust-date-range__label">To</span>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => {
-                    setPage(1);
-                    setEndDate(e.target.value);
-                  }}
-                  aria-label="End date (Eastern Time)"
-                />
-              </div>
-            </div>
+            <DatePresetFilter
+              startDate={startDate}
+              endDate={endDate}
+              activePreset={activePreset}
+              onApplyPreset={applyPreset}
+              onStartDateChange={(val) => {
+                setPage(1);
+                setStartDate(val);
+              }}
+              onEndDateChange={(val) => {
+                setPage(1);
+                setEndDate(val);
+              }}
+              ariaLabel="Filter logs by Eastern Time date range"
+            />
           </div>
 
           {errorMsg && (

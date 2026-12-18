@@ -22,6 +22,7 @@ const SYSTEM_LOGS_SENSITIVE_ROLES = ['ADMIN', 'ACCOUNTING'];
 const SYSTEM_LOGS_SOURCES = [
     'activity',
     'sensitive',
+    'payment_charges',
     'aging',
     'main_tracker',
     'process_tracker',
@@ -63,7 +64,7 @@ function systemLogsCanViewSource(string $source, ?string $role): bool
         return false;
     }
 
-    if ($source === 'sensitive') {
+    if ($source === 'sensitive' || $source === 'payment_charges') {
         return in_array($normRole, SYSTEM_LOGS_SENSITIVE_ROLES, true);
     }
 
@@ -270,6 +271,24 @@ function systemLogsClassifyEntry(string $source, array $row): array
             return ['key' => 'failed', 'label' => 'Error'];
         }
         return ['key' => 'failed', 'label' => 'Failed'];
+    }
+
+    if ($source === 'payment_charges') {
+        $status = strtoupper(trim((string)($row['status'] ?? '')));
+        $act = strtoupper(trim((string)($row['action_type'] ?? '')));
+        if (in_array($status, ['DECLINED', 'FAILED', 'ERROR'], true) || $act === 'REVEAL_FAILED') {
+            return ['key' => 'failed', 'label' => $status !== '' ? ucwords(strtolower($status)) : 'Failed'];
+        }
+        if ($act === 'METHOD_DELETED' || in_array($status, ['DELETED', 'VOID'], true)) {
+            return ['key' => 'delete', 'label' => $status === 'VOID' ? 'Voided' : 'Deleted'];
+        }
+        if ($act === 'METHOD_ADDED') {
+            return ['key' => 'create', 'label' => 'Method Added'];
+        }
+        if ($act === 'METHOD_UPDATED') {
+            return ['key' => 'update', 'label' => 'Method Updated'];
+        }
+        return ['key' => 'security', 'label' => $act !== '' ? ucwords(strtolower(str_replace('_', ' ', $act))) : 'Charge Event'];
     }
 
     if ($source === 'aging') {
@@ -828,6 +847,24 @@ function systemLogsFetch(mysqli $conn, array $params, string $userRole): array
         ];
     }
 
+    if ($source === 'payment_charges') {
+        $status = strtoupper(trim((string)($row['status'] ?? '')));
+        $act = strtoupper(trim((string)($row['action_type'] ?? '')));
+        if (in_array($status, ['DECLINED', 'FAILED', 'ERROR'], true) || $act === 'REVEAL_FAILED') {
+            return ['key' => 'failed', 'label' => $status !== '' ? ucwords(strtolower($status)) : 'Failed'];
+        }
+        if ($act === 'METHOD_DELETED' || in_array($status, ['DELETED', 'VOID'], true)) {
+            return ['key' => 'delete', 'label' => $status === 'VOID' ? 'Voided' : 'Deleted'];
+        }
+        if ($act === 'METHOD_ADDED') {
+            return ['key' => 'create', 'label' => 'Method Added'];
+        }
+        if ($act === 'METHOD_UPDATED') {
+            return ['key' => 'update', 'label' => 'Method Updated'];
+        }
+        return ['key' => 'security', 'label' => $act !== '' ? ucwords(strtolower(str_replace('_', ' ', $act))) : 'Charge Event'];
+    }
+
     if ($source === 'aging') {
         if (!systemLogsHasTable($conn, 'aging_report_audit_log')) {
             return ['recordsTotal' => 0, 'recordsFiltered' => 0, 'rows' => [], 'summary' => $emptySummary];
@@ -962,6 +999,190 @@ function systemLogsFetch(mysqli $conn, array $params, string $userRole): array
             'recordsFiltered' => $recordsFiltered,
             'rows' => $rows,
             'summary' => $summary,
+        ];
+    }
+
+    if ($source === 'payment_charges') {
+        if (!systemLogsHasTable($conn, 'payment_charge_logs')) {
+            return ['recordsTotal' => 0, 'recordsFiltered' => 0, 'rows' => [], 'summary' => $emptySummary];
+        }
+
+        $baseWhere = [];
+        $baseTypes = '';
+        $baseParams = [];
+
+        if ($bounds['start_sql'] !== null) {
+            $baseWhere[] = 'pcl.created_at >= ?';
+            $baseTypes .= 's';
+            $baseParams[] = $bounds['start_sql'];
+        }
+        if ($bounds['end_sql'] !== null) {
+            $baseWhere[] = 'pcl.created_at <= ?';
+            $baseTypes .= 's';
+            $baseParams[] = $bounds['end_sql'];
+        }
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $baseWhere[] = "(
+                COALESCE(pcl.actor_name, '') LIKE ?
+                OR COALESCE(pcl.actor_role, '') LIKE ?
+                OR COALESCE(pcl.action_type, '') LIKE ?
+                OR COALESCE(pcl.invoice_no, '') LIKE ?
+                OR COALESCE(pcl.card_last4, '') LIKE ?
+                OR COALESCE(pcl.trans_number, '') LIKE ?
+                OR COALESCE(pcl.auth_code, '') LIKE ?
+                OR COALESCE(pcl.status, '') LIKE ?
+                OR COALESCE(pcl.details, '') LIKE ?
+                OR COALESCE(pcl.recipient_email, '') LIKE ?
+                OR COALESCE(pcl.ip_address, '') LIKE ?
+                OR COALESCE(c.customer_name, '') LIKE ?
+            )";
+            $baseTypes .= 'ssssssssssss';
+            array_push($baseParams, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+        }
+
+        $baseSqlWhere = empty($baseWhere) ? '1=1' : implode(' AND ', $baseWhere);
+        $failCond = "(UPPER(COALESCE(pcl.status, '')) IN ('DECLINED', 'FAILED', 'ERROR') OR UPPER(COALESCE(pcl.action_type, '')) = 'REVEAL_FAILED')";
+        $delCond = "(UPPER(COALESCE(pcl.action_type, '')) = 'METHOD_DELETED' OR UPPER(COALESCE(pcl.status, '')) IN ('DELETED', 'VOID'))";
+        $addCond = "(UPPER(COALESCE(pcl.action_type, '')) = 'METHOD_ADDED')";
+        $updCond = "(UPPER(COALESCE(pcl.action_type, '')) = 'METHOD_UPDATED')";
+        $secCond = "(NOT {$failCond} AND NOT {$delCond} AND NOT {$addCond} AND NOT {$updCond})";
+
+        $sumSql = "
+            SELECT
+                COUNT(*) AS total_cnt,
+                SUM(CASE WHEN {$secCond} THEN 1 ELSE 0 END) AS sec_cnt,
+                SUM(CASE WHEN {$addCond} THEN 1 ELSE 0 END) AS add_cnt,
+                SUM(CASE WHEN {$updCond} THEN 1 ELSE 0 END) AS upd_cnt,
+                SUM(CASE WHEN {$delCond} THEN 1 ELSE 0 END) AS del_cnt,
+                SUM(CASE WHEN {$failCond} THEN 1 ELSE 0 END) AS fail_cnt
+            FROM payment_charge_logs pcl
+            LEFT JOIN customer c ON c.customer_id = pcl.customer_id
+            WHERE {$baseSqlWhere}
+        ";
+        $sumRow = systemLogsExecPrepared($conn, $sumSql, $baseTypes, $baseParams)[0] ?? [];
+        $addCnt = (int)($sumRow['add_cnt'] ?? 0);
+        $updCnt = (int)($sumRow['upd_cnt'] ?? 0);
+        $delCnt = (int)($sumRow['del_cnt'] ?? 0);
+        $summary = [
+            'total'    => (int)($sumRow['total_cnt'] ?? 0),
+            'security' => (int)($sumRow['sec_cnt'] ?? 0),
+            'changes'  => $addCnt + $updCnt + $delCnt,
+            'failed'   => (int)($sumRow['fail_cnt'] ?? 0),
+            'counts'   => [
+                'all'      => (int)($sumRow['total_cnt'] ?? 0),
+                'security' => (int)($sumRow['sec_cnt'] ?? 0),
+                'create'   => $addCnt,
+                'update'   => $updCnt,
+                'delete'   => $delCnt,
+                'failed'   => (int)($sumRow['fail_cnt'] ?? 0),
+            ],
+        ];
+
+        $totRow = systemLogsExecPrepared($conn, 'SELECT COUNT(charge_log_id) AS cnt FROM payment_charge_logs')[0] ?? [];
+        $recordsTotal = (int)($totRow['cnt'] ?? 0);
+
+        $filteredWhere = $baseSqlWhere;
+        if ($category === 'security') {
+            $filteredWhere .= " AND {$secCond}";
+        } elseif ($category === 'create') {
+            $filteredWhere .= " AND {$addCond}";
+        } elseif ($category === 'update') {
+            $filteredWhere .= " AND {$updCond}";
+        } elseif ($category === 'delete') {
+            $filteredWhere .= " AND {$delCond}";
+        } elseif ($category === 'failed') {
+            $filteredWhere .= " AND {$failCond}";
+        }
+
+        $cntRow = systemLogsExecPrepared(
+            $conn,
+            "SELECT COUNT(pcl.charge_log_id) AS cnt
+             FROM payment_charge_logs pcl
+             LEFT JOIN customer c ON c.customer_id = pcl.customer_id
+             WHERE {$filteredWhere}",
+            $baseTypes,
+            $baseParams
+        )[0] ?? [];
+        $recordsFiltered = (int)($cntRow['cnt'] ?? 0);
+
+        $dataTypes = $baseTypes . 'ii';
+        $dataParams = array_merge($baseParams, [$start, $length]);
+        $rawRows = systemLogsExecPrepared(
+            $conn,
+            "SELECT pcl.*, c.customer_name
+             FROM payment_charge_logs pcl
+             LEFT JOIN customer c ON c.customer_id = pcl.customer_id
+             WHERE {$filteredWhere}
+             ORDER BY pcl.created_at {$orderDir}, pcl.charge_log_id {$orderDir}
+             LIMIT ?, ?",
+            $dataTypes,
+            $dataParams
+        );
+
+        $rows = [];
+        foreach ($rawRows as $r) {
+            $ts = systemLogsFormatDisplayTimestamp($r['created_at'] ?? '', SYSTEM_LOGS_DB_TZ);
+            $cls = systemLogsClassifyEntry('payment_charges', $r);
+            $actor = trim((string)($r['actor_name'] ?? '')) ?: 'System';
+            $pharm = trim((string)($r['customer_name'] ?? ''));
+            $invNo = trim((string)($r['invoice_no'] ?? ''));
+            $last4 = trim((string)($r['card_last4'] ?? ''));
+            $amt = (float)($r['amount'] ?? 0);
+            $descText = trim((string)($r['details'] ?? ''));
+            if ($descText === '') {
+                $parts = [$actor, (string)($r['action_type'] ?? 'Charge Event')];
+                if ($pharm !== '') {
+                    $parts[] = "for {$pharm}";
+                }
+                if ($invNo !== '') {
+                    $parts[] = "(Inv: {$invNo})";
+                }
+                if ($amt > 0) {
+                    $parts[] = '$' . number_format($amt, 2);
+                }
+                if ($last4 !== '') {
+                    $parts[] = "•••• {$last4}";
+                }
+                $descText = implode(' ', $parts);
+            }
+
+            $rows[] = [
+                'id'              => (int)($r['charge_log_id'] ?? 0),
+                'source'          => 'payment_charges',
+                'date'            => $ts['display'],
+                'date_day'        => $ts['day'],
+                'date_time'       => $ts['time'],
+                'date_iso'        => $ts['iso'],
+                'category'        => $cls['key'],
+                'category_label'  => $cls['label'],
+                'description'     => htmlspecialchars($descText, ENT_QUOTES, 'UTF-8'),
+                'raw_description' => $descText,
+                'actor'           => $actor,
+                'log_type'        => (string)($r['action_type'] ?? ''),
+                'meta'            => [
+                    'actor'      => $actor,
+                    'actor_role' => (string)($r['actor_role'] ?? ''),
+                    'action'     => (string)($r['action_type'] ?? ''),
+                    'pharmacy'   => $pharm,
+                    'invoice'    => $invNo,
+                    'record_id'  => !empty($r['pay_id']) ? ('Pay #' . $r['pay_id']) : '',
+                    'ip_address' => (string)($r['ip_address'] ?? ''),
+                    'status'     => (string)($r['status'] ?? ''),
+                    'card_last4' => $last4,
+                    'amount'     => $amt > 0 ? ('$' . number_format($amt, 2)) : '',
+                    'auth_code'  => (string)($r['auth_code'] ?? ''),
+                    'trans_number' => (string)($r['trans_number'] ?? ''),
+                    'details'    => $descText,
+                ],
+            ];
+        }
+
+        return [
+            'recordsTotal'    => $recordsTotal,
+            'recordsFiltered' => $recordsFiltered,
+            'rows'            => $rows,
+            'summary'         => $summary,
         ];
     }
 
@@ -1167,11 +1388,38 @@ function systemLogsBuildCsvExport(string $source, array $rows): array
     $sourceNames = [
         'activity' => 'Activity Trail',
         'sensitive' => 'Card Access Audit',
+        'payment_charges' => 'Payment Charge Logs',
         'aging' => 'Aging Report Audit',
         'main_tracker' => 'Main Tracker History',
         'process_tracker' => 'Process Tracker History',
     ];
     $sourceLabel = $sourceNames[$source] ?? ucfirst($source);
+
+    if ($source === 'payment_charges') {
+        $headers = ['Timestamp (ET)', 'Source', 'Category', 'Actor', 'Role', 'Action', 'Customer', 'Invoice #', 'Card Last 4', 'Amount', 'Status', 'Auth Code', 'Trans #', 'IP Address', 'Details'];
+        $csvRows = [];
+        foreach ($rows as $row) {
+            $meta = is_array($row['meta'] ?? null) ? $row['meta'] : [];
+            $csvRows[] = array_map('systemLogsSanitizeCsvCell', [
+                $row['date'] ?? '',
+                $sourceLabel,
+                $row['category_label'] ?? '',
+                $meta['actor'] ?? ($row['actor'] ?? ''),
+                $meta['actor_role'] ?? '',
+                $meta['action'] ?? '',
+                $meta['pharmacy'] ?? '',
+                $meta['invoice'] ?? '',
+                $meta['card_last4'] ?? '',
+                $meta['amount'] ?? '',
+                $meta['status'] ?? '',
+                $meta['auth_code'] ?? '',
+                $meta['trans_number'] ?? '',
+                $meta['ip_address'] ?? '',
+                $meta['details'] ?? ($row['raw_description'] ?? ''),
+            ]);
+        }
+        return ['headers' => $headers, 'rows' => $csvRows];
+    }
 
     if ($source === 'sensitive') {
         $headers = ['Timestamp (ET)', 'Source', 'Status', 'User Email', 'Role', 'Action', 'Customer', 'Reference', 'IP Address', 'Device', 'Details'];
@@ -1195,6 +1443,24 @@ function systemLogsBuildCsvExport(string $source, array $rows): array
         return ['headers' => $headers, 'rows' => $csvRows];
     }
 
+    if ($source === 'payment_charges') {
+        $status = strtoupper(trim((string)($row['status'] ?? '')));
+        $act = strtoupper(trim((string)($row['action_type'] ?? '')));
+        if (in_array($status, ['DECLINED', 'FAILED', 'ERROR'], true) || $act === 'REVEAL_FAILED') {
+            return ['key' => 'failed', 'label' => $status !== '' ? ucwords(strtolower($status)) : 'Failed'];
+        }
+        if ($act === 'METHOD_DELETED' || in_array($status, ['DELETED', 'VOID'], true)) {
+            return ['key' => 'delete', 'label' => $status === 'VOID' ? 'Voided' : 'Deleted'];
+        }
+        if ($act === 'METHOD_ADDED') {
+            return ['key' => 'create', 'label' => 'Method Added'];
+        }
+        if ($act === 'METHOD_UPDATED') {
+            return ['key' => 'update', 'label' => 'Method Updated'];
+        }
+        return ['key' => 'security', 'label' => $act !== '' ? ucwords(strtolower(str_replace('_', ' ', $act))) : 'Charge Event'];
+    }
+
     if ($source === 'aging') {
         $headers = ['Timestamp (ET)', 'Source', 'Action', 'Actor', 'Role', 'Period', 'Target', 'Old Value', 'New Value', 'Reason'];
         $csvRows = [];
@@ -1214,6 +1480,190 @@ function systemLogsBuildCsvExport(string $source, array $rows): array
             ]);
         }
         return ['headers' => $headers, 'rows' => $csvRows];
+    }
+
+    if ($source === 'payment_charges') {
+        if (!systemLogsHasTable($conn, 'payment_charge_logs')) {
+            return ['recordsTotal' => 0, 'recordsFiltered' => 0, 'rows' => [], 'summary' => $emptySummary];
+        }
+
+        $baseWhere = [];
+        $baseTypes = '';
+        $baseParams = [];
+
+        if ($bounds['start_sql'] !== null) {
+            $baseWhere[] = 'pcl.created_at >= ?';
+            $baseTypes .= 's';
+            $baseParams[] = $bounds['start_sql'];
+        }
+        if ($bounds['end_sql'] !== null) {
+            $baseWhere[] = 'pcl.created_at <= ?';
+            $baseTypes .= 's';
+            $baseParams[] = $bounds['end_sql'];
+        }
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $baseWhere[] = "(
+                COALESCE(pcl.actor_name, '') LIKE ?
+                OR COALESCE(pcl.actor_role, '') LIKE ?
+                OR COALESCE(pcl.action_type, '') LIKE ?
+                OR COALESCE(pcl.invoice_no, '') LIKE ?
+                OR COALESCE(pcl.card_last4, '') LIKE ?
+                OR COALESCE(pcl.trans_number, '') LIKE ?
+                OR COALESCE(pcl.auth_code, '') LIKE ?
+                OR COALESCE(pcl.status, '') LIKE ?
+                OR COALESCE(pcl.details, '') LIKE ?
+                OR COALESCE(pcl.recipient_email, '') LIKE ?
+                OR COALESCE(pcl.ip_address, '') LIKE ?
+                OR COALESCE(c.customer_name, '') LIKE ?
+            )";
+            $baseTypes .= 'ssssssssssss';
+            array_push($baseParams, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+        }
+
+        $baseSqlWhere = empty($baseWhere) ? '1=1' : implode(' AND ', $baseWhere);
+        $failCond = "(UPPER(COALESCE(pcl.status, '')) IN ('DECLINED', 'FAILED', 'ERROR') OR UPPER(COALESCE(pcl.action_type, '')) = 'REVEAL_FAILED')";
+        $delCond = "(UPPER(COALESCE(pcl.action_type, '')) = 'METHOD_DELETED' OR UPPER(COALESCE(pcl.status, '')) IN ('DELETED', 'VOID'))";
+        $addCond = "(UPPER(COALESCE(pcl.action_type, '')) = 'METHOD_ADDED')";
+        $updCond = "(UPPER(COALESCE(pcl.action_type, '')) = 'METHOD_UPDATED')";
+        $secCond = "(NOT {$failCond} AND NOT {$delCond} AND NOT {$addCond} AND NOT {$updCond})";
+
+        $sumSql = "
+            SELECT
+                COUNT(*) AS total_cnt,
+                SUM(CASE WHEN {$secCond} THEN 1 ELSE 0 END) AS sec_cnt,
+                SUM(CASE WHEN {$addCond} THEN 1 ELSE 0 END) AS add_cnt,
+                SUM(CASE WHEN {$updCond} THEN 1 ELSE 0 END) AS upd_cnt,
+                SUM(CASE WHEN {$delCond} THEN 1 ELSE 0 END) AS del_cnt,
+                SUM(CASE WHEN {$failCond} THEN 1 ELSE 0 END) AS fail_cnt
+            FROM payment_charge_logs pcl
+            LEFT JOIN customer c ON c.customer_id = pcl.customer_id
+            WHERE {$baseSqlWhere}
+        ";
+        $sumRow = systemLogsExecPrepared($conn, $sumSql, $baseTypes, $baseParams)[0] ?? [];
+        $addCnt = (int)($sumRow['add_cnt'] ?? 0);
+        $updCnt = (int)($sumRow['upd_cnt'] ?? 0);
+        $delCnt = (int)($sumRow['del_cnt'] ?? 0);
+        $summary = [
+            'total'    => (int)($sumRow['total_cnt'] ?? 0),
+            'security' => (int)($sumRow['sec_cnt'] ?? 0),
+            'changes'  => $addCnt + $updCnt + $delCnt,
+            'failed'   => (int)($sumRow['fail_cnt'] ?? 0),
+            'counts'   => [
+                'all'      => (int)($sumRow['total_cnt'] ?? 0),
+                'security' => (int)($sumRow['sec_cnt'] ?? 0),
+                'create'   => $addCnt,
+                'update'   => $updCnt,
+                'delete'   => $delCnt,
+                'failed'   => (int)($sumRow['fail_cnt'] ?? 0),
+            ],
+        ];
+
+        $totRow = systemLogsExecPrepared($conn, 'SELECT COUNT(charge_log_id) AS cnt FROM payment_charge_logs')[0] ?? [];
+        $recordsTotal = (int)($totRow['cnt'] ?? 0);
+
+        $filteredWhere = $baseSqlWhere;
+        if ($category === 'security') {
+            $filteredWhere .= " AND {$secCond}";
+        } elseif ($category === 'create') {
+            $filteredWhere .= " AND {$addCond}";
+        } elseif ($category === 'update') {
+            $filteredWhere .= " AND {$updCond}";
+        } elseif ($category === 'delete') {
+            $filteredWhere .= " AND {$delCond}";
+        } elseif ($category === 'failed') {
+            $filteredWhere .= " AND {$failCond}";
+        }
+
+        $cntRow = systemLogsExecPrepared(
+            $conn,
+            "SELECT COUNT(pcl.charge_log_id) AS cnt
+             FROM payment_charge_logs pcl
+             LEFT JOIN customer c ON c.customer_id = pcl.customer_id
+             WHERE {$filteredWhere}",
+            $baseTypes,
+            $baseParams
+        )[0] ?? [];
+        $recordsFiltered = (int)($cntRow['cnt'] ?? 0);
+
+        $dataTypes = $baseTypes . 'ii';
+        $dataParams = array_merge($baseParams, [$start, $length]);
+        $rawRows = systemLogsExecPrepared(
+            $conn,
+            "SELECT pcl.*, c.customer_name
+             FROM payment_charge_logs pcl
+             LEFT JOIN customer c ON c.customer_id = pcl.customer_id
+             WHERE {$filteredWhere}
+             ORDER BY pcl.created_at {$orderDir}, pcl.charge_log_id {$orderDir}
+             LIMIT ?, ?",
+            $dataTypes,
+            $dataParams
+        );
+
+        $rows = [];
+        foreach ($rawRows as $r) {
+            $ts = systemLogsFormatDisplayTimestamp($r['created_at'] ?? '', SYSTEM_LOGS_DB_TZ);
+            $cls = systemLogsClassifyEntry('payment_charges', $r);
+            $actor = trim((string)($r['actor_name'] ?? '')) ?: 'System';
+            $pharm = trim((string)($r['customer_name'] ?? ''));
+            $invNo = trim((string)($r['invoice_no'] ?? ''));
+            $last4 = trim((string)($r['card_last4'] ?? ''));
+            $amt = (float)($r['amount'] ?? 0);
+            $descText = trim((string)($r['details'] ?? ''));
+            if ($descText === '') {
+                $parts = [$actor, (string)($r['action_type'] ?? 'Charge Event')];
+                if ($pharm !== '') {
+                    $parts[] = "for {$pharm}";
+                }
+                if ($invNo !== '') {
+                    $parts[] = "(Inv: {$invNo})";
+                }
+                if ($amt > 0) {
+                    $parts[] = '$' . number_format($amt, 2);
+                }
+                if ($last4 !== '') {
+                    $parts[] = "•••• {$last4}";
+                }
+                $descText = implode(' ', $parts);
+            }
+
+            $rows[] = [
+                'id'              => (int)($r['charge_log_id'] ?? 0),
+                'source'          => 'payment_charges',
+                'date'            => $ts['display'],
+                'date_day'        => $ts['day'],
+                'date_time'       => $ts['time'],
+                'date_iso'        => $ts['iso'],
+                'category'        => $cls['key'],
+                'category_label'  => $cls['label'],
+                'description'     => htmlspecialchars($descText, ENT_QUOTES, 'UTF-8'),
+                'raw_description' => $descText,
+                'actor'           => $actor,
+                'log_type'        => (string)($r['action_type'] ?? ''),
+                'meta'            => [
+                    'actor'      => $actor,
+                    'actor_role' => (string)($r['actor_role'] ?? ''),
+                    'action'     => (string)($r['action_type'] ?? ''),
+                    'pharmacy'   => $pharm,
+                    'invoice'    => $invNo,
+                    'record_id'  => !empty($r['pay_id']) ? ('Pay #' . $r['pay_id']) : '',
+                    'ip_address' => (string)($r['ip_address'] ?? ''),
+                    'status'     => (string)($r['status'] ?? ''),
+                    'card_last4' => $last4,
+                    'amount'     => $amt > 0 ? ('$' . number_format($amt, 2)) : '',
+                    'auth_code'  => (string)($r['auth_code'] ?? ''),
+                    'trans_number' => (string)($r['trans_number'] ?? ''),
+                    'details'    => $descText,
+                ],
+            ];
+        }
+
+        return [
+            'recordsTotal'    => $recordsTotal,
+            'recordsFiltered' => $recordsFiltered,
+            'rows'            => $rows,
+            'summary'         => $summary,
+        ];
     }
 
     if ($source === 'main_tracker' || $source === 'process_tracker') {

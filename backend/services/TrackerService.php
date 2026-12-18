@@ -800,4 +800,34 @@ class TrackerService
         header('Pragma: no-cache');
         header('Expires: 0');
     }
+
+    public static function fetchMainTrackerHistory(mysqli $conn, int $id): array
+    {
+        return TrackerMutationService::fetchMainTrackerHistory($conn, $id);
+    }
+
+    public static function addMainTrackerEntry(mysqli $conn, array $input): array
+    {
+        return TrackerMutationService::addMainTrackerEntry($conn, $input);
+    }
+
+    public static function updateMainTrackerEntry(mysqli $conn, array $input): array
+    {
+        return TrackerMutationService::updateMainTrackerEntry($conn, $input);
+    }
+
+    public static function deleteMainTrackerEntry(mysqli $conn, int $trackerId): array
+    {
+        return TrackerMutationService::deleteMainTrackerEntry($conn, $trackerId);
+    }
+
+    public static function handleProcessTrackerAction(mysqli $conn, string $action, array $input): array
+    {
+        return TrackerMutationService::handleProcessTrackerAction($conn, $action, $input);
+    }
+
+    public static function fetchProcessTrackerDataTable(mysqli $conn, array $req): array
+    {
+        return TrackerMutationService::fetchProcessTrackerDataTable($conn, $req);
+    }
 }

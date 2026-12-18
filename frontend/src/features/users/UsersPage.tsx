@@ -962,8 +962,8 @@ export const UsersPage: React.FC = () => {
               </div>
               <div className="usr-helper-text">
                 {empId > 0
-                  ? 'Minimum 8 characters when updating password.'
-                  : 'Minimum 8 characters required for new accounts.'}
+                  ? 'Minimum 8 characters recommended (uppercase, lowercase, number, and symbol match self-service policy).'
+                  : 'Minimum 8 characters recommended (uppercase, lowercase, number, and symbol match self-service policy).'}
               </div>
 
               {empId > 0 && password.length > 0 && (
@@ -1166,6 +1166,9 @@ export const UsersPage: React.FC = () => {
                           <Eye className="w-4 h-4" />
                         )}
                       </button>
+                    </div>
+                    <div className="usr-helper-text">
+                      Minimum 8 characters (uppercase, lowercase, number, and symbol recommended).
                     </div>
                   </div>
                   <div>

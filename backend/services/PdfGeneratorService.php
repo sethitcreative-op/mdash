@@ -320,6 +320,42 @@ class PdfGeneratorService
      *
      * @return array{w: float, h: float}
      */
+    public static function drawUploadedLogo(
+        \FPDF $pdf,
+        string $logoPath,
+        float $x,
+        float $y,
+        float $boxW,
+        float $boxH,
+        string $align = 'left'
+    ): array {
+        if ($logoPath === '' || !is_file($logoPath)) {
+            return ['w' => 0.0, 'h' => 0.0];
+        }
+        $imgInfo = @getimagesize($logoPath);
+        if (!is_array($imgInfo) || empty($imgInfo[0]) || empty($imgInfo[1])) {
+            return ['w' => 0.0, 'h' => 0.0];
+        }
+
+        $iw = (float)$imgInfo[0];
+        $ih = (float)$imgInfo[1];
+        $scale = min($boxW / $iw, $boxH / $ih);
+        $drawW = max(4.0, round($iw * $scale, 2));
+        $drawH = max(4.0, round($ih * $scale, 2));
+        $ext = strtolower(pathinfo($logoPath, PATHINFO_EXTENSION));
+        $typeMap = ['jpg' => 'JPEG', 'jpeg' => 'JPEG', 'png' => 'PNG', 'gif' => 'GIF'];
+        $fpdfType = $typeMap[$ext] ?? '';
+        $drawX = $align === 'right' ? ($x - $drawW) : $x;
+
+        try {
+            $pdf->Image($logoPath, $drawX, $y, $drawW, $drawH, $fpdfType);
+            return ['w' => $drawW, 'h' => $drawH];
+        } catch (\Throwable $e) {
+            error_log('PdfGeneratorService::drawUploadedLogo failed for ' . $logoPath . ': ' . $e->getMessage());
+            return ['w' => 0.0, 'h' => 0.0];
+        }
+    }
+
     public static function drawCompanyLogo(
         \FPDF $pdf,
         ?string $logoPath,
@@ -330,23 +366,10 @@ class PdfGeneratorService
         string $fontName = 'Helvetica',
         string $companyName = ''
     ): array {
-        if ($logoPath !== null && $logoPath !== '' && is_file($logoPath)) {
-            $imgInfo = @getimagesize($logoPath);
-            if (is_array($imgInfo) && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
-                $iw = (float)$imgInfo[0];
-                $ih = (float)$imgInfo[1];
-                $scale = min($boxW / $iw, $boxH / $ih);
-                $drawW = max(4.0, round($iw * $scale, 2));
-                $drawH = max(4.0, round($ih * $scale, 2));
-                $ext = strtolower(pathinfo($logoPath, PATHINFO_EXTENSION));
-                $typeMap = ['jpg' => 'JPEG', 'jpeg' => 'JPEG', 'png' => 'PNG', 'gif' => 'GIF'];
-                $fpdfType = $typeMap[$ext] ?? '';
-                try {
-                    $pdf->Image($logoPath, $x, $y, $drawW, $drawH, $fpdfType);
-                    return ['w' => $drawW, 'h' => $drawH];
-                } catch (\Throwable $e) {
-                    error_log('PdfGeneratorService::drawCompanyLogo failed for ' . $logoPath . ': ' . $e->getMessage());
-                }
+        if ($logoPath !== null && $logoPath !== '') {
+            $dims = self::drawUploadedLogo($pdf, $logoPath, $x, $y, $boxW, $boxH, 'left');
+            if ($dims['w'] > 0.0) {
+                return $dims;
             }
         }
 
@@ -1609,6 +1632,23 @@ class PdfGeneratorService
             $curY += $rowH;
         }
         return $curY;
+    }
+
+    public static function toWindows1252(string $text): string
+    {
+        if ($text === '') {
+            return '';
+        }
+        if (function_exists('iconv')) {
+            $converted = @iconv('UTF-8', 'Windows-1252//TRANSLIT//IGNORE', $text);
+            if ($converted !== false) {
+                return $converted;
+            }
+        }
+        if (function_exists('mb_convert_encoding')) {
+            return mb_convert_encoding($text, 'Windows-1252', 'UTF-8');
+        }
+        return $text;
     }
 
     private static function sanitizeFpdfText(string $text): string

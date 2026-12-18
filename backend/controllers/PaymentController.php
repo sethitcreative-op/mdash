@@ -23,6 +23,22 @@ class PaymentController extends BaseController
         $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
         $action = strtolower(trim((string)($_GET['action'] ?? $input['action'] ?? 'list')));
 
+        $delegated = [
+            'reveal'              => 'handleReveal',
+            'bulk_password_reset' => 'handleBulkPasswordReset',
+            'notes'               => 'handleNotes',
+            'add_note'            => 'handleAddNote',
+            'add'                 => 'handleAdd',
+            'update'              => 'handleUpdate',
+            'delete'              => 'handleDelete',
+            'charge_history'      => 'handleChargeHistory',
+        ];
+        if (isset($delegated[$action])) {
+            $handler = $delegated[$action];
+            self::{$handler}();
+            return;
+        }
+
         try {
             $conn = Connection::getConnection();
 
@@ -87,20 +103,6 @@ class PaymentController extends BaseController
                             self::jsonError('Payment method not found.', 404);
                         }
                         self::jsonSuccess($methodRow);
-
-                    case 'charge_history':
-                        $data = PaymentService::getDetailedChargeHistory(
-                            $conn,
-                            (int)($_GET['customer_id'] ?? 0),
-                            (int)($_GET['pay_id'] ?? 0),
-                            (string)($_GET['last4'] ?? ''),
-                            (string)($_GET['q'] ?? ''),
-                            (string)($_GET['status'] ?? 'All'),
-                            (string)($_GET['start_date'] ?? ''),
-                            (string)($_GET['end_date'] ?? ''),
-                            (string)($_GET['doc_type'] ?? 'All')
-                        );
-                        self::jsonSuccess($data);
 
                     case 'receipt_pdf':
                         $pdf = PaymentService::buildReceiptPdfForProcessTracker($conn, (int)($_GET['proc_trackerid'] ?? 0));
@@ -212,6 +214,142 @@ class PaymentController extends BaseController
         } catch (\Throwable $e) {
             error_log('PaymentController::handleReveal error: ' . $e->getMessage());
             self::jsonError('Unable to verify vault password.', 500);
+        }
+    }
+
+    public static function handleNotes(): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
+        try {
+            $conn = Connection::getConnection();
+            PaymentService::requirePaymentGateUnlocked($conn);
+            $notes = PaymentService::listNotes($conn, (int)($_GET['pay_id'] ?? 0));
+            self::jsonRaw(['success' => true, 'notes' => $notes, 'data' => ['notes' => $notes]]);
+        } catch (\InvalidArgumentException $e) {
+            self::jsonError($e->getMessage(), 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            self::jsonError($e->getMessage(), in_array($code, [400, 403, 404, 423, 429], true) ? $code : 500);
+        } catch (\Throwable $e) {
+            error_log('PaymentController::handleNotes error: ' . $e->getMessage());
+            self::jsonError('Failed to load payment notes.', 500);
+        }
+    }
+
+    public static function handleAddNote(): void
+    {
+        self::runGateProtectedPost(static function (\mysqli $conn, array $input): array {
+            PaymentService::addNote(
+                $conn,
+                (int)($input['pay_id'] ?? 0),
+                (int)($_SESSION['user_id'] ?? 0),
+                (string)($input['notes'] ?? '')
+            );
+            return ['success' => true, 'message' => 'Note added successfully'];
+        }, 'Failed to save payment note.');
+    }
+
+    public static function handleAdd(): void
+    {
+        self::runGateProtectedPost(static fn(\mysqli $conn, array $input): array => PaymentService::addPayments($conn, $input), 'Server error while registering payment method.');
+    }
+
+    public static function handleUpdate(): void
+    {
+        self::runGateProtectedPost(static fn(\mysqli $conn, array $input): array => PaymentService::updatePayment($conn, $input), 'Server error while updating payment.');
+    }
+
+    public static function handleDelete(): void
+    {
+        self::runGateProtectedPost(static fn(\mysqli $conn, array $input): array => PaymentService::deletePayment($conn, (string)($input['pay_id'] ?? '')), 'Server error occurred.');
+    }
+
+    public static function handleChargeHistory(): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING'], true);
+        try {
+            $conn = Connection::getConnection();
+            PaymentService::requirePaymentGateUnlocked($conn);
+            $customerId = (int)($_GET['customer_id'] ?? 0);
+            $payId = (int)($_GET['pay_id'] ?? 0);
+            if ($customerId <= 0 && $payId <= 0) {
+                self::jsonError('Valid customer_id or pay_id is required.', 400);
+            }
+            $data = PaymentService::getDetailedChargeHistory(
+                $conn,
+                $customerId,
+                $payId,
+                (string)($_GET['last4'] ?? ''),
+                (string)($_GET['q'] ?? ''),
+                (string)($_GET['status'] ?? 'All'),
+                (string)($_GET['start_date'] ?? ''),
+                (string)($_GET['end_date'] ?? ''),
+                (string)($_GET['doc_type'] ?? 'All')
+            );
+            self::jsonRaw([
+                'success'    => true,
+                'data'       => $data,
+                'history'    => $data['history'],
+                'audit_logs' => $data['audit_logs'],
+                'summary'    => $data['summary'],
+            ]);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            self::jsonError($e->getMessage(), in_array($code, [400, 403, 404, 423, 429], true) ? $code : 500);
+        } catch (\Throwable $e) {
+            error_log('PaymentController::handleChargeHistory error: ' . $e->getMessage());
+            self::jsonError('Error fetching charge history.', 500);
+        }
+    }
+
+    public static function handleBulkPasswordReset(): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING'], true);
+        self::requirePost();
+        verify_csrf_token();
+
+        $input = self::readJsonOrPost();
+        $stepAction = trim((string)($input['action'] ?? ''));
+
+        try {
+            $conn = Connection::getConnection();
+            $res = PaymentService::handleBulkPasswordReset($conn, $stepAction, $input);
+            $code = (int)($res['code'] ?? 200);
+            unset($res['code']);
+            self::jsonRaw($res, $code);
+        } catch (\Throwable $e) {
+            error_log('PaymentController::handleBulkPasswordReset error: ' . $e->getMessage());
+            self::jsonError('Server error during bulk password reset.', 500);
+        }
+    }
+
+    private static function runGateProtectedPost(callable $fn, string $fallbackError): void
+    {
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING'], true);
+        self::requirePost();
+        verify_csrf_token();
+
+        $input = self::readJsonOrPost();
+        try {
+            $conn = Connection::getConnection();
+            PaymentService::requirePaymentGateUnlocked($conn);
+            self::jsonRaw($fn($conn, $input));
+        } catch (\InvalidArgumentException $e) {
+            self::jsonError($e->getMessage(), 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [400, 403, 404, 409, 423, 429], true) ? $code : 500;
+            if ($httpCode >= 500) {
+                error_log('PaymentController error: ' . $e->getMessage());
+            }
+            self::jsonError($httpCode >= 500 ? $fallbackError : $e->getMessage(), $httpCode);
+        } catch (\Throwable $e) {
+            error_log('PaymentController error: ' . $e->getMessage());
+            self::jsonError($fallbackError, 500);
         }
     }
 

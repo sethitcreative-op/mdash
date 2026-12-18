@@ -383,6 +383,10 @@ function agingVerifyUniversalPasswordHash(string $password, ?string $storedHash)
  */
 function agingVerifyUniversalPassword(mysqli $conn, string $password): array
 {
+    if (class_exists('\Mdash\Services\AuthService')) {
+        return \Mdash\Services\AuthService::verifyUniversalSettingPassword($conn, $password);
+    }
+
     if (!agingHasTable($conn, 'system_settings')) {
         return ['configured' => false, 'valid' => false];
     }

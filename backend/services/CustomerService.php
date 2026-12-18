@@ -322,58 +322,54 @@ class CustomerService
 
     private static function ensureStructuredCustomerSchema(mysqli $conn): void
     {
-        static $checked = false;
-        if ($checked) {
-            return;
-        }
-        $checked = true;
+        Connection::runSchemaOnce($conn, 'schema_v_customer_struct', '1', static function (mysqli $db): void {
+            $colDefs = [
+                'customer_type'         => "VARCHAR(30) NOT NULL DEFAULT 'COMPANY'",
+                'billing_street'        => 'VARCHAR(255) NULL',
+                'billing_line2'         => 'VARCHAR(150) NULL',
+                'billing_city'          => 'VARCHAR(120) NULL',
+                'billing_state'         => 'VARCHAR(80) NULL',
+                'billing_zip'           => 'VARCHAR(30) NULL',
+                'billing_country'       => "VARCHAR(100) NULL DEFAULT 'United States'",
+                'same_delivery_address' => 'TINYINT(1) NOT NULL DEFAULT 1',
+                'shipping_street'       => 'VARCHAR(255) NULL',
+                'shipping_line2'        => 'VARCHAR(150) NULL',
+                'shipping_city'         => 'VARCHAR(120) NULL',
+                'shipping_state'        => 'VARCHAR(80) NULL',
+                'shipping_zip'          => 'VARCHAR(30) NULL',
+                'shipping_country'      => "VARCHAR(100) NULL DEFAULT 'United States'",
+            ];
 
-        $colDefs = [
-            'customer_type'         => "VARCHAR(30) NOT NULL DEFAULT 'COMPANY'",
-            'billing_street'        => 'VARCHAR(255) NULL',
-            'billing_line2'         => 'VARCHAR(150) NULL',
-            'billing_city'          => 'VARCHAR(120) NULL',
-            'billing_state'         => 'VARCHAR(80) NULL',
-            'billing_zip'           => 'VARCHAR(30) NULL',
-            'billing_country'       => "VARCHAR(100) NULL DEFAULT 'United States'",
-            'same_delivery_address' => 'TINYINT(1) NOT NULL DEFAULT 1',
-            'shipping_street'       => 'VARCHAR(255) NULL',
-            'shipping_line2'        => 'VARCHAR(150) NULL',
-            'shipping_city'         => 'VARCHAR(120) NULL',
-            'shipping_state'        => 'VARCHAR(80) NULL',
-            'shipping_zip'          => 'VARCHAR(30) NULL',
-            'shipping_country'      => "VARCHAR(100) NULL DEFAULT 'United States'",
-        ];
-
-        foreach ($colDefs as $col => $def) {
-            if (!Connection::columnExists($conn, 'customer', $col)) {
-                try {
-                    @$conn->query("ALTER TABLE `customer` ADD COLUMN `{$col}` {$def}");
-                } catch (\Throwable $e) {
-                    // Gracefully skip if DB user lacks ALTER privilege
+            foreach ($colDefs as $col => $def) {
+                if (!Connection::columnExists($db, 'customer', $col)) {
+                    try {
+                        @$db->query("ALTER TABLE `customer` ADD COLUMN `{$col}` {$def}");
+                    } catch (\Throwable $e) {
+                        // Gracefully skip if DB user lacks ALTER privilege
+                    }
                 }
             }
-        }
 
-        if (!Connection::tableExists($conn, 'erp_customer_contacts')) {
-            try {
-                @$conn->query(
-                    "CREATE TABLE IF NOT EXISTS erp_customer_contacts (
-                        contact_id INT AUTO_INCREMENT PRIMARY KEY,
-                        customer_id INT NOT NULL,
-                        contact_name VARCHAR(150) NOT NULL,
-                        role_title VARCHAR(100) NULL,
-                        email VARCHAR(150) NULL,
-                        phone VARCHAR(50) NULL,
-                        is_primary TINYINT(1) NOT NULL DEFAULT 0,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        INDEX idx_erp_cc_cust (customer_id)
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-                );
-            } catch (\Throwable $e) {
-                // Gracefully skip if CREATE privilege is unavailable
+            if (!Connection::tableExists($db, 'erp_customer_contacts')) {
+                try {
+                    @$db->query(
+                        "CREATE TABLE IF NOT EXISTS erp_customer_contacts (
+                            contact_id INT AUTO_INCREMENT PRIMARY KEY,
+                            customer_id INT NOT NULL,
+                            contact_name VARCHAR(150) NOT NULL,
+                            role_title VARCHAR(100) NULL,
+                            email VARCHAR(150) NULL,
+                            phone VARCHAR(50) NULL,
+                            is_primary TINYINT(1) NOT NULL DEFAULT 0,
+                            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                            INDEX idx_erp_cc_cust (customer_id)
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+                    );
+                } catch (\Throwable $e) {
+                    // Gracefully skip if CREATE privilege is unavailable
+                }
             }
-        }
+        });
     }
 
     private static function formatFullAddress(

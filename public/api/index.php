@@ -39,6 +39,21 @@ switch ($path) {
     case 'erp':
         \Mdash\Controllers\ErpController::handleApi();
         break;
+    case 'erp_command_search':
+        \Mdash\Controllers\ErpController::handleCommandSearch();
+        break;
+    case 'erp_pdf':
+        \Mdash\Controllers\ErpController::handlePdf();
+        break;
+    case 'credit_memos':
+        \Mdash\Controllers\CreditMemoController::handle();
+        break;
+    case 'aging':
+        \Mdash\Controllers\AgingController::handle();
+        break;
+    case 'files':
+        \Mdash\Controllers\FileStreamController::handle();
+        break;
     case 'logs':
         \Mdash\Controllers\LogsController::handle();
         break;
@@ -57,6 +72,6 @@ switch ($path) {
     default:
         \Mdash\Controllers\BaseController::jsonSuccess([
             'service' => 'MDash Pure PHP API',
-            'routes'  => ['session', 'login', 'change_password', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'logs', 'company_settings', 'notifications'],
+            'routes'  => ['session', 'login', 'change_password', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'erp_command_search', 'erp_pdf', 'credit_memos', 'aging', 'files', 'logs', 'company_settings', 'notifications'],
         ]);
 }

@@ -401,43 +401,45 @@ class CreditMemoService
 
     private static function ensureCreditMemoItemsSchema(mysqli $conn): void
     {
-        if (Connection::tableExists($conn, 'credit_memo') && !Connection::columnExists($conn, 'credit_memo', 'subtotal')) {
-            try {
-                @$conn->query(
-                    "ALTER TABLE `credit_memo`
-                     ADD COLUMN `recipient_contact` VARCHAR(150) NULL AFTER `notes`,
-                     ADD COLUMN `address` TEXT NULL AFTER `recipient_contact`,
-                     ADD COLUMN `payment_terms` VARCHAR(100) NULL DEFAULT 'Due on receipt' AFTER `address`,
-                     ADD COLUMN `subtotal` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `payment_terms`,
-                     ADD COLUMN `discount_rate` DECIMAL(6,2) NOT NULL DEFAULT 0.00 AFTER `subtotal`,
-                     ADD COLUMN `discount_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `discount_rate`"
-                );
-            } catch (\Throwable $e) {
-                // Ignore cleanly if DDL is restricted
+        Connection::runSchemaOnce($conn, 'schema_v_credit_memo_items', '1', static function (mysqli $db): void {
+            if (Connection::tableExists($db, 'credit_memo') && !Connection::columnExists($db, 'credit_memo', 'subtotal')) {
+                try {
+                    @$db->query(
+                        "ALTER TABLE `credit_memo`
+                         ADD COLUMN `recipient_contact` VARCHAR(150) NULL AFTER `notes`,
+                         ADD COLUMN `address` TEXT NULL AFTER `recipient_contact`,
+                         ADD COLUMN `payment_terms` VARCHAR(100) NULL DEFAULT 'Due on receipt' AFTER `address`,
+                         ADD COLUMN `subtotal` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `payment_terms`,
+                         ADD COLUMN `discount_rate` DECIMAL(6,2) NOT NULL DEFAULT 0.00 AFTER `subtotal`,
+                         ADD COLUMN `discount_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `discount_rate`"
+                    );
+                } catch (\Throwable $e) {
+                    // Ignore cleanly if DDL is restricted
+                }
             }
-        }
-        if (!Connection::tableExists($conn, 'erp_credit_memo_items')) {
-            try {
-                @$conn->query(
-                    "CREATE TABLE IF NOT EXISTS `erp_credit_memo_items` (
-                        `cm_item_id` INT AUTO_INCREMENT PRIMARY KEY,
-                        `creditmemo_id` INT NOT NULL,
-                        `product_id` INT NULL,
-                        `sku` VARCHAR(60) NULL,
-                        `description` VARCHAR(255) NOT NULL,
-                        `pack_qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
-                        `qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
-                        `unit_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-                        `discount_pct` DECIMAL(6,2) NOT NULL DEFAULT 0.00,
-                        `line_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-                        `location` VARCHAR(120) NULL DEFAULT 'MAIN WAREHOUSE',
-                        INDEX `idx_cm_items_cm` (`creditmemo_id`)
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-                );
-            } catch (\Throwable $e) {
-                // Ignore cleanly if DDL is restricted
+            if (!Connection::tableExists($db, 'erp_credit_memo_items')) {
+                try {
+                    @$db->query(
+                        "CREATE TABLE IF NOT EXISTS `erp_credit_memo_items` (
+                            `cm_item_id` INT AUTO_INCREMENT PRIMARY KEY,
+                            `creditmemo_id` INT NOT NULL,
+                            `product_id` INT NULL,
+                            `sku` VARCHAR(60) NULL,
+                            `description` VARCHAR(255) NOT NULL,
+                            `pack_qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+                            `qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+                            `unit_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                            `discount_pct` DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+                            `line_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                            `location` VARCHAR(120) NULL DEFAULT 'MAIN WAREHOUSE',
+                            INDEX `idx_cm_items_cm` (`creditmemo_id`)
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                    );
+                } catch (\Throwable $e) {
+                    // Ignore cleanly if DDL is restricted
+                }
             }
-        }
+        });
     }
 
     /**
@@ -996,5 +998,25 @@ class CreditMemoService
         }
 
         return null;
+    }
+
+    public static function uploadCreditMemoPdf(mysqli $conn, array $input, ?array $pdfFile): array
+    {
+        return CreditMemoPdfMutationService::uploadCreditMemoPdf($conn, $input, $pdfFile);
+    }
+
+    public static function updateCreditMemoRow(mysqli $conn, array $input): array
+    {
+        return CreditMemoPdfMutationService::updateCreditMemoRow($conn, $input);
+    }
+
+    public static function uploadIncidentReportPdf(mysqli $conn, int $creditMemoId, ?array $pdfFile): array
+    {
+        return CreditMemoPdfMutationService::uploadIncidentReportPdf($conn, $creditMemoId, $pdfFile);
+    }
+
+    public static function deleteCreditMemoRow(mysqli $conn, int $creditMemoId): array
+    {
+        return CreditMemoPdfMutationService::deleteCreditMemoRow($conn, $creditMemoId);
     }
 }

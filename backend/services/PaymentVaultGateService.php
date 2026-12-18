@@ -30,76 +30,78 @@ class PaymentVaultGateService
         }
         self::$schemaEnsured = true;
 
-        $statements = [];
-        if (!Connection::columnExists($conn, 'user', 'payment_security_code')) {
-            $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `payment_security_code` VARCHAR(255) NULL, ADD COLUMN IF NOT EXISTS `payment_security_code_updated_at` DATETIME NULL";
-        }
-        if (!Connection::columnExists($conn, 'user', 'can_manage_aging_periods')) {
-            $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `can_manage_aging_periods` TINYINT(1) NOT NULL DEFAULT 0";
-        }
-        if (
-            Connection::tableExists($conn, 'process_tracker') &&
-            (!Connection::columnExists($conn, 'process_tracker', 'pay_id') || !Connection::columnExists($conn, 'process_tracker', 'auth_code'))
-        ) {
-            $statements[] = "ALTER TABLE `process_tracker`
-                ADD COLUMN IF NOT EXISTS `pay_id` INT NULL AFTER `customer_id`,
-                ADD COLUMN IF NOT EXISTS `auth_code` VARCHAR(100) NULL AFTER `trans_number`,
-                ADD COLUMN IF NOT EXISTS `charged_by` INT NULL,
-                ADD COLUMN IF NOT EXISTS `charged_by_name` VARCHAR(150) NULL,
-                ADD COLUMN IF NOT EXISTS `receipt_emailed_to` VARCHAR(255) NULL,
-                ADD COLUMN IF NOT EXISTS `receipt_emailed_at` DATETIME NULL";
-        }
-        if (!Connection::tableExists($conn, 'payment_charge_logs')) {
-            $statements[] = "CREATE TABLE IF NOT EXISTS `payment_charge_logs` (
-                `charge_log_id` INT AUTO_INCREMENT PRIMARY KEY,
-                `pay_id` INT NULL,
-                `customer_id` INT NOT NULL DEFAULT 0,
-                `proc_trackerid` INT NULL,
-                `trans_id` INT NULL,
-                `erp_invoice_id` INT NULL,
-                `invoice_no` VARCHAR(100) NULL,
-                `card_last4` VARCHAR(16) NULL,
-                `action_type` VARCHAR(60) NOT NULL,
-                `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-                `auth_code` VARCHAR(100) NULL,
-                `trans_number` VARCHAR(100) NULL,
-                `status` VARCHAR(60) NULL,
-                `actor_id` INT NULL,
-                `actor_name` VARCHAR(150) NULL,
-                `actor_role` VARCHAR(50) NULL,
-                `recipient_email` VARCHAR(255) NULL,
-                `details` TEXT NULL,
-                `ip_address` VARCHAR(45) NULL,
-                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                INDEX `idx_pcl_pay_created` (`pay_id`, `created_at`),
-                INDEX `idx_pcl_cust_created` (`customer_id`, `created_at`),
-                INDEX `idx_pcl_last4_created` (`card_last4`, `created_at`),
-                INDEX `idx_pcl_proc` (`proc_trackerid`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
-        }
-
-        foreach ($statements as $sql) {
-            try {
-                @$conn->query($sql);
-            } catch (\Throwable $e) {
-                error_log('PaymentService schema sync skipped: ' . $e->getMessage());
+        Connection::runSchemaOnce($conn, 'schema_v_payment_module', '1', static function (mysqli $db): void {
+            $statements = [];
+            if (!Connection::columnExists($db, 'user', 'payment_security_code')) {
+                $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `payment_security_code` VARCHAR(255) NULL, ADD COLUMN IF NOT EXISTS `payment_security_code_updated_at` DATETIME NULL";
             }
-        }
+            if (!Connection::columnExists($db, 'user', 'can_manage_aging_periods')) {
+                $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `can_manage_aging_periods` TINYINT(1) NOT NULL DEFAULT 0";
+            }
+            if (
+                Connection::tableExists($db, 'process_tracker') &&
+                (!Connection::columnExists($db, 'process_tracker', 'pay_id') || !Connection::columnExists($db, 'process_tracker', 'auth_code'))
+            ) {
+                $statements[] = "ALTER TABLE `process_tracker`
+                    ADD COLUMN IF NOT EXISTS `pay_id` INT NULL AFTER `customer_id`,
+                    ADD COLUMN IF NOT EXISTS `auth_code` VARCHAR(100) NULL AFTER `trans_number`,
+                    ADD COLUMN IF NOT EXISTS `charged_by` INT NULL,
+                    ADD COLUMN IF NOT EXISTS `charged_by_name` VARCHAR(150) NULL,
+                    ADD COLUMN IF NOT EXISTS `receipt_emailed_to` VARCHAR(255) NULL,
+                    ADD COLUMN IF NOT EXISTS `receipt_emailed_at` DATETIME NULL";
+            }
+            if (!Connection::tableExists($db, 'payment_charge_logs')) {
+                $statements[] = "CREATE TABLE IF NOT EXISTS `payment_charge_logs` (
+                    `charge_log_id` INT AUTO_INCREMENT PRIMARY KEY,
+                    `pay_id` INT NULL,
+                    `customer_id` INT NOT NULL DEFAULT 0,
+                    `proc_trackerid` INT NULL,
+                    `trans_id` INT NULL,
+                    `erp_invoice_id` INT NULL,
+                    `invoice_no` VARCHAR(100) NULL,
+                    `card_last4` VARCHAR(16) NULL,
+                    `action_type` VARCHAR(60) NOT NULL,
+                    `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                    `auth_code` VARCHAR(100) NULL,
+                    `trans_number` VARCHAR(100) NULL,
+                    `status` VARCHAR(60) NULL,
+                    `actor_id` INT NULL,
+                    `actor_name` VARCHAR(150) NULL,
+                    `actor_role` VARCHAR(50) NULL,
+                    `recipient_email` VARCHAR(255) NULL,
+                    `details` TEXT NULL,
+                    `ip_address` VARCHAR(45) NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    INDEX `idx_pcl_pay_created` (`pay_id`, `created_at`),
+                    INDEX `idx_pcl_cust_created` (`customer_id`, `created_at`),
+                    INDEX `idx_pcl_last4_created` (`card_last4`, `created_at`),
+                    INDEX `idx_pcl_proc` (`proc_trackerid`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+            }
 
-        // Scrub any legacy stored CVV / security codes at rest (PCI-DSS compliance)
-        try {
-            if (Connection::tableExists($conn, 'payment') && Connection::columnExists($conn, 'payment', 'security_code')) {
-                $hasLegacyCvv = Connection::fetchOne(
-                    $conn,
-                    'SELECT 1 AS found FROM payment WHERE security_code IS NOT NULL OR security_code_encrypted <> 0 LIMIT 1'
-                );
-                if ($hasLegacyCvv) {
-                    @$conn->query('UPDATE payment SET security_code = NULL, security_code_encrypted = 0 WHERE security_code IS NOT NULL OR security_code_encrypted <> 0');
+            foreach ($statements as $sql) {
+                try {
+                    @$db->query($sql);
+                } catch (\Throwable $e) {
+                    error_log('PaymentService schema sync skipped: ' . $e->getMessage());
                 }
             }
-        } catch (\Throwable $e) {
-            error_log('PaymentService legacy CVV scrub skipped: ' . $e->getMessage());
-        }
+
+            // Scrub any legacy stored CVV / security codes at rest (PCI-DSS compliance)
+            try {
+                if (Connection::tableExists($db, 'payment') && Connection::columnExists($db, 'payment', 'security_code')) {
+                    $hasLegacyCvv = Connection::fetchOne(
+                        $db,
+                        'SELECT 1 AS found FROM payment WHERE security_code IS NOT NULL OR security_code_encrypted <> 0 LIMIT 1'
+                    );
+                    if ($hasLegacyCvv) {
+                        @$db->query('UPDATE payment SET security_code = NULL, security_code_encrypted = 0 WHERE security_code IS NOT NULL OR security_code_encrypted <> 0');
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('PaymentService legacy CVV scrub skipped: ' . $e->getMessage());
+            }
+        });
     }
 
     /**

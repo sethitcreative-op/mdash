@@ -4,6 +4,7 @@ import { paymentService } from '../../../services';
 import { todayYmd } from '../../../lib/format';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
+import { CustomerSelect } from '../../../components/CustomerSelect';
 import type { CustomerRow, PaymentRow } from '../../../types';
 import { triggerPaymentGateLockEvent } from '../PaymentSecurityGate';
 import {
@@ -445,7 +446,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
         <div className="cust-modal-panel !mt-0 md:col-span-5 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="cust-modal-section-label !mb-0">
-              {isEdit ? 'Method configuration' : 'Account & billing terms'}
+              {isEdit ? 'Method configuration' : 'Account & method rules'}
             </div>
             {renderStatusBadge(isSectionOneComplete)}
           </div>
@@ -455,12 +456,12 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                 <label className="cust-label" htmlFor="pay-form-customer">
                   Customer <span className="cust-req">*</span>
                 </label>
-                <select
+                <CustomerSelect
                   id="pay-form-customer"
+                  customers={customers}
                   required
                   value={custId}
-                  onChange={(e) => {
-                    const nextCid = e.target.value;
+                  onChange={(nextCid) => {
                     setCustId(nextCid);
                     const nextCust = customers.find((c) => String(c.customer_id) === nextCid);
                     if (sameAsShipping) {
@@ -469,15 +470,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                       if (!nextShip) setSameAsShipping(false);
                     }
                   }}
-                  className="cust-select pay-select-full"
-                >
-                  <option value="">-- Select Customer --</option>
-                  {customers.map((c) => (
-                    <option key={c.customer_id} value={c.customer_id}>
-                      {c.customer_name}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             )}
             <div>
@@ -499,7 +492,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
             </div>
             <div>
               <label className="cust-label" htmlFor="pay-form-terms">
-                Payment Terms
+                Card/ACH Billing Rule
               </label>
               <select
                 id="pay-form-terms"
@@ -513,6 +506,9 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   </option>
                 ))}
               </select>
+              <span className="text-[11px] text-slate-400 mt-0.5 block">
+                Method-level billing rule (distinct from Customer Aging Terms).
+              </span>
             </div>
             <div>
               <label className="cust-label" htmlFor="pay-form-status">

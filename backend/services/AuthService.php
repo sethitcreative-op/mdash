@@ -373,6 +373,22 @@ class AuthService
         return ['status' => 'error', 'message' => 'Invalid request.'];
     }
 
+    public static function verifyUniversalSettingPassword(mysqli $conn, string $password): array
+    {
+        if (!Connection::tableExists($conn, 'system_settings')) {
+            return ['configured' => false, 'valid' => false];
+        }
+        $setting = Connection::fetchOne($conn, "SELECT setting_value FROM system_settings WHERE setting_key = 'universal_password' LIMIT 1");
+        $storedHash = isset($setting['setting_value']) ? (string)$setting['setting_value'] : '';
+        if ($storedHash === '') {
+            return ['configured' => false, 'valid' => false];
+        }
+        return [
+            'configured' => true,
+            'valid'      => $password !== '' && password_verify($password, $storedHash),
+        ];
+    }
+
     public static function verifyUniversalOrCurrentPassword(mysqli $conn, int $userId, string $input): array
     {
         $rl = mdash_rate_limit_check($conn, 'universal_pwd', (string)$userId);
@@ -381,13 +397,8 @@ class AuthService
             return ['success' => false, 'code' => 429, 'message' => "Too many failed attempts. Please try again in {$mins} minute(s)."];
         }
 
-        $verified = false;
-        if (Connection::tableExists($conn, 'system_settings')) {
-            $setting = Connection::fetchOne($conn, "SELECT setting_value FROM system_settings WHERE setting_key = 'universal_password' LIMIT 1");
-            if ($setting && password_verify($input, (string)$setting['setting_value'])) {
-                $verified = true;
-            }
-        }
+        $uniCheck = self::verifyUniversalSettingPassword($conn, $input);
+        $verified = $uniCheck['valid'];
 
         if (!$verified) {
             $user = Connection::fetchOne($conn, 'SELECT emp_pass FROM user WHERE emp_id = ? LIMIT 1', 'i', [$userId]);

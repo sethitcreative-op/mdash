@@ -20,7 +20,6 @@ export const LoginPage: React.FC = () => {
   const hasCustomLogo = Boolean(settings.has_custom_logo && settings.logo_url);
   const customLogoSrc = settings.logo_url || '/pics/mgp-clear.png';
 
-  const [mgpActive, setMgpActive] = useState(false);
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -122,7 +121,7 @@ export const LoginPage: React.FC = () => {
   );
 
   return (
-    <div className={`lg-page ${mgpActive ? 'lg-page--mgp' : ''}`}>
+    <div className="lg-page">
       <div className="lg-theme-float">
         <ThemeSwitcher
           variant="menu"
@@ -130,96 +129,24 @@ export const LoginPage: React.FC = () => {
         />
       </div>
 
-      <div className={`lg-container ${mgpActive ? 'lg-active' : ''}`} id="container">
-        {/* Mobile portal switcher */}
-        <div className="lg-mobile-switch">
-          <div className="flex items-center gap-2.5">
-            <img
-              src={hasCustomLogo ? customLogoSrc : (mgpActive ? '/pics/mgp-clearbg1.png' : '/pics/Acc-clear1.png')}
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
-              }}
-              alt={siteTitle}
-              className="w-8 h-8 object-contain rounded bg-white/90 p-0.5"
-            />
-            <span className="text-xs font-bold tracking-wide">
-              {mgpActive ? siteTitle : 'Accounting Portal'}
-            </span>
-          </div>
-          <div className="lg-mobile-pills">
-            <button
-              type="button"
-              onClick={() => setMgpActive(false)}
-              className={`lg-mobile-pill ${!mgpActive ? 'lg-mobile-pill--active' : ''}`}
-            >
-              Accounting
-            </button>
-            <button
-              type="button"
-              onClick={() => setMgpActive(true)}
-              className={`lg-mobile-pill ${mgpActive ? 'lg-mobile-pill--active' : ''}`}
-            >
-              MGP
-            </button>
-          </div>
+      <div className="lg-container lg-container--unified" id="container">
+        <div className="lg-brand-panel">
+          <img
+            src={hasCustomLogo ? customLogoSrc : '/pics/mgp-clearbg1.png'}
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+            }}
+            alt={siteTitle}
+            className={hasCustomLogo ? 'lg-logo-mgp rounded-xl bg-white/95 p-2 shadow-md' : 'lg-logo-mgp'}
+          />
+          <h2>{siteTitle}</h2>
+          <p>Sign in with your assigned work email and password to access Accounting, OneUp ERP, and Operations.</p>
         </div>
 
-        {/* MGP SIGN IN FORM (Right side when active) */}
-        <div className="lg-form-container lg-sign-up">
+        <div className="lg-unified-form-wrap">
           <form onSubmit={handleLoginSubmit} className="lg-form">
-            <h1>MGP Sign In</h1>
-            <span className="lg-form-sub">Use your MGP account</span>
-            {renderAlerts()}
-            <div className="lg-field">
-              <input
-                type="email"
-                name="email"
-                autoComplete="email"
-                placeholder="Email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="lg-input"
-              />
-            </div>
-            <div className="lg-field">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                autoComplete="current-password"
-                placeholder="Password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="lg-input lg-input--pwd"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="lg-eye-btn"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setForgotOpen(true)}
-              className="lg-forgot"
-            >
-              Forget Your Password?
-            </button>
-            <button type="submit" disabled={busy} className="lg-submit-btn lg-submit-btn--mgp">
-              {busy ? 'Checking...' : 'Sign In'}
-            </button>
-          </form>
-        </div>
-
-        {/* ACCOUNTING SIGN IN FORM (Left side default) */}
-        <div className="lg-form-container lg-sign-in">
-          <form onSubmit={handleLoginSubmit} className="lg-form">
-            <h1>Accounting Sign In</h1>
-            <span className="lg-form-sub">Use your Accounting account</span>
+            <h1>Sign In</h1>
+            <span className="lg-form-sub">Enter your portal credentials to continue</span>
             {renderAlerts()}
             <div className="lg-field">
               <input
@@ -265,50 +192,6 @@ export const LoginPage: React.FC = () => {
               {busy ? 'Checking...' : 'Sign In'}
             </button>
           </form>
-        </div>
-
-        {/* SLIDING OVERLAY PANELS */}
-        <div className="lg-toggle-container">
-          <div className="lg-toggle">
-            <div className="lg-toggle-panel lg-toggle-left">
-              <img
-                src={hasCustomLogo ? customLogoSrc : '/pics/Acc-clear1.png'}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
-                }}
-                alt={hasCustomLogo ? siteTitle : 'Accounting Logo'}
-                className={hasCustomLogo ? 'lg-logo-acc rounded-xl bg-white/95 p-2 shadow-md' : 'lg-logo-acc'}
-              />
-              <h2>Accounting Portal</h2>
-              <p>Click here to return to the Accounting sign-in page.</p>
-              <button
-                type="button"
-                className="lg-ghost-btn"
-                onClick={() => setMgpActive(false)}
-              >
-                Sign In
-              </button>
-            </div>
-            <div className="lg-toggle-panel lg-toggle-right">
-              <img
-                src={hasCustomLogo ? customLogoSrc : '/pics/mgp-clearbg1.png'}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
-                }}
-                alt={siteTitle}
-                className={hasCustomLogo ? 'lg-logo-mgp rounded-xl bg-white/90 p-1.5 shadow-sm' : 'lg-logo-mgp'}
-              />
-              <h2>{siteTitle}</h2>
-              <p>Click here to access the portal sign-in page.</p>
-              <button
-                type="button"
-                className="lg-ghost-btn"
-                onClick={() => setMgpActive(true)}
-              >
-                Sign In
-              </button>
-            </div>
-          </div>
         </div>
       </div>
 

@@ -16,20 +16,7 @@ if (is_file($agingPdfAutoload)) {
  */
 function agingPdfSafeText(?string $text): string
 {
-    $str = (string)$text;
-    if ($str === '') {
-        return '';
-    }
-    if (function_exists('iconv')) {
-        $converted = @iconv('UTF-8', 'Windows-1252//TRANSLIT//IGNORE', $str);
-        if ($converted !== false) {
-            return $converted;
-        }
-    }
-    if (function_exists('mb_convert_encoding')) {
-        return mb_convert_encoding($str, 'Windows-1252', 'UTF-8');
-    }
-    return $str;
+    return \Mdash\Services\PdfGeneratorService::toWindows1252((string)$text);
 }
 
 /**
@@ -201,22 +188,10 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     $headerLogoW = 0.0;
     $headerLogoH = 0.0;
     if ($logoPath !== null) {
-        $imgInfo = @getimagesize($logoPath);
-        if (is_array($imgInfo) && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
-            $boxW = 36.0;
-            $boxH = 15.0;
-            $scale = min($boxW / (float)$imgInfo[0], $boxH / (float)$imgInfo[1]);
-            $drawW = max(4.0, round((float)$imgInfo[0] * $scale, 2));
-            $drawH = max(4.0, round((float)$imgInfo[1] * $scale, 2));
-            $ext = strtolower(pathinfo($logoPath, PATHINFO_EXTENSION));
-            $typeMap = ['jpg' => 'JPEG', 'jpeg' => 'JPEG', 'png' => 'PNG', 'gif' => 'GIF'];
-            try {
-                $pdf->Image($logoPath, $marginX + $usableW - $drawW, 18.0, $drawW, $drawH, $typeMap[$ext] ?? '');
-                $headerLogoW = $drawW + 4.0;
-                $headerLogoH = $drawH;
-            } catch (\Throwable $e) {
-                error_log('AgingPdfService logo draw failed: ' . $e->getMessage());
-            }
+        $logoDims = \Mdash\Services\PdfGeneratorService::drawUploadedLogo($pdf, $logoPath, $marginX + $usableW, 18.0, 36.0, 15.0, 'right');
+        if ($logoDims['w'] > 0.0) {
+            $headerLogoW = $logoDims['w'] + 4.0;
+            $headerLogoH = $logoDims['h'];
         }
     }
 

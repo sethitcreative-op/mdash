@@ -68,43 +68,39 @@ class CompanySettingsService
 
     public static function ensureSchema(mysqli $conn): void
     {
-        static $schemaChecked = false;
-        if ($schemaChecked) {
-            return;
-        }
-        $schemaChecked = true;
-
-        if (!Connection::tableExists($conn, 'system_settings')) {
-            try {
-                @$conn->query("
-                    CREATE TABLE IF NOT EXISTS `system_settings` (
-                        `setting_key` VARCHAR(100) NOT NULL PRIMARY KEY,
-                        `setting_value` TEXT NULL,
-                        `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-                ");
-            } catch (\Throwable $e) {
-                // Ignore cleanly if DDL is restricted
+        Connection::runSchemaOnce($conn, 'schema_v_company_settings', '1', static function (mysqli $db): void {
+            if (!Connection::tableExists($db, 'system_settings')) {
+                try {
+                    @$db->query("
+                        CREATE TABLE IF NOT EXISTS `system_settings` (
+                            `setting_key` VARCHAR(100) NOT NULL PRIMARY KEY,
+                            `setting_value` TEXT NULL,
+                            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                    ");
+                } catch (\Throwable $e) {
+                    // Ignore cleanly if DDL is restricted
+                }
+                return;
             }
-            return;
-        }
 
-        // Legacy installs from 01_schema_all_tables.sql had VARCHAR(255) which truncates settings JSON
-        try {
-            $colRes = @$conn->query("SHOW COLUMNS FROM `system_settings` LIKE 'setting_value'");
-            if ($colRes instanceof \mysqli_result) {
-                $colRow = $colRes->fetch_assoc();
-                $colRes->free();
-                $colType = strtolower((string)($colRow['Type'] ?? ''));
-                if ($colType !== '' && strpos($colType, 'varchar') !== false) {
-                    if (!@$conn->query('ALTER TABLE `system_settings` MODIFY COLUMN `setting_value` TEXT NULL')) {
-                        error_log('CompanySettingsService schema widen failed: ' . $conn->error);
+            // Legacy installs from 01_schema_all_tables.sql had VARCHAR(255) which truncates settings JSON
+            try {
+                $colRes = @$db->query("SHOW COLUMNS FROM `system_settings` LIKE 'setting_value'");
+                if ($colRes instanceof \mysqli_result) {
+                    $colRow = $colRes->fetch_assoc();
+                    $colRes->free();
+                    $colType = strtolower((string)($colRow['Type'] ?? ''));
+                    if ($colType !== '' && strpos($colType, 'varchar') !== false) {
+                        if (!@$db->query('ALTER TABLE `system_settings` MODIFY COLUMN `setting_value` TEXT NULL')) {
+                            error_log('CompanySettingsService schema widen failed: ' . $db->error);
+                        }
                     }
                 }
+            } catch (\Throwable $e) {
+                error_log('CompanySettingsService schema check skipped: ' . $e->getMessage());
             }
-        } catch (\Throwable $e) {
-            error_log('CompanySettingsService schema check skipped: ' . $e->getMessage());
-        }
+        });
     }
 
     public static function getSettings(mysqli $conn, bool $publicOnly = false, bool $includeAdminFields = false): array

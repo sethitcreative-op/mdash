@@ -240,6 +240,58 @@ class Connection
         return $result['insert_id'];
     }
 
+    private static array $schemaMemo = [];
+
+    public static function runSchemaOnce(mysqli $conn, string $markerKey, string $version, callable $ddlFn): void
+    {
+        if (isset(self::$schemaMemo[$markerKey]) && self::$schemaMemo[$markerKey] === $version) {
+            return;
+        }
+        if (
+            PHP_SAPI !== 'cli' &&
+            session_status() === PHP_SESSION_ACTIVE &&
+            isset($_SESSION['mdash_schema_markers'][$markerKey]) &&
+            $_SESSION['mdash_schema_markers'][$markerKey] === $version
+        ) {
+            self::$schemaMemo[$markerKey] = $version;
+            return;
+        }
+
+        try {
+            $res = @$conn->query("SELECT setting_value FROM `system_settings` WHERE setting_key = '" . $conn->real_escape_string($markerKey) . "' LIMIT 1");
+            if ($res instanceof mysqli_result) {
+                $row = $res->fetch_assoc();
+                $res->free();
+                if ($row && (string)($row['setting_value'] ?? '') === $version) {
+                    self::$schemaMemo[$markerKey] = $version;
+                    if (session_status() === PHP_SESSION_ACTIVE) {
+                        $_SESSION['mdash_schema_markers'][$markerKey] = $version;
+                    }
+                    return;
+                }
+            }
+        } catch (\Throwable $e) {
+            // system_settings may not exist yet; fall through to run DDL check.
+        }
+
+        $ddlFn($conn);
+        self::$schemaMemo[$markerKey] = $version;
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION['mdash_schema_markers'][$markerKey] = $version;
+        }
+
+        try {
+            $stmt = @$conn->prepare('INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+            if ($stmt) {
+                $stmt->bind_param('ss', $markerKey, $version);
+                @$stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            // Ignore safely if DDL or system_settings write is unavailable.
+        }
+    }
+
     public static function ensureDashboardGoalsTable(mysqli $conn): void
     {
         if (self::tableExists($conn, 'dashboard_goals')) {
