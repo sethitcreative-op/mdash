@@ -690,12 +690,14 @@ class ErpInvoiceService
         mysqli $conn,
         int $invoiceId,
         string $paymentMethod = '',
-        string $notes = ''
+        string $notes = '',
+        string $paymentRef = ''
     ): array {
         if (!RoleGuard::canVerifyInvoicePayment()) {
             throw new \RuntimeException('Only Accounting and Admin can verify an invoice as Paid.', 403);
         }
         InvoiceSyncService::ensureAccountingSchema($conn);
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
         if ($invoiceId <= 0 || !Connection::tableExists($conn, 'erp_invoices')) {
             throw new \InvalidArgumentException('Invalid Invoice ID.');
         }
@@ -713,7 +715,9 @@ class ErpInvoiceService
             throw new \RuntimeException('Please finalize the Draft invoice to Unpaid before verifying payment as Paid.', 409);
         }
 
-        $invNo = (string)($existing['invoice_no'] ?? ('INV-' . $invoiceId));
+        $custId = (int)($existing['customer_id'] ?? 0);
+        $invNo = trim((string)($existing['invoice_no'] ?? ('INV-' . $invoiceId)));
+        $invNoUpper = strtoupper($invNo);
         $total = round((float)($existing['total_amount'] ?? 0), 2);
         $currPaid = Connection::columnExists($conn, 'erp_invoices', 'amount_paid') ? round((float)($existing['amount_paid'] ?? 0), 2) : 0.0;
         $currCred = Connection::columnExists($conn, 'erp_invoices', 'credit_applied') ? round((float)($existing['credit_applied'] ?? 0), 2) : 0.0;
@@ -726,13 +730,24 @@ class ErpInvoiceService
 
         $methodClean = trim($paymentMethod) ?: (trim((string)($existing['payment_method'] ?? '')) ?: 'Verified Paid');
         $noteClean = trim($notes);
+        $cleanRef = normalize_upper($paymentRef);
         $userId = (int)($_SESSION['user_id'] ?? 0);
         $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+        $actorRole = (string)($_SESSION['user_type'] ?? '');
+        $payDate = date('Y-m-d');
+
+        $custRow = $custId > 0
+            ? Connection::fetchOne($conn, 'SELECT customer_name, customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$custId])
+            : null;
+        $custName = !empty($custRow['customer_name']) ? normalize_upper((string)$custRow['customer_name']) : 'UNKNOWN CUSTOMER';
+        $custEmail = !empty($custRow['customer_email']) ? normalize_email((string)$custRow['customer_email']) : '';
 
         $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
         $hasBalCol = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
         $hasPayVerifiedCols = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
         $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
+        $hasPtErpId = Connection::tableExists($conn, 'process_tracker')
+            && Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
 
         $conn->begin_transaction();
         try {
@@ -776,10 +791,110 @@ class ErpInvoiceService
 
             if ($noteClean !== '' && $hasDocNote) {
                 $existingNote = trim((string)($existing['document_note'] ?? ''));
-                $stampNote = '[Payment Verified by ' . $actorName . ' on ' . date('Y-m-d') . ': ' . $noteClean . ']';
+                $stampNote = '[Payment Verified by ' . $actorName . ' on ' . $payDate . ': ' . $noteClean . ($cleanRef !== '' ? " (Ref: {$cleanRef})" : '') . ']';
                 $combinedNote = $existingNote !== '' ? ($existingNote . "\n" . $stampNote) : $stampNote;
                 Connection::execute($conn, 'UPDATE erp_invoices SET document_note = ? WHERE erp_invoice_id = ?', 'si', [$combinedNote, $invoiceId]);
             }
+
+            // Record any uncovered cash payment in Process Tracker (plus Transaction when ref given) so Aging & Trackers stay in sync without double-counting
+            $paidViaPt = 0.0;
+            $linkedPtId = null;
+            $linkedTxId = null;
+            if (Connection::tableExists($conn, 'process_tracker')) {
+                $ptWhere = [];
+                $ptTypes = '';
+                $ptParams = [];
+                if ($hasPtErpId) {
+                    $ptWhere[] = 'erp_invoice_id = ?';
+                    $ptTypes .= 'i';
+                    $ptParams[] = $invoiceId;
+                }
+                if ($invNoUpper !== '') {
+                    $ptWhere[] = '(customer_id = ? AND UPPER(TRIM(inv_number)) = ?)';
+                    $ptTypes .= 'is';
+                    array_push($ptParams, $custId, $invNoUpper);
+                }
+                if (!empty($ptWhere)) {
+                    foreach (Connection::fetchAll($conn, 'SELECT proc_trackerid, processed_amount, status FROM process_tracker WHERE ' . implode(' OR ', $ptWhere), $ptTypes, $ptParams) as $ptRow) {
+                        if (InvoiceSyncService::isPaidOrCollectedStatus((string)($ptRow['status'] ?? ''))) {
+                            $paidViaPt = round($paidViaPt + max(0.0, (float)($ptRow['processed_amount'] ?? 0)), 2);
+                        }
+                    }
+                }
+            }
+
+            $cashDelta = max(0.0, round($nextPaid - $paidViaPt, 2));
+            if ($cashDelta > 0.004 && Connection::tableExists($conn, 'process_tracker')) {
+                $ptTransDigits = PaymentChargeService::extractTrackerNumericId($cleanRef, false);
+                $ptNote = $noteClean !== ''
+                    ? $noteClean
+                    : ("Verified Paid in OneUp ERP ({$methodClean})" . ($cleanRef !== '' ? " | Ref: {$cleanRef}" : ''));
+                $authUpper = normalize_upper($actorName);
+
+                $linkedPtId = PaymentChargeService::recordProcessTrackerPaymentRow($conn, [
+                    'customer_id'        => $custId,
+                    'erp_invoice_id'     => $invoiceId,
+                    'date'               => $payDate,
+                    'ccdigit'            => '',
+                    'pharmacy_name'      => $custName,
+                    'inv_number'         => $invNoUpper,
+                    'processed_amount'   => $cashDelta,
+                    'authorization_form' => $authUpper,
+                    'payment_method'     => $methodClean,
+                    'trans_number'       => $ptTransDigits,
+                    'charged_by'         => $userId,
+                    'charged_by_name'    => $actorName,
+                    'status'             => 'PAID IN ONE UP',
+                    'email'              => $custEmail,
+                    'notes'              => $ptNote,
+                    'attach_queue_mode'  => 'any_open',
+                    'log_description'    => $authUpper . " verified Invoice {$invNoUpper} Paid ({$methodClean}): $" . number_format($cashDelta, 2) . ($cleanRef !== '' ? " | Ref: {$cleanRef}" : ''),
+                ]);
+
+                if ($cleanRef !== '') {
+                    $dupTx = Connection::fetchOne(
+                        $conn,
+                        'SELECT trans_id FROM `transaction` WHERE customer_id = ? AND UPPER(TRIM(trans_no)) = ? LIMIT 1',
+                        'is',
+                        [$custId, $cleanRef]
+                    );
+                    if (!$dupTx) {
+                        $linkedTxId = PaymentChargeService::insertLedgerTransactionRow($conn, [
+                            'customer_id'    => $custId,
+                            'proc_trackerid' => $linkedPtId,
+                            'erp_invoice_id' => $invoiceId,
+                            'trans_date'     => $payDate,
+                            'trans_invoice'  => $invNoUpper,
+                            'trans_sales'    => number_format($cashDelta, 2, '.', ''),
+                            'trans_no'       => $cleanRef,
+                            'trans_status'   => 'SUCCESS',
+                            'trans_cc'       => '',
+                            'trans_user'     => $authUpper,
+                            'card_used'      => strtoupper($methodClean),
+                            'customer_name'  => $custName,
+                            'ar_comment'     => $noteClean,
+                        ]);
+                    }
+                }
+            }
+
+            PaymentVaultGateService::logChargeActivity($conn, [
+                'pay_id'         => null,
+                'customer_id'    => $custId,
+                'proc_trackerid' => $linkedPtId,
+                'trans_id'       => $linkedTxId,
+                'erp_invoice_id' => $invoiceId,
+                'invoice_no'     => $invNoUpper,
+                'card_last4'     => null,
+                'action_type'    => 'MANUAL_VERIFY_PAID',
+                'amount'         => $cashDelta > 0.004 ? $cashDelta : $nextPaid,
+                'trans_number'   => $cleanRef !== '' ? $cleanRef : null,
+                'status'         => 'PAID IN ONE UP',
+                'actor_id'       => $userId,
+                'actor_name'     => $actorName,
+                'actor_role'     => $actorRole,
+                'details'        => "{$actorName} verified Invoice {$invNoUpper} Paid ({$methodClean})" . ($cleanRef !== '' ? " | Ref: {$cleanRef}" : ''),
+            ]);
 
             $conn->commit();
         } catch (\Throwable $e) {

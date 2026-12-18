@@ -193,6 +193,7 @@ export const OneUpErpPage: React.FC = () => {
   const [verifyPaidModal, setVerifyPaidModal] = useState<{ open: boolean; invoiceId: number; invoiceNo: string; totalAmount: number; balanceDue: number }>({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
   const [verifyPaidMethod, setVerifyPaidMethod] = useState('Verified Paid');
   const [verifyPaidNotes, setVerifyPaidNotes] = useState('');
+  const [verifyPaidRef, setVerifyPaidRef] = useState('');
   const [invDetailMeta, setInvDetailMeta] = useState<{
     amountPaid: number;
     creditApplied: number;
@@ -1017,12 +1018,13 @@ export const OneUpErpPage: React.FC = () => {
     setBusyAction(true);
     try {
       const targetId = verifyPaidModal.invoiceId;
-      const res = await erpService.verifyInvoicePaid(targetId, verifyPaidMethod, verifyPaidNotes);
+      const res = await erpService.verifyInvoicePaid(targetId, verifyPaidMethod, verifyPaidNotes, verifyPaidRef);
       if (res?.success) {
         notify(res.message || 'Invoice payment verified as Paid.', 'success');
         setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
         setVerifyPaidMethod('Verified Paid');
         setVerifyPaidNotes('');
+        setVerifyPaidRef('');
         loadSummary();
         if (view === 'edit_invoice' && invId === targetId) {
           await openInvoiceDetail(targetId, false);
@@ -2206,9 +2208,11 @@ export const OneUpErpPage: React.FC = () => {
           verifyPaidModal={verifyPaidModal}
           verifyPaidMethod={verifyPaidMethod}
           verifyPaidNotes={verifyPaidNotes}
+          verifyPaidRef={verifyPaidRef}
           onCloseVerifyPaidModal={() => setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
           onVerifyPaidMethodChange={setVerifyPaidMethod}
           onVerifyPaidNotesChange={setVerifyPaidNotes}
+          onVerifyPaidRefChange={setVerifyPaidRef}
           onVerifyInvoicePaid={handleVerifyInvoicePaid}
         />
       </div>

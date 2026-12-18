@@ -95,6 +95,11 @@ class PaymentService
         return PaymentChargeService::processManualAuthorization($conn, $input);
     }
 
+    public static function recordManualTransaction(mysqli $conn, array $input): array
+    {
+        return PaymentChargeService::recordManualTransaction($conn, $input);
+    }
+
     public static function buildReceiptPdfForProcessTracker(mysqli $conn, int $procTrackerId): array
     {
         return PaymentChargeService::buildReceiptPdfForProcessTracker($conn, $procTrackerId);

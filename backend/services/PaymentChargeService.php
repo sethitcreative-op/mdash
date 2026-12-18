@@ -686,55 +686,23 @@ class PaymentChargeService
             $transId = null;
             $isPaidStatus = in_array($status, InvoiceSyncService::PAID_TRIGGER_STATUSES, true);
             if ($isPaidStatus) {
-                $txStatus = 'SUCCESS';
                 $cardLabel = trim((string)($payment['card_name'] ?: $mop));
                 $txAmtStr = number_format($amount, 2, '.', '');
-                $hasTxExt = Connection::columnExists($conn, 'transaction', 'proc_trackerid');
-                if ($hasTxExt) {
-                    $transId = Connection::insert(
-                        $conn,
-                        'INSERT INTO `transaction`
-                            (customer_id, proc_trackerid, erp_invoice_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                        'iiissssssssss',
-                        [
-                            $customerId,
-                            $procTrackerId,
-                            $erpInvParam,
-                            $chargeDate,
-                            $invNumber,
-                            $txAmtStr,
-                            $transNumDb,
-                            $txStatus,
-                            $last4,
-                            strtoupper($actorName),
-                            $cardLabel,
-                            $pharmName,
-                            $notes,
-                        ]
-                    );
-                } else {
-                    $transId = Connection::insert(
-                        $conn,
-                        'INSERT INTO `transaction`
-                            (customer_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                        'issssssssss',
-                        [
-                            $customerId,
-                            $chargeDate,
-                            $invNumber,
-                            $txAmtStr,
-                            $transNumDb,
-                            $txStatus,
-                            $last4,
-                            strtoupper($actorName),
-                            $cardLabel,
-                            $pharmName,
-                            $notes,
-                        ]
-                    );
-                }
+                $transId = self::insertLedgerTransactionRow($conn, [
+                    'customer_id'    => $customerId,
+                    'proc_trackerid' => $procTrackerId,
+                    'erp_invoice_id' => $erpInvParam,
+                    'trans_date'     => $chargeDate,
+                    'trans_invoice'  => $invNumber,
+                    'trans_sales'    => $txAmtStr,
+                    'trans_no'       => $transNumDb,
+                    'trans_status'   => 'SUCCESS',
+                    'trans_cc'       => $last4,
+                    'trans_user'     => strtoupper($actorName),
+                    'card_used'      => $cardLabel,
+                    'customer_name'  => $pharmName,
+                    'ar_comment'     => $notes,
+                ]);
             }
 
             if ($invNumber !== '' || $erpInvoiceId > 0) {
@@ -821,6 +789,572 @@ class PaymentChargeService
             'email_to'        => $emailTo,
             'email_error'     => $emailError,
             'receipt_pdf_url' => '/api/payments?action=receipt_pdf&proc_trackerid=' . $procTrackerId,
+        ];
+    }
+
+    /**
+     * Extract up to 18 numeric digits safe for BIGINT process_tracker.trans_number.
+     */
+    public static function extractTrackerNumericId(string $raw, bool $fallbackToTime = false): string
+    {
+        $digits = preg_replace('/\D+/', '', $raw);
+        if ($digits !== '') {
+            return substr($digits, 0, 18);
+        }
+        return $fallbackToTime ? (string)time() : '0';
+    }
+
+    /**
+     * Maps transaction.trans_status values to process_tracker status strings.
+     */
+    public static function normalizeTransactionStatusForProcessTracker(string $status): string
+    {
+        $upper = strtoupper(trim($status));
+        if ($upper === 'SUCCESS') {
+            return 'PAID';
+        }
+        return $upper !== '' ? $upper : 'PENDING';
+    }
+
+    /**
+     * Resolves matching erp_invoice_id and mgp_maintracker ID for a customer & invoice number.
+     *
+     * @return array{erp_invoice_id:?int,main_tracker_id:?int,invoice_no:string}
+     */
+    public static function resolveInvoiceMatchForCustomer(
+        mysqli $conn,
+        int $customerId,
+        string $invNumber,
+        int $explicitErpInvoiceId = 0
+    ): array {
+        $cleanInv = normalize_upper($invNumber);
+        $normKey = strtoupper(preg_replace('/[\s#]+/', '', trim($invNumber)) ?? '');
+        $erpInvoiceId = null;
+        $trackerId = null;
+
+        if ($explicitErpInvoiceId > 0 && Connection::tableExists($conn, 'erp_invoices')) {
+            $row = Connection::fetchOne(
+                $conn,
+                'SELECT erp_invoice_id, main_tracker_id, invoice_no FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
+                'i',
+                [$explicitErpInvoiceId]
+            );
+            if ($row) {
+                $erpInvoiceId = (int)$row['erp_invoice_id'];
+                if (!empty($row['main_tracker_id'])) {
+                    $trackerId = (int)$row['main_tracker_id'];
+                }
+                if ($cleanInv === '' && !empty($row['invoice_no'])) {
+                    $cleanInv = normalize_upper((string)$row['invoice_no']);
+                }
+            }
+        }
+
+        if ($erpInvoiceId === null && $cleanInv !== '' && $cleanInv !== 'N/A' && Connection::tableExists($conn, 'erp_invoices')) {
+            $invMatch = $customerId > 0
+                ? Connection::fetchOne(
+                    $conn,
+                    'SELECT erp_invoice_id, main_tracker_id FROM erp_invoices WHERE customer_id = ? AND UPPER(TRIM(invoice_no)) = ? LIMIT 1',
+                    'is',
+                    [$customerId, $cleanInv]
+                )
+                : null;
+            if (!$invMatch && $customerId > 0 && $normKey !== '') {
+                $invMatch = Connection::fetchOne(
+                    $conn,
+                    "SELECT erp_invoice_id, main_tracker_id FROM erp_invoices WHERE customer_id = ? AND REPLACE(REPLACE(UPPER(TRIM(invoice_no)), '#', ''), ' ', '') = ? LIMIT 1",
+                    'is',
+                    [$customerId, $normKey]
+                );
+            }
+            if ($invMatch) {
+                $erpInvoiceId = (int)$invMatch['erp_invoice_id'];
+                if (!empty($invMatch['main_tracker_id'])) {
+                    $trackerId = (int)$invMatch['main_tracker_id'];
+                }
+            }
+        }
+
+        if ($trackerId === null && Connection::tableExists($conn, 'mgp_maintracker')) {
+            $mtRow = null;
+            if ($erpInvoiceId !== null && Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id')) {
+                $mtRow = Connection::fetchOne(
+                    $conn,
+                    'SELECT mgptracker_id FROM mgp_maintracker WHERE erp_invoice_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                    'i',
+                    [$erpInvoiceId]
+                );
+            }
+            if (!$mtRow && $cleanInv !== '' && $cleanInv !== 'N/A' && $customerId > 0) {
+                $mtRow = Connection::fetchOne(
+                    $conn,
+                    'SELECT mgptracker_id FROM mgp_maintracker WHERE customerID = ? AND UPPER(TRIM(inv_no)) = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY mgptracker_id DESC LIMIT 1',
+                    'is',
+                    [$customerId, $cleanInv]
+                );
+                if (!$mtRow && $normKey !== '') {
+                    $mtRow = Connection::fetchOne(
+                        $conn,
+                        "SELECT mgptracker_id FROM mgp_maintracker WHERE customerID = ? AND REPLACE(REPLACE(UPPER(TRIM(inv_no)), '#', ''), ' ', '') = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY mgptracker_id DESC LIMIT 1",
+                        'is',
+                        [$customerId, $normKey]
+                    );
+                }
+            }
+            if ($mtRow) {
+                $trackerId = (int)$mtRow['mgptracker_id'];
+            }
+        }
+
+        return [
+            'erp_invoice_id'  => $erpInvoiceId,
+            'main_tracker_id' => $trackerId,
+            'invoice_no'      => $cleanInv,
+        ];
+    }
+
+    /**
+     * Inserts a row into `transaction` supporting both modern linked and legacy column sets.
+     */
+    public static function insertLedgerTransactionRow(mysqli $conn, array $tx): int
+    {
+        $customerId   = (int)($tx['customer_id'] ?? 0);
+        $procTrackerId = !empty($tx['proc_trackerid']) ? (int)$tx['proc_trackerid'] : null;
+        $erpInvoiceId = !empty($tx['erp_invoice_id']) ? (int)$tx['erp_invoice_id'] : null;
+        $transDate    = (string)($tx['trans_date'] ?? date('Y-m-d'));
+        $transInvoice = (string)($tx['trans_invoice'] ?? '');
+        $transSales   = (string)($tx['trans_sales'] ?? '0.00');
+        $transNo      = (string)($tx['trans_no'] ?? '');
+        $transStatus  = mb_substr((string)($tx['trans_status'] ?? 'SUCCESS'), 0, 50);
+        $transCc      = (string)($tx['trans_cc'] ?? '');
+        $transUser    = (string)($tx['trans_user'] ?? '');
+        $cardUsed     = mb_substr((string)($tx['card_used'] ?? 'N/A'), 0, 50);
+        $customerName = mb_substr((string)($tx['customer_name'] ?? ''), 0, 50);
+        $arComment    = mb_substr((string)($tx['ar_comment'] ?? ''), 0, 255);
+
+        $hasTxExt = Connection::columnExists($conn, 'transaction', 'proc_trackerid');
+        if ($hasTxExt) {
+            return Connection::insert(
+                $conn,
+                'INSERT INTO `transaction`
+                    (customer_id, proc_trackerid, erp_invoice_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'iiissssssssss',
+                [
+                    $customerId,
+                    $procTrackerId,
+                    $erpInvoiceId,
+                    $transDate,
+                    $transInvoice,
+                    $transSales,
+                    $transNo,
+                    $transStatus,
+                    $transCc,
+                    $transUser,
+                    $cardUsed,
+                    $customerName,
+                    $arComment,
+                ]
+            );
+        }
+
+        return Connection::insert(
+            $conn,
+            'INSERT INTO `transaction`
+                (customer_id, trans_date, trans_invoice, trans_sales, trans_no, trans_status, trans_cc, trans_user, card_used, customer_name, ar_comment)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'issssssssss',
+            [
+                $customerId,
+                $transDate,
+                $transInvoice,
+                $transSales,
+                $transNo,
+                $transStatus,
+                $transCc,
+                $transUser,
+                $cardUsed,
+                $customerName,
+                $arComment,
+            ]
+        );
+    }
+
+    /**
+     * Creates a collected/attempted `process_tracker` row, or updates an open queue placeholder when eligible,
+     * and writes a `process_tracker_logs` audit entry.
+     */
+    public static function recordProcessTrackerPaymentRow(mysqli $conn, array $opts): ?int
+    {
+        if (!Connection::tableExists($conn, 'process_tracker')) {
+            return null;
+        }
+
+        $customerId      = (int)($opts['customer_id'] ?? 0);
+        $erpInvParam     = !empty($opts['erp_invoice_id']) ? (int)$opts['erp_invoice_id'] : null;
+        $date            = (string)($opts['date'] ?? date('Y-m-d'));
+        $ccdigit         = (string)($opts['ccdigit'] ?? '');
+        $pharmacyName    = (string)($opts['pharmacy_name'] ?? '');
+        $invNumber       = (string)($opts['inv_number'] ?? '');
+        $amount          = round((float)($opts['processed_amount'] ?? 0), 2);
+        $authForm        = (string)($opts['authorization_form'] ?? '');
+        $paymentMethod   = (string)($opts['payment_method'] ?? '');
+        $transNumberDb   = (string)($opts['trans_number'] ?? '0');
+        $chargedBy       = (int)($opts['charged_by'] ?? 0);
+        $chargedByName   = (string)($opts['charged_by_name'] ?? '');
+        $status          = (string)($opts['status'] ?? 'PENDING');
+        $email           = (string)($opts['email'] ?? '');
+        $notes           = (string)($opts['notes'] ?? '');
+        $attachQueueMode = (string)($opts['attach_queue_mode'] ?? 'none'); // 'full_unnumbered' | 'any_open' | 'none'
+        $logDescription  = trim((string)($opts['log_description'] ?? ''));
+
+        $hasPtExt = Connection::columnExists($conn, 'process_tracker', 'pay_id')
+            && Connection::columnExists($conn, 'process_tracker', 'auth_code');
+        $hasPtMethod = Connection::columnExists($conn, 'process_tracker', 'payment_method');
+        $hasPtErpId  = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+
+        $procTrackerId = null;
+        if ($attachQueueMode !== 'none' && ($erpInvParam !== null || ($invNumber !== '' && $invNumber !== 'N/A'))) {
+            $unnumberedSql = $attachQueueMode === 'full_unnumbered' ? ' AND (trans_number IS NULL OR trans_number = 0)' : '';
+            $qRow = null;
+            if ($erpInvParam !== null && $hasPtErpId) {
+                $qRow = Connection::fetchOne(
+                    $conn,
+                    "SELECT proc_trackerid, processed_amount FROM process_tracker
+                     WHERE erp_invoice_id = ?
+                       AND UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'TO PROCESS', 'UNPAID'){$unnumberedSql}
+                     ORDER BY proc_trackerid ASC LIMIT 1",
+                    'i',
+                    [$erpInvParam]
+                );
+            }
+            if (!$qRow && $invNumber !== '' && $invNumber !== 'N/A' && $customerId > 0) {
+                $qRow = Connection::fetchOne(
+                    $conn,
+                    "SELECT proc_trackerid, processed_amount FROM process_tracker
+                     WHERE customer_id = ?
+                       AND UPPER(TRIM(inv_number)) = ?
+                       AND UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'TO PROCESS', 'UNPAID'){$unnumberedSql}
+                     ORDER BY proc_trackerid ASC LIMIT 1",
+                    'is',
+                    [$customerId, $invNumber]
+                );
+            }
+
+            $eligible = $qRow && (
+                $attachQueueMode === 'any_open'
+                || $amount >= round((float)($qRow['processed_amount'] ?? 0), 2) - 0.009
+            );
+            if ($eligible) {
+                $procTrackerId = (int)$qRow['proc_trackerid'];
+                if ($hasPtExt && $hasPtMethod && $hasPtErpId) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE process_tracker
+                         SET date = ?, ccdigit = ?, pharmacy_name = ?, erp_invoice_id = ?, inv_number = ?, processed_amount = ?, authorization_form = ?, payment_method = ?, trans_number = ?, charged_by = ?, charged_by_name = ?, status = ?, email = ?, notes = ?
+                         WHERE proc_trackerid = ?',
+                        'sssisdsssissssi',
+                        [
+                            $date,
+                            $ccdigit,
+                            $pharmacyName,
+                            $erpInvParam,
+                            $invNumber,
+                            $amount,
+                            $authForm,
+                            $paymentMethod,
+                            $transNumberDb,
+                            $chargedBy,
+                            $chargedByName,
+                            $status,
+                            $email,
+                            $notes,
+                            $procTrackerId,
+                        ]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE process_tracker
+                         SET date = ?, ccdigit = ?, pharmacy_name = ?, inv_number = ?, processed_amount = ?, authorization_form = ?, trans_number = ?, status = ?, email = ?, notes = ?
+                         WHERE proc_trackerid = ?',
+                        'ssssdsssssi',
+                        [
+                            $date,
+                            $ccdigit,
+                            $pharmacyName,
+                            $invNumber,
+                            $amount,
+                            $authForm,
+                            $transNumberDb,
+                            $status,
+                            $email,
+                            $notes,
+                            $procTrackerId,
+                        ]
+                    );
+                }
+            }
+        }
+
+        if ($procTrackerId === null) {
+            if ($hasPtExt && $hasPtMethod && $hasPtErpId) {
+                $procTrackerId = Connection::insert(
+                    $conn,
+                    'INSERT INTO process_tracker
+                        (customer_id, erp_invoice_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, charged_by, charged_by_name, status, email, notes)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'iissssdsssissss',
+                    [
+                        $customerId,
+                        $erpInvParam,
+                        $date,
+                        $ccdigit,
+                        $pharmacyName,
+                        $invNumber,
+                        $amount,
+                        $authForm,
+                        $paymentMethod,
+                        $transNumberDb,
+                        $chargedBy,
+                        $chargedByName,
+                        $status,
+                        $email,
+                        $notes,
+                    ]
+                );
+            } else {
+                $procTrackerId = Connection::insert(
+                    $conn,
+                    'INSERT INTO process_tracker
+                        (customer_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, trans_number, status, email, notes)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'issssdsssss',
+                    [
+                        $customerId,
+                        $date,
+                        $ccdigit,
+                        $pharmacyName,
+                        $invNumber,
+                        $amount,
+                        $authForm,
+                        $transNumberDb,
+                        $status,
+                        $email,
+                        $notes,
+                    ]
+                );
+            }
+        }
+
+        if ($procTrackerId > 0 && $logDescription !== '' && Connection::tableExists($conn, 'process_tracker_logs')) {
+            Connection::execute(
+                $conn,
+                'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                'is',
+                [$procTrackerId, $logDescription]
+            );
+        }
+
+        return $procTrackerId;
+    }
+
+    /**
+     * Unified Manual Transaction Entry Pipeline:
+     * Validates transaction payload, links/creates `process_tracker`, inserts `transaction`,
+     * logs charge activity, and recalculates invoice/tracker/Aging settlement when linked.
+     */
+    public static function recordManualTransaction(mysqli $conn, array $input): array
+    {
+        PaymentVaultGateService::ensurePaymentModuleSchema($conn);
+        InvoiceSyncService::ensureAccountingSchema($conn);
+
+        $customerId        = (int)($input['customer_pay_id'] ?? $input['customer_id'] ?? 0);
+        $transactionDate   = trim((string)($input['transactionDate'] ?? $input['trans_date'] ?? ''));
+        $invoiceRaw        = normalize_upper($input['invoice'] ?? $input['inv_number'] ?? '');
+        $totalSalesRaw     = trim((string)($input['totalSales'] ?? $input['amount'] ?? ''));
+        $transactionNumber = normalize_upper($input['transactionNumber'] ?? $input['trans_no'] ?? '');
+        $status            = normalize_upper($input['status'] ?? '');
+        $cardUsedRaw       = normalize_upper($input['cardUsed'] ?? '');
+        $cardUsed          = $cardUsedRaw !== '' ? $cardUsedRaw : 'N/A';
+        $transCc           = normalize_upper($input['trans_cc'] ?? '');
+        $sign              = normalize_upper($input['sign'] ?? '');
+        $arCommentInput    = normalize_note($input['ar_comment'] ?? $input['notes'] ?? '');
+        $explicitErpInvId  = (int)($input['erp_invoice_id'] ?? 0);
+
+        $errors = [];
+        if ($customerId <= 0) {
+            $errors[] = 'Invalid customer ID.';
+        }
+        if ($transactionDate === '') {
+            $errors[] = 'Transaction date is required.';
+        } elseif (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $transactionDate)) {
+            $errors[] = 'Invalid transaction date format.';
+        }
+        if ($transactionNumber === '') {
+            $errors[] = 'Transaction number is required.';
+        } elseif (strlen($transactionNumber) < 3) {
+            $errors[] = 'Transaction number must be at least 3 characters.';
+        }
+        if ($status === '') {
+            $errors[] = 'Transaction status is required.';
+        } elseif (!in_array($status, ['SUCCESS', 'DECLINED', 'REFUND', 'CARD INVALID', 'PENDING'], true)) {
+            $errors[] = 'Invalid transaction status.';
+        }
+        if (strlen($cardUsed) > 50) {
+            $errors[] = 'Card used value is too long.';
+        }
+        if ($transCc !== '' && $transCc !== 'N/A' && !preg_match('/^\d{4}$/', $transCc)) {
+            $errors[] = 'Card last 4 digits (trans_cc) must be exactly 4 digits.';
+        }
+        if (!empty($errors)) {
+            throw new \InvalidArgumentException(implode(' ', $errors));
+        }
+
+        $salesValue = 0.0;
+        if ($totalSalesRaw !== '') {
+            $cleanedSales = preg_replace('/[^\d.]/', '', $totalSalesRaw);
+            $parts = explode('.', $cleanedSales);
+            if (count($parts) > 2) {
+                $cleanedSales = implode('', array_slice($parts, 0, -1)) . '.' . end($parts);
+            }
+            $salesValue = round((float)$cleanedSales, 2);
+            if ($salesValue < 0) {
+                throw new \InvalidArgumentException('Sales amount cannot be negative.');
+            }
+            if ($salesValue > 99999999.99) {
+                throw new \InvalidArgumentException('Sales amount is too large.');
+            }
+        }
+        $formattedSales = number_format($salesValue, 2, '.', '');
+
+        $dup = Connection::fetchOne(
+            $conn,
+            'SELECT trans_id FROM `transaction` WHERE customer_id = ? AND UPPER(TRIM(trans_no)) = ? LIMIT 1',
+            'is',
+            [$customerId, $transactionNumber]
+        );
+        if ($dup) {
+            throw new \InvalidArgumentException('Transaction number already exists for this customer.');
+        }
+
+        $custRow = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id, customer_name, customer_email FROM customer WHERE customer_id = ? LIMIT 1',
+            'i',
+            [$customerId]
+        );
+        $customerName = !empty($custRow['customer_name']) ? normalize_upper((string)$custRow['customer_name']) : 'UNKNOWN CUSTOMER';
+        $customerEmail = !empty($custRow['customer_email']) ? normalize_email((string)$custRow['customer_email']) : '';
+
+        $actorId   = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User')) ?: 'Unknown User';
+        $actorRole = (string)($_SESSION['user_type'] ?? '');
+        $transUser = $sign !== '' ? $sign : normalize_upper($actorName);
+        $arComment = mb_substr($arCommentInput, 0, 255);
+
+        $invMatch = self::resolveInvoiceMatchForCustomer($conn, $customerId, $invoiceRaw, $explicitErpInvId);
+        $erpInvParam = $invMatch['erp_invoice_id'];
+        $trackerIdParam = $invMatch['main_tracker_id'];
+        $invoiceClean = $invMatch['invoice_no'];
+
+        $ptStatus = self::normalizeTransactionStatusForProcessTracker($status);
+        $ptTransNumDb = self::extractTrackerNumericId($transactionNumber, false);
+        $ptNote = $arComment !== '' ? $arComment : "Transaction {$transactionNumber} ({$status})";
+
+        $ptLogDesc = strtoupper($actorName) . " recorded Manual Transaction ({$cardUsed}" . ($transCc !== '' ? " •••• {$transCc}" : '') . ") for {$customerName}: \${$formattedSales}"
+            . ($invoiceClean !== '' ? " | Inv: {$invoiceClean}" : '')
+            . " | Trans #: {$transactionNumber} | Status: {$status}";
+
+        $conn->begin_transaction();
+        try {
+            $procTrackerId = self::recordProcessTrackerPaymentRow($conn, [
+                'customer_id'        => $customerId,
+                'erp_invoice_id'     => $erpInvParam,
+                'date'               => $transactionDate,
+                'ccdigit'            => $transCc,
+                'pharmacy_name'      => $customerName,
+                'inv_number'         => $invoiceClean,
+                'processed_amount'   => $salesValue,
+                'authorization_form' => $transUser,
+                'payment_method'     => $cardUsed,
+                'trans_number'       => $ptTransNumDb,
+                'charged_by'         => $actorId,
+                'charged_by_name'    => $actorName,
+                'status'             => $ptStatus,
+                'email'              => $customerEmail,
+                'notes'              => $ptNote,
+                'attach_queue_mode'  => ($ptStatus === 'PAID' && $salesValue > 0.004) ? 'full_unnumbered' : 'none',
+                'log_description'    => $ptLogDesc,
+            ]);
+
+            $newTransactionId = self::insertLedgerTransactionRow($conn, [
+                'customer_id'    => $customerId,
+                'proc_trackerid' => $procTrackerId,
+                'erp_invoice_id' => $erpInvParam,
+                'trans_date'     => $transactionDate,
+                'trans_invoice'  => $invoiceClean,
+                'trans_sales'    => $formattedSales,
+                'trans_no'       => $transactionNumber,
+                'trans_status'   => $status,
+                'trans_cc'       => $transCc,
+                'trans_user'     => $transUser,
+                'card_used'      => $cardUsed,
+                'customer_name'  => $customerName,
+                'ar_comment'     => $arComment,
+            ]);
+            if ($newTransactionId <= 0) {
+                throw new \RuntimeException('No transaction ID returned after insert.');
+            }
+
+            $settlement = null;
+            if (($invoiceClean !== '' && $invoiceClean !== 'N/A') || $erpInvParam !== null || $trackerIdParam !== null) {
+                $settlement = InvoiceSyncService::recalculateInvoiceSettlement(
+                    $conn,
+                    $erpInvParam,
+                    $trackerIdParam,
+                    $invoiceClean,
+                    $customerId,
+                    $cardUsed,
+                    $transactionDate
+                );
+            }
+
+            $logDesc = "{$actorName} added new transaction for {$customerName}, Transaction #: {$transactionNumber}, Invoice: {$invoiceClean}, Date: {$transactionDate}, Amount: \${$formattedSales}, Card Used: {$cardUsed}, Status: {$status}";
+            PaymentVaultGateService::logChargeActivity($conn, [
+                'pay_id'         => null,
+                'customer_id'    => $customerId,
+                'proc_trackerid' => $procTrackerId,
+                'trans_id'       => $newTransactionId,
+                'erp_invoice_id' => $erpInvParam,
+                'invoice_no'     => $invoiceClean,
+                'card_last4'     => $transCc !== 'N/A' ? $transCc : null,
+                'action_type'    => 'MANUAL_TRANSACTION',
+                'amount'         => $salesValue,
+                'trans_number'   => $transactionNumber,
+                'status'         => $ptStatus,
+                'actor_id'       => $actorId,
+                'actor_name'     => $actorName,
+                'actor_role'     => $actorRole,
+                'details'        => $logDesc,
+            ]);
+
+            AuditLogService::writeActivity($conn, $logDesc, 'Transaction');
+
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        return [
+            'status'         => 'success',
+            'success'        => true,
+            'message'        => 'Transaction added successfully.',
+            'transaction_id' => $newTransactionId,
+            'proc_trackerid' => $procTrackerId,
+            'erp_invoice_id' => $erpInvParam,
+            'settlement'     => $settlement,
         ];
     }
 

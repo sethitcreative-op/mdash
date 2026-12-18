@@ -76,9 +76,11 @@ interface ErpWorkflowModalsProps {
   verifyPaidModal: { open: boolean; invoiceId: number; invoiceNo: string; totalAmount: number; balanceDue: number };
   verifyPaidMethod: string;
   verifyPaidNotes: string;
+  verifyPaidRef: string;
   onCloseVerifyPaidModal: () => void;
   onVerifyPaidMethodChange: (method: string) => void;
   onVerifyPaidNotesChange: (notes: string) => void;
+  onVerifyPaidRefChange: (ref: string) => void;
   onVerifyInvoicePaid: () => void;
 }
 
@@ -129,9 +131,11 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
   verifyPaidModal,
   verifyPaidMethod,
   verifyPaidNotes,
+  verifyPaidRef,
   onCloseVerifyPaidModal,
   onVerifyPaidMethodChange,
   onVerifyPaidNotesChange,
+  onVerifyPaidRefChange,
   onVerifyInvoicePaid,
 }) => {
   const { notify } = useToast();
@@ -660,6 +664,19 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
               <option value="WEBSITE">WEBSITE</option>
               <option value="PAYLINK">PAYLINK</option>
             </select>
+          </div>
+          <div>
+            <label className="cust-label" htmlFor="erp-verify-paid-ref">
+              Payment / Reference # (Optional)
+            </label>
+            <input
+              id="erp-verify-paid-ref"
+              type="text"
+              value={verifyPaidRef}
+              onChange={(e) => onVerifyPaidRefChange(e.target.value)}
+              placeholder="e.g., CHK-4410, ACH ref, or TXN #"
+              className="cust-input"
+            />
           </div>
           <div>
             <label className="cust-label" htmlFor="erp-verify-paid-notes">

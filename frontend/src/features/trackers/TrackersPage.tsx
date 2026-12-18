@@ -293,6 +293,7 @@ export const TrackersPage: React.FC = () => {
   const [trCardUsed, setTrCardUsed] = useState('');
   const [trLast4, setTrLast4] = useState('');
   const [trSign, setTrSign] = useState(user?.full_name || '');
+  const [trNotes, setTrNotes] = useState('');
 
   const loadRows = useCallback(async () => {
     setLoading(true);
@@ -521,10 +522,15 @@ export const TrackersPage: React.FC = () => {
         cardUsed: trCardUsed,
         trans_cc: trLast4,
         sign: trSign,
+        ar_comment: trNotes,
       });
       if (res?.status === 'success') {
         notify('Transaction saved.', 'success');
         setTrModalOpen(false);
+        setTrInv('');
+        setTrSales('');
+        setTrNo('');
+        setTrNotes('');
         loadRows();
       } else {
         notify(res?.message || 'Failed to save transaction.', 'error');
@@ -1935,7 +1941,7 @@ export const TrackersPage: React.FC = () => {
                 <div>
                   <label className="cust-label" htmlFor="tr-sign">
                     <PenLine className="trk-label-icon" />
-                    <span>Processed by / Note</span>
+                    <span>Processed / Authorized by</span>
                   </label>
                   <input
                     id="tr-sign"
@@ -1943,6 +1949,20 @@ export const TrackersPage: React.FC = () => {
                     placeholder="Authorized name or initials"
                     value={trSign}
                     onChange={(e) => setTrSign(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="cust-label" htmlFor="tr-notes">
+                    <PenLine className="trk-label-icon" />
+                    <span>AR Note / Comment (Optional)</span>
+                  </label>
+                  <input
+                    id="tr-notes"
+                    type="text"
+                    placeholder="Optional internal note or settlement comment"
+                    value={trNotes}
+                    onChange={(e) => setTrNotes(e.target.value)}
                     className="cust-input"
                   />
                 </div>

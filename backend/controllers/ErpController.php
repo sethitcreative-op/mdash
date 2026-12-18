@@ -248,7 +248,8 @@ class ErpController extends BaseController
                             $conn,
                             (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0),
                             (string)($input['payment_method'] ?? ''),
-                            (string)($input['notes'] ?? '')
+                            (string)($input['notes'] ?? ''),
+                            (string)($input['payment_ref'] ?? $input['trans_number'] ?? '')
                         ),
                         'Invoice payment verified as Paid.'
                     );
