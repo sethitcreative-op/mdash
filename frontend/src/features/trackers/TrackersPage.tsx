@@ -525,6 +525,27 @@ export const TrackersPage: React.FC = () => {
   const ptOldWasCollected = Boolean(ptModal.row && isPaidOrCollectedStatusValue(ptModal.row.status));
   const ptNewIsPaid = PAID_STATUS_SET.has(String(ptStatus || '').trim().toUpperCase());
   const ptRequiresRevertReason = ptOldWasPaid && !ptNewIsPaid;
+  const isPtSectionOneComplete = Boolean(ptDate.trim() && ptPharmacy.trim() && ptInv.trim());
+  const isPtSectionTwoComplete = Boolean(
+    ptStatus.trim() && (!ptRequiresRevertReason || ptRevertReason.trim())
+  );
+
+  const renderSectionBadge = (complete: boolean) => (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition-colors shrink-0 ${
+        complete
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+          : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700'
+      }`}
+    >
+      <CheckCircle2
+        className={`w-3.5 h-3.5 ${
+          complete ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+        }`}
+      />
+      {complete ? 'Complete' : 'Incomplete'}
+    </span>
+  );
 
   const saveProcessTracker = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1806,7 +1827,7 @@ export const TrackersPage: React.FC = () => {
           subtitle="Enter card authorization, pharmacy, and invoice processing details"
           icon={<CreditCard />}
           tone={ptModal.row ? 'amber' : 'pink'}
-          size="lg"
+          size="xl"
           footer={
             <>
               <button
@@ -1828,110 +1849,122 @@ export const TrackersPage: React.FC = () => {
             </>
           }
         >
-          <form id="pt-entry-form" onSubmit={saveProcessTracker}>
-            <p className="cust-modal-section-label">Card &amp; invoice details</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="cust-label" htmlFor="pt-date">
-                  <Calendar className="trk-label-icon" />
-                  <span>Date <span className="cust-req">*</span></span>
-                </label>
-                <input
-                  id="pt-date"
-                  type="date"
-                  required
-                  value={ptDate}
-                  onChange={(e) => setPtDate(e.target.value)}
-                  className="cust-input"
-                />
+          <form
+            id="pt-entry-form"
+            onSubmit={saveProcessTracker}
+            className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch"
+          >
+            <div className="cust-modal-panel !mt-0 md:col-span-6 flex flex-col">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="cust-modal-section-label !mb-0">Card &amp; invoice details</div>
+                {renderSectionBadge(isPtSectionOneComplete)}
               </div>
-              <div>
-                <label className="cust-label" htmlFor="pt-cc">
-                  <CreditCard className="trk-label-icon" />
-                  <span>CC last 4 digits</span>
-                </label>
-                <input
-                  id="pt-cc"
-                  type="text"
-                  placeholder="e.g. 1234"
-                  value={ptCc}
-                  onChange={(e) => setPtCc(e.target.value)}
-                  className="cust-input"
-                />
-              </div>
-              <div>
-                <label className="cust-label" htmlFor="pt-pharmacy">
-                  <Building2 className="trk-label-icon" />
-                  <span>Pharmacy name <span className="cust-req">*</span></span>
-                </label>
-                <input
-                  id="pt-pharmacy"
-                  type="text"
-                  required
-                  placeholder="Search pharmacy name"
-                  list="ptCustList"
-                  value={ptPharmacy}
-                  onChange={(e) => setPtPharmacy(e.target.value)}
-                  className="cust-input"
-                />
-                <datalist id="ptCustList">
-                  {customers.map((c) => (
-                    <option key={c.customer_id} value={c.customer_name} />
-                  ))}
-                </datalist>
-              </div>
-              <div>
-                <label className="cust-label" htmlFor="pt-inv">
-                  <Receipt className="trk-label-icon" />
-                  <span>Invoice number <span className="cust-req">*</span></span>
-                </label>
-                <input
-                  id="pt-inv"
-                  type="text"
-                  required
-                  placeholder="Enter invoice number"
-                  value={ptInv}
-                  onChange={(e) => setPtInv(e.target.value)}
-                  className="cust-input"
-                />
-              </div>
-              <div>
-                <label className="cust-label" htmlFor="pt-amt">
-                  <DollarSign className="trk-label-icon" />
-                  <span>Processed amount</span>
-                </label>
-                <div className="cust-input-group">
-                  <span className="cust-input-group__text" aria-hidden="true">$</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="cust-label" htmlFor="pt-date">
+                    <Calendar className="trk-label-icon" />
+                    <span>Date <span className="cust-req">*</span></span>
+                  </label>
                   <input
-                    id="pt-amt"
-                    type="number"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={ptAmt}
-                    onChange={(e) => setPtAmt(e.target.value)}
+                    id="pt-date"
+                    type="date"
+                    required
+                    value={ptDate}
+                    onChange={(e) => setPtDate(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pt-cc">
+                    <CreditCard className="trk-label-icon" />
+                    <span>CC last 4 digits</span>
+                  </label>
+                  <input
+                    id="pt-cc"
+                    type="text"
+                    placeholder="e.g. 1234"
+                    value={ptCc}
+                    onChange={(e) => setPtCc(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="cust-label" htmlFor="pt-pharmacy">
+                    <Building2 className="trk-label-icon" />
+                    <span>Pharmacy name <span className="cust-req">*</span></span>
+                  </label>
+                  <input
+                    id="pt-pharmacy"
+                    type="text"
+                    required
+                    placeholder="Search pharmacy name"
+                    list="ptCustList"
+                    value={ptPharmacy}
+                    onChange={(e) => setPtPharmacy(e.target.value)}
+                    className="cust-input"
+                  />
+                  <datalist id="ptCustList">
+                    {customers.map((c) => (
+                      <option key={c.customer_id} value={c.customer_name} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pt-inv">
+                    <Receipt className="trk-label-icon" />
+                    <span>Invoice number <span className="cust-req">*</span></span>
+                  </label>
+                  <input
+                    id="pt-inv"
+                    type="text"
+                    required
+                    placeholder="Enter invoice number"
+                    value={ptInv}
+                    onChange={(e) => setPtInv(e.target.value)}
+                    className="cust-input"
+                  />
+                </div>
+                <div>
+                  <label className="cust-label" htmlFor="pt-amt">
+                    <DollarSign className="trk-label-icon" />
+                    <span>Processed amount</span>
+                  </label>
+                  <div className="cust-input-group">
+                    <span className="cust-input-group__text" aria-hidden="true">$</span>
+                    <input
+                      id="pt-amt"
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={ptAmt}
+                      onChange={(e) => setPtAmt(e.target.value)}
+                      className="cust-input"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="cust-label" htmlFor="pt-auth">
+                    <UserCheck className="trk-label-icon" />
+                    <span>Authorized by</span>
+                  </label>
+                  <input
+                    id="pt-auth"
+                    type="text"
+                    placeholder="Authorizing person or form"
+                    value={ptAuthBy}
+                    onChange={(e) => setPtAuthBy(e.target.value)}
                     className="cust-input"
                   />
                 </div>
               </div>
-              <div>
-                <label className="cust-label" htmlFor="pt-auth">
-                  <UserCheck className="trk-label-icon" />
-                  <span>Authorized by</span>
-                </label>
-                <input
-                  id="pt-auth"
-                  type="text"
-                  placeholder="Authorizing person or form"
-                  value={ptAuthBy}
-                  onChange={(e) => setPtAuthBy(e.target.value)}
-                  className="cust-input"
-                />
-              </div>
             </div>
 
-            <div className="cust-modal-panel">
-              <p className="cust-modal-section-label">Transaction status &amp; notes</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="cust-modal-panel !mt-0 md:col-span-6 flex flex-col">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="cust-modal-section-label !mb-0">Transaction status &amp; notes</div>
+                {renderSectionBadge(isPtSectionTwoComplete)}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="cust-label" htmlFor="pt-trans">
                     <Hash className="trk-label-icon" />
@@ -2034,20 +2067,20 @@ export const TrackersPage: React.FC = () => {
                     className="cust-input"
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="cust-label" htmlFor="pt-notes">
-                    <FileText className="trk-label-icon" />
-                    <span>Notes</span>
-                  </label>
-                  <textarea
-                    id="pt-notes"
-                    rows={2}
-                    placeholder="Add authorization or follow-up notes..."
-                    value={ptNotes}
-                    onChange={(e) => setPtNotes(e.target.value)}
-                    className="cust-input"
-                  />
-                </div>
+              </div>
+              <div className="mt-3 flex flex-col flex-1">
+                <label className="cust-label" htmlFor="pt-notes">
+                  <FileText className="trk-label-icon" />
+                  <span>Notes</span>
+                </label>
+                <textarea
+                  id="pt-notes"
+                  rows={3}
+                  placeholder="Add authorization or follow-up notes..."
+                  value={ptNotes}
+                  onChange={(e) => setPtNotes(e.target.value)}
+                  className="cust-input flex-1 min-h-[96px]"
+                />
               </div>
             </div>
           </form>
