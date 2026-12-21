@@ -112,8 +112,7 @@ class ErpQuoteSalesService
         try {
             $quoteCode = '';
             if ($id <= 0) {
-                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(quote_id), 0) + 1001 AS n FROM erp_quotes');
-                $quoteCode = 'QUO-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+                $tmpCode = 'TMP-' . bin2hex(random_bytes(4));
                 $id = Connection::insert(
                     $conn,
                     'INSERT INTO erp_quotes
@@ -121,7 +120,7 @@ class ErpQuoteSalesService
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     'sisssssssddddssi',
                     [
-                        $quoteCode,
+                        $tmpCode,
                         $customerId,
                         $recipient,
                         $address,
@@ -139,8 +138,10 @@ class ErpQuoteSalesService
                         $userId,
                     ]
                 );
+                $quoteCode = 'QUO-' . (1000 + $id);
+                Connection::execute($conn, 'UPDATE erp_quotes SET quote_code = ? WHERE quote_id = ?', 'si', [$quoteCode, $id]);
             } else {
-                $existing = Connection::fetchOne($conn, 'SELECT quote_code, status FROM erp_quotes WHERE quote_id = ? LIMIT 1', 'i', [$id]);
+                $existing = Connection::fetchOne($conn, 'SELECT quote_code, status FROM erp_quotes WHERE quote_id = ? LIMIT 1 FOR UPDATE', 'i', [$id]);
                 if (!$existing) {
                     throw new \RuntimeException('Quote not found.', 404);
                 }
@@ -208,9 +209,18 @@ class ErpQuoteSalesService
 
         $conn->begin_transaction();
         try {
-            $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(so_header_id), 0) + 1001 AS n FROM erp_sales_orders');
-            $soCode = 'CORD-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+            $quoteLocked = Connection::fetchOne($conn, 'SELECT status FROM erp_quotes WHERE quote_id = ? LIMIT 1 FOR UPDATE', 'i', [$quoteId]);
+            if (!$quoteLocked) {
+                throw new \RuntimeException('Quote not found.', 404);
+            }
+            if ($quoteLocked['status'] === 'Converted') {
+                throw new \RuntimeException('Quote has already been converted to a Sales Order.', 409);
+            }
+            if (in_array($quoteLocked['status'], ['Rejected', 'Declined'], true)) {
+                throw new \RuntimeException($quoteLocked['status'] . ' quotes cannot be converted to a Sales Order.', 400);
+            }
 
+            $tmpSoCode = 'TMP-' . bin2hex(random_bytes(4));
             $soId = Connection::insert(
                 $conn,
                 "INSERT INTO erp_sales_orders
@@ -218,7 +228,7 @@ class ErpQuoteSalesService
                  VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'Open', ?, ?, ?, ?, ?, ?, ?)",
                 'sissssssddddssi',
                 [
-                    $soCode,
+                    $tmpSoCode,
                     (int)$quote['customer_id'],
                     (string)($quote['recipient_contact'] ?? ''),
                     (string)($quote['shipping_address'] ?? ''),
@@ -235,6 +245,8 @@ class ErpQuoteSalesService
                     $userId,
                 ]
             );
+            $soCode = 'CORD-' . (1000 + $soId);
+            Connection::execute($conn, 'UPDATE erp_sales_orders SET so_code = ? WHERE so_header_id = ?', 'si', [$soCode, $soId]);
 
             ErpDirectoryService::insertDocumentItems($conn, 'erp_sales_order_items', 'so_header_id', $soId, $quote['items'] ?? []);
 
@@ -480,8 +492,13 @@ class ErpQuoteSalesService
         } else {
             $allowedStatuses = ['Open', 'Pending Verification', 'Changes Requested', 'Verified', 'Confirmed', 'Cancelled'];
             $status = in_array($requestedStatus, $allowedStatuses, true) ? $requestedStatus : 'Open';
-            if (!$canVerify && in_array($status, ['Verified', 'Changes Requested'], true) && ($existing === null || $existing['status'] !== $status)) {
-                throw new \RuntimeException('Only Admin Sales or Admin can verify or return sales orders.', 403);
+            if (!$canVerify && in_array($status, ['Verified', 'Changes Requested'], true)) {
+                if ($existing !== null && ($existing['status'] === 'Verified' || $existing['status'] === 'Changes Requested')) {
+                    // Non-verifiers editing a verified order reset its verification status for re-review
+                    $status = 'Pending Verification';
+                } else {
+                    throw new \RuntimeException('Only Admin Sales or Admin can verify or return sales orders.', 403);
+                }
             }
         }
 
@@ -496,13 +513,13 @@ class ErpQuoteSalesService
         $creditPlan = self::sanitizeSoCreditPlan($creditPlanRaw, (float)$calc['total']);
         $becameSubmitted = ($status === 'Pending Verification') && ($existing === null || $existing['status'] !== 'Pending Verification');
         $becameVerified = ($status === 'Verified') && ($existing === null || $existing['status'] !== 'Verified');
+        $resetVerified = ($existing !== null && $status !== 'Verified' && !empty($existing['verified_by']));
         $soCode = $existing ? (string)$existing['so_code'] : '';
 
         $conn->begin_transaction();
         try {
             if ($id <= 0) {
-                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(so_header_id), 0) + 1001 AS n FROM erp_sales_orders');
-                $soCode = 'CORD-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+                $tmpSoCode = 'TMP-' . bin2hex(random_bytes(4));
                 $id = Connection::insert(
                     $conn,
                     'INSERT INTO erp_sales_orders
@@ -510,7 +527,7 @@ class ErpQuoteSalesService
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     'sisssssssddddssi',
                     [
-                        $soCode,
+                        $tmpSoCode,
                         $customerId,
                         $recipient,
                         $address,
@@ -528,7 +545,19 @@ class ErpQuoteSalesService
                         $userId,
                     ]
                 );
+                $soCode = 'CORD-' . (1000 + $id);
+                Connection::execute($conn, 'UPDATE erp_sales_orders SET so_code = ? WHERE so_header_id = ?', 'si', [$soCode, $id]);
             } else {
+                $lockedExisting = Connection::fetchOne($conn, 'SELECT status FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1 FOR UPDATE', 'i', [$id]);
+                if (!$lockedExisting) {
+                    throw new \RuntimeException('Sales order not found.', 404);
+                }
+                if ($lockedExisting['status'] === 'Converted') {
+                    throw new \RuntimeException('Converted sales orders are locked and cannot be edited.', 409);
+                }
+                if ($isAgent && !in_array($lockedExisting['status'], ['Open', 'Changes Requested'], true)) {
+                    throw new \RuntimeException('Submitted or verified sales orders can only be edited by Admin Sales or Admin.', 403);
+                }
                 Connection::execute(
                     $conn,
                     'UPDATE erp_sales_orders
@@ -571,6 +600,13 @@ class ErpQuoteSalesService
                         'UPDATE erp_sales_orders SET verified_by = ?, verified_by_name = ?, verified_at = NOW() WHERE so_header_id = ?',
                         'isi',
                         [$userId, $actorName, $id]
+                    );
+                } elseif ($resetVerified) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE erp_sales_orders SET verified_by = NULL, verified_by_name = NULL, verified_at = NULL WHERE so_header_id = ?',
+                        'i',
+                        [$id]
                     );
                 }
             }
@@ -786,9 +822,9 @@ class ErpQuoteSalesService
 
         $userId = (int)($_SESSION['user_id'] ?? 0);
         $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        $isManager = RoleGuard::hasRole(RoleGuard::INVOICE_MANAGERS);
 
-        if ((string)$so['status'] !== 'Converted') {
-            // Non-converted orders can be cancelled immediately if Admin/Admin Sales, or marked Cancelled cleanly
+        if ((string)$so['status'] === 'Open' || ($isManager && (string)$so['status'] !== 'Converted')) {
             Connection::execute(
                 $conn,
                 "UPDATE erp_sales_orders SET status = 'Cancelled', cancelled_by = ?, cancelled_by_name = ?, cancelled_at = NOW(), cancellation_reason = ? WHERE so_header_id = ?",
@@ -983,12 +1019,13 @@ class ErpQuoteSalesService
         $createdInvoices = [];
         $appliedCredits = [];
         $creditWarnings = [];
+        $cmAuditItems = [];
         $notifyQueue = [];
 
         $conn->begin_transaction();
         try {
             foreach ($ids as $soId) {
-                $so = Connection::fetchOne($conn, 'SELECT * FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1', 'i', [$soId]);
+                $so = Connection::fetchOne($conn, 'SELECT * FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1 FOR UPDATE', 'i', [$soId]);
                 if (!$so || $so['status'] === 'Converted') {
                     continue;
                 }
@@ -996,9 +1033,7 @@ class ErpQuoteSalesService
                     throw new \RuntimeException("Sales Order {$so['so_code']} must be verified by Admin Sales before converting to an Invoice.", 400);
                 }
 
-                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(erp_invoice_id), 0) + 1001 AS n FROM erp_invoices');
-                $invNo = 'CINV-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
-
+                $tmpInvNo = 'TMP-' . bin2hex(random_bytes(4));
                 $termsMeta = InvoiceSyncService::resolveTermsAndDueDate($date, (string)($so['payment_terms'] ?? 'NET 30'));
                 $dueDate = $termsMeta['due_date'];
                 $totalAmt = round((float)$so['total_amount'], 2);
@@ -1015,7 +1050,7 @@ class ErpQuoteSalesService
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, ?, 'Unpaid', ?, 1, ?, ?, ?)",
                             'siissssdddddsisi',
                             [
-                                $invNo,
+                                $tmpInvNo,
                                 (int)$so['customer_id'],
                                 $soId,
                                 (string)$so['so_code'],
@@ -1041,7 +1076,7 @@ class ErpQuoteSalesService
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?, 1, ?, ?, ?)",
                             'siissssddddsisi',
                             [
-                                $invNo,
+                                $tmpInvNo,
                                 (int)$so['customer_id'],
                                 $soId,
                                 (string)$so['so_code'],
@@ -1066,7 +1101,7 @@ class ErpQuoteSalesService
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unpaid', ?)",
                         'siisssdddi',
                         [
-                            $invNo,
+                            $tmpInvNo,
                             (int)$so['customer_id'],
                             $soId,
                             (string)$so['so_code'],
@@ -1079,6 +1114,8 @@ class ErpQuoteSalesService
                         ]
                     );
                 }
+                $invNo = 'CINV-' . (1000 + $invId);
+                Connection::execute($conn, 'UPDATE erp_invoices SET invoice_no = ? WHERE erp_invoice_id = ?', 'si', [$invNo, $invId]);
 
                 if ($hasInvItems) {
                     $soItems = Connection::fetchAll($conn, 'SELECT * FROM erp_sales_order_items WHERE so_header_id = ? ORDER BY so_item_id ASC', 'i', [$soId]);
@@ -1095,16 +1132,48 @@ class ErpQuoteSalesService
                 );
                 $createdInvoices[] = $invNo;
 
-                $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
+                InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invId);
+
                 $soSavedPlan = self::decodeSoCreditPlanRow($so);
+                $overrideRaw = null;
+                if (isset($creditPlans[$soId]) && is_array($creditPlans[$soId])) {
+                    $overrideRaw = $creditPlans[$soId];
+                } elseif (isset($creditPlans[(string)$soId]) && is_array($creditPlans[(string)$soId])) {
+                    $overrideRaw = $creditPlans[(string)$soId];
+                }
+                $effectivePlan = $overrideRaw !== null
+                    ? self::sanitizeSoCreditPlan($overrideRaw, $totalAmt)
+                    : $soSavedPlan;
+
+                if (($effectivePlan['mode'] ?? '') === 'use' && ((float)($effectivePlan['requested_amount'] ?? 0) > 0.004 || !empty($effectivePlan['items']))) {
+                    $cmRes = CreditMemoService::applyMultipleCreditMemosLocked(
+                        $conn,
+                        'ERP_INVOICE',
+                        $invId,
+                        $effectivePlan,
+                        "Applied at SO conversion ({$so['so_code']})",
+                        'Store Credit Applied'
+                    );
+                    $appliedCredits[] = [
+                        'invoice_id'            => $invId,
+                        'invoice_no'            => $invNo,
+                        'so_code'               => (string)$so['so_code'],
+                        'applied_total'         => (float)$cmRes['applied_total'],
+                        'applications'          => $cmRes['applications'],
+                        'remaining_balance_due' => (float)$cmRes['remaining_balance_due'],
+                    ];
+                    foreach ($cmRes['audit_items'] as $desc) {
+                        $cmAuditItems[] = $desc;
+                    }
+                }
+
+                $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
                 $notifyQueue[] = [
-                    'inv_id'         => $invId,
-                    'user_id'        => $targetUid,
-                    'inv_no'         => $invNo,
-                    'so_id'          => $soId,
-                    'so_code'        => (string)$so['so_code'],
-                    'total_amount'   => $totalAmt,
-                    'so_credit_plan' => $soSavedPlan,
+                    'inv_id'  => $invId,
+                    'user_id' => $targetUid,
+                    'inv_no'  => $invNo,
+                    'so_id'   => $soId,
+                    'so_code' => (string)$so['so_code'],
                 ];
             }
             $conn->commit();
@@ -1115,45 +1184,10 @@ class ErpQuoteSalesService
 
         if (!empty($createdInvoices)) {
             AuditLogService::writeActivity($conn, "{$actorName} converted verified Sales Order(s) to Invoice(s): " . implode(', ', $createdInvoices) . '.', 'Invoice');
+            foreach ($cmAuditItems as $desc) {
+                AuditLogService::writeActivity($conn, $desc, 'Credit Memo');
+            }
             foreach ($notifyQueue as $nq) {
-                $invId = (int)$nq['inv_id'];
-                $soIdRef = (int)$nq['so_id'];
-                InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invId);
-
-                $overrideRaw = null;
-                if (isset($creditPlans[$soIdRef]) && is_array($creditPlans[$soIdRef])) {
-                    $overrideRaw = $creditPlans[$soIdRef];
-                } elseif (isset($creditPlans[(string)$soIdRef]) && is_array($creditPlans[(string)$soIdRef])) {
-                    $overrideRaw = $creditPlans[(string)$soIdRef];
-                }
-
-                $effectivePlan = $overrideRaw !== null
-                    ? self::sanitizeSoCreditPlan($overrideRaw, (float)$nq['total_amount'])
-                    : $nq['so_credit_plan'];
-
-                if (($effectivePlan['mode'] ?? '') === 'use' && ((float)($effectivePlan['requested_amount'] ?? 0) > 0.004 || !empty($effectivePlan['items']))) {
-                    try {
-                        $cmRes = CreditMemoService::applyMultipleCreditMemos(
-                            $conn,
-                            'ERP_INVOICE',
-                            $invId,
-                            $effectivePlan,
-                            "Applied at SO conversion ({$nq['so_code']})",
-                            'Store Credit Applied'
-                        );
-                        $appliedCredits[] = [
-                            'invoice_id'            => $invId,
-                            'invoice_no'            => (string)$nq['inv_no'],
-                            'so_code'               => (string)$nq['so_code'],
-                            'applied_total'         => (float)$cmRes['applied_total'],
-                            'applications'          => $cmRes['applications'],
-                            'remaining_balance_due' => (float)$cmRes['remaining_balance_due'],
-                        ];
-                    } catch (\Throwable $e) {
-                        $creditWarnings[] = "Invoice {$nq['inv_no']} created, but Store Credit was not applied: " . $e->getMessage();
-                    }
-                }
-
                 if ((int)$nq['user_id'] > 0) {
                     ErpDirectoryService::notifyUser(
                         $conn,

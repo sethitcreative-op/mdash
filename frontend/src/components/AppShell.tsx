@@ -143,7 +143,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/payments', label: 'Payments', icon: CreditCard, show: role === 'ADMIN' || role === 'ACCOUNTING' },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
-    { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },
+    { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: role === 'ADMIN' || role === 'ACCOUNTING' || role === 'ADMIN_SALES' },
     { to: '/training', label: 'Training', icon: GraduationCap, show: true },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
@@ -389,7 +389,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </header>
 
         <AppHeaderSlotContext.Provider value={headerSlotEl}>
-          <main className="flex-1 w-full min-w-0 mdash-canvas">{children}</main>
+          <main className="flex-1 w-full min-w-0 overflow-x-hidden mdash-canvas">{children}</main>
         </AppHeaderSlotContext.Provider>
       </div>
 

@@ -108,6 +108,70 @@ async function coreRequest<T = any>(
     if (err && err.name === 'AbortError') {
       throw new ApiError('Request timed out. Please check your internet connection and retry.', 408);
     }
+    if (err instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      throw new ApiError('Unable to reach the server. Please check your network connection and retry.', 0);
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function apiPostBlob(
+  url: string,
+  body: unknown,
+  defaultFilename = 'download.pdf'
+): Promise<{ blob: Blob; filename: string }> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 45000);
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=UTF-8',
+    'X-Requested-With': 'XMLHttpRequest',
+  });
+  if (_csrfToken) {
+    headers.set('X-CSRF-TOKEN', _csrfToken);
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (res.status === 401) {
+      if (_onUnauthorized) _onUnauthorized();
+      throw new ApiError('Session expired. Please log in again.', 401);
+    }
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(text.replace(/^\uFEFF/, '').trim());
+      } catch {
+        parsed = null;
+      }
+      const msg = (parsed && (parsed.message || parsed.error)) || `Request failed (${res.status})`;
+      throw new ApiError(String(msg), res.status, parsed || text);
+    }
+
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="([^"]+)"/i);
+    return {
+      blob,
+      filename: match ? match[1] : defaultFilename,
+    };
+  } catch (err: any) {
+    if (err && err.name === 'AbortError') {
+      throw new ApiError('Request timed out. Please check your internet connection and retry.', 408);
+    }
+    if (err instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      throw new ApiError('Unable to reach the server. Please check your network connection and retry.', 0);
+    }
     throw err;
   } finally {
     window.clearTimeout(timer);

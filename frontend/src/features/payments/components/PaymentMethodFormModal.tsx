@@ -468,7 +468,9 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy && !exportBusy) onClose();
+      }}
       title={
         isEdit
           ? `Edit Payment${editingPay?.customer_name ? ` — ${editingPay.customer_name}` : ''}`
@@ -496,7 +498,12 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
               : `Export ${isCardMode ? 'CC' : mop === 'ACH' ? 'ACH' : mop} Form PDF`}
           </button>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy || exportBusy}
+              className="cust-btn cust-btn--secondary"
+            >
               Cancel
             </button>
             <button type="submit" form="pay-method-form" disabled={busy} className="cust-btn cust-btn--primary">

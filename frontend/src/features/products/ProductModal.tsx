@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
 import { erpService } from '../../services';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { ErpProduct } from '../../types';
 
@@ -20,6 +21,8 @@ export const ErpProductModal: React.FC<{
   onClose: () => void;
   onSaved: (p: ErpProduct) => void;
 }> = ({ open, product, onClose, onSaved }) => {
+  const { user } = useAuth();
+  const canManageInventory = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
   const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
@@ -89,7 +92,7 @@ export const ErpProductModal: React.FC<{
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title={product ? `Edit Product (${product.sku || product.name})` : 'New Product or Service'}
       subtitle="Manage catalog pricing, collection, unit cost (COGS / Inventory Valuation), and warehouse stock"
       icon={<Package />}
@@ -174,56 +177,62 @@ export const ErpProductModal: React.FC<{
             </div>
           </div>
 
-          <div>
-            <label className="cust-label">
-              <DollarSign className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
-              <span>Unit Cost (COGS / USD)</span>
-            </label>
-            <div className="cust-input-group">
-              <span className="cust-input-group__text" aria-hidden="true">
-                $
-              </span>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={unitCost}
-                onChange={(e) => setUnitCost(e.target.value)}
-                className="cust-input"
-              />
+          {canManageInventory && (
+            <div>
+              <label className="cust-label">
+                <DollarSign className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
+                <span>Unit Cost (COGS / USD)</span>
+              </label>
+              <div className="cust-input-group">
+                <span className="cust-input-group__text" aria-hidden="true">
+                  $
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={unitCost}
+                  onChange={(e) => setUnitCost(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         <div className="cust-modal-panel">
           <p className="cust-modal-section-label">Inventory &amp; description</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="cust-label">
-                <Layers className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-                <span>Initial Stock Qty</span>
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
-                className="cust-input"
-              />
-            </div>
+            {canManageInventory && (
+              <div>
+                <label className="cust-label">
+                  <Layers className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                  <span>Initial Stock Qty</span>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={stock}
+                  onChange={(e) => setStock(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+            )}
 
-            <div>
-              <label className="cust-label">
-                <MapPin className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
-                <span>Location</span>
-              </label>
-              <input
-                type="text"
-                value={loc}
-                onChange={(e) => setLoc(e.target.value)}
-                className="cust-input"
-              />
-            </div>
+            {canManageInventory && (
+              <div>
+                <label className="cust-label">
+                  <MapPin className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                  <span>Location</span>
+                </label>
+                <input
+                  type="text"
+                  value={loc}
+                  onChange={(e) => setLoc(e.target.value)}
+                  className="cust-input"
+                />
+              </div>
+            )}
 
             <div className="sm:col-span-2">
               <label className="cust-label">

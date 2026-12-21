@@ -238,4 +238,5 @@ export interface ManualAuthPayload {
   cc_emails?: string;
   email_subject?: string;
   email_message?: string;
+  idempotency_key?: string;
 }

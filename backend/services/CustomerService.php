@@ -2,6 +2,7 @@
 
 namespace Mdash\Services;
 
+use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
 use mysqli;
 
@@ -152,23 +153,26 @@ class CustomerService
             );
         }
 
-        $expExpr = PaymentService::paymentExpSelectExpr($conn);
-        $valExpr = PaymentVaultGateService::paymentValidatorSelectExpr($conn);
-        $payments = Connection::fetchAll(
-            $conn,
-            "SELECT pay_id, customer_id, customer_mop, payment_terms, customer_cc_last4,
-                    card_name, {$expExpr}, bank_name, routing_number, name_on_bank,
-                    cc_billing_address, bank_billing_address, customer_status, payment_date, {$valExpr}
-             FROM payment
-             WHERE customer_id = ?
-             ORDER BY pay_id DESC",
-            'i',
-            [$customerId]
-        );
-        foreach ($payments as &$p) {
-            PaymentVaultGateService::normalizeValidatorRowFields($p);
+        $payments = [];
+        if (RoleGuard::hasRole(RoleGuard::ACCOUNTING_MANAGERS)) {
+            $expExpr = PaymentService::paymentExpSelectExpr($conn);
+            $valExpr = PaymentVaultGateService::paymentValidatorSelectExpr($conn);
+            $payments = Connection::fetchAll(
+                $conn,
+                "SELECT pay_id, customer_id, customer_mop, payment_terms, customer_cc_last4,
+                        card_name, {$expExpr}, bank_name, routing_number, name_on_bank,
+                        cc_billing_address, bank_billing_address, customer_status, payment_date, {$valExpr}
+                 FROM payment
+                 WHERE customer_id = ?
+                 ORDER BY pay_id DESC",
+                'i',
+                [$customerId]
+            );
+            foreach ($payments as &$p) {
+                PaymentVaultGateService::normalizeValidatorRowFields($p);
+            }
+            unset($p);
         }
-        unset($p);
 
         $salesOrders = [];
         if (Connection::tableExists($conn, 'sales_order')) {
@@ -265,6 +269,18 @@ class CustomerService
         $clean = normalize_note($noteText);
         if ($clean === '') {
             throw new \InvalidArgumentException('Note text cannot be empty.');
+        }
+        if (mb_strlen($clean, 'UTF-8') > 2000) {
+            throw new \InvalidArgumentException('Note text is too long (maximum 2000 characters).');
+        }
+        $custExists = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'i',
+            [$customerId]
+        );
+        if (!$custExists) {
+            throw new \RuntimeException('Customer not found or archived.', 404);
         }
 
         $userId = (int)($_SESSION['user_id'] ?? 0);
@@ -547,11 +563,23 @@ class CustomerService
         [$contacts, $primaryContact] = self::validateAndNormalizeContacts($input);
 
         if ($customerId <= 0) {
-            // Auto-generate CUS-xxxx customer number if empty
+            $dupCust = Connection::fetchOne(
+                $conn,
+                'SELECT customer_id FROM customer WHERE UPPER(TRIM(customer_name)) = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                's',
+                [$name]
+            );
+            if ($dupCust) {
+                throw new \InvalidArgumentException('An active customer with this Company Name already exists.');
+            }
             $cusNo = normalize_upper($input['customer_no'] ?? '');
-            if ($cusNo === '') {
-                $maxRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(customer_id), 0) + 1001 AS next_num FROM customer');
-                $cusNo = 'CUS-' . (int)($maxRow['next_num'] ?? random_int(1000, 9999));
+            $autoNo = ($cusNo === '');
+            $insertNo = $autoNo ? ('TMP-' . bin2hex(random_bytes(4))) : $cusNo;
+            if (!$autoNo) {
+                $dupNo = Connection::fetchOne($conn, 'SELECT customer_id FROM customer WHERE UPPER(TRIM(customer_no)) = ? LIMIT 1', 's', [$insertNo]);
+                if ($dupNo) {
+                    throw new \InvalidArgumentException('Customer number is already in use.');
+                }
             }
 
             $customerId = Connection::insert(
@@ -559,9 +587,25 @@ class CustomerService
                 "INSERT INTO customer (customer_no, customer_name, customer_phone, customer_email, shipping_address, billing_address, customer_contact, pharmacy_status, acct_payable, direct_number)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 'ssssssssss',
-                [$cusNo, $name, $phone, $email, $shipping['full'], $billing['full'], $primaryContact, 'ACTIVE', '', '']
+                [$insertNo, $name, $phone, $email, $shipping['full'], $billing['full'], $primaryContact, 'ACTIVE', '', '']
             );
+            if ($autoNo) {
+                Connection::execute($conn, 'UPDATE customer SET customer_no = ? WHERE customer_id = ?', 'si', ['CUS-' . (1000 + $customerId), $customerId]);
+            }
         } else {
+            $existingCust = Connection::fetchOne($conn, 'SELECT customer_id, is_deleted FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$customerId]);
+            if (!$existingCust || (int)($existingCust['is_deleted'] ?? 0) === 1) {
+                throw new \RuntimeException('Customer not found or archived.', 404);
+            }
+            $dupCust = Connection::fetchOne(
+                $conn,
+                'SELECT customer_id FROM customer WHERE UPPER(TRIM(customer_name)) = ? AND customer_id <> ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                'si',
+                [$name, $customerId]
+            );
+            if ($dupCust) {
+                throw new \InvalidArgumentException('Another active customer with this Company Name already exists.');
+            }
             Connection::execute(
                 $conn,
                 'UPDATE customer SET customer_name = ?, customer_phone = ?, customer_email = ?, shipping_address = ?, billing_address = ?, customer_contact = ? WHERE customer_id = ?',
@@ -661,9 +705,9 @@ class CustomerService
         $output = fopen('php://output', 'w');
         fprintf($output, chr(0xEF) . chr(0xBB) . chr(0xBF));
         if (!empty($rows)) {
-            fputcsv($output, array_keys($rows[0]));
+            fputcsv($output, mdash_sanitize_csv_row(array_keys($rows[0])));
             foreach ($rows as $row) {
-                fputcsv($output, $row);
+                fputcsv($output, mdash_sanitize_csv_row($row));
             }
         } else {
             fputcsv($output, [

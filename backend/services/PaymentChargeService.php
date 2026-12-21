@@ -279,24 +279,32 @@ class PaymentChargeService
         // Combined chronological audit logs: payment_charge_logs + sensitive_access_logs + process_tracker_logs
         $auditLogs = [];
         if (Connection::tableExists($conn, 'payment_charge_logs')) {
+            $resolvedCustomerId = $customerId;
+            if ($resolvedCustomerId <= 0 && $payId > 0) {
+                $payOwner = Connection::fetchOne($conn, 'SELECT customer_id FROM payment WHERE pay_id = ? LIMIT 1', 'i', [$payId]);
+                $resolvedCustomerId = (int)($payOwner['customer_id'] ?? 0);
+            }
+
             $pclWhere = [];
             $pclTypes = '';
             $pclParams = [];
             if ($payId > 0) {
-                $pclWhere[] = '(pay_id = ?' . ($resolvedLast4 !== '' ? ' OR card_last4 = ?' : '') . ($customerId > 0 ? ' OR (pay_id IS NULL AND customer_id = ?)' : '') . ')';
-                $pclParams[] = $payId;
-                $pclTypes .= 'i';
-                if ($resolvedLast4 !== '') {
-                    $pclParams[] = $resolvedLast4;
-                    $pclTypes .= 's';
-                }
-                if ($customerId > 0) {
-                    $pclParams[] = $customerId;
+                if ($resolvedCustomerId > 0 && $resolvedLast4 !== '') {
+                    $pclWhere[] = '(pay_id = ? OR (card_last4 = ? AND customer_id = ?) OR (pay_id IS NULL AND customer_id = ?))';
+                    array_push($pclParams, $payId, $resolvedLast4, $resolvedCustomerId, $resolvedCustomerId);
+                    $pclTypes .= 'isii';
+                } elseif ($resolvedCustomerId > 0) {
+                    $pclWhere[] = '(pay_id = ? OR (pay_id IS NULL AND customer_id = ?))';
+                    array_push($pclParams, $payId, $resolvedCustomerId);
+                    $pclTypes .= 'ii';
+                } else {
+                    $pclWhere[] = 'pay_id = ?';
+                    $pclParams[] = $payId;
                     $pclTypes .= 'i';
                 }
             } else {
                 $pclWhere[] = 'customer_id = ?';
-                $pclParams[] = $customerId;
+                $pclParams[] = $resolvedCustomerId;
                 $pclTypes .= 'i';
             }
             $pclRows = Connection::fetchAll(
@@ -569,6 +577,12 @@ class PaymentChargeService
             $status = 'PAID';
         }
 
+        $idempotencyKey = trim((string)($input['idempotency_key'] ?? $_SERVER['HTTP_X_IDEMPOTENCY_KEY'] ?? ''));
+        $idempotencyKey = preg_replace('/[^A-Za-z0-9._:-]/', '', $idempotencyKey) ?? '';
+        if (strlen($idempotencyKey) < 8 || strlen($idempotencyKey) > 80) {
+            throw new \InvalidArgumentException('A valid idempotency_key (8–80 characters) is required for manual authorization.');
+        }
+
         $authCode = normalize_upper($input['auth_code'] ?? '');
         if ($authCode === '') {
             $authCode = 'AUTH-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4));
@@ -664,34 +678,74 @@ class PaymentChargeService
         $transNumDigits = preg_replace('/\D+/', '', $transNumberRaw);
         $transNumDb = $transNumDigits !== '' ? $transNumDigits : (string)time();
 
+        $hasIdempCol = Connection::columnExists($conn, 'process_tracker', 'idempotency_key');
         $conn->begin_transaction();
         try {
-            $procTrackerId = Connection::insert(
-                $conn,
-                "INSERT INTO process_tracker
-                    (customer_id, pay_id, erp_invoice_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, auth_code, charged_by, charged_by_name, status, email, notes)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                'iiissssdssssissss',
-                [
-                    $customerId,
-                    $payId,
-                    $erpInvParam,
-                    $chargeDate,
-                    $last4,
-                    $pharmName,
-                    $invNumber,
-                    $amount,
-                    $authorizedBy,
-                    $mop,
-                    $transNumDb,
-                    $authCode,
-                    $actorId,
-                    $actorName,
-                    $status,
-                    $recipientEmail,
-                    $notes,
-                ]
-            );
+            if ($hasIdempCol) {
+                $existingCharge = Connection::fetchOne(
+                    $conn,
+                    'SELECT proc_trackerid FROM process_tracker WHERE idempotency_key = ? LIMIT 1 FOR UPDATE',
+                    's',
+                    [$idempotencyKey]
+                );
+                if ($existingCharge) {
+                    throw new \RuntimeException('Duplicate manual authorization request (idempotency key already used).', 409);
+                }
+                $procTrackerId = Connection::insert(
+                    $conn,
+                    "INSERT INTO process_tracker
+                        (customer_id, pay_id, erp_invoice_id, idempotency_key, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, auth_code, charged_by, charged_by_name, status, email, notes)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    'iiisssssdssssissss',
+                    [
+                        $customerId,
+                        $payId,
+                        $erpInvParam,
+                        $idempotencyKey,
+                        $chargeDate,
+                        $last4,
+                        $pharmName,
+                        $invNumber,
+                        $amount,
+                        $authorizedBy,
+                        $mop,
+                        $transNumDb,
+                        $authCode,
+                        $actorId,
+                        $actorName,
+                        $status,
+                        $recipientEmail,
+                        $notes,
+                    ]
+                );
+            } else {
+                $procTrackerId = Connection::insert(
+                    $conn,
+                    "INSERT INTO process_tracker
+                        (customer_id, pay_id, erp_invoice_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, auth_code, charged_by, charged_by_name, status, email, notes)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    'iiissssdssssissss',
+                    [
+                        $customerId,
+                        $payId,
+                        $erpInvParam,
+                        $chargeDate,
+                        $last4,
+                        $pharmName,
+                        $invNumber,
+                        $amount,
+                        $authorizedBy,
+                        $mop,
+                        $transNumDb,
+                        $authCode,
+                        $actorId,
+                        $actorName,
+                        $status,
+                        $recipientEmail,
+                        $notes,
+                    ]
+                );
+            }
 
             $valSummary = is_array($cardValidation)
                 ? (' | Validator: ' . ($cardValidation['brand'] ?: 'Card') . ' (' . ($cardValidation['is_valid'] ? 'VALID' : 'INVALID') . ($cardValidation['risk_level'] ? ', Risk: ' . $cardValidation['risk_level'] : '') . ')')
@@ -766,6 +820,9 @@ class PaymentChargeService
             $conn->commit();
         } catch (\Throwable $e) {
             $conn->rollback();
+            if ($e instanceof \RuntimeException && str_contains($e->getMessage(), 'Duplicate entry')) {
+                throw new \RuntimeException('Duplicate manual authorization request detected.', 409, $e);
+            }
             throw $e;
         }
 
@@ -1237,20 +1294,19 @@ class PaymentChargeService
             throw new \InvalidArgumentException(implode(' ', $errors));
         }
 
-        $salesValue = 0.0;
-        if ($totalSalesRaw !== '') {
-            $cleanedSales = preg_replace('/[^\d.]/', '', $totalSalesRaw);
-            $parts = explode('.', $cleanedSales);
-            if (count($parts) > 2) {
-                $cleanedSales = implode('', array_slice($parts, 0, -1)) . '.' . end($parts);
-            }
-            $salesValue = round((float)$cleanedSales, 2);
-            if ($salesValue < 0) {
-                throw new \InvalidArgumentException('Sales amount cannot be negative.');
-            }
-            if ($salesValue > 99999999.99) {
-                throw new \InvalidArgumentException('Sales amount is too large.');
-            }
+        if ($totalSalesRaw === '') {
+            throw new \InvalidArgumentException('Sales amount is required and must be greater than $0.00.');
+        }
+        $rawAmtCheck = preg_replace('/[\s$,]+/', '', $totalSalesRaw) ?? '';
+        if (!preg_match('/^\d+(?:\.\d{1,2})?$/', $rawAmtCheck)) {
+            throw new \InvalidArgumentException('Sales amount must be a valid non-negative number (up to 2 decimal places).');
+        }
+        $salesValue = round((float)$rawAmtCheck, 2);
+        if ($salesValue <= 0.0) {
+            throw new \InvalidArgumentException('Sales amount must be greater than $0.00.');
+        }
+        if ($salesValue > 99999999.99) {
+            throw new \InvalidArgumentException('Sales amount is too large.');
         }
         $formattedSales = number_format($salesValue, 2, '.', '');
 
@@ -1276,7 +1332,7 @@ class PaymentChargeService
         $actorId   = (int)($_SESSION['user_id'] ?? 0);
         $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User')) ?: 'Unknown User';
         $actorRole = (string)($_SESSION['user_type'] ?? '');
-        $transUser = $sign !== '' ? $sign : normalize_upper($actorName);
+        $transUser = normalize_upper($actorName);
         $arComment = mb_substr($arCommentInput, 0, 255);
 
         $invMatch = self::resolveInvoiceMatchForCustomer($conn, $customerId, $invoiceRaw, $explicitErpInvId);
@@ -1370,6 +1426,9 @@ class PaymentChargeService
             $conn->commit();
         } catch (\Throwable $e) {
             $conn->rollback();
+            if ($e instanceof \RuntimeException && str_contains($e->getMessage(), 'Duplicate entry')) {
+                throw new \RuntimeException('Duplicate manual authorization request detected.', 409, $e);
+            }
             throw $e;
         }
 
@@ -1449,9 +1508,11 @@ class PaymentChargeService
         ]);
 
         $safeInv = preg_replace('/[^A-Za-z0-9_-]/', '_', $invNo !== '' ? $invNo : (string)$procTrackerId);
+        $methodNorm = strtoupper(trim((string)($row['payment_method'] ?? $row['customer_mop'] ?? 'CREDIT CARD')));
+        $receiptPrefix = ($methodNorm === 'CREDIT CARD') ? 'CC' : 'ACH';
         return [
             'binary'   => $binary,
-            'filename' => "CC_Authorization_Receipt_{$safeInv}.pdf",
+            'filename' => "{$receiptPrefix}_Authorization_Receipt_{$safeInv}.pdf",
             'row'      => $row,
         ];
     }
@@ -1514,9 +1575,9 @@ class PaymentChargeService
         if ($invoiceAttachment === null && $invNo !== '' && Connection::tableExists($conn, 'invoice')) {
             $legInv = Connection::fetchOne(
                 $conn,
-                "SELECT invoice_file FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file != '' AND UPPER(TRIM(invoice_no)) = ? ORDER BY invoice_id DESC LIMIT 1",
-                's',
-                [strtoupper($invNo)]
+                "SELECT invoice_file FROM invoice WHERE customerID = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file != '' AND UPPER(TRIM(invoice_no)) = ? ORDER BY invoice_id DESC LIMIT 1",
+                'is',
+                [(int)($row['customer_id'] ?? 0), strtoupper($invNo)]
             );
             if ($legInv && !empty($legInv['invoice_file'])) {
                 $safeFile = mdash_resolve_storage_file('invoices', (string)$legInv['invoice_file'], ['uploads/invoices', 'uploads', 'invoices']);

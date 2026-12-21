@@ -2236,6 +2236,16 @@ textarea.cust-input {
   }
 }
 
+.cust-inner,
+.cust-card {
+  min-width: 0;
+}
+
+.cust-table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 @media (max-width: 576px) {
 
   .cust-modal__header,

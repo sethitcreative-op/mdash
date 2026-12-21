@@ -39,13 +39,37 @@ class PaymentImportExportService
                 throw new \InvalidArgumentException($pdfCheck['error']);
             }
             $rawRows = self::parsePdfImport($conn, (string)$file['tmp_name'], $customerId);
-        } elseif ($ext === 'xlsx') {
-            $rawRows = self::parseXlsxImport((string)$file['tmp_name']);
         } else {
-            $rawRows = self::parseCsvImport((string)$file['tmp_name']);
+            $tabCheck = mdash_validate_tabular_upload($file, 10 * 1024 * 1024, 20 * 1024 * 1024);
+            if (!$tabCheck['ok']) {
+                throw new \InvalidArgumentException($tabCheck['error']);
+            }
+            $rawRows = ($ext === 'xlsx')
+                ? self::parseXlsxImport((string)$file['tmp_name'])
+                : self::parseCsvImport((string)$file['tmp_name']);
         }
 
-        return self::normalizeImportedRows($conn, $rawRows, $customerId);
+        $normalized = self::normalizeImportedRows($conn, $rawRows, $customerId);
+        $last4List = array_values(array_filter(array_map(static fn($r) => (string)($r['last4'] ?? ''), $normalized)));
+        $previewCount = count($normalized);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
+        AuditLogService::logSensitiveAccess(
+            $conn,
+            'IMPORT_PARSE_PREVIEW',
+            'payment_import',
+            null,
+            $customerId > 0 ? $customerId : null,
+            'SUCCESS',
+            "Parsed {$ext} import preview ({$previewCount} row(s), last4s: " . (!empty($last4List) ? implode(',', $last4List) : 'none') . ')'
+        );
+        PaymentVaultGateService::logChargeActivity($conn, [
+            'customer_id' => $customerId,
+            'card_last4'  => $last4List[0] ?? '',
+            'action_type' => 'IMPORT_PARSE_PREVIEW',
+            'status'      => 'SUCCESS',
+            'details'     => "{$actor} parsed {$ext} import preview ({$previewCount} row(s)).",
+        ]);
+        return $normalized;
     }
 
     private static function parsePdfImport(mysqli $conn, string $tmpPath, int $customerId): array
@@ -149,11 +173,6 @@ class PaymentImportExportService
                         continue;
                     }
                     $area = substr($text, $expMatches[1][$i][1] + strlen($expMatches[1][$i][0]), 90);
-                    $cvvMatchVal = '';
-                    if (preg_match('/^[^\d]*(\d{3,4})/', $area, $cm)) {
-                        $cvvMatchVal = $cm[1];
-                        $area = preg_replace('/' . preg_quote($cvvMatchVal, '/') . '/', ' ', $area, 1);
-                    }
                     $parts = array_values(array_filter(array_map('trim', preg_split('/[\t\r\n]+|\s{2,}/', trim((string)$area)) ?: [])));
                     $rows[] = [
                         'customer_id'        => $customerId,
@@ -243,8 +262,8 @@ class PaymentImportExportService
         $sharedStrings = [];
         $ssXml = $zip->getFromName('xl/sharedStrings.xml');
         if ($ssXml !== false) {
-            $sx = @simplexml_load_string($ssXml);
-            if ($sx !== false) {
+            $sx = mdash_safe_load_xml((string)$ssXml);
+            if ($sx !== null) {
                 foreach ($sx->si as $si) {
                     if (isset($si->t)) {
                         $sharedStrings[] = (string)$si->t;
@@ -265,9 +284,9 @@ class PaymentImportExportService
             throw new \InvalidArgumentException('Worksheet sheet1.xml not found in .xlsx file.');
         }
 
-        $xml = @simplexml_load_string($sheetXml);
-        if ($xml === false || !isset($xml->sheetData)) {
-            throw new \InvalidArgumentException('Unable to parse .xlsx worksheet XML.');
+        $xml = mdash_safe_load_xml((string)$sheetXml);
+        if ($xml === null || !isset($xml->sheetData)) {
+            throw new \InvalidArgumentException('Unable to parse .xlsx worksheet XML safely.');
         }
 
         $colLettersToIndex = static function (string $cellRef): int {
@@ -541,15 +560,11 @@ class PaymentImportExportService
             throw new \InvalidArgumentException('No payment rows selected to import.');
         }
 
-        $existingPwd = '';
-        $pwdRow = Connection::fetchOne($conn, "SELECT cc_password FROM payment WHERE cc_password IS NOT NULL AND cc_password != '' LIMIT 1");
-        if ($pwdRow) {
-            $existingPwd = (string)$pwdRow['cc_password'];
-        }
+        $existingPwd = PaymentVaultGateService::resolveNewMethodVaultPasswordHash($conn);
 
         $allowedModes = ['ACH', 'CHEQUE', 'CREDIT CARD', 'ACH CHEQUE', 'COD'];
-        $allowedTerms = ['NET 30', 'NET 15', 'NET 10', 'AUTOPAY ON DUE', 'AUTOPAY COD'];
-        $allowedStatuses = ['AVAILABLE', 'ON-HOLD', 'CANCELLED', 'TEMPORARY', 'ONE-TIME PAYMENT'];
+        $allowedTerms = ['NET 30', 'NET 15', 'NET 10', 'NET 7', 'NET 60', 'AUTOPAY ON DUE', 'AUTOPAY COD', 'CC', 'ACH', 'COD', 'PREPAID'];
+        $allowedStatuses = ['AVAILABLE', 'ON-HOLD', 'CANCELLED', 'TEMPORARY', 'ONE-TIME PAYMENT', 'EXPIRED', 'DECLINED', 'INACTIVE'];
 
         $imported = 0;
         $skipped = 0;
@@ -563,6 +578,17 @@ class PaymentImportExportService
             if ($custId <= 0) {
                 $skipped++;
                 $errors[] = "Row #{$rowNo}: Customer is required.";
+                continue;
+            }
+            $custActive = Connection::fetchOne(
+                $conn,
+                'SELECT customer_id FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                'i',
+                [$custId]
+            );
+            if (!$custActive) {
+                $skipped++;
+                $errors[] = "Row #{$rowNo}: Customer not found or archived.";
                 continue;
             }
             $mop = normalize_upper((string)($rec['modeofpayment'] ?? 'CREDIT CARD'));
@@ -579,6 +605,7 @@ class PaymentImportExportService
             }
 
             $isCc = ($mop === 'CREDIT CARD');
+            $isCod = ($mop === 'COD');
             $acctPlain = preg_replace('/\D+/', '', (string)($isCc ? ($rec['ccnum'] ?? '') : ($rec['acc_num'] ?? '')));
             $routing = preg_replace('/\D+/', '', (string)($rec['routing_number'] ?? ''));
             $bankName = normalize_upper((string)($rec['bank_name'] ?? ''));
@@ -588,10 +615,17 @@ class PaymentImportExportService
                 $errors[] = "Row #{$rowNo}: Invalid credit card number.";
                 continue;
             }
-            if (!$isCc && ($bankName === '' || $routing === '')) {
-                $skipped++;
-                $errors[] = "Row #{$rowNo}: Bank name and routing number are required for ACH/Cheque.";
-                continue;
+            if (!$isCc && !$isCod) {
+                if (strlen($acctPlain) < 4) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: Account number is required for ACH/Cheque.";
+                    continue;
+                }
+                if ($bankName === '' || !PaymentMethodMutationService::isValidAbaRouting($routing)) {
+                    $skipped++;
+                    $errors[] = "Row #{$rowNo}: Bank name and valid 9-digit ABA routing number are required for ACH/Cheque.";
+                    continue;
+                }
             }
 
             if ($acctPlain !== '' && PaymentMethodMutationService::isDuplicateCustomerAccount($conn, $custId, $acctPlain)) {
@@ -771,7 +805,7 @@ class PaymentImportExportService
     // CC / ACH Authorization Form PDF Export
     // ------------------------------------------------------------------
 
-    public static function buildPaymentAuthFormPdfFromPayId(mysqli $conn, int $payId, bool $includeFull = false): array
+    public static function buildPaymentAuthFormPdfFromPayId(mysqli $conn, int $payId, bool $includeFull = false, string $ccPassword = ''): array
     {
         PaymentVaultGateService::ensurePaymentModuleSchema($conn);
         $expExpr = PaymentVaultGateService::paymentExpSelectExpr($conn, 'p');
@@ -780,14 +814,57 @@ class PaymentImportExportService
             "SELECT p.*, {$expExpr},
                     c.*
              FROM payment p
-             LEFT JOIN customer c ON c.customer_id = p.customer_id
+             INNER JOIN customer c ON c.customer_id = p.customer_id
              WHERE p.pay_id = ?
+               AND (c.is_deleted = 0 OR c.is_deleted IS NULL)
              LIMIT 1",
             'i',
             [$payId]
         );
         if (!$row) {
             throw new \RuntimeException('Payment method not found.', 404);
+        }
+
+        $customerId = (int)($row['customer_id'] ?? 0);
+        if ($includeFull) {
+            $userId = (int)($_SESSION['user_id'] ?? 0);
+            $rl = mdash_rate_limit_check($conn, 'vault_reveal', (string)$userId);
+            if ($rl['blocked']) {
+                $mins = max(1, (int)ceil($rl['retry_after'] / 60));
+                throw new \RuntimeException("Too many failed vault password attempts. Try again in {$mins} minute(s).", 429);
+            }
+            if (trim($ccPassword) === '') {
+                throw new \InvalidArgumentException('Vault password is required to export unmasked card/account numbers.');
+            }
+            $storedHash = trim((string)($row['cc_password'] ?? ''));
+            if ($storedHash === '' && Connection::tableExists($conn, 'system_settings')) {
+                $defSetting = Connection::fetchOne($conn, "SELECT setting_value FROM system_settings WHERE setting_key = 'payment_default_cc_password_hash' LIMIT 1");
+                $storedHash = trim((string)($defSetting['setting_value'] ?? ''));
+            }
+            if ($storedHash === '') {
+                AuditLogService::logSensitiveAccess($conn, 'EXPORT_CC_ACH_FORM_FAILED', 'payment', $payId, $customerId, 'FAILED', 'Vault password not configured for full export');
+                throw new \RuntimeException('No vault password is configured for this payment method.', 400);
+            }
+            if (!password_verify($ccPassword, $storedHash)) {
+                $attempts = mdash_rate_limit_hit($conn, 'vault_reveal', (string)$userId, 0, 900);
+                if ($attempts >= 5) {
+                    mdash_rate_limit_set_lock($conn, 'vault_reveal', (string)$userId, 900);
+                }
+                AuditLogService::logSensitiveAccess($conn, 'EXPORT_CC_ACH_FORM_FAILED', 'payment', $payId, $customerId, 'FAILED', 'Incorrect vault password on full export');
+                PaymentVaultGateService::logChargeActivity($conn, [
+                    'pay_id'      => $payId,
+                    'customer_id' => $customerId,
+                    'card_last4'  => (string)($row['customer_cc_last4'] ?? ''),
+                    'action_type' => 'FORM_EXPORT_FAILED',
+                    'status'      => 'FAILED',
+                    'details'     => "Incorrect vault password during unmasked CC/ACH Authorization Form export (attempt #{$attempts}).",
+                ]);
+                $msg = $attempts >= 5
+                    ? 'Too many failed attempts (5 of 5). Vault reveal locked for 15 minutes.'
+                    : "Incorrect vault password (attempt {$attempts} of 5 before 15-minute lockout).";
+                throw new \RuntimeException($msg, 403);
+            }
+            mdash_rate_limit_reset($conn, 'vault_reveal', (string)$userId);
         }
 
         $formatExp = static function (?string $raw): string {
@@ -812,8 +889,12 @@ class PaymentImportExportService
         $ccNum = '';
         $accNum = '';
         $mop = strtoupper((string)($row['customer_mop'] ?? 'CREDIT CARD'));
+        $decryptedPayIds = [];
         if ($includeFull) {
             $decrypted = PaymentVaultGateService::decryptPaymentAccount($row);
+            if ($decrypted !== '') {
+                $decryptedPayIds[] = $payId;
+            }
             if ($mop === 'CREDIT CARD') {
                 $ccNum = $decrypted;
             } else {
@@ -821,8 +902,18 @@ class PaymentImportExportService
             }
         }
 
-        $customerId = (int)($row['customer_id'] ?? 0);
-        [$ccRows, $achRows] = self::fetchCustomerRegisterRows($conn, $customerId, $includeFull, $formatExp, $formatPayDate);
+        [$ccRows, $achRows, $regDecryptedIds] = self::fetchCustomerRegisterRows(
+            $conn,
+            $customerId,
+            $includeFull,
+            $formatExp,
+            $formatPayDate,
+            $payId,
+            $ccPassword
+        );
+        if ($includeFull && !empty($regDecryptedIds)) {
+            $decryptedPayIds = array_values(array_unique(array_merge($decryptedPayIds, $regDecryptedIds)));
+        }
 
         $company = CompanySettingsService::getSettings($conn);
         $company['logo_path'] = CompanySettingsService::getLogoFilePath($conn);
@@ -859,14 +950,25 @@ class PaymentImportExportService
 
         $binary = PdfGeneratorService::buildPaymentAuthorizationFormPdf($payload);
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
-        AuditLogService::logSensitiveAccess($conn, 'EXPORT_CC_ACH_FORM', 'payment', $payId, $customerId, 'SUCCESS', "Exported CC/ACH form for {$row['customer_name']}");
+        $scopeNote = $includeFull
+            ? ('include_full=1; decrypted_pay_ids=[' . implode(',', $decryptedPayIds) . ']')
+            : 'include_full=0 (masked)';
+        AuditLogService::logSensitiveAccess(
+            $conn,
+            'EXPORT_CC_ACH_FORM',
+            'payment',
+            $payId,
+            $customerId,
+            'SUCCESS',
+            "Exported CC/ACH form for {$row['customer_name']} ({$scopeNote})"
+        );
         PaymentVaultGateService::logChargeActivity($conn, [
             'pay_id'      => $payId,
             'customer_id' => $customerId,
             'card_last4'  => (string)($row['customer_cc_last4'] ?? ''),
             'action_type' => 'FORM_EXPORTED',
             'status'      => 'SUCCESS',
-            'details'     => "{$actor} exported CC/ACH Authorization Form PDF.",
+            'details'     => "{$actor} exported CC/ACH Authorization Form PDF ({$scopeNote}).",
         ]);
 
         $safeCust = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)($row['customer_name'] ?: 'Customer'));
@@ -936,14 +1038,14 @@ class PaymentImportExportService
 
         [$ccRows, $achRows] = $customerId > 0
             ? self::fetchCustomerRegisterRows($conn, $customerId, false, $formatExp, $formatPayDate)
-            : [[], []];
+            : [[], [], []];
 
         if ($mop === 'CREDIT CARD' && ($ccNum !== '' || !empty($input['card_name']))) {
             $ccRows[] = [
                 'date'            => $payDate,
                 'cc_num'          => $ccNum,
                 'expiration'      => $expRaw,
-                'cvv'             => trim((string)($input['security_code'] ?? '')),
+                'cvv'             => '',
                 'card_name'       => normalize_upper((string)($input['card_name'] ?? '')),
                 'billing_address' => $ccBill,
             ];
@@ -979,7 +1081,7 @@ class PaymentImportExportService
             'cc_num'               => $ccNum,
             'last4'                => $last4,
             'expiration'           => $expRaw,
-            'cvv'                  => trim((string)($input['security_code'] ?? '')),
+            'cvv'                  => '',
             'cc_billing_address'   => $ccBill,
             'name_on_bank'         => normalize_upper((string)($input['name_on_bank'] ?? '')),
             'bank_name'            => normalize_upper((string)($input['bank_name'] ?? '')),
@@ -1019,10 +1121,12 @@ class PaymentImportExportService
         int $customerId,
         bool $includeFull,
         callable $formatExp,
-        callable $formatPayDate
+        callable $formatPayDate,
+        int $authorizedPayId = 0,
+        string $verifiedPassword = ''
     ): array {
         if ($customerId <= 0) {
-            return [[], []];
+            return [[], [], []];
         }
         $expExpr = PaymentVaultGateService::paymentExpSelectExpr($conn, 'p');
         $rows = Connection::fetchAll(
@@ -1033,12 +1137,31 @@ class PaymentImportExportService
         );
         $ccRows = [];
         $achRows = [];
+        $decryptedPayIds = [];
+        $defHash = '';
+        if ($includeFull && Connection::tableExists($conn, 'system_settings')) {
+            $defRow = Connection::fetchOne($conn, "SELECT setting_value FROM system_settings WHERE setting_key = 'payment_default_cc_password_hash' LIMIT 1");
+            $defHash = trim((string)($defRow['setting_value'] ?? ''));
+        }
+
         foreach ($rows as $r) {
+            $rPayId = (int)($r['pay_id'] ?? 0);
             $mop = strtoupper(trim((string)($r['customer_mop'] ?? 'CREDIT CARD')));
             $last4 = trim((string)($r['customer_cc_last4'] ?? ''));
             $numDisp = '';
             if ($includeFull) {
-                $numDisp = PaymentVaultGateService::decryptPaymentAccount($r);
+                $rowHash = trim((string)($r['cc_password'] ?? ''));
+                if ($rowHash === '') {
+                    $rowHash = $defHash;
+                }
+                $isAuthorizedRow = ($rPayId > 0 && $rPayId === $authorizedPayId)
+                    || ($verifiedPassword !== '' && $rowHash !== '' && password_verify($verifiedPassword, $rowHash));
+                if ($isAuthorizedRow) {
+                    $numDisp = PaymentVaultGateService::decryptPaymentAccount($r);
+                    if ($numDisp !== '' && $rPayId > 0) {
+                        $decryptedPayIds[] = $rPayId;
+                    }
+                }
             }
             if ($numDisp === '' && $last4 !== '') {
                 $numDisp = $mop === 'CREDIT CARD' ? ('**** **** **** ' . $last4) : ('****' . $last4);
@@ -1064,6 +1187,6 @@ class PaymentImportExportService
                 ];
             }
         }
-        return [$ccRows, $achRows];
+        return [$ccRows, $achRows, $decryptedPayIds];
     }
 }

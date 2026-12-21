@@ -131,9 +131,9 @@ class PaymentService
         return PaymentImportExportService::buildImportTemplateCsv();
     }
 
-    public static function buildPaymentAuthFormPdfFromPayId(mysqli $conn, int $payId, bool $includeFull = false): array
+    public static function buildPaymentAuthFormPdfFromPayId(mysqli $conn, int $payId, bool $includeFull = false, string $ccPassword = ''): array
     {
-        return PaymentImportExportService::buildPaymentAuthFormPdfFromPayId($conn, $payId, $includeFull);
+        return PaymentImportExportService::buildPaymentAuthFormPdfFromPayId($conn, $payId, $includeFull, $ccPassword);
     }
 
     public static function buildPaymentAuthFormPdfFromInput(mysqli $conn, array $input): array

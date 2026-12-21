@@ -164,11 +164,7 @@ class PaymentMethodMutationService
             throw new \RuntimeException('Encryption function is not loaded.');
         }
 
-        $pwdRow = Connection::fetchOne(
-            $conn,
-            "SELECT cc_password FROM payment WHERE cc_password IS NOT NULL AND cc_password != '' LIMIT 1"
-        );
-        $existingCcPassword = (string)($pwdRow['cc_password'] ?? '');
+        $existingCcPassword = PaymentVaultGateService::resolveNewMethodVaultPasswordHash($conn, (string)($input['cc_password'] ?? ''));
 
         $customer = Connection::fetchOne(
             $conn,
@@ -433,6 +429,10 @@ class PaymentMethodMutationService
             throw new \RuntimeException('Payment record not found.', 404);
         }
 
+        if ($paymentDateVal === null) {
+            $paymentDateVal = !empty($oldPayment['payment_date']) ? (string)$oldPayment['payment_date'] : null;
+        }
+
         if ($expirationValue === null) {
             $expirationValue = $oldPayment['customer_exp'] ?? null;
         }
@@ -647,8 +647,15 @@ class PaymentMethodMutationService
         switch (trim($action)) {
             case 'send_otp':
             case 'request_otp':
+                $rlSend = mdash_rate_limit_check($conn, 'bulk_reset_otp_req', (string)$currentUserId);
+                if ($rlSend['blocked']) {
+                    $mins = max(1, (int)ceil($rlSend['retry_after'] / 60));
+                    return ['success' => false, 'code' => 429, 'message' => "Too many OTP requests. Please try again in {$mins} minute(s)."];
+                }
+
                 $otp = (string)random_int(100000, 999999);
-                $_SESSION['reset_otp_code'] = $otp;
+                $_SESSION['reset_otp_hash'] = password_hash($otp, PASSWORD_DEFAULT);
+                unset($_SESSION['reset_otp_code']);
                 $_SESSION['reset_otp_expiry'] = time() + 600;
                 $_SESSION['reset_otp_attempts'] = 0;
                 $_SESSION['otp_verified'] = false;
@@ -706,6 +713,10 @@ class PaymentMethodMutationService
                     $mail->AltBody = "Authorization Code: {$otp}. Requested by {$actor}. This code expires in 10 minutes.";
                     $mail->send();
 
+                    $sendHits = mdash_rate_limit_hit($conn, 'bulk_reset_otp_req', (string)$currentUserId, 0, 900);
+                    if ($sendHits >= 5) {
+                        mdash_rate_limit_set_lock($conn, 'bulk_reset_otp_req', (string)$currentUserId, 900);
+                    }
                     AuditLogService::writeActivity($conn, "{$actor} requested an OTP for bulk payment password reset.", 'Security');
                     AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'OTP Requested', "{$actor} requested an authorization code for a payment password reset.", '', (string)$currentUserId);
                     return ['success' => true, 'code' => 200, 'message' => 'OTP sent.'];
@@ -722,16 +733,17 @@ class PaymentMethodMutationService
                     $mins = max(1, (int)ceil($rlCheck['retry_after'] / 60));
                     return ['success' => false, 'code' => 429, 'message' => "Too many failed OTP attempts. Try again in {$mins} minute(s)."];
                 }
-                if (empty($_SESSION['reset_otp_code']) || time() > (int)($_SESSION['reset_otp_expiry'] ?? 0)) {
+                $storedOtpHash = (string)($_SESSION['reset_otp_hash'] ?? '');
+                if ($storedOtpHash === '' || time() > (int)($_SESSION['reset_otp_expiry'] ?? 0)) {
                     AuditLogService::writeActivity($conn, "{$actor} bulk-reset OTP attempt failed: OTP expired.", 'Security');
                     return ['success' => false, 'code' => 200, 'message' => 'OTP has expired. Please request a new code.'];
                 }
 
-                $storedOtp = (string)$_SESSION['reset_otp_code'];
-                if (preg_match('/^\d{6}$/', $userOtp) && hash_equals($storedOtp, $userOtp)) {
+                if (preg_match('/^\d{6}$/', $userOtp) && password_verify($userOtp, $storedOtpHash)) {
                     $_SESSION['otp_verified'] = true;
-                    unset($_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry'], $_SESSION['reset_otp_attempts']);
+                    unset($_SESSION['reset_otp_hash'], $_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry'], $_SESSION['reset_otp_attempts']);
                     mdash_rate_limit_reset($conn, 'bulk_reset_otp', (string)$currentUserId);
+                    mdash_rate_limit_reset($conn, 'bulk_reset_otp_req', (string)$currentUserId);
                     AuditLogService::writeActivity($conn, "{$actor} successfully verified the bulk-reset authorization OTP.", 'Security');
                     return ['success' => true, 'code' => 200];
                 }
@@ -740,7 +752,7 @@ class PaymentMethodMutationService
                 $_SESSION['reset_otp_attempts'] = (int)($_SESSION['reset_otp_attempts'] ?? 0) + 1;
                 if ($attempts >= 5 || $_SESSION['reset_otp_attempts'] >= 5) {
                     mdash_rate_limit_set_lock($conn, 'bulk_reset_otp', (string)$currentUserId, 900);
-                    unset($_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry']);
+                    unset($_SESSION['reset_otp_hash'], $_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry']);
                     AuditLogService::writeActivity($conn, "{$actor} LOCKED OUT after 5 failed bulk-reset OTP attempts.", 'Security');
                     AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert: Bulk Reset OTP Lockout', "{$actor} failed bulk-reset OTP 5 times and was locked out.", '', (string)$currentUserId);
                     return ['success' => false, 'code' => 429, 'message' => 'Too many failed attempts. OTP invalidated; please try again in 15 minutes.'];
@@ -786,8 +798,8 @@ class PaymentMethodMutationService
                 }
 
                 $newPassword = (string)($input['password'] ?? '');
-                if (strlen($newPassword) < 8) {
-                    return ['success' => false, 'code' => 400, 'message' => 'Password must be at least 8 characters long.'];
+                if (!preg_match(AuthService::PASSWORD_POLICY_REGEX, $newPassword)) {
+                    return ['success' => false, 'code' => 400, 'message' => 'Password must be 8–128 non-space chars with uppercase, lowercase, digit, and special character.'];
                 }
 
                 $conn->begin_transaction();
@@ -814,12 +826,21 @@ class PaymentMethodMutationService
                             [$hashed]
                         );
                     }
+                    if (Connection::tableExists($conn, 'system_settings')) {
+                        Connection::execute(
+                            $conn,
+                            "INSERT INTO system_settings (setting_key, setting_value) VALUES ('payment_default_cc_password_hash', ?)
+                             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                            's',
+                            [$hashed]
+                        );
+                    }
 
                     AuditLogService::writeActivity($conn, "{$actor} performed a bulk password reset of payment passwords. Rows updated: {$affectedRows}.", 'Security');
                     $conn->commit();
 
                     AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Password Reset Success', "Payment passwords have been updated by {$actor} ({$affectedRows} records).", '', (string)$currentUserId);
-                    unset($_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry'], $_SESSION['reset_otp_attempts'], $_SESSION['otp_verified'], $_SESSION['login_verified']);
+                    unset($_SESSION['reset_otp_hash'], $_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry'], $_SESSION['reset_otp_attempts'], $_SESSION['otp_verified'], $_SESSION['login_verified']);
 
                     return ['success' => true, 'code' => 200, 'message' => 'All customer payment passwords updated successfully.'];
                 } catch (\Throwable $e) {

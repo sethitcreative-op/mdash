@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -9,6 +9,8 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   KeyRound,
   Landmark,
@@ -22,6 +24,8 @@ import {
 import { paymentService } from '../../services';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useVaultReveal } from '../../context/VaultRevealContext';
+import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { AppHeaderSlot } from '../../components/AppShell';
 import type { CardValidationResult, PaymentRow } from '../../types';
@@ -42,25 +46,29 @@ function PaymentVaultPageInner({
   openChangeCode: () => void;
 }) {
   const { payId } = useParams<{ payId: string }>();
-  const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { notify } = useToast();
+  const { getRevealed, setRevealed, clearRevealed } = useVaultReveal();
 
   const numericPayId = Number(payId || 0);
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
-
-  const initialRevealed =
-    (location.state as { revealed?: RevealedCredentials } | null)?.revealed || null;
 
   const [tab, setTab] = useState<VaultTab>('credentials');
   const [loading, setLoading] = useState(true);
   const [pay, setPay] = useState<PaymentRow | null>(null);
   const [notFound, setNotFound] = useState(false);
-  const [revealedData, setRevealedData] = useState<RevealedCredentials | null>(initialRevealed);
+  const [revealedData, setRevealedData] = useState<RevealedCredentials | null>(() => getRevealed(numericPayId));
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [validatingCard, setValidatingCard] = useState(false);
   const [liveValidation, setLiveValidation] = useState<CardValidationResult | null>(null);
+  const [exportFullOpen, setExportFullOpen] = useState(false);
+  const [exportPwd, setExportPwd] = useState('');
+  const [showExportPwd, setShowExportPwd] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportFormId = useId();
+  const exportPwdId = useId();
+  const clipboardClearTimerRef = useRef<number | null>(null);
 
   const loadMethod = useCallback(async () => {
     if (!numericPayId) {
@@ -99,12 +107,21 @@ function PaymentVaultPageInner({
 
   useEffect(() => {
     setTab('credentials');
+    setRevealedData(getRevealed(numericPayId));
     loadMethod();
-  }, [loadMethod]);
+  }, [loadMethod, numericPayId, getRevealed]);
+
+  useEffect(() => () => {
+    if (clipboardClearTimerRef.current !== null) {
+      window.clearTimeout(clipboardClearTimerRef.current);
+      clipboardClearTimerRef.current = null;
+    }
+  }, []);
 
   const handleLockCredentials = () => {
+    clearRevealed(numericPayId);
     setRevealedData(null);
-    navigate('/payments');
+    navigate('/payments', { replace: true });
   };
 
   const handleCopy = async (label: string, value: string) => {
@@ -112,10 +129,42 @@ function PaymentVaultPageInner({
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(label);
-      notify(`${label} copied to clipboard.`, 'info');
+      notify(`${label} copied to clipboard (will clear in 20s).`, 'info');
       window.setTimeout(() => setCopiedField((prev) => (prev === label ? null : prev)), 1800);
+      if (clipboardClearTimerRef.current !== null) {
+        window.clearTimeout(clipboardClearTimerRef.current);
+      }
+      clipboardClearTimerRef.current = window.setTimeout(() => {
+        navigator.clipboard?.writeText?.('').catch(() => {});
+        clipboardClearTimerRef.current = null;
+      }, 20000);
     } catch {
       notify('Unable to copy to clipboard.', 'error');
+    }
+  };
+
+  const handleExportFullPdf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pay || !exportPwd) return;
+    setExportBusy(true);
+    try {
+      await paymentService.exportAuthFormPdf({
+        pay_id: pay.pay_id,
+        include_full: true,
+        cc_password: exportPwd,
+      });
+      setExportPwd('');
+      setShowExportPwd(false);
+      setExportFullOpen(false);
+      notify('Full CC/ACH authorization form exported.', 'success');
+    } catch (err: any) {
+      if (err?.status === 423) {
+        triggerPaymentGateLockEvent();
+        return;
+      }
+      notify(err?.message || 'Unable to export unmasked PDF.', 'error');
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -230,15 +279,18 @@ function PaymentVaultPageInner({
                 <span>Back to Payments</span>
               </Link>
               {pay && revealedData && (
-                <a
-                  href={paymentService.exportAuthFormUrl(pay.pay_id, true)}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportPwd('');
+                    setShowExportPwd(false);
+                    setExportFullOpen(true);
+                  }}
                   className="cust-btn cust-btn--primary"
                 >
                   <Download />
                   <span>Export Full CC/ACH Form PDF</span>
-                </a>
+                </button>
               )}
             </div>
           </header>
@@ -279,8 +331,11 @@ function PaymentVaultPageInner({
               </section>
               <VaultPasswordModal
                 pay={pay}
-                onClose={() => navigate('/payments')}
-                onVerified={(_verifiedPay, revealed) => setRevealedData(revealed)}
+                onClose={() => navigate('/payments', { replace: true })}
+                onVerified={(_verifiedPay, revealed) => {
+                  setRevealed(numericPayId, revealed);
+                  setRevealedData(revealed);
+                }}
               />
             </>
           ) : (
@@ -678,6 +733,80 @@ function PaymentVaultPageInner({
           )}
         </div>
       </div>
+
+      <Modal
+        open={exportFullOpen}
+        onClose={() => {
+          if (!exportBusy) {
+            setExportPwd('');
+            setShowExportPwd(false);
+            setExportFullOpen(false);
+          }
+        }}
+        title="Verify Card Password to Export Full PDF"
+        subtitle="Audited unmasked CC/ACH authorization export"
+        icon={<ShieldCheck />}
+        tone="indigo"
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setExportPwd('');
+                setShowExportPwd(false);
+                setExportFullOpen(false);
+              }}
+              disabled={exportBusy}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form={exportFormId}
+              disabled={exportBusy || !exportPwd}
+              className="cust-btn cust-btn--primary"
+            >
+              <Download /> {exportBusy ? 'Exporting...' : 'Verify & Export PDF'}
+            </button>
+          </>
+        }
+      >
+        <form id={exportFormId} onSubmit={handleExportFullPdf} className="space-y-4">
+          <div className="cust-warning-banner">
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Re-enter this card&rsquo;s vault password to export the unmasked authorization form PDF. This download is logged.
+            </span>
+          </div>
+          <div className="cust-modal-panel !mt-0">
+            <label className="cust-label" htmlFor={exportPwdId}>
+              Vault Password <span className="cust-req">*</span>
+            </label>
+            <div className="usr-pw-wrap">
+              <input
+                id={exportPwdId}
+                type={showExportPwd ? 'text' : 'password'}
+                required
+                value={exportPwd}
+                onChange={(e) => setExportPwd(e.target.value)}
+                placeholder="Enter card vault password"
+                className="cust-input"
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setShowExportPwd((v) => !v)}
+                className="usr-pw-eye"
+                aria-label={showExportPwd ? 'Hide password' : 'Show password'}
+              >
+                {showExportPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
     </>
   );
 }

@@ -16,7 +16,7 @@ class MemAccess
     public static function guard(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(['EMPLOYEE', 'ACCOUNTING', 'ADMIN'], true);
+        RoleGuard::requireRole(['EMPLOYEE', 'ADMIN_SALES', 'ACCOUNTING', 'ADMIN'], true);
     }
 
     public static function getDashboard(mysqli $conn): array

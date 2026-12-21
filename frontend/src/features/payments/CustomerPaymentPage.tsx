@@ -23,6 +23,7 @@ import { erpService, paymentService } from '../../services';
 import { fmtMoney } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useVaultReveal } from '../../context/VaultRevealContext';
 import { StatusBadge } from '../../components/StatusBadge';
 import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerPaymentProfile, CustomerRow, PaymentRow } from '../../types';
@@ -50,6 +51,7 @@ function CustomerPaymentPageInner({
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { notify } = useToast();
+  const { setRevealed } = useVaultReveal();
 
   const custId = Number(customerId || 0);
   const canModify = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
@@ -342,7 +344,8 @@ function CustomerPaymentPageInner({
         onClose={() => setVaultPromptPay(null)}
         onVerified={(verifiedPay, revealed) => {
           setVaultPromptPay(null);
-          navigate(`/payments/vault/${verifiedPay.pay_id}`, { state: { revealed } });
+          setRevealed(verifiedPay.pay_id, revealed);
+          navigate(`/payments/vault/${verifiedPay.pay_id}`);
         }}
       />
         </div>
@@ -498,16 +501,21 @@ function CustomerPaymentPageInner({
                             >
                               <Eye />
                             </button>
-                            <a
-                              href={paymentService.exportAuthFormUrl(p.pay_id)}
-                              target="_blank"
-                              rel="noreferrer"
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await paymentService.exportAuthFormPdf({ pay_id: p.pay_id });
+                                } catch (err: any) {
+                                  notify(err?.message || 'Failed to export authorization form.', 'error');
+                                }
+                              }}
                               className="cust-icon-btn"
                               title="Export Auth Form PDF"
                               aria-label="Export Auth Form PDF"
                             >
                               <FileDown />
-                            </a>
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditModal(p)}
@@ -589,7 +597,8 @@ function CustomerPaymentPageInner({
         onClose={() => setVaultPromptPay(null)}
         onVerified={(verifiedPay, revealed) => {
           setVaultPromptPay(null);
-          navigate(`/payments/vault/${verifiedPay.pay_id}`, { state: { revealed } });
+          setRevealed(verifiedPay.pay_id, revealed);
+          navigate(`/payments/vault/${verifiedPay.pay_id}`);
         }}
       />
         </div>

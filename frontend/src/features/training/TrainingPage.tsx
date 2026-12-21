@@ -582,6 +582,8 @@ export const TrainingPage: React.FC = () => {
               ) : previewMeta.ext === 'PDF' ? (
                 <iframe
                   src={previewItem.file_url}
+                  sandbox="allow-same-origin"
+                  referrerPolicy="no-referrer"
                   title={previewItem.title || 'Training PDF preview'}
                   style={{ width: '100%', height: '65vh', border: 'none', borderRadius: 8, background: '#fff' }}
                 />

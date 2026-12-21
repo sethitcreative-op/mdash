@@ -96,8 +96,8 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
             <div className="cust-stat__label">Open Sales Orders</div>
             <div className="cust-stat__value">{summary?.open_so_count ?? 0}</div>
             <div className="cust-stat__hint">
-              {(summary?.pending_verification_count ?? 0) > 0
-                ? `${summary.pending_verification_count} pending verification`
+              {(summary?.pending_verify_so_count ?? 0) > 0
+                ? `${summary.pending_verify_so_count} pending verification`
                 : 'Open, submitted & verified orders'}
             </div>
           </div>

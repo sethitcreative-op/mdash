@@ -222,15 +222,15 @@ class ErpDirectoryService
         $terms = trim((string)($input['payment_terms_label'] ?? 'Due on receipt')) ?: 'Due on receipt';
 
         if ($id <= 0) {
-            $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(vendor_id), 0) + 1001 AS n FROM erp_vendors');
-            $code = 'VND-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+            $tmpCode = 'TMP-' . bin2hex(random_bytes(4));
             $id = Connection::insert(
                 $conn,
                 'INSERT INTO erp_vendors (vendor_code, vendor_name, contact_person, email, phone, billing_address, payment_terms_label)
                  VALUES (?, ?, ?, ?, ?, ?, ?)',
                 'sssssss',
-                [$code, $name, $contact, $email, $phone, $address, $terms]
+                [$tmpCode, $name, $contact, $email, $phone, $address, $terms]
             );
+            Connection::execute($conn, 'UPDATE erp_vendors SET vendor_code = ? WHERE vendor_id = ?', 'si', ['VND-' . (1000 + $id), $id]);
         } else {
             Connection::execute(
                 $conn,
@@ -243,7 +243,7 @@ class ErpDirectoryService
         return Connection::fetchOne($conn, 'SELECT * FROM erp_vendors WHERE vendor_id = ? LIMIT 1', 'i', [$id]) ?: [];
     }
 
-    public static function listProducts(mysqli $conn, string $q = ''): array
+    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true): array
     {
         InvoiceSyncService::ensureAccountingSchema($conn);
         if (!Connection::tableExists($conn, 'products')) {
@@ -257,21 +257,29 @@ class ErpDirectoryService
         $idSel = $hasId ? 'id' : '0 AS id';
         $stockSel = $hasStock ? 'stock_qty' : '0 AS stock_qty';
         $locSel = $hasLoc ? 'default_location' : "'MAIN WAREHOUSE' AS default_location";
-        $costSel = $hasCost ? 'unit_cost' : '0.00 AS unit_cost';
+        $costSel = $includeCost ? ($hasCost ? 'unit_cost' : '0.00 AS unit_cost') : 'NULL AS unit_cost';
 
         if (trim($q) === '') {
-            return Connection::fetchAll($conn, "SELECT {$idSel}, sku, name, description, collection, final_price, {$costSel}, {$stockSel}, {$locSel} FROM products ORDER BY name ASC LIMIT 250");
+            $rows = Connection::fetchAll($conn, "SELECT {$idSel}, sku, name, description, collection, final_price, {$costSel}, {$stockSel}, {$locSel} FROM products ORDER BY name ASC LIMIT 250");
+        } else {
+            $like = '%' . trim($q) . '%';
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT {$idSel}, sku, name, description, collection, final_price, {$costSel}, {$stockSel}, {$locSel}
+                 FROM products
+                 WHERE name LIKE ? OR sku LIKE ? OR description LIKE ? OR collection LIKE ?
+                 ORDER BY name ASC LIMIT 250",
+                'ssss',
+                [$like, $like, $like, $like]
+            );
         }
-        $like = '%' . trim($q) . '%';
-        return Connection::fetchAll(
-            $conn,
-            "SELECT {$idSel}, sku, name, description, collection, final_price, {$costSel}, {$stockSel}, {$locSel}
-             FROM products
-             WHERE name LIKE ? OR sku LIKE ? OR description LIKE ? OR collection LIKE ?
-             ORDER BY name ASC LIMIT 250",
-            'ssss',
-            [$like, $like, $like, $like]
-        );
+        if (!$includeCost) {
+            foreach ($rows as &$row) {
+                unset($row['unit_cost']);
+            }
+            unset($row);
+        }
+        return $rows;
     }
 
     public static function saveProduct(mysqli $conn, array $input): array
@@ -281,6 +289,7 @@ class ErpDirectoryService
             throw new \RuntimeException('Products table not found.');
         }
 
+        $canManageInventory = RoleGuard::hasRole(RoleGuard::INVENTORY_MANAGERS);
         $hasId = Connection::columnExists($conn, 'products', 'id');
         $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
         $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
@@ -294,9 +303,9 @@ class ErpDirectoryService
         }
         $sku = normalize_upper($input['sku'] ?? '');
         $price = max(0.0, (float)($input['final_price'] ?? 0));
-        $unitCost = max(0.0, (float)($input['unit_cost'] ?? 0));
-        $stock = max(0, (int)($input['stock_qty'] ?? 0));
-        $loc = normalize_upper($input['default_location'] ?? 'MAIN WAREHOUSE') ?: 'MAIN WAREHOUSE';
+        $unitCost = $canManageInventory ? max(0.0, (float)($input['unit_cost'] ?? 0)) : 0.0;
+        $stock = $canManageInventory ? max(0, (int)($input['stock_qty'] ?? 0)) : 0;
+        $loc = $canManageInventory ? (normalize_upper($input['default_location'] ?? 'MAIN WAREHOUSE') ?: 'MAIN WAREHOUSE') : 'MAIN WAREHOUSE';
         $desc = trim((string)($input['description'] ?? ''));
         $collection = normalize_upper($input['collection'] ?? '') ?: 'GENERAL';
 
@@ -329,17 +338,17 @@ class ErpDirectoryService
                 $vals[] = $collection;
                 $types .= 's';
             }
-            if ($hasCost && array_key_exists('unit_cost', $input)) {
+            if ($canManageInventory && $hasCost && array_key_exists('unit_cost', $input)) {
                 $sets[] = 'unit_cost = ?';
                 $vals[] = $unitCost;
                 $types .= 'd';
             }
-            if ($hasStock) {
+            if ($canManageInventory && $hasStock && array_key_exists('stock_qty', $input)) {
                 $sets[] = 'stock_qty = ?';
                 $vals[] = $stock;
                 $types .= 'i';
             }
-            if ($hasLoc) {
+            if ($canManageInventory && $hasLoc && array_key_exists('default_location', $input)) {
                 $sets[] = 'default_location = ?';
                 $vals[] = $loc;
                 $types .= 's';
@@ -360,17 +369,17 @@ class ErpDirectoryService
                 $vals[] = $collection;
                 $types .= 's';
             }
-            if ($hasCost) {
+            if ($canManageInventory && $hasCost) {
                 $cols[] = 'unit_cost';
                 $vals[] = $unitCost;
                 $types .= 'd';
             }
-            if ($hasStock) {
+            if ($canManageInventory && $hasStock) {
                 $cols[] = 'stock_qty';
                 $vals[] = $stock;
                 $types .= 'i';
             }
-            if ($hasLoc) {
+            if ($canManageInventory && $hasLoc) {
                 $cols[] = 'default_location';
                 $vals[] = $loc;
                 $types .= 's';
@@ -393,11 +402,14 @@ class ErpDirectoryService
                 [$newId]
             );
             if ($row) {
+                if (!RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS)) {
+                    unset($row['unit_cost']);
+                }
                 return $row;
             }
         }
 
-        return [
+        $res = [
             'id'               => $newId,
             'sku'              => $sku,
             'name'             => $name,
@@ -408,6 +420,10 @@ class ErpDirectoryService
             'stock_qty'        => $stock,
             'default_location' => $loc,
         ];
+        if (!RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS)) {
+            unset($res['unit_cost']);
+        }
+        return $res;
     }
 
     /**
@@ -451,7 +467,7 @@ class ErpDirectoryService
             ['id' => 'act_view_rn', 'label' => 'Receiving & Vendor Payables', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'payable_report', 'hideForAgent' => true],
             ['id' => 'act_trackers', 'label' => 'Open Trackers & Order Logs', 'category' => 'Reports', 'type' => 'link', 'target' => 'trackers'],
             ['id' => 'act_aging', 'label' => 'Open Aging Report', 'category' => 'Reports', 'type' => 'link', 'target' => 'aging'],
-            ['id' => 'act_credit', 'label' => 'Open Credit Memos', 'category' => 'Reports', 'type' => 'link', 'target' => 'credit'],
+            ['id' => 'act_credit', 'label' => 'Open Credit Memos', 'category' => 'Reports', 'type' => 'link', 'target' => 'credit', 'hideForAgent' => true],
             ['id' => 'act_users', 'label' => 'Manage Staff Users', 'category' => 'Admin', 'type' => 'link', 'target' => 'users', 'adminOnly' => true],
         ];
 
@@ -648,15 +664,128 @@ class ErpDirectoryService
             }
         }
 
-        $activeKey = $provider === 'google' ? $googleKey : $geoKey;
+        $activeKey = $provider === 'google' ? $googleKey : '';
 
         return [
             'provider'            => $provider,
             'api_key'             => $activeKey,
-            'geoapify_api_key'    => $geoKey,
+            'geoapify_api_key'    => '',
             'google_maps_api_key' => $googleKey,
-            'configured'          => $activeKey !== '',
+            'geoapify_configured' => $geoKey !== '',
+            'google_configured'   => $googleKey !== '',
+            'configured'          => ($provider === 'google' ? $googleKey : $geoKey) !== '',
         ];
+    }
+
+    /**
+     * Reads the unmasked Maps keys internally for server-side proxy calls.
+     */
+    private static function resolveRawMapsKeys(mysqli $conn): array
+    {
+        $base = function_exists('mdash_maps_config')
+            ? mdash_maps_config()
+            : ['provider' => 'geoapify', 'geoapify_api_key' => '', 'google_maps_api_key' => ''];
+
+        $dbSettings = [];
+        if (Connection::tableExists($conn, 'system_settings')) {
+            $rows = Connection::fetchAll(
+                $conn,
+                "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('maps_provider', 'geoapify_api_key', 'google_maps_api_key')"
+            );
+            foreach ($rows as $r) {
+                $dbSettings[(string)$r['setting_key']] = trim((string)($r['setting_value'] ?? ''));
+            }
+        }
+
+        return [
+            'geoapify_api_key'    => ($dbSettings['geoapify_api_key'] ?? '') !== '' ? $dbSettings['geoapify_api_key'] : (string)($base['geoapify_api_key'] ?? ''),
+            'google_maps_api_key' => ($dbSettings['google_maps_api_key'] ?? '') !== '' ? $dbSettings['google_maps_api_key'] : (string)($base['google_maps_api_key'] ?? ''),
+        ];
+    }
+
+    /**
+     * Server-side Geoapify autocomplete proxy so raw Geoapify API keys never leak to browsers.
+     */
+    public static function geocodeAutocomplete(mysqli $conn, string $query): array
+    {
+        $cleanQ = trim($query);
+        if (mb_strlen($cleanQ, 'UTF-8') < 3) {
+            return ['results' => []];
+        }
+        if (mb_strlen($cleanQ, 'UTF-8') > 200) {
+            $cleanQ = mb_substr($cleanQ, 0, 200, 'UTF-8');
+        }
+
+        $keys = self::resolveRawMapsKeys($conn);
+        $geoKey = trim((string)($keys['geoapify_api_key'] ?? ''));
+        if ($geoKey === '') {
+            throw new \RuntimeException('Geoapify API key is not configured on the server.', 400);
+        }
+
+        $url = 'https://api.geoapify.com/v1/geocode/autocomplete?text=' . rawurlencode($cleanQ) . '&format=json&limit=6&apiKey=' . rawurlencode($geoKey);
+        $statusCode = 0;
+        $body = false;
+
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            if ($ch !== false) {
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_TIMEOUT        => 6,
+                    CURLOPT_CONNECTTIMEOUT => 4,
+                    CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_SSL_VERIFYHOST => 2,
+                ]);
+                $body = curl_exec($ch);
+                $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+            }
+        } else {
+            $ctx = stream_context_create(['http' => ['timeout' => 6, 'ignore_errors' => true]]);
+            $body = @file_get_contents($url, false, $ctx);
+            if (!empty($http_response_header[0]) && preg_match('/\s(\d{3})\s/', (string)$http_response_header[0], $m)) {
+                $statusCode = (int)$m[1];
+            } elseif ($body !== false) {
+                $statusCode = 200;
+            }
+        }
+
+        if ($body === false || $statusCode === 0) {
+            throw new \RuntimeException('Address lookup service is currently unavailable.', 502);
+        }
+        $decoded = json_decode((string)$body, true);
+        if ($statusCode === 401 || $statusCode === 403) {
+            throw new \RuntimeException('Geoapify API key was rejected.', 400);
+        }
+        if ($statusCode >= 400 || !is_array($decoded)) {
+            throw new \RuntimeException('Geoapify address lookup failed.', 502);
+        }
+
+        $results = [];
+        foreach ((array)($decoded['results'] ?? []) as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $results[] = [
+                'place_id'      => (string)($item['place_id'] ?? ''),
+                'housenumber'   => (string)($item['housenumber'] ?? ''),
+                'street'        => (string)($item['street'] ?? ''),
+                'address_line1' => (string)($item['address_line1'] ?? ''),
+                'address_line2' => (string)($item['address_line2'] ?? ''),
+                'city'          => (string)($item['city'] ?? ''),
+                'town'          => (string)($item['town'] ?? ''),
+                'village'       => (string)($item['village'] ?? ''),
+                'hamlet'        => (string)($item['hamlet'] ?? ''),
+                'suburb'        => (string)($item['suburb'] ?? ''),
+                'county'        => (string)($item['county'] ?? ''),
+                'state_code'    => (string)($item['state_code'] ?? ''),
+                'state'         => (string)($item['state'] ?? ''),
+                'postcode'      => (string)($item['postcode'] ?? ''),
+                'country'       => (string)($item['country'] ?? ''),
+                'formatted'     => (string)($item['formatted'] ?? ''),
+            ];
+        }
+        return ['results' => $results];
     }
 
     public static function saveMapsConfig(mysqli $conn, string $apiKey, string $provider = ''): array

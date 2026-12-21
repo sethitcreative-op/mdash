@@ -38,19 +38,25 @@ class ReceivableAccess
         $bindParams = [];
         $defaultGoal = 1350000;
 
+        $todayEastern = date('Y-m-d');
+        $yearEastern = (int)date('Y');
         switch ($filter) {
             case 'today':
                 $contextMax = 1;
-                $dateCondition = ' AND date = CURDATE()';
+                $dateCondition = ' AND date = ?';
+                $bindTypes = 's';
+                $bindParams = [$todayEastern];
                 $chartLabels = ['Today'];
                 $groupBySql = '1';
                 $timeOffset = 1;
                 $defaultGoal = 50000;
-                $periodKey = date('Y-m-d');
+                $periodKey = $todayEastern;
                 break;
             case 'week':
                 $contextMax = 7;
-                $dateCondition = ' AND YEARWEEK(date, 1) = YEARWEEK(CURDATE(), 1)';
+                $dateCondition = ' AND YEARWEEK(date, 1) = YEARWEEK(?, 1)';
+                $bindTypes = 's';
+                $bindParams = [$todayEastern];
                 $chartLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
                 $defaultGoal = 350000;
                 $periodKey = date('oW');
@@ -59,7 +65,9 @@ class ReceivableAccess
                 break;
             case 'year':
                 $contextMax = 12;
-                $dateCondition = ' AND YEAR(date) = YEAR(CURDATE())';
+                $dateCondition = ' AND YEAR(date) = ?';
+                $bindTypes = 'i';
+                $bindParams = [$yearEastern];
                 $chartLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
                 $defaultGoal = 16200000;
                 $periodKey = date('Y');

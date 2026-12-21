@@ -33,7 +33,7 @@ class CreditMemoController extends BaseController
                 return;
             case 'list':
                 AuthGuard::requireAuth(true);
-                RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                 try {
                     $conn = Connection::getConnection();
                     self::jsonSuccess(CreditMemoService::listCreditMemos(

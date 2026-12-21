@@ -201,20 +201,22 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
   );
 
   return (
-    <div
-      style={{
-        background: '#fff',
-        color: fontColor,
-        fontFamily,
-        fontSize: basePx,
-        padding: '28px 34px',
-        maxWidth: 780,
-        margin: '0 auto',
-        boxShadow: '0 2px 12px rgba(0,0,0,.35)',
-        position: 'relative',
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, position: 'relative' }}>
+      <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', maxWidth: '100%' }}>
+        <div
+          style={{
+            background: '#fff',
+            color: fontColor,
+            fontFamily,
+            fontSize: basePx,
+            padding: '28px 34px',
+            maxWidth: 780,
+            minWidth: 520,
+            margin: '0 auto',
+            boxShadow: '0 2px 12px rgba(0,0,0,.35)',
+            position: 'relative',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, position: 'relative' }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flex: 1, minWidth: 0 }}>
           {logoSvg}
           {logoPlacement === 'Left' && <div style={{ paddingTop: 2 }}>{companyBlock}</div>}
@@ -269,9 +271,9 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
 
       {logoPlacement === 'Above' && companyBlock && <div style={{ marginTop: 10 }}>{companyBlock}</div>}
 
-      <div style={{ display: 'flex', gap: 36, marginTop: 18 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, marginTop: 18 }}>
         {blocks.map((b, i) => (
-          <div key={i} style={{ flex: 1 }}>
+          <div key={i} style={{ flex: '1 1 200px', minWidth: 0 }}>
             <div style={{ textDecoration: 'underline', opacity: 0.78 }}>{b.label}</div>
             <div style={{ fontWeight: 700, marginTop: 2 }}>{b.name || '—'}</div>
             {b.recipient ? <div>{b.recipient}</div> : null}
@@ -496,6 +498,7 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
           {footerText}
         </div>
       )}
+      </div>
     </div>
   );
 };

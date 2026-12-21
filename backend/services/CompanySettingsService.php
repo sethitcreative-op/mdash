@@ -167,17 +167,11 @@ class CompanySettingsService
 
     public static function getSupportEmail(mysqli $conn): string
     {
-        $settings = self::getSettings($conn, false, true);
-        foreach (['support_email', 'admin_email', 'email'] as $key) {
+        $settings = self::getSettings($conn, false, false);
+        foreach (['support_email', 'email'] as $key) {
             $candidate = strtolower(trim((string)($settings[$key] ?? '')));
             if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_EMAIL)) {
                 return $candidate;
-            }
-        }
-        if (function_exists('mdash_email_config')) {
-            $cfgEmail = strtolower(trim((string)(mdash_email_config()['admin_email'] ?? '')));
-            if ($cfgEmail !== '' && filter_var($cfgEmail, FILTER_VALIDATE_EMAIL)) {
-                return $cfgEmail;
             }
         }
         return '';
@@ -265,6 +259,12 @@ class CompanySettingsService
             throw new \InvalidArgumentException('Please enter a valid Admin / OTP email address.');
         }
 
+        $priorStoredAdminEmail = strtolower(trim((string)($current['admin_email'] ?? '')));
+        $priorEffectiveAdminEmail = self::getAdminSecurityEmail($conn);
+        if ($adminEmail !== $priorStoredAdminEmail) {
+            self::verifyAdminEmailChangeStepUp($conn, $input, $priorEffectiveAdminEmail);
+        }
+
         $next = [
             'website_name'         => $websiteName,
             'company_name'         => $companyName,
@@ -333,6 +333,19 @@ class CompanySettingsService
                 'ss',
                 [self::SETTING_KEY, (string)$json]
             );
+        }
+
+        if ($adminEmail !== $priorStoredAdminEmail) {
+            unset($_SESSION['admin_email_change_otp']);
+            $actorName = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
+            AuditLogService::writeActivity(
+                $conn,
+                "{$actorName} changed Admin / OTP security email from '" . ($priorStoredAdminEmail ?: 'unset') . "' to '" . ($adminEmail ?: 'unset') . "'.",
+                'Security'
+            );
+            if ($priorEffectiveAdminEmail !== '' && $priorEffectiveAdminEmail !== $adminEmail) {
+                self::notifyPriorAdminEmailChanged($priorEffectiveAdminEmail, $adminEmail, $actorName);
+            }
         }
 
         // Verify the full JSON persisted cleanly (catches silent VARCHAR(255) truncation in non-strict MySQL)
@@ -653,13 +666,156 @@ class CompanySettingsService
             }
         }
 
-        // Fallback if GD is unavailable
-        $destName = "company_logo_{$token}.{$ext}";
-        $destPath = $dir . DIRECTORY_SEPARATOR . $destName;
-        if (!@move_uploaded_file((string)$file['tmp_name'], $destPath)) {
-            throw new \RuntimeException('Failed to store uploaded logo file.');
+        // Fail closed if GD is unavailable or re-encoding failed
+        throw new \RuntimeException('Image processing library (GD) failed or is unavailable; cannot safely process uploaded logo.');
+    }
+
+    public static function requestAdminEmailChangeOtp(mysqli $conn, string $currentPassword): array
+    {
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        if ($userId <= 0) {
+            throw new \RuntimeException('Session expired. Please log in again.', 401);
         }
-        @chmod($destPath, 0644);
-        return $destName;
+        $rl = mdash_rate_limit_check($conn, 'admin_email_otp_req', (string)$userId);
+        if ($rl['blocked']) {
+            $mins = max(1, (int)ceil($rl['retry_after'] / 60));
+            throw new \RuntimeException("Too many verification requests. Please try again in {$mins} minute(s).", 429);
+        }
+
+        self::verifyCurrentAdminPassword($conn, $userId, $currentPassword);
+
+        $priorAdmin = self::getAdminSecurityEmail($conn);
+        if ($priorAdmin === '' || !filter_var($priorAdmin, FILTER_VALIDATE_EMAIL)) {
+            return ['otp_required' => false, 'message' => 'No prior Admin / OTP email configured; password confirmation verified.'];
+        }
+
+        $emailCfg = function_exists('mdash_email_config') ? mdash_email_config() : [];
+        $smtpUser = (string)($emailCfg['username'] ?? '');
+        $smtpPass = (string)($emailCfg['password'] ?? '');
+        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class) || $smtpUser === '' || $smtpPass === '') {
+            throw new \RuntimeException('SMTP email credentials are required to confirm Admin / OTP email changes.');
+        }
+
+        $otp = (string)random_int(100000, 999999);
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
+        $safeActor = htmlspecialchars($actor, ENT_QUOTES, 'UTF-8');
+
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = (string)($emailCfg['host'] ?? 'smtp.gmail.com');
+            $mail->SMTPAuth   = true;
+            $mail->Username   = $smtpUser;
+            $mail->Password   = $smtpPass;
+            $port             = (int)($emailCfg['port'] ?? 587);
+            $mail->SMTPSecure = ($port === 465) ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port       = $port;
+            $mail->Timeout    = 15;
+            $mail->setFrom($smtpUser, 'MDASH SECURITY');
+            $mail->addAddress($priorAdmin);
+            $mail->isHTML(true);
+            $mail->Subject = 'MDASH Security Confirmation: Change Admin / OTP Email';
+            $mail->Body = "<p><strong>Admin / OTP Email Change Request</strong></p><p>{$safeActor} requested to change the system Admin / OTP email.</p><p>Confirmation code: <strong style='font-size:20px;letter-spacing:2px;'>{$otp}</strong> (expires in 10 minutes).</p>";
+            $mail->send();
+        } catch (\Throwable $e) {
+            error_log('Admin email change OTP mail error: ' . ($mail->ErrorInfo ?: $e->getMessage()));
+            throw new \RuntimeException('Could not send verification OTP to the current Admin / OTP email.');
+        }
+
+        $_SESSION['admin_email_change_otp'] = [
+            'hash'       => password_hash($otp, PASSWORD_DEFAULT),
+            'expires_at' => time() + 600,
+            'attempts'   => 0,
+        ];
+        $hits = mdash_rate_limit_hit($conn, 'admin_email_otp_req', (string)$userId, 0, 900);
+        if ($hits >= 5) {
+            mdash_rate_limit_set_lock($conn, 'admin_email_otp_req', (string)$userId, 900);
+        }
+
+        return ['otp_required' => true, 'sent_to' => $priorAdmin];
+    }
+
+    private static function verifyCurrentAdminPassword(mysqli $conn, int $userId, string $password): void
+    {
+        if (trim($password) === '') {
+            throw new \RuntimeException('Current login password is required to modify Admin / OTP email.', 403);
+        }
+        $rl = mdash_rate_limit_check($conn, 'admin_email_pwd', (string)$userId);
+        if ($rl['blocked']) {
+            $mins = max(1, (int)ceil($rl['retry_after'] / 60));
+            throw new \RuntimeException("Too many failed password attempts. Please try again in {$mins} minute(s).", 429);
+        }
+        $uRow = Connection::fetchOne($conn, 'SELECT emp_pass FROM user WHERE emp_id = ? LIMIT 1', 'i', [$userId]);
+        $check = $uRow ? AuthService::verifyUserPasswordValue($password, (string)($uRow['emp_pass'] ?? '')) : ['matched' => false];
+        if (empty($check['matched'])) {
+            $hits = mdash_rate_limit_hit($conn, 'admin_email_pwd', (string)$userId, 0, 900);
+            if ($hits >= 5) {
+                mdash_rate_limit_set_lock($conn, 'admin_email_pwd', (string)$userId, 900);
+            }
+            throw new \RuntimeException('Incorrect current login password.', 403);
+        }
+        mdash_rate_limit_reset($conn, 'admin_email_pwd', (string)$userId);
+    }
+
+    private static function verifyAdminEmailChangeStepUp(mysqli $conn, array $input, string $priorAdminEmail): void
+    {
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        if ($userId <= 0) {
+            throw new \RuntimeException('Session expired. Please log in again.', 401);
+        }
+        self::verifyCurrentAdminPassword($conn, $userId, (string)($input['current_password'] ?? ''));
+
+        if ($priorAdminEmail === '') {
+            return;
+        }
+        $otpEntered = trim((string)($input['admin_email_otp'] ?? ''));
+        $rec = $_SESSION['admin_email_change_otp'] ?? null;
+        if (!is_array($rec) || time() > (int)($rec['expires_at'] ?? 0)) {
+            unset($_SESSION['admin_email_change_otp']);
+            throw new \RuntimeException('A verification OTP sent to the current Admin / OTP email is required before changing it.', 403);
+        }
+        if ((int)($rec['attempts'] ?? 0) >= 5) {
+            unset($_SESSION['admin_email_change_otp']);
+            throw new \RuntimeException('Too many invalid OTP attempts. Please request a new confirmation OTP.', 429);
+        }
+        if (!preg_match('/^\d{6}$/', $otpEntered) || !password_verify($otpEntered, (string)($rec['hash'] ?? ''))) {
+            $_SESSION['admin_email_change_otp']['attempts'] = (int)($rec['attempts'] ?? 0) + 1;
+            throw new \RuntimeException('Invalid confirmation OTP for Admin / OTP email change.', 403);
+        }
+    }
+
+    private static function notifyPriorAdminEmailChanged(string $priorEmail, string $newEmail, string $actorName): void
+    {
+        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class) || !function_exists('mdash_email_config')) {
+            return;
+        }
+        $cfg = mdash_email_config();
+        if (empty($cfg['username']) || empty($cfg['password'])) {
+            return;
+        }
+        try {
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host       = (string)($cfg['host'] ?? 'smtp.gmail.com');
+            $mail->SMTPAuth   = true;
+            $mail->Username   = (string)$cfg['username'];
+            $mail->Password   = (string)$cfg['password'];
+            $port             = (int)($cfg['port'] ?? 587);
+            $mail->SMTPSecure = ($port === 465) ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port       = $port;
+            $mail->Timeout    = 10;
+            $mail->setFrom((string)$cfg['username'], 'MDASH SECURITY');
+            $mail->addAddress($priorEmail);
+            $mail->isHTML(true);
+            $mail->Subject = 'MDASH Security Notice: Admin / OTP Email Changed';
+            $mail->Body = '<p>The MDASH Admin / OTP email was changed by <strong>'
+                . htmlspecialchars($actorName, ENT_QUOTES, 'UTF-8')
+                . '</strong> to <strong>'
+                . htmlspecialchars($newEmail ?: '(cleared)', ENT_QUOTES, 'UTF-8')
+                . '</strong>.</p>';
+            $mail->send();
+        } catch (\Throwable $e) {
+            error_log('Prior admin email alert skipped: ' . $e->getMessage());
+        }
     }
 }

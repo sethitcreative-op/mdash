@@ -85,7 +85,9 @@ export const AgingPeriodModals: React.FC<AgingPeriodModalsProps> = ({
 
       <Modal
         open={reopenOpen}
-        onClose={onCloseReopenModal}
+        onClose={() => {
+          if (!busyPeriod) onCloseReopenModal();
+        }}
         title={`Reopen ${monthLabel}`}
         subtitle="Enter Universal Password to unlock this closed accounting period"
         size="sm"
@@ -93,7 +95,7 @@ export const AgingPeriodModals: React.FC<AgingPeriodModalsProps> = ({
         tone="amber"
         footer={
           <>
-            <button type="button" onClick={onCloseReopenModal} className="cust-btn cust-btn--secondary">
+            <button type="button" onClick={onCloseReopenModal} disabled={busyPeriod} className="cust-btn cust-btn--secondary">
               Cancel
             </button>
             <button
@@ -135,7 +137,9 @@ export const AgingPeriodModals: React.FC<AgingPeriodModalsProps> = ({
 
       <Modal
         open={overrideModal.open}
-        onClose={onCloseOverrideModal}
+        onClose={() => {
+          if (!busyPeriod) onCloseOverrideModal();
+        }}
         title={`Override Due Date (${overrideModal.invNo})`}
         subtitle="Adjust invoice due date with a mandatory audit log reason"
         size="sm"
@@ -143,7 +147,7 @@ export const AgingPeriodModals: React.FC<AgingPeriodModalsProps> = ({
         tone="indigo"
         footer={
           <>
-            <button type="button" onClick={onCloseOverrideModal} className="cust-btn cust-btn--secondary">
+            <button type="button" onClick={onCloseOverrideModal} disabled={busyPeriod} className="cust-btn cust-btn--secondary">
               Cancel
             </button>
             <button

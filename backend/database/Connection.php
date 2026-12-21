@@ -32,7 +32,7 @@ class Connection
             self::$instance = null;
         }
 
-        date_default_timezone_set('Asia/Manila');
+        date_default_timezone_set('America/New_York');
 
         $configFile = (function_exists('mdash_find_php_config_file') ? mdash_find_php_config_file() : null)
             ?? mdash_find_config_file();
@@ -90,6 +90,10 @@ class Connection
         if (!@mysqli_set_charset($conn, $charset)) {
             error_log('DB charset warning (' . $charset . '): ' . mysqli_error($conn));
         }
+
+        // Keep SQL connection in UTC to match LogsService (SYSTEM_LOGS_DB_TZ = 'UTC');
+        // Aging Report workflows explicitly sync MySQL session time_zone when needed.
+        @$conn->query("SET time_zone = '+00:00'");
 
         self::$instance = $conn;
         return $conn;

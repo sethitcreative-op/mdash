@@ -1,10 +1,10 @@
 import { API_ENDPOINTS } from '../config/endpoints';
 import {
   apiGet,
+  apiPostBlob,
   apiPostFormData,
   apiPostFormUrlEncoded,
   apiPostJson,
-  getCsrfToken,
 } from '../lib/api';
 import type {
   CardValidationResult,
@@ -159,8 +159,32 @@ export const paymentService = {
 
   importTemplateUrl: () => `${API_ENDPOINTS.payments.list}?action=import_template`,
 
-  exportAuthFormUrl: (payId: number, includeFull = false, download = true) =>
-    `${API_ENDPOINTS.payments.list}?action=export_auth_form&pay_id=${payId}${includeFull ? '&include_full=1' : ''}${download ? '&download=1' : ''}`,
+  exportAuthFormPdf: async (params: {
+    pay_id: number;
+    include_full?: boolean;
+    cc_password?: string;
+    download?: boolean;
+  }) => {
+    const { blob, filename } = await apiPostBlob(
+      `${API_ENDPOINTS.payments.list}?action=export_auth_form`,
+      {
+        action: 'export_auth_form',
+        pay_id: params.pay_id,
+        include_full: Boolean(params.include_full),
+        cc_password: params.cc_password || '',
+        download: params.download ?? true,
+      },
+      `Authorization_Form_${params.pay_id}.pdf`
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  },
 
   getValidatorConfig: () =>
     apiGet<{ success: boolean; data: CardValidatorConfig }>(API_ENDPOINTS.payments.list, {
@@ -188,33 +212,15 @@ export const paymentService = {
     ),
 
   exportAuthFormFromInput: async (fields: Record<string, string | number | boolean>) => {
-    const res = await fetch(`${API_ENDPOINTS.payments.list}?action=export_auth_form`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-        'X-CSRF-TOKEN': getCsrfToken(),
-      },
-      body: JSON.stringify({ action: 'export_auth_form', ...fields }),
-    });
-    if (!res.ok) {
-      let msg = `Export failed (${res.status})`;
-      try {
-        const j = await res.json();
-        if (j?.message) msg = j.message;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
-    }
-    const blob = await res.blob();
+    const { blob, filename } = await apiPostBlob(
+      `${API_ENDPOINTS.payments.list}?action=export_auth_form`,
+      { action: 'export_auth_form', ...fields },
+      'CC_ACH_Authorization_Form.pdf'
+    );
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const disp = res.headers.get('Content-Disposition') || '';
-    const match = disp.match(/filename="([^"]+)"/i);
-    a.download = match ? match[1] : 'CC_ACH_Authorization_Form.pdf';
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();

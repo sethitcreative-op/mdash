@@ -26,6 +26,8 @@ if (preg_match('#^/assets/([A-Za-z0-9._/-]+)$#', $uriPath, $m)) {
                     'json'  => 'application/json; charset=UTF-8',
                 ];
                 if (!headers_sent()) {
+                    header_remove('X-Powered-By');
+                    header('X-Content-Type-Options: nosniff');
                     header('Content-Type: ' . ($mimeMap[$ext] ?? 'application/octet-stream'));
                     header('Cache-Control: public, max-age=31536000, immutable');
                 }
@@ -46,6 +48,10 @@ $candidates = [
 foreach ($candidates as $spaEntry) {
     if (is_file($spaEntry)) {
         if (!headers_sent()) {
+            header_remove('X-Powered-By');
+            header('X-Frame-Options: SAMEORIGIN');
+            header('X-Content-Type-Options: nosniff');
+            header('Referrer-Policy: strict-origin-when-cross-origin');
             header('Content-Type: text/html; charset=UTF-8');
             header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         }

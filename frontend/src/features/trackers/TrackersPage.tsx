@@ -319,6 +319,7 @@ export const TrackersPage: React.FC = () => {
   const [mtTracking, setMtTracking] = useState('');
   const [mtNotes, setMtNotes] = useState('');
   const [mtBusy, setMtBusy] = useState(false);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
   // History modal
   const [histModal, setHistModal] = useState<{ open: boolean; inv: string; logs: any[] }>({ open: false, inv: '', logs: [] });
@@ -479,7 +480,10 @@ export const TrackersPage: React.FC = () => {
   };
 
   const deleteMainTracker = async (id: number, inv: string) => {
+    const key = `main-${id}`;
+    if (deletingKey === key) return;
     if (!window.confirm(`Delete Main Tracker invoice ${inv}?`)) return;
+    setDeletingKey(key);
     try {
       const res = await trackerService.deleteMainTracker(id);
       if (res?.success) {
@@ -490,6 +494,8 @@ export const TrackersPage: React.FC = () => {
       }
     } catch (err: any) {
       notify(err?.message || 'Delete failed.', 'error');
+    } finally {
+      setDeletingKey((prev) => (prev === key ? null : prev));
     }
   };
 
@@ -589,15 +595,22 @@ export const TrackersPage: React.FC = () => {
   };
 
   const deleteProcessTracker = async (id: number) => {
+    const key = `proc-${id}`;
+    if (deletingKey === key) return;
     if (!window.confirm('Delete this process tracker record?')) return;
+    setDeletingKey(key);
     try {
       const res = await trackerService.deleteProcessTracker(id);
       if (res?.success) {
         notify('Deleted.', 'success');
         loadRows();
+      } else {
+        notify(res?.message || 'Failed to delete process tracker record.', 'error');
       }
     } catch (err: any) {
       notify(err?.message || 'Failed to delete.', 'error');
+    } finally {
+      setDeletingKey((prev) => (prev === key ? null : prev));
     }
   };
 
@@ -1240,6 +1253,7 @@ export const TrackersPage: React.FC = () => {
                               {(canVerifyPaid || (!isPaidOrCollectedStatusValue(r.payment_status) && String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID')) && (
                                 <button
                                   type="button"
+                                  disabled={deletingKey === `main-${r.mgptracker_id}`}
                                   onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
                                   className="cust-icon-btn cust-icon-btn--danger"
                                   title="Delete entry"
@@ -1365,6 +1379,7 @@ export const TrackersPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={deletingKey === `proc-${r.proc_trackerid}`}
                                   onClick={() => deleteProcessTracker(r.proc_trackerid)}
                                   className="cust-icon-btn cust-icon-btn--danger"
                                   title="Delete process record"
@@ -1547,7 +1562,7 @@ export const TrackersPage: React.FC = () => {
         {/* Main Tracker Add/Edit Modal */}
         <Modal
           open={mtModal.open}
-          onClose={() => setMtModal({ open: false, row: null })}
+          onClose={() => !mtBusy && setMtModal({ open: false, row: null })}
           title={mtModal.row ? 'Edit Main Tracker Entry' : 'Add Main Tracker Entry'}
           subtitle={
             mtModal.row
@@ -1561,6 +1576,7 @@ export const TrackersPage: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={mtBusy}
                 onClick={() => setMtModal({ open: false, row: null })}
                 className="cust-btn cust-btn--secondary"
               >
@@ -1674,6 +1690,7 @@ export const TrackersPage: React.FC = () => {
                     <input
                       id="mt-amt"
                       type="number"
+                      min="0"
                       step="0.01"
                       disabled={!canVerifyPaid && mtRowIsPaid}
                       value={mtAmt}
@@ -1822,7 +1839,7 @@ export const TrackersPage: React.FC = () => {
         {/* Process Tracker Modal */}
         <Modal
           open={ptModal.open}
-          onClose={() => setPtModal({ open: false, row: null })}
+          onClose={() => !mtBusy && setPtModal({ open: false, row: null })}
           title={ptModal.row ? 'Edit Process Tracker Record' : 'New Process Tracker Record'}
           subtitle="Enter card authorization, pharmacy, and invoice processing details"
           icon={<CreditCard />}
@@ -1832,6 +1849,7 @@ export const TrackersPage: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={mtBusy}
                 onClick={() => setPtModal({ open: false, row: null })}
                 className="cust-btn cust-btn--secondary"
               >
@@ -1934,6 +1952,7 @@ export const TrackersPage: React.FC = () => {
                     <input
                       id="pt-amt"
                       type="number"
+                      min="0"
                       step="0.01"
                       placeholder="0.00"
                       value={ptAmt}
@@ -2089,7 +2108,7 @@ export const TrackersPage: React.FC = () => {
         {/* Add Transaction Modal */}
         <Modal
           open={trModalOpen}
-          onClose={() => setTrModalOpen(false)}
+          onClose={() => !mtBusy && setTrModalOpen(false)}
           title="Record Card / ACH Transaction"
           subtitle="Record a new card or ACH payment transaction for a pharmacy"
           icon={<Receipt />}
@@ -2099,6 +2118,7 @@ export const TrackersPage: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={mtBusy}
                 onClick={() => setTrModalOpen(false)}
                 className="cust-btn cust-btn--secondary"
               >
@@ -2215,6 +2235,7 @@ export const TrackersPage: React.FC = () => {
                     <input
                       id="tr-sales"
                       type="number"
+                      min="0"
                       step="0.01"
                       placeholder="0.00"
                       value={trSales}

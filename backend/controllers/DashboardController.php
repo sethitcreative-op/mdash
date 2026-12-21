@@ -27,6 +27,7 @@ class DashboardController extends BaseController
             $conn = Connection::getConnection();
 
             if ($method === 'POST' && $action === 'update_goal') {
+                RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'], true);
                 verify_csrf_token();
                 $filterType = (string)($input['filter_type'] ?? $input['filterType'] ?? 'month');
                 $monthValue = (string)($input['month_value'] ?? $input['monthValue'] ?? date('Y-m'));

@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS `credit_memo` (
   `date` date DEFAULT NULL,
   `pharmacy_name` varchar(255) NOT NULL,
   `credit_no` varchar(100) NOT NULL,
-  `balance_credit` decimal(10,2) NOT NULL,
+  `balance_credit` decimal(14,2) NOT NULL DEFAULT 0.00,
   `creditfile` varchar(255) NOT NULL,
   `uploaded_by` varchar(100) DEFAULT NULL,
   `uploaded_at` datetime DEFAULT current_timestamp(),
@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS `customer` (
   `payment_terms_days` int(11) DEFAULT NULL,
   `payment_terms_label` varchar(50) DEFAULT NULL,
   PRIMARY KEY (`customer_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `customer_notes` (
   `notes_id` int(11) NOT NULL AUTO_INCREMENT,
@@ -307,7 +307,7 @@ CREATE TABLE IF NOT EXISTS `payment` (
   `payment_date` date DEFAULT NULL,
   PRIMARY KEY (`pay_id`),
   KEY `customer_id` (`customer_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `payment_application` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
@@ -347,7 +347,7 @@ CREATE TABLE IF NOT EXISTS `process_tracker` (
   `ccdigit` varchar(255) DEFAULT NULL,
   `pharmacy_name` varchar(255) DEFAULT NULL,
   `inv_number` varchar(255) NOT NULL,
-  `processed_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `processed_amount` decimal(14,2) NOT NULL DEFAULT 0.00,
   `authorization_form` varchar(255) NOT NULL,
   `trans_number` bigint(20) NOT NULL DEFAULT 0,
   `status` varchar(255) NOT NULL,
@@ -355,7 +355,7 @@ CREATE TABLE IF NOT EXISTS `process_tracker` (
   `notes` text DEFAULT NULL,
   PRIMARY KEY (`proc_trackerid`),
   KEY `customer_id` (`customer_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `process_tracker_logs` (
   `log_id` int(11) NOT NULL AUTO_INCREMENT,
@@ -374,7 +374,7 @@ CREATE TABLE IF NOT EXISTS `products` (
   `final_price` varchar(100) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `sku` (`sku`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `sales_order` (
   `sales_order` int(11) NOT NULL AUTO_INCREMENT,
@@ -442,11 +442,11 @@ CREATE TABLE IF NOT EXISTS `transaction` (
   `trans_cc` varchar(255) NOT NULL,
   `trans_user` varchar(255) NOT NULL,
   `card_used` varchar(50) DEFAULT NULL,
-  `customer_name` varchar(50) DEFAULT NULL,
+  `customer_name` varchar(255) DEFAULT NULL,
   `ar_comment` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`trans_id`),
   KEY `customer_id` (`customer_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `user` (
   `emp_id` int(50) NOT NULL AUTO_INCREMENT,
@@ -455,12 +455,14 @@ CREATE TABLE IF NOT EXISTS `user` (
   `emp_pass` varchar(250) NOT NULL,
   `emp_type` varchar(50) NOT NULL,
   `email` varchar(255) NOT NULL,
-  `otp_code` varchar(10) DEFAULT NULL,
+  `otp_code` varchar(255) DEFAULT NULL,
   `otp_expiry` datetime DEFAULT NULL,
   `photo` varchar(255) DEFAULT NULL,
   `is_blocked` tinyint(1) NOT NULL DEFAULT 0,
-  PRIMARY KEY (`emp_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+  `session_version` int(11) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`emp_id`),
+  UNIQUE KEY `uq_user_emp_user` (`emp_user`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --------------------------------------------------------
 -- Extension & OneUp ERP tables (from 001_audit_and_oneup_erp.sql)
@@ -751,4 +753,254 @@ CREATE TABLE IF NOT EXISTS `erp_invoice_items` (
     line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     location VARCHAR(120) DEFAULT 'MAIN WAREHOUSE',
     INDEX idx_erp_ii_hdr (erp_invoice_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+-- Migrations 004 - 015 Schema Alignment (Idempotent)
+-- --------------------------------------------------------
+
+ALTER TABLE `customer`
+    ADD COLUMN IF NOT EXISTS `customer_type` VARCHAR(30) NOT NULL DEFAULT 'COMPANY',
+    ADD COLUMN IF NOT EXISTS `billing_street` VARCHAR(255) NULL,
+    ADD COLUMN IF NOT EXISTS `billing_line2` VARCHAR(150) NULL,
+    ADD COLUMN IF NOT EXISTS `billing_city` VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS `billing_state` VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS `billing_zip` VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS `billing_country` VARCHAR(100) NULL DEFAULT 'United States',
+    ADD COLUMN IF NOT EXISTS `same_delivery_address` TINYINT(1) NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS `shipping_street` VARCHAR(255) NULL,
+    ADD COLUMN IF NOT EXISTS `shipping_line2` VARCHAR(150) NULL,
+    ADD COLUMN IF NOT EXISTS `shipping_city` VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS `shipping_state` VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS `shipping_zip` VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS `shipping_country` VARCHAR(100) NULL DEFAULT 'United States';
+
+ALTER TABLE `user`
+    MODIFY COLUMN `otp_code` VARCHAR(255) NULL DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS `can_manage_aging_periods` TINYINT(1) NOT NULL DEFAULT 0 AFTER `emp_type`,
+    ADD COLUMN IF NOT EXISTS `is_blocked` TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS `session_version` INT NOT NULL DEFAULT 1 AFTER `is_blocked`,
+    ADD COLUMN IF NOT EXISTS `payment_security_code` VARCHAR(255) NULL,
+    ADD COLUMN IF NOT EXISTS `payment_security_code_updated_at` DATETIME NULL;
+
+ALTER TABLE `erp_sales_orders`
+    ADD COLUMN IF NOT EXISTS `credit_choice` VARCHAR(20) NOT NULL DEFAULT 'decide_later' AFTER `document_note`,
+    ADD COLUMN IF NOT EXISTS `planned_credit_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `credit_choice`,
+    ADD COLUMN IF NOT EXISTS `credit_plan_json` LONGTEXT NULL AFTER `planned_credit_amount`,
+    ADD COLUMN IF NOT EXISTS `cancel_request_status` VARCHAR(30) NULL AFTER `verification_notes`,
+    ADD COLUMN IF NOT EXISTS `cancel_requested_by` INT NULL AFTER `cancel_request_status`,
+    ADD COLUMN IF NOT EXISTS `cancel_requested_by_name` VARCHAR(150) NULL AFTER `cancel_requested_by`,
+    ADD COLUMN IF NOT EXISTS `cancel_requested_at` DATETIME NULL AFTER `cancel_requested_by_name`,
+    ADD COLUMN IF NOT EXISTS `cancel_request_reason` TEXT NULL AFTER `cancel_requested_at`,
+    ADD COLUMN IF NOT EXISTS `cancelled_by` INT NULL AFTER `cancel_request_reason`,
+    ADD COLUMN IF NOT EXISTS `cancelled_by_name` VARCHAR(150) NULL AFTER `cancelled_by`,
+    ADD COLUMN IF NOT EXISTS `cancelled_at` DATETIME NULL AFTER `cancelled_by_name`,
+    ADD COLUMN IF NOT EXISTS `cancellation_reason` TEXT NULL AFTER `cancelled_at`;
+
+ALTER TABLE `erp_invoices`
+    ADD COLUMN IF NOT EXISTS `main_tracker_id` INT NULL AFTER `source_so_code`,
+    ADD COLUMN IF NOT EXISTS `amount_paid` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `total_amount`,
+    ADD COLUMN IF NOT EXISTS `credit_applied` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `amount_paid`,
+    ADD COLUMN IF NOT EXISTS `balance_due` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `credit_applied`,
+    ADD COLUMN IF NOT EXISTS `payment_method` VARCHAR(60) NULL AFTER `status`,
+    ADD COLUMN IF NOT EXISTS `paid_at` DATETIME NULL AFTER `payment_method`,
+    ADD COLUMN IF NOT EXISTS `payment_verified_by` INT NULL AFTER `paid_at`,
+    ADD COLUMN IF NOT EXISTS `payment_verified_by_name` VARCHAR(150) NULL AFTER `payment_verified_by`,
+    ADD COLUMN IF NOT EXISTS `payment_verified_at` DATETIME NULL AFTER `payment_verified_by_name`,
+    ADD COLUMN IF NOT EXISTS `cancelled_by` INT NULL AFTER `updated_at`,
+    ADD COLUMN IF NOT EXISTS `cancelled_by_name` VARCHAR(150) NULL AFTER `cancelled_by`,
+    ADD COLUMN IF NOT EXISTS `cancelled_at` DATETIME NULL AFTER `cancelled_by_name`,
+    ADD COLUMN IF NOT EXISTS `cancellation_reason` TEXT NULL AFTER `cancelled_at`;
+
+ALTER TABLE `mgp_maintracker`
+    ADD COLUMN IF NOT EXISTS `amount_paid` DECIMAL(20,2) NOT NULL DEFAULT 0.00 AFTER `total_amount`,
+    ADD COLUMN IF NOT EXISTS `credit_applied` DECIMAL(20,2) NOT NULL DEFAULT 0.00 AFTER `amount_paid`,
+    ADD COLUMN IF NOT EXISTS `balance_due` DECIMAL(20,2) NULL AFTER `credit_applied`;
+
+ALTER TABLE `process_tracker`
+    ADD COLUMN IF NOT EXISTS `erp_invoice_id` INT NULL AFTER `customer_id`,
+    ADD COLUMN IF NOT EXISTS `pay_id` INT NULL AFTER `erp_invoice_id`,
+    ADD COLUMN IF NOT EXISTS `idempotency_key` VARCHAR(80) NULL AFTER `pay_id`,
+    ADD COLUMN IF NOT EXISTS `payment_method` VARCHAR(60) NULL AFTER `authorization_form`,
+    ADD COLUMN IF NOT EXISTS `auth_code` VARCHAR(100) NULL AFTER `trans_number`,
+    ADD COLUMN IF NOT EXISTS `charged_by` INT NULL,
+    ADD COLUMN IF NOT EXISTS `charged_by_name` VARCHAR(150) NULL,
+    ADD COLUMN IF NOT EXISTS `receipt_emailed_to` VARCHAR(255) NULL,
+    ADD COLUMN IF NOT EXISTS `receipt_emailed_at` DATETIME NULL,
+    ADD COLUMN IF NOT EXISTS `revert_reason` VARCHAR(255) NULL AFTER `notes`,
+    ADD COLUMN IF NOT EXISTS `reverted_by` VARCHAR(150) NULL AFTER `revert_reason`,
+    ADD COLUMN IF NOT EXISTS `reverted_at` DATETIME NULL AFTER `reverted_by`;
+
+CREATE UNIQUE INDEX IF NOT EXISTS `uq_pt_idempotency` ON `process_tracker` (`idempotency_key`);
+
+ALTER TABLE `transaction`
+    ADD COLUMN IF NOT EXISTS `proc_trackerid` INT NULL AFTER `customer_id`,
+    ADD COLUMN IF NOT EXISTS `erp_invoice_id` INT NULL AFTER `proc_trackerid`,
+    ADD COLUMN IF NOT EXISTS `void_reason` VARCHAR(255) NULL AFTER `ar_comment`,
+    ADD COLUMN IF NOT EXISTS `voided_by` VARCHAR(150) NULL AFTER `void_reason`,
+    ADD COLUMN IF NOT EXISTS `voided_at` DATETIME NULL AFTER `voided_by`;
+
+ALTER TABLE `credit_memo`
+    ADD COLUMN IF NOT EXISTS `source_invoice_id` INT NULL AFTER `customer_id`,
+    ADD COLUMN IF NOT EXISTS `source_invoice_no` VARCHAR(60) NULL AFTER `source_invoice_id`,
+    ADD COLUMN IF NOT EXISTS `source_main_tracker_id` INT NULL AFTER `source_invoice_no`,
+    ADD COLUMN IF NOT EXISTS `applied_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `balance_credit`,
+    ADD COLUMN IF NOT EXISTS `remaining_credit` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `applied_amount`,
+    ADD COLUMN IF NOT EXISTS `status` VARCHAR(30) NOT NULL DEFAULT 'Legacy' AFTER `remaining_credit`,
+    ADD COLUMN IF NOT EXISTS `reason` VARCHAR(120) NOT NULL DEFAULT 'Damaged Items' AFTER `status`,
+    ADD COLUMN IF NOT EXISTS `notes` TEXT NULL AFTER `reason`,
+    ADD COLUMN IF NOT EXISTS `recipient_contact` VARCHAR(150) NULL AFTER `notes`,
+    ADD COLUMN IF NOT EXISTS `address` TEXT NULL AFTER `recipient_contact`,
+    ADD COLUMN IF NOT EXISTS `payment_terms` VARCHAR(100) NULL DEFAULT 'Due on receipt' AFTER `address`,
+    ADD COLUMN IF NOT EXISTS `subtotal` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `payment_terms`,
+    ADD COLUMN IF NOT EXISTS `discount_rate` DECIMAL(6,2) NOT NULL DEFAULT 0.00 AFTER `subtotal`,
+    ADD COLUMN IF NOT EXISTS `discount_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `discount_rate`;
+
+CREATE TABLE IF NOT EXISTS `erp_credit_memo_applications` (
+    `app_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `creditmemo_id` INT NOT NULL,
+    `customer_id` INT NOT NULL DEFAULT 0,
+    `target_type` VARCHAR(30) NOT NULL DEFAULT 'ERP_INVOICE',
+    `erp_invoice_id` INT NULL,
+    `mgptracker_id` INT NULL,
+    `invoice_no` VARCHAR(60) NOT NULL,
+    `applied_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `application_type` VARCHAR(40) NOT NULL DEFAULT 'Direct Invoice Credit',
+    `notes` TEXT NULL,
+    `applied_by` INT NULL,
+    `applied_by_name` VARCHAR(150) NULL,
+    `applied_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `is_reversed` TINYINT(1) NOT NULL DEFAULT 0,
+    `reversed_by` VARCHAR(150) NULL,
+    `reversed_at` DATETIME NULL,
+    `reverse_reason` VARCHAR(255) NULL,
+    INDEX `idx_cm_app_cm` (`creditmemo_id`),
+    INDEX `idx_cm_app_cust` (`customer_id`),
+    INDEX `idx_cm_app_inv` (`erp_invoice_id`),
+    INDEX `idx_cm_app_mt` (`mgptracker_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `erp_credit_memo_items` (
+    `cm_item_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `creditmemo_id` INT NOT NULL,
+    `product_id` INT NULL,
+    `sku` VARCHAR(60) NULL,
+    `description` VARCHAR(255) NOT NULL,
+    `pack_qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    `qty` DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    `unit_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `discount_pct` DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    `line_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `location` VARCHAR(120) NULL DEFAULT 'MAIN WAREHOUSE',
+    INDEX `idx_cm_items_cm` (`creditmemo_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE `erp_receiving_notes`
+    ADD COLUMN IF NOT EXISTS `payment_terms` VARCHAR(100) NULL AFTER `receive_date`,
+    ADD COLUMN IF NOT EXISTS `due_date` DATE NULL AFTER `payment_terms`,
+    ADD COLUMN IF NOT EXISTS `payment_status` VARCHAR(30) NOT NULL DEFAULT 'Unpaid' AFTER `status`,
+    ADD COLUMN IF NOT EXISTS `amount_paid` DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER `total_amount`,
+    ADD COLUMN IF NOT EXISTS `paid_date` DATE NULL AFTER `payment_status`,
+    ADD COLUMN IF NOT EXISTS `payment_method` VARCHAR(60) NULL AFTER `paid_date`,
+    ADD COLUMN IF NOT EXISTS `payment_ref` VARCHAR(120) NULL AFTER `payment_method`,
+    ADD COLUMN IF NOT EXISTS `paid_by` INT NULL AFTER `payment_ref`,
+    ADD COLUMN IF NOT EXISTS `paid_by_name` VARCHAR(150) NULL AFTER `paid_by`;
+
+ALTER TABLE `products`
+    ADD COLUMN IF NOT EXISTS `unit_cost` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `final_price`,
+    ADD COLUMN IF NOT EXISTS `stock_qty` INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS `default_location` VARCHAR(120) NULL DEFAULT 'MAIN WAREHOUSE';
+
+ALTER TABLE `payment`
+    ADD COLUMN IF NOT EXISTS `card_brand` VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS `card_type` VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS `card_level` VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS `card_issuer` VARCHAR(160) NULL,
+    ADD COLUMN IF NOT EXISTS `card_country` VARCHAR(16) NULL,
+    ADD COLUMN IF NOT EXISTS `card_bin` VARCHAR(12) NULL,
+    ADD COLUMN IF NOT EXISTS `card_is_valid` TINYINT(1) NULL,
+    ADD COLUMN IF NOT EXISTS `card_is_test` TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS `card_risk_level` VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS `card_risk_score` INT NULL,
+    ADD COLUMN IF NOT EXISTS `card_validated_at` DATETIME NULL;
+
+CREATE TABLE IF NOT EXISTS `erp_expenses` (
+    `expense_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `expense_date` DATE NOT NULL,
+    `category` VARCHAR(80) NOT NULL,
+    `vendor_id` INT NULL,
+    `vendor_name` VARCHAR(255) NULL,
+    `description` VARCHAR(255) NOT NULL,
+    `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    `status` VARCHAR(30) NOT NULL DEFAULT 'Paid',
+    `due_date` DATE NULL,
+    `paid_date` DATE NULL,
+    `payment_method` VARCHAR(60) NULL,
+    `reference_no` VARCHAR(100) NULL,
+    `created_by` INT NULL,
+    `created_by_name` VARCHAR(150) NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+    INDEX `idx_exp_date` (`expense_date`),
+    INDEX `idx_exp_cat` (`category`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `erp_cash_adjustments` (
+    `adj_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `adj_date` DATE NOT NULL,
+    `entry_type` VARCHAR(40) NOT NULL,
+    `account_bucket` VARCHAR(60) NOT NULL,
+    `label` VARCHAR(255) NOT NULL,
+    `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    `cash_impact` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    `notes` TEXT NULL,
+    `created_by` INT NULL,
+    `created_by_name` VARCHAR(150) NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+    INDEX `idx_cash_adj_date` (`adj_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `erp_document_settings` (
+    `setting_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `scope_type` VARCHAR(20) NOT NULL DEFAULT 'document',
+    `doc_type` VARCHAR(20) NOT NULL,
+    `doc_id` INT NOT NULL DEFAULT 0,
+    `settings_json` LONGTEXT NOT NULL,
+    `updated_by` INT NULL,
+    `updated_by_name` VARCHAR(150) NULL,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `uq_doc_custom_scope` (`scope_type`, `doc_type`, `doc_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `payment_charge_logs` (
+    `charge_log_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `pay_id` INT NULL,
+    `customer_id` INT NOT NULL DEFAULT 0,
+    `proc_trackerid` INT NULL,
+    `trans_id` INT NULL,
+    `erp_invoice_id` INT NULL,
+    `invoice_no` VARCHAR(100) NULL,
+    `card_last4` VARCHAR(16) NULL,
+    `action_type` VARCHAR(60) NOT NULL,
+    `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    `auth_code` VARCHAR(100) NULL,
+    `trans_number` VARCHAR(100) NULL,
+    `status` VARCHAR(60) NULL,
+    `actor_id` INT NULL,
+    `actor_name` VARCHAR(150) NULL,
+    `actor_role` VARCHAR(50) NULL,
+    `recipient_email` VARCHAR(255) NULL,
+    `details` TEXT NULL,
+    `ip_address` VARCHAR(45) NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_pcl_pay_created` (`pay_id`, `created_at`),
+    INDEX `idx_pcl_cust_created` (`customer_id`, `created_at`),
+    INDEX `idx_pcl_last4_created` (`card_last4`, `created_at`),
+    INDEX `idx_pcl_proc` (`proc_trackerid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`) VALUES (
+    'company_settings',
+    '{"website_name":"MDash & OneUp ERP","company_name":"Medical General Products, LLC","address_line1":"7211 Austin Street","address_line2":"","address_line3":"","city":"Forest Hills","state":"New York","zip_code":"11375","country":"United States","phone":"(888) 803-6975","fax":"(917) 512-6124","email":"","website":"www.mgpwholesale.com","ein":"81-2087521","sales_tax_number":"","incorporation_status":"None","logo_filename":"","logo_updated_at":""}'
+);

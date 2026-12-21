@@ -5,13 +5,15 @@ frontend/*.tsbuildinfo
 public/app/
 public/assets/
 
-# Sensitive configuration & runtime storage
+# Sensitive configuration, archives, dumps & runtime storage
 config.ini
 /config.php
 /backend/config.php
 /backend/config/
 .env
 .env.*
+*.zip
+backend/database/hostinger_migration/0[2-9]_*.sql
 backend/storage/*
 !backend/storage/.htaccess
 

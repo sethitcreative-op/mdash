@@ -154,66 +154,42 @@ function parseGeoapifyResult(r: any): ParsedGoogleAddress {
   };
 }
 
-async function fetchGeoapifySuggestions(
-  apiKey: string,
-  input: string,
-  signal?: AbortSignal
-): Promise<{ suggestions: AddressSuggestion[]; token: undefined; error?: string }> {
-  const url =
-    `https://api.geoapify.com/v1/geocode/autocomplete` +
-    `?text=${encodeURIComponent(input)}&format=json&limit=6&apiKey=${encodeURIComponent(apiKey.trim())}`;
+import { erpService } from '../services/erpService';
 
-  const resp = await fetch(url, { signal });
-  if (!resp.ok) {
-    let errDetail = '';
-    try {
-      const body = await resp.json();
-      errDetail = String(body?.message || body?.error || '').trim();
-    } catch {
-      // ignore non-JSON body
-    }
-    if (resp.status === 401 || resp.status === 403) {
+async function fetchGeoapifySuggestions(
+  _apiKey: string,
+  input: string,
+  _signal?: AbortSignal
+): Promise<{ suggestions: AddressSuggestion[]; token: undefined; error?: string }> {
+  try {
+    const resp = await erpService.geocodeAutocomplete(input);
+    const list = Array.isArray(resp?.data?.results) ? resp.data.results : [];
+    const suggestions: AddressSuggestion[] = list.map((r: any, idx: number) => {
+      const parsed = parseGeoapifyResult(r);
+      const mainText = String(r?.address_line1 || parsed.street || r?.formatted || '').trim();
+      const secondaryText =
+        String(r?.address_line2 || '').trim() ||
+        [parsed.city, parsed.state, parsed.postalCode, parsed.country].filter(Boolean).join(', ');
+      const fullText = String(r?.formatted || [mainText, secondaryText].filter(Boolean).join(', ')).trim();
       return {
-        suggestions: [],
-        token: undefined,
-        error: errDetail || 'Geoapify API key was rejected. Verify your API key in Geoapify.',
+        id: String(r?.place_id || `geo-${idx}-${mainText}`),
+        mainText,
+        secondaryText,
+        fullText,
+        mode: 'geoapify' as const,
+        raw: r,
+        parsed,
       };
-    }
-    if (resp.status === 429) {
-      return {
-        suggestions: [],
-        token: undefined,
-        error: 'Geoapify quota/rate limit reached. Please try again shortly or enter address manually.',
-      };
-    }
+    });
+
+    return { suggestions, token: undefined };
+  } catch (err: any) {
     return {
       suggestions: [],
       token: undefined,
-      error: errDetail || `Geoapify lookup failed (HTTP ${resp.status}).`,
+      error: err?.message || 'Address lookup failed.',
     };
   }
-
-  const data = await resp.json();
-  const list = Array.isArray(data?.results) ? data.results : [];
-  const suggestions: AddressSuggestion[] = list.map((r: any, idx: number) => {
-    const parsed = parseGeoapifyResult(r);
-    const mainText = String(r?.address_line1 || parsed.street || r?.formatted || '').trim();
-    const secondaryText =
-      String(r?.address_line2 || '').trim() ||
-      [parsed.city, parsed.state, parsed.postalCode, parsed.country].filter(Boolean).join(', ');
-    const fullText = String(r?.formatted || [mainText, secondaryText].filter(Boolean).join(', ')).trim();
-    return {
-      id: String(r?.place_id || `geo-${idx}-${mainText}`),
-      mainText,
-      secondaryText,
-      fullText,
-      mode: 'geoapify' as const,
-      raw: r,
-      parsed,
-    };
-  });
-
-  return { suggestions, token: undefined };
 }
 
 export async function fetchAddressSuggestions(

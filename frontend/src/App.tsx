@@ -4,7 +4,9 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { CompanySettingsProvider, useCompanySettings } from './context/CompanySettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
+import { VaultRevealProvider } from './context/VaultRevealContext';
 import { AppShell } from './components';
+import { NotFoundPage } from './features/erp/NotFoundPage';
 import {
   AgingReportPage,
   CompanySettingsPage,
@@ -50,29 +52,31 @@ export const App: React.FC = () => {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <CompanySettingsProvider>
-            <BrowserRouter>
-            <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/dashboard" element={<Guard><DashboardPage /></Guard>} />
-              <Route path="/erp" element={<Guard><OneUpErpPage /></Guard>} />
-              <Route path="/products" element={<Guard><ProductsPage /></Guard>} />
-              <Route path="/customers" element={<Guard><CustomersPage /></Guard>} />
-              <Route path="/payments" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentsPage /></Guard>} />
-              <Route path="/payments/customer/:customerId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><CustomerPaymentPage /></Guard>} />
-              <Route path="/payments/vault/:payId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentVaultPage /></Guard>} />
-              <Route path="/trackers" element={<Guard><TrackersPage /></Guard>} />
-              <Route path="/aging" element={<Guard><AgingReportPage /></Guard>} />
-              <Route path="/credit-memos" element={<Guard><CreditMemosPage /></Guard>} />
-              <Route path="/logs" element={<Guard><LogsPage /></Guard>} />
-              <Route path="/training" element={<Guard><TrainingPage /></Guard>} />
-              <Route path="/users" element={<Guard roles={['ADMIN']}><UsersPage /></Guard>} />
-              <Route path="/junk-files" element={<Guard roles={['ADMIN']}><JunkFilesPage /></Guard>} />
-              <Route path="/company-settings" element={<Guard roles={['ADMIN']}><CompanySettingsPage /></Guard>} />
-              <Route path="*" element={<Navigate to="/dashboard" replace />} />
-            </Routes>
-            </BrowserRouter>
-          </CompanySettingsProvider>
+          <VaultRevealProvider>
+            <CompanySettingsProvider>
+              <BrowserRouter>
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/dashboard" element={<Guard><DashboardPage /></Guard>} />
+                <Route path="/erp" element={<Guard><OneUpErpPage /></Guard>} />
+                <Route path="/products" element={<Guard><ProductsPage /></Guard>} />
+                <Route path="/customers" element={<Guard><CustomersPage /></Guard>} />
+                <Route path="/payments" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentsPage /></Guard>} />
+                <Route path="/payments/customer/:customerId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><CustomerPaymentPage /></Guard>} />
+                <Route path="/payments/vault/:payId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentVaultPage /></Guard>} />
+                <Route path="/trackers" element={<Guard><TrackersPage /></Guard>} />
+                <Route path="/aging" element={<Guard><AgingReportPage /></Guard>} />
+                <Route path="/credit-memos" element={<Guard roles={['ADMIN', 'ACCOUNTING', 'ADMIN_SALES']}><CreditMemosPage /></Guard>} />
+                <Route path="/logs" element={<Guard><LogsPage /></Guard>} />
+                <Route path="/training" element={<Guard><TrainingPage /></Guard>} />
+                <Route path="/users" element={<Guard roles={['ADMIN']}><UsersPage /></Guard>} />
+                <Route path="/junk-files" element={<Guard roles={['ADMIN']}><JunkFilesPage /></Guard>} />
+                <Route path="/company-settings" element={<Guard roles={['ADMIN']}><CompanySettingsPage /></Guard>} />
+                <Route path="*" element={<Guard><NotFoundPage /></Guard>} />
+              </Routes>
+              </BrowserRouter>
+            </CompanySettingsProvider>
+          </VaultRevealProvider>
         </AuthProvider>
       </ToastProvider>
     </ThemeProvider>

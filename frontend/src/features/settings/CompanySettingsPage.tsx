@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { Modal } from '../../components/Modal';
 import { companySettingsService } from '../../services';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
@@ -126,6 +127,14 @@ export const CompanySettingsPage: React.FC = () => {
   const [stagedLogoFile, setStagedLogoFile] = useState<File | null>(null);
   const [stagedRemoveLogo, setStagedRemoveLogo] = useState(false);
 
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [stepUpPwd, setStepUpPwd] = useState('');
+  const [stepUpOtp, setStepUpOtp] = useState('');
+  const [stepUpOtpSent, setStepUpOtpSent] = useState(false);
+  const [stepUpHint, setStepUpHint] = useState('');
+  const [stepUpBusy, setStepUpBusy] = useState(false);
+  const stepUpFormId = useId();
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -213,7 +222,120 @@ export const CompanySettingsPage: React.FC = () => {
     }
   };
 
-  const submitSave = useCallback(async () => {
+  const submitSettingsSave = useCallback(
+    async (currentPassword?: string, adminEmailOtp?: string) => {
+      setSubmitted(true);
+      if (!form.website_name.trim()) {
+        notify('Website Name is required.', 'warning');
+        return;
+      }
+      if (!form.company_name.trim()) {
+        notify('Company Name is required.', 'warning');
+        return;
+      }
+      if (!form.country.trim()) {
+        notify('Country is required.', 'warning');
+        return;
+      }
+
+      setSaving(true);
+      try {
+        const fd = new FormData();
+        fd.append('website_name', form.website_name.trim());
+        fd.append('company_name', form.company_name.trim());
+        fd.append('address_line1', form.address_line1.trim());
+        fd.append('address_line2', form.address_line2.trim());
+        fd.append('address_line3', form.address_line3.trim());
+        fd.append('city', form.city.trim());
+        fd.append('state', form.state.trim());
+        fd.append('zip_code', form.zip_code.trim());
+        fd.append('country', form.country.trim());
+        fd.append('phone', form.phone.trim());
+        fd.append('fax', form.fax.trim());
+        fd.append('email', form.email.trim());
+        fd.append('support_email', form.support_email.trim());
+        fd.append('admin_email', form.admin_email.trim());
+        fd.append('website', form.website.trim());
+        fd.append('ein', form.ein.trim());
+        fd.append('sales_tax_number', form.sales_tax_number.trim());
+        fd.append('incorporation_status', form.incorporation_status || 'None');
+        if (currentPassword) {
+          fd.append('current_password', currentPassword);
+        }
+        if (adminEmailOtp) {
+          fd.append('admin_email_otp', adminEmailOtp);
+        }
+
+        if (stagedLogoFile) {
+          fd.append('logo', stagedLogoFile);
+        } else if (stagedRemoveLogo) {
+          fd.append('remove_logo', '1');
+        }
+
+        const res = await companySettingsService.save(fd);
+        if (res?.success && res.data) {
+          applySettings(res.data);
+          setForm(toFormFields(res.data));
+          setStagedLogoFile(null);
+          setStagedRemoveLogo(false);
+          setDirty(false);
+          setSubmitted(false);
+          setStepUpOpen(false);
+          setStepUpPwd('');
+          setStepUpOtp('');
+          setStepUpOtpSent(false);
+          if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+          }
+          notify(res.message || 'Company & website settings saved.', 'success');
+        }
+      } catch (err: any) {
+        notify(err?.message || 'Unable to save company settings.', 'error');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [form, stagedLogoFile, stagedRemoveLogo, applySettings, notify],
+  );
+
+  const handleRequestAdminEmailOtp = async () => {
+    if (!stepUpPwd) {
+      notify('Please enter your current Admin password first.', 'warning');
+      return;
+    }
+    setStepUpBusy(true);
+    try {
+      const res = await companySettingsService.requestAdminEmailOtp(stepUpPwd);
+      if (res?.success) {
+        const hint = res.data?.target_email_hint ? ` (${res.data.target_email_hint})` : '';
+        setStepUpHint(hint);
+        setStepUpOtpSent(Boolean(res.data?.otp_required ?? true));
+        notify(res.message || `Verification code sent${hint}.`, 'success');
+      } else {
+        notify(res?.message || 'Unable to verify password.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to verify password.', 'error');
+    } finally {
+      setStepUpBusy(false);
+    }
+  };
+
+  const handleConfirmAdminEmailStepUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stepUpPwd) {
+      notify('Current password is required.', 'warning');
+      return;
+    }
+    if (stepUpOtpSent && !stepUpOtp.trim()) {
+      notify('Enter the OTP sent to the current Admin / OTP email.', 'warning');
+      return;
+    }
+    await submitSettingsSave(stepUpPwd, stepUpOtp.trim());
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
     setSubmitted(true);
     if (!form.website_name.trim()) {
       notify('Website Name is required.', 'warning');
@@ -228,57 +350,18 @@ export const CompanySettingsPage: React.FC = () => {
       return;
     }
 
-    setSaving(true);
-    try {
-      const fd = new FormData();
-      fd.append('website_name', form.website_name.trim());
-      fd.append('company_name', form.company_name.trim());
-      fd.append('address_line1', form.address_line1.trim());
-      fd.append('address_line2', form.address_line2.trim());
-      fd.append('address_line3', form.address_line3.trim());
-      fd.append('city', form.city.trim());
-      fd.append('state', form.state.trim());
-      fd.append('zip_code', form.zip_code.trim());
-      fd.append('country', form.country.trim());
-      fd.append('phone', form.phone.trim());
-      fd.append('fax', form.fax.trim());
-      fd.append('email', form.email.trim());
-      fd.append('support_email', form.support_email.trim());
-      fd.append('admin_email', form.admin_email.trim());
-      fd.append('website', form.website.trim());
-      fd.append('ein', form.ein.trim());
-      fd.append('sales_tax_number', form.sales_tax_number.trim());
-      fd.append('incorporation_status', form.incorporation_status || 'None');
-
-      if (stagedLogoFile) {
-        fd.append('logo', stagedLogoFile);
-      } else if (stagedRemoveLogo) {
-        fd.append('remove_logo', '1');
-      }
-
-      const res = await companySettingsService.save(fd);
-      if (res?.success && res.data) {
-        applySettings(res.data);
-        setForm(toFormFields(res.data));
-        setStagedLogoFile(null);
-        setStagedRemoveLogo(false);
-        setDirty(false);
-        setSubmitted(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
-        notify(res.message || 'Company & website settings saved.', 'success');
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Unable to save company settings.', 'error');
-    } finally {
-      setSaving(false);
+    const oldAdminEmail = (settings.admin_email || '').trim().toLowerCase();
+    const newAdminEmail = form.admin_email.trim().toLowerCase();
+    if (oldAdminEmail !== newAdminEmail) {
+      setStepUpPwd('');
+      setStepUpOtp('');
+      setStepUpOtpSent(false);
+      setStepUpHint('');
+      setStepUpOpen(true);
+      return;
     }
-  }, [form, stagedLogoFile, stagedRemoveLogo, applySettings, notify]);
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    void submitSave();
+    void submitSettingsSave();
   };
 
   // Support Ctrl+S / Cmd+S shortcut for power users
@@ -1210,6 +1293,91 @@ export const CompanySettingsPage: React.FC = () => {
           </aside>
         </form>
       </div>
+
+      <Modal
+        open={stepUpOpen}
+        onClose={() => {
+          if (!saving && !stepUpBusy) {
+            setStepUpOpen(false);
+          }
+        }}
+        title="Verify Admin / OTP Email Change"
+        subtitle="Confirm your current password and prior OTP mailbox verification"
+        icon={<ShieldCheck />}
+        tone="amber"
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setStepUpOpen(false)}
+              disabled={saving || stepUpBusy}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            {stepUpOtpSent ? (
+              <button
+                type="submit"
+                form={stepUpFormId}
+                disabled={saving || !stepUpPwd || !stepUpOtp.trim()}
+                className="cust-btn cust-btn--primary"
+              >
+                {saving ? 'Saving...' : 'Verify OTP & Save'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRequestAdminEmailOtp}
+                disabled={stepUpBusy || !stepUpPwd}
+                className="cust-btn cust-btn--primary"
+              >
+                {stepUpBusy ? 'Sending OTP...' : 'Send Verification OTP'}
+              </button>
+            )}
+          </>
+        }
+      >
+        <form id={stepUpFormId} onSubmit={handleConfirmAdminEmailStepUp} className="space-y-4">
+          <div className="cust-warning-banner">
+            <span>
+              Changing the <strong>Admin / OTP Email</strong> affects where authentication OTPs are delivered. Confirm your Admin password first{stepUpHint ? ` (OTP sent to${stepUpHint})` : ''}.
+            </span>
+          </div>
+          <div>
+            <label className="cust-label" htmlFor="cs-stepup-pwd">
+              Current Admin Password <span className="cust-req">*</span>
+            </label>
+            <input
+              id="cs-stepup-pwd"
+              type="password"
+              required
+              value={stepUpPwd}
+              onChange={(e) => setStepUpPwd(e.target.value)}
+              placeholder="Enter current Admin password"
+              className="cust-input"
+              autoFocus
+            />
+          </div>
+          {stepUpOtpSent && (
+            <div>
+              <label className="cust-label" htmlFor="cs-stepup-otp">
+                Verification OTP Code <span className="cust-req">*</span>
+              </label>
+              <input
+                id="cs-stepup-otp"
+                type="text"
+                required
+                value={stepUpOtp}
+                onChange={(e) => setStepUpOtp(e.target.value)}
+                placeholder="Enter OTP sent to prior Admin email"
+                className="cust-input cust-mono"
+                autoFocus
+              />
+            </div>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 };

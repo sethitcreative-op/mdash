@@ -56,6 +56,15 @@ class TrackerMutationService
         if ($date === '' || $accountName === '' || $invNo === '') {
             throw new \InvalidArgumentException('Missing required fields.');
         }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            throw new \InvalidArgumentException('Date must use YYYY-MM-DD format.');
+        }
+        if ($totalAmount < 0) {
+            throw new \InvalidArgumentException('Total amount cannot be negative.');
+        }
+        if (mb_strlen($invNo, 'UTF-8') > 100 || mb_strlen($accountName, 'UTF-8') > 255) {
+            throw new \InvalidArgumentException('Invoice or account name exceeds maximum length.');
+        }
 
         $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
         if (InvoiceSyncService::isTrackerPaidStatus($paymentStatus) && !$canVerifyPaid) {
@@ -128,6 +137,12 @@ class TrackerMutationService
 
         if ($id <= 0 || $date === '' || $accountName === '' || $invNo === '') {
             throw new \InvalidArgumentException('Missing required fields.');
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            throw new \InvalidArgumentException('Date must use YYYY-MM-DD format.');
+        }
+        if ($totalAmount < 0) {
+            throw new \InvalidArgumentException('Total amount cannot be negative.');
         }
 
         $old = Connection::fetchOne($conn, 'SELECT * FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1', 'i', [$id]);
@@ -282,7 +297,7 @@ class TrackerMutationService
             );
             if (!$trackerData) {
                 $conn->rollback();
-                return ['success' => false, 'message' => 'Tracker entry not found', 'debug' => $debugLog];
+                return ['success' => false, 'message' => 'Tracker entry not found'];
             }
 
             $isPaidTracker = InvoiceSyncService::isTrackerPaidStatus((string)($trackerData['payment_status'] ?? ''));
@@ -388,14 +403,14 @@ class TrackerMutationService
                 $message .= " ({$skippedCount} invoice(s) skipped - data mismatch)";
             }
 
-            return ['success' => true, 'message' => $message, 'debug' => $debugLog];
+            return ['success' => true, 'message' => $message];
         } catch (\Throwable $e) {
             $conn->rollback();
             if ($e instanceof \RuntimeException && $e->getCode() === 403) {
                 throw $e;
             }
-            $debugLog[] = 'ERROR: ' . $e->getMessage();
-            return ['success' => false, 'message' => 'Error: ' . $e->getMessage(), 'debug' => $debugLog];
+            error_log('TrackerMutationService::deleteMainTrackerEntry error: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'Unable to delete tracker entry.'];
         }
     }
 
@@ -625,8 +640,13 @@ class TrackerMutationService
         }
 
         $sqlFinal = $sqlBase . $whereSql . ' ORDER BY date DESC';
-        if (isset($req['start']) && (int)($req['length'] ?? -1) !== -1) {
-            $sqlFinal .= ' LIMIT ' . (int)$req['start'] . ', ' . (int)($req['length'] ?? 25);
+        $start = max(0, (int)($req['start'] ?? 0));
+        $reqLength = isset($req['length']) ? (int)$req['length'] : 25;
+        if ($reqLength > 0) {
+            $limit = min(500, $reqLength);
+            $sqlFinal .= ' LIMIT ' . $start . ', ' . $limit;
+        } elseif ($reqLength === 0) {
+            $sqlFinal .= ' LIMIT ' . $start . ', 25';
         }
 
         $totalRow = Connection::fetchOne($conn, "SELECT COUNT({$primaryKey}) AS cnt FROM {$table}" . ($statusFilterSql !== '' ? " WHERE 1=1 {$statusFilterSql}" : ''));
@@ -681,6 +701,16 @@ class TrackerMutationService
         $old = $id > 0
             ? Connection::fetchOne($conn, "SELECT * FROM {$table} WHERE {$primaryKey} = ?", 'i', [$id])
             : null;
+        if ($id > 0 && !$old) {
+            throw new \RuntimeException('Process tracker record not found.', 404);
+        }
+        $procAmtRaw = str_replace([',', '$', ' '], '', $new['processed_amount']);
+        if ($procAmtRaw !== '' && (!is_numeric($procAmtRaw) || (float)$procAmtRaw < 0)) {
+            throw new \InvalidArgumentException('Processed amount must be a valid non-negative number.');
+        }
+        if ($new['date'] !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $new['date'])) {
+            throw new \InvalidArgumentException('Date must use YYYY-MM-DD format.');
+        }
 
         $oldStatusUpper = strtoupper(trim((string)($old['status'] ?? '')));
         $newStatusUpper = strtoupper(trim((string)$new['status']));
@@ -980,6 +1010,9 @@ class TrackerMutationService
             throw new \InvalidArgumentException('Please enter at least one valid recipient email address.');
         }
         $ccList = self::parseValidatedEmailList((string)($input['cc_emails'] ?? ''), 'CC email');
+        if ((count($toList) + count($ccList)) > 25) {
+            throw new \InvalidArgumentException('Too many email recipients (maximum 25 total).');
+        }
 
         $uploadedAttachments = self::collectValidatedEmailAttachments($files['attachments'] ?? null);
 
@@ -1074,7 +1107,7 @@ class TrackerMutationService
             $mail->send();
         } catch (\Throwable $e) {
             error_log('TrackerMutationService::sendPaidInvoiceEmail failed: ' . $e->getMessage());
-            throw new \RuntimeException('Failed to send email: ' . $e->getMessage());
+            throw new \RuntimeException('Failed to send paid invoice email.');
         }
 
         $actorDisplay = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'));
@@ -1191,17 +1224,18 @@ class TrackerMutationService
             if ($file['tmp_name'] === '' || !is_uploaded_file($file['tmp_name'])) {
                 throw new \InvalidArgumentException('Invalid uploaded attachment.');
             }
+
+            $baseName = basename(str_replace('\\', '/', $file['name']));
+            $safeName = preg_replace('/[^A-Za-z0-9._ -]/', '_', $baseName) ?: 'attachment';
             $size = (int)$file['size'];
             if ($size <= 0 || $size > $maxPerFile) {
-                throw new \InvalidArgumentException("Attachment \"{$file['name']}\" must be between 1 byte and 10 MB.");
+                throw new \InvalidArgumentException("Attachment \"{$safeName}\" must be between 1 byte and 10 MB.");
             }
             $totalBytes += $size;
             if ($totalBytes > $maxTotal) {
                 throw new \InvalidArgumentException('Total attachment size exceeds the 20 MB limit.');
             }
 
-            $baseName = basename(str_replace('\\', '/', $file['name']));
-            $safeName = preg_replace('/[^A-Za-z0-9._ -]/', '_', $baseName) ?: 'attachment';
             $ext = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
             $detectedMime = strtolower(trim(explode(';', (string)$finfo->file($file['tmp_name']))[0]));
 

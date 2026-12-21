@@ -32,7 +32,7 @@ class AdminOpsController extends BaseController
 
             switch ($action) {
                 case 'credit_memos':
-                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     $q = (string)($_GET['q'] ?? '');
                     $status = (string)($_GET['status'] ?? 'All');
                     $customerId = (int)($_GET['customer_id'] ?? 0);
@@ -98,9 +98,16 @@ class AdminOpsController extends BaseController
             }
         } catch (\InvalidArgumentException $e) {
             self::jsonError($e->getMessage(), 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [400, 403, 404, 409, 429], true) ? $code : 500;
+            if ($httpCode >= 500) {
+                error_log('AdminOpsController error: ' . $e->getMessage());
+            }
+            self::jsonError($httpCode >= 500 ? 'Operation failed.' : $e->getMessage(), $httpCode);
         } catch (\Throwable $e) {
             error_log('AdminOpsController error: ' . $e->getMessage());
-            self::jsonError($e->getMessage() ?: 'Operation failed.', 500);
+            self::jsonError('Operation failed.', 500);
         }
     }
 
@@ -127,9 +134,16 @@ class AdminOpsController extends BaseController
             self::dispatchUserSave($conn, $input, $isUpdate);
         } catch (\InvalidArgumentException $e) {
             self::jsonError($e->getMessage(), 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [400, 403, 404, 409, 429], true) ? $code : 500;
+            if ($httpCode >= 500) {
+                error_log('AdminOpsController user save error: ' . $e->getMessage());
+            }
+            self::jsonError($httpCode >= 500 ? 'Operation failed.' : $e->getMessage(), $httpCode);
         } catch (\Throwable $e) {
             error_log('AdminOpsController user save error: ' . $e->getMessage());
-            self::jsonError($e->getMessage() ?: 'Operation failed.', 500);
+            self::jsonError('Operation failed.', 500);
         }
     }
 

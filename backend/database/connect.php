@@ -16,10 +16,11 @@ try {
     if (!headers_sent()) {
         header('Content-Type: application/json; charset=UTF-8');
     }
+    error_log('Legacy connect.php DB failure: ' . $e->getMessage());
     die(json_encode([
         'success' => false,
         'status'  => 'error',
-        'error'   => $e->getMessage(),
-        'message' => $e->getMessage(),
+        'error'   => 'Database connection error.',
+        'message' => 'Database connection error.',
     ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
 }

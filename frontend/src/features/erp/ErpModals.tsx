@@ -122,13 +122,14 @@ export const ErpCustomerModal: React.FC<{
   ]);
 
   const [mapsProvider, setMapsProvider] = useState<MapsProvider>(defaultEnvProvider);
-  const [mapsKey, setMapsKey] = useState(defaultEnvKey);
-  const [geoKeyCache, setGeoKeyCache] = useState(envGeoKey);
+  const [mapsKey, setMapsKey] = useState(defaultEnvKey || (envGeoKey ? '__SERVER_PROXY__' : ''));
+  const [geoKeyCache, setGeoKeyCache] = useState('');
+  const [geoConfigured, setGeoConfigured] = useState(Boolean(envGeoKey));
   const [googleKeyCache, setGoogleKeyCache] = useState(envGoogleKey);
   const [mapsConfigLoaded, setMapsConfigLoaded] = useState(Boolean(defaultEnvKey));
   const [mapsKeyEditorOpen, setMapsKeyEditorOpen] = useState(false);
   const [mapsProviderDraft, setMapsProviderDraft] = useState<MapsProvider>(defaultEnvProvider);
-  const [mapsKeyDraft, setMapsKeyDraft] = useState(defaultEnvKey);
+  const [mapsKeyDraft, setMapsKeyDraft] = useState('');
   const [savingMapsKey, setSavingMapsKey] = useState(false);
 
   useEffect(() => {
@@ -136,27 +137,29 @@ export const ErpCustomerModal: React.FC<{
     erpService.getMapsConfig()
       .then((res) => {
         const d = res?.data;
-        const srvGeo = String(d?.geoapify_api_key || '').trim() || envGeoKey;
+        const hasGeo = Boolean(d?.geoapify_configured || envGeoKey);
         const srvGoogle = String(d?.google_maps_api_key || '').trim() || envGoogleKey;
         const prov: MapsProvider =
           d?.provider === 'google' || d?.provider === 'geoapify'
             ? d.provider
-            : srvGeo || !srvGoogle
+            : hasGeo || !srvGoogle
               ? 'geoapify'
               : 'google';
-        const active = prov === 'google' ? srvGoogle : srvGeo;
-        setGeoKeyCache(srvGeo);
+        const active = prov === 'google' ? srvGoogle : (hasGeo ? '__SERVER_PROXY__' : '');
+        setGeoConfigured(hasGeo);
+        setGeoKeyCache('');
         setGoogleKeyCache(srvGoogle);
         setMapsProvider(prov);
         setMapsProviderDraft(prov);
         setMapsKey(active);
-        setMapsKeyDraft(active);
+        setMapsKeyDraft(prov === 'google' ? srvGoogle : '');
       })
       .catch(() => {
+        setGeoConfigured(Boolean(envGeoKey));
         setMapsProvider(defaultEnvProvider);
         setMapsProviderDraft(defaultEnvProvider);
-        setMapsKey(defaultEnvKey);
-        setMapsKeyDraft(defaultEnvKey);
+        setMapsKey(defaultEnvProvider === 'geoapify' && envGeoKey ? '__SERVER_PROXY__' : defaultEnvKey);
+        setMapsKeyDraft('');
       })
       .finally(() => {
         setMapsConfigLoaded(true);
@@ -285,15 +288,16 @@ export const ErpCustomerModal: React.FC<{
       const res = await erpService.saveMapsConfig(mapsKeyDraft.trim(), mapsProviderDraft);
       if (res?.success && res.data) {
         const nextProv: MapsProvider = res.data.provider === 'google' ? 'google' : 'geoapify';
-        const nextGeo = String(res.data.geoapify_api_key || '').trim();
+        const hasGeo = Boolean(res.data.geoapify_configured);
         const nextGoogle = String(res.data.google_maps_api_key || '').trim();
-        const nextKey = String(res.data.api_key || '').trim();
-        setGeoKeyCache(nextGeo);
+        const nextKey = nextProv === 'google' ? nextGoogle : (hasGeo ? '__SERVER_PROXY__' : '');
+        setGeoConfigured(hasGeo);
+        setGeoKeyCache('');
         setGoogleKeyCache(nextGoogle);
         setMapsProvider(nextProv);
         setMapsProviderDraft(nextProv);
         setMapsKey(nextKey);
-        setMapsKeyDraft(nextKey);
+        setMapsKeyDraft(nextProv === 'google' ? nextGoogle : '');
         setMapsKeyEditorOpen(false);
         const providerLabel = nextProv === 'google' ? 'Google Maps' : 'Geoapify';
         notify(nextKey ? `${providerLabel} API key saved.` : `${providerLabel} API key cleared.`, 'success');
@@ -572,7 +576,7 @@ export const ErpCustomerModal: React.FC<{
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <p className="cust-modal-section-label !mb-0">Address</p>
             <div className="flex items-center gap-2 flex-wrap">
-              {mapsKey ? (
+              {(mapsProvider === 'geoapify' ? geoConfigured : Boolean(mapsKey)) ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
                   <CheckCircle2 className="w-3 h-3" />
                   <span>
@@ -598,7 +602,7 @@ export const ErpCustomerModal: React.FC<{
                   className="cust-btn cust-btn--ghost cust-btn--sm"
                 >
                   <KeyRound className="w-3 h-3" />
-                  <span>{mapsKey ? 'API Key' : 'Configure Key'}</span>
+                  <span>{(mapsProvider === 'geoapify' ? geoConfigured : Boolean(mapsKey)) ? 'API Key' : 'Configure Key'}</span>
                 </button>
               )}
             </div>

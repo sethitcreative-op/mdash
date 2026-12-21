@@ -51,6 +51,8 @@ class ErpController extends BaseController
                         self::jsonSuccess(ErpService::getSummary($conn, $role));
                     case 'maps_config':
                         self::jsonSuccess(ErpService::getMapsConfig($conn));
+                    case 'geocode_autocomplete':
+                        self::jsonSuccess(ErpService::geocodeAutocomplete($conn, (string)($_GET['q'] ?? '')));
                     case 'customers':
                         self::jsonSuccess(ErpService::listCustomers($conn, (string)($_GET['q'] ?? ''), (string)($_GET['stage'] ?? 'All')));
                     case 'customer_detail':
@@ -71,7 +73,7 @@ class ErpController extends BaseController
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         self::jsonSuccess(ErpService::listVendors($conn, (string)($_GET['q'] ?? '')));
                     case 'products':
-                        self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));
+                        self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? ''), RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS)));
                     case 'inventory_items':
                         RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
                         self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));
@@ -135,6 +137,7 @@ class ErpController extends BaseController
                             'reservations' => CreditMemoService::listCustomerSoCreditReservations($conn, $ctxCid, $excludeSo),
                         ]);
                     case 'customer_statement':
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         self::jsonSuccess(AccountingReportsService::getCustomerStatement(
                             $conn,
                             (int)($_GET['customer_id'] ?? 0),
@@ -174,6 +177,8 @@ class ErpController extends BaseController
                         $cType = strtolower(trim((string)($_GET['type'] ?? 'inv')));
                         if ($cType === 'po') {
                             RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                        } elseif ($cType === 'cm') {
+                            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         }
                         self::jsonSuccess(ErpService::getDocumentCustomization($conn, $cType, (int)($_GET['id'] ?? 0), true, $isAgent));
                     default:
@@ -392,8 +397,13 @@ class ErpController extends BaseController
                     self::jsonRaw(['success' => true, 'filename' => $fname]);
                 case 'save_document_customization':
                     $cType = strtolower(trim((string)($input['type'] ?? 'inv')));
-                    if ($cType === 'po') {
+                    $cScope = strtolower(trim((string)($input['scope'] ?? 'document')));
+                    if (in_array($cScope, ['global', 'doc_type'], true)) {
+                        RoleGuard::requireRole(['ADMIN'], true);
+                    } elseif ($cType === 'po') {
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    } elseif (in_array($cType, ['cm', 'inv'], true)) {
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     }
                     self::jsonSuccess(
                         ErpService::saveDocumentCustomization(
@@ -407,8 +417,13 @@ class ErpController extends BaseController
                     );
                 case 'reset_document_customization':
                     $cType = strtolower(trim((string)($input['type'] ?? 'inv')));
-                    if ($cType === 'po') {
+                    $section = strtolower(trim((string)($input['section'] ?? 'all')));
+                    if ($section === 'global') {
+                        RoleGuard::requireRole(['ADMIN'], true);
+                    } elseif ($cType === 'po') {
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    } elseif (in_array($cType, ['cm', 'inv'], true)) {
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     }
                     self::jsonSuccess(
                         ErpService::resetDocumentCustomization(
@@ -423,6 +438,10 @@ class ErpController extends BaseController
                     $cType = strtolower(trim((string)($input['type'] ?? 'inv')));
                     if ($cType === 'po') {
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    } elseif (in_array($cType, ['inv', 'cm', 'statement'], true)) {
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    } else {
+                        RoleGuard::requireRole(RoleGuard::QUOTE_MANAGERS, true);
                     }
                     self::jsonSuccess(
                         ErpService::emailDocument(
@@ -446,11 +465,12 @@ class ErpController extends BaseController
             $httpCode = in_array($code, [400, 403, 404, 409], true) ? $code : 500;
             if ($httpCode >= 500) {
                 error_log('ErpController error: ' . $e->getMessage());
+                self::jsonError('ERP operation failed.', 500);
             }
             self::jsonError($e->getMessage() ?: 'ERP operation failed.', $httpCode);
         } catch (\Throwable $e) {
             error_log('ErpController error: ' . $e->getMessage());
-            self::jsonError($e->getMessage() ?: 'ERP operation failed.', 500);
+            self::jsonError('ERP operation failed.', 500);
         }
     }
 
@@ -483,6 +503,8 @@ class ErpController extends BaseController
 
         if ($type === 'po') {
             RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, false);
+        } elseif (in_array($type, ['cm', 'statement'], true)) {
+            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, false);
         }
 
         $isAgent = (RoleGuard::currentRole() === 'EMPLOYEE');
@@ -516,8 +538,14 @@ class ErpController extends BaseController
                 @ob_end_clean();
             }
             $code = (int)$e->getCode();
-            http_response_code(in_array($code, [403, 404], true) ? $code : 404);
-            exit('Unable to render document PDF: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+            $httpCode = in_array($code, [403, 404], true) ? $code : 500;
+            if ($httpCode >= 500) {
+                error_log('ErpController::handlePdf error: ' . $e->getMessage());
+                http_response_code(500);
+                exit('Unable to render document PDF.');
+            }
+            http_response_code($httpCode);
+            exit(htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
         }
     }
 }

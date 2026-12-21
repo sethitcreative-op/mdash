@@ -110,13 +110,6 @@ class PaymentController extends BaseController
                         self::streamPdf($pdf['binary'], $pdf['filename'], $download);
                         exit;
 
-                    case 'export_auth_form':
-                        $includeFull = isset($_GET['include_full']) && $_GET['include_full'] === '1';
-                        $pdf = PaymentService::buildPaymentAuthFormPdfFromPayId($conn, (int)($_GET['pay_id'] ?? 0), $includeFull);
-                        $download = isset($_GET['download']) && $_GET['download'] === '1';
-                        self::streamPdf($pdf['binary'], $pdf['filename'], $download);
-                        exit;
-
                     case 'import_template':
                         $csv = PaymentService::buildImportTemplateCsv();
                         while (ob_get_level() > 0) {
@@ -168,10 +161,13 @@ class PaymentController extends BaseController
 
                 case 'export_auth_form':
                     $payId = (int)($input['pay_id'] ?? 0);
+                    $includeFull = !empty($input['include_full']);
+                    $ccPassword = (string)($input['cc_password'] ?? $input['password'] ?? '');
                     $pdf = $payId > 0 && empty($input['ccnum']) && empty($input['acc_num']) && empty($input['modeofpayment'])
-                        ? PaymentService::buildPaymentAuthFormPdfFromPayId($conn, $payId, !empty($input['include_full']))
+                        ? PaymentService::buildPaymentAuthFormPdfFromPayId($conn, $payId, $includeFull, $ccPassword)
                         : PaymentService::buildPaymentAuthFormPdfFromInput($conn, $input);
-                    self::streamPdf($pdf['binary'], $pdf['filename'], true);
+                    $download = !array_key_exists('download', $input) || !empty($input['download']);
+                    self::streamPdf($pdf['binary'], $pdf['filename'], $download);
                     exit;
 
                 case 'validate_card':
@@ -331,6 +327,7 @@ class PaymentController extends BaseController
 
         try {
             $conn = Connection::getConnection();
+            PaymentService::requirePaymentGateUnlocked($conn);
             $res = PaymentService::handleBulkPasswordReset($conn, $stepAction, $input);
             $code = (int)($res['code'] ?? 200);
             unset($res['code']);

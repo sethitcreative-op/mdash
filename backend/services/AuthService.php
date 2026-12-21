@@ -17,6 +17,50 @@ require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
  */
 class AuthService
 {
+    public const PASSWORD_POLICY_REGEX = '/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,128}$/';
+
+    public static function ensureAuthSecuritySchema(mysqli $conn): void
+    {
+        Connection::runSchemaOnce($conn, 'schema_v_auth_security', '1', static function (mysqli $db): void {
+            if (!Connection::tableExists($db, 'user')) {
+                return;
+            }
+            if (!Connection::columnExists($db, 'user', 'session_version')) {
+                try {
+                    @$db->query("ALTER TABLE `user` ADD COLUMN `session_version` INT NOT NULL DEFAULT 1");
+                } catch (\Throwable $e) {
+                    // Ignore if DDL restricted
+                }
+            }
+            try {
+                $col = Connection::fetchOne(
+                    $db,
+                    "SELECT CHARACTER_MAXIMUM_LENGTH AS max_len FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'otp_code' LIMIT 1"
+                );
+                if ($col && (int)($col['max_len'] ?? 0) < 255) {
+                    @$db->query("ALTER TABLE `user` MODIFY COLUMN `otp_code` VARCHAR(255) NULL DEFAULT NULL");
+                }
+            } catch (\Throwable $e) {
+                // Ignore if DDL restricted
+            }
+        });
+    }
+
+    public static function bumpSessionVersion(mysqli $conn, int $empId): int
+    {
+        if ($empId <= 0 || !Connection::columnExists($conn, 'user', 'session_version')) {
+            return 1;
+        }
+        Connection::execute(
+            $conn,
+            'UPDATE user SET session_version = COALESCE(session_version, 1) + 1 WHERE emp_id = ?',
+            'i',
+            [$empId]
+        );
+        $row = Connection::fetchOne($conn, 'SELECT session_version FROM user WHERE emp_id = ? LIMIT 1', 'i', [$empId]);
+        return (int)($row['session_version'] ?? 1);
+    }
+
     public static function getSessionResponse(): array
     {
         $status = AuthGuard::checkSessionStatus();
@@ -46,7 +90,8 @@ class AuthService
     public static function handleLoginStep(mysqli $conn, array $post): array
     {
         mdash_start_session();
-        date_default_timezone_set('Asia/Manila');
+        date_default_timezone_set('America/New_York');
+        self::ensureAuthSecuritySchema($conn);
 
         $emailCfg = mdash_email_config();
         $adminEmail = CompanySettingsService::getAdminSecurityEmail($conn);
@@ -128,17 +173,14 @@ class AuthService
                     $_SESSION['temp_user_type'] = $row['emp_type'] ?? '';
                     $_SESSION['temp_user_name'] = $row['emp_name'] ?? '';
 
-                    $now = new DateTime('now', new DateTimeZone('Asia/Manila'));
-                    $expiry = new DateTime('tomorrow 7:00', new DateTimeZone('Asia/Manila'));
-                    if ((int)$now->format('G') < 7) {
-                        $expiry = new DateTime('today 7:00', new DateTimeZone('Asia/Manila'));
-                    }
+                    $now = new DateTime('now', new DateTimeZone('America/New_York'));
+                    $expiry = (new DateTime('now', new DateTimeZone('America/New_York')))->modify('+15 minutes');
 
                     $existingOtp = trim((string)($row['otp_code'] ?? ''));
                     $existingExpiry = null;
                     if (!empty($row['otp_expiry'])) {
                         try {
-                            $existingExpiry = new DateTime((string)$row['otp_expiry'], new DateTimeZone('Asia/Manila'));
+                            $existingExpiry = new DateTime((string)$row['otp_expiry'], new DateTimeZone('America/New_York'));
                         } catch (\Throwable $e) {
                             $existingExpiry = null;
                         }
@@ -146,6 +188,17 @@ class AuthService
 
                     $needNewOtp = ($existingOtp === '' || !$existingExpiry || $now >= $existingExpiry);
                     if ($needNewOtp) {
+                        $otpColInfo = Connection::fetchOne(
+                            $conn,
+                            "SELECT CHARACTER_MAXIMUM_LENGTH AS max_len FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'otp_code' LIMIT 1"
+                        );
+                        if ($otpColInfo && (int)($otpColInfo['max_len'] ?? 0) < 60) {
+                            error_log('CRITICAL: user.otp_code column is too short for password_hash(). Run migration 015_audit_remediation.sql.');
+                            return [
+                                'status'  => 'error',
+                                'message' => 'Authentication schema update required. Please contact your administrator.',
+                            ];
+                        }
                         if ($adminEmail === '' || !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
                             error_log("OTP email skipped for {$email} (admin/OTP recipient email is not configured).");
                             return [
@@ -162,6 +215,7 @@ class AuthService
                         }
 
                         $otp = (string)random_int(100000, 999999);
+                        $otpHash = password_hash($otp, PASSWORD_DEFAULT);
                         $otpExpiry = $expiry->format('Y-m-d H:i:s');
                         $expiryDisplay = $expiry->format('F j, Y \a\t g:i A');
 
@@ -204,7 +258,7 @@ class AuthService
                             $conn,
                             'UPDATE user SET otp_code = ?, otp_expiry = ? WHERE emp_id = ?',
                             'ssi',
-                            [$otp, $otpExpiry, (int)$row['emp_id']]
+                            [$otpHash, $otpExpiry, (int)$row['emp_id']]
                         );
 
                         return [
@@ -235,6 +289,7 @@ class AuthService
                 if ($attempts >= 5) {
                     try {
                         Connection::execute($conn, 'UPDATE user SET is_blocked = 1 WHERE emp_id = ?', 'i', [(int)$row['emp_id']]);
+                        self::bumpSessionVersion($conn, (int)$row['emp_id']);
                     } catch (\Throwable $blockErr) {
                         error_log('is_blocked update skipped: ' . $blockErr->getMessage());
                     }
@@ -297,39 +352,54 @@ class AuthService
                 return ['status' => 'error', 'message' => self::blockedAccountMessage($conn)];
             }
 
-            $now = new DateTime('now', new DateTimeZone('Asia/Manila'));
+            $now = new DateTime('now', new DateTimeZone('America/New_York'));
             $storedOtp = trim((string)($user['otp_code'] ?? ''));
             $expiry = null;
             if (!empty($user['otp_expiry'])) {
                 try {
-                    $expiry = new DateTime((string)$user['otp_expiry'], new DateTimeZone('Asia/Manila'));
+                    $expiry = new DateTime((string)$user['otp_expiry'], new DateTimeZone('America/New_York'));
                 } catch (\Throwable $e) {
                     $expiry = null;
                 }
             }
 
             $otpNotExpired = ($expiry !== null && $now < $expiry);
-            $otpMatches = ($storedOtp !== '' && hash_equals($storedOtp, $enteredOtp));
+            $otpMatches = false;
+            if ($storedOtp !== '') {
+                $otpInfo = password_get_info($storedOtp);
+                if (!empty($otpInfo['algo']) || str_starts_with($storedOtp, '$')) {
+                    $otpMatches = password_verify($enteredOtp, $storedOtp);
+                } else {
+                    $otpMatches = hash_equals($storedOtp, $enteredOtp);
+                }
+            }
 
             if ($otpMatches && $otpNotExpired) {
+                Connection::execute(
+                    $conn,
+                    'UPDATE user SET otp_code = NULL, otp_expiry = NULL WHERE emp_id = ?',
+                    'i',
+                    [$userId]
+                );
                 mdash_rate_limit_reset($conn, 'otp_user', (string)$userId);
                 mdash_rate_limit_reset($conn, 'otp_ip', $clientIp);
                 AuditLogService::writeActivity($conn, "{$email} verified OTP and logged into the system from {$clientIp}.", 'Login', $user['emp_user'] ?? null);
 
                 session_regenerate_id(true);
-                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-                $_SESSION['logged_in']  = true;
-                $_SESSION['user_id']    = (int)$user['emp_id'];
-                $_SESSION['full_name']  = $user['emp_name'] ?? '';
-                $_SESSION['user_type']  = strtoupper(trim((string)($user['emp_type'] ?? '')));
-                $_SESSION['username']   = $user['emp_user'] ?? '';
-                $_SESSION['email']      = $user['email'] ?? '';
-                $_SESSION['photo']      = $user['photo'] ?? '';
+                $_SESSION['csrf_token']      = bin2hex(random_bytes(32));
+                $_SESSION['logged_in']       = true;
+                $_SESSION['user_id']         = (int)$user['emp_id'];
+                $_SESSION['full_name']       = $user['emp_name'] ?? '';
+                $_SESSION['user_type']       = strtoupper(trim((string)($user['emp_type'] ?? '')));
+                $_SESSION['username']        = $user['emp_user'] ?? '';
+                $_SESSION['email']           = $user['email'] ?? '';
+                $_SESSION['photo']           = $user['photo'] ?? '';
+                $_SESSION['session_version'] = (int)($user['session_version'] ?? 1);
 
-                $nowManila = new DateTime('now', new DateTimeZone('Asia/Manila'));
-                $sessionExpiry = new DateTime('tomorrow 7:00', new DateTimeZone('Asia/Manila'));
-                if ((int)$nowManila->format('G') < 7) {
-                    $sessionExpiry = new DateTime('today 7:00', new DateTimeZone('Asia/Manila'));
+                $nowEastern = new DateTime('now', new DateTimeZone('America/New_York'));
+                $sessionExpiry = new DateTime('tomorrow 7:00', new DateTimeZone('America/New_York'));
+                if ((int)$nowEastern->format('G') < 7) {
+                    $sessionExpiry = new DateTime('today 7:00', new DateTimeZone('America/New_York'));
                 }
                 $_SESSION['session_expires_at'] = $sessionExpiry->getTimestamp();
                 $_SESSION['last_activity'] = time();
@@ -397,14 +467,10 @@ class AuthService
             return ['success' => false, 'code' => 429, 'message' => "Too many failed attempts. Please try again in {$mins} minute(s)."];
         }
 
-        $uniCheck = self::verifyUniversalSettingPassword($conn, $input);
-        $verified = $uniCheck['valid'];
-
-        if (!$verified) {
-            $user = Connection::fetchOne($conn, 'SELECT emp_pass FROM user WHERE emp_id = ? LIMIT 1', 'i', [$userId]);
-            if ($user && self::verifyUserPasswordAndUpgrade($conn, $userId, $input, (string)($user['emp_pass'] ?? ''))) {
-                $verified = true;
-            }
+        $verified = false;
+        $user = Connection::fetchOne($conn, 'SELECT emp_pass FROM user WHERE emp_id = ? LIMIT 1', 'i', [$userId]);
+        if ($user && self::verifyUserPasswordAndUpgrade($conn, $userId, $input, (string)($user['emp_pass'] ?? ''))) {
+            $verified = true;
         }
 
         if ($verified) {
@@ -417,20 +483,26 @@ class AuthService
         if ($attempts >= 5) {
             mdash_rate_limit_set_lock($conn, 'universal_pwd', (string)$userId, 900);
         }
-        return ['success' => false, 'code' => 200, 'message' => 'Incorrect Universal Password.'];
+        return ['success' => false, 'code' => 200, 'message' => 'Incorrect current password.'];
     }
 
     public static function updateOwnPassword(mysqli $conn, int $userId, string $newPwd): array
     {
+        self::ensureAuthSecuritySchema($conn);
         if (empty($_SESSION['universal_verified']) || (time() - (int)$_SESSION['universal_verified']) > 600) {
-            return ['success' => false, 'code' => 403, 'message' => 'Please verify your current or universal password first.'];
+            return ['success' => false, 'code' => 403, 'message' => 'Please verify your current password first.'];
         }
-        if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,128}$/', $newPwd)) {
+        if (!preg_match(self::PASSWORD_POLICY_REGEX, $newPwd)) {
             return ['success' => false, 'code' => 400, 'message' => 'Password must be 8–128 non-space chars with uppercase, lowercase, digit, and special character.'];
         }
 
         $hashed = password_hash($newPwd, PASSWORD_DEFAULT);
         Connection::execute($conn, 'UPDATE user SET emp_pass = ? WHERE emp_id = ?', 'si', [$hashed, $userId]);
+        $newVer = self::bumpSessionVersion($conn, $userId);
+        if ((int)($_SESSION['user_id'] ?? 0) === $userId) {
+            session_regenerate_id(true);
+            $_SESSION['session_version'] = $newVer;
+        }
         unset($_SESSION['universal_verified']);
 
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');

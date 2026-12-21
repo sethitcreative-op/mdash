@@ -92,6 +92,97 @@ if (!function_exists('mdash_validate_attachment_upload')) {
     }
 }
 
+if (!function_exists('mdash_validate_tabular_upload')) {
+    function mdash_validate_tabular_upload(array $file, int $maxBytes = 10485760, int $maxUncompressedBytes = 20971520): array
+    {
+        if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+            return ['ok' => false, 'error' => 'File upload error.'];
+        }
+        if (empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+            return ['ok' => false, 'error' => 'Invalid uploaded file.'];
+        }
+        $size = (int)($file['size'] ?? 0);
+        if ($size <= 0 || $size > $maxBytes) {
+            return ['ok' => false, 'error' => 'Spreadsheet/CSV file exceeds the maximum allowed size (10 MB).'];
+        }
+
+        $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+        if (!in_array($ext, ['csv', 'txt', 'xlsx'], true)) {
+            return ['ok' => false, 'error' => 'Unsupported tabular file format. Upload CSV or XLSX.'];
+        }
+
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $detectedMime = strtolower(trim((string)$finfo->file($file['tmp_name'])));
+
+        if ($ext === 'xlsx') {
+            $allowedXlsxMimes = [
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/zip',
+                'application/x-zip-compressed',
+                'application/octet-stream',
+            ];
+            if (!in_array($detectedMime, $allowedXlsxMimes, true)) {
+                return ['ok' => false, 'error' => 'Invalid XLSX spreadsheet MIME type.'];
+            }
+            if (!class_exists(\ZipArchive::class)) {
+                return ['ok' => false, 'error' => 'PHP ZipArchive extension is required to read .xlsx files.'];
+            }
+            $zip = new \ZipArchive();
+            if ($zip->open($file['tmp_name']) !== true) {
+                return ['ok' => false, 'error' => 'Uploaded file is not a valid XLSX archive.'];
+            }
+            $totalUncompressed = 0;
+            $maxEntries = 150;
+            if ($zip->numFiles <= 0 || $zip->numFiles > $maxEntries) {
+                $zip->close();
+                return ['ok' => false, 'error' => 'XLSX archive exceeds safe entry limits.'];
+            }
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $stat = $zip->statIndex($i);
+                if (!is_array($stat)) {
+                    continue;
+                }
+                $entrySize = (int)($stat['size'] ?? 0);
+                if ($entrySize < 0 || $entrySize > $maxUncompressedBytes) {
+                    $zip->close();
+                    return ['ok' => false, 'error' => 'XLSX entry exceeds maximum safe decompressed size.'];
+                }
+                $totalUncompressed += $entrySize;
+                if ($totalUncompressed > $maxUncompressedBytes) {
+                    $zip->close();
+                    return ['ok' => false, 'error' => 'XLSX decompressed content exceeds safe size limit (potential ZIP bomb).'];
+                }
+            }
+            $zip->close();
+            return ['ok' => true, 'ext' => 'xlsx', 'mime' => $detectedMime];
+        }
+
+        $allowedCsvMimes = ['text/csv', 'text/plain', 'application/csv', 'application/vnd.ms-excel', 'application/octet-stream'];
+        if (!in_array($detectedMime, $allowedCsvMimes, true)) {
+            return ['ok' => false, 'error' => 'Invalid CSV/text file MIME type.'];
+        }
+        return ['ok' => true, 'ext' => $ext, 'mime' => $detectedMime];
+    }
+}
+
+if (!function_exists('mdash_safe_load_xml')) {
+    function mdash_safe_load_xml(string $xmlContent): ?\SimpleXMLElement
+    {
+        if ($xmlContent === '' || preg_match('/<!(?:DOCTYPE|ENTITY)\b/i', $xmlContent)) {
+            return null;
+        }
+        $prevErrors = libxml_use_internal_errors(true);
+        try {
+            $flags = LIBXML_NONET | LIBXML_NOCDATA;
+            $el = @simplexml_load_string($xmlContent, 'SimpleXMLElement', $flags);
+            return ($el instanceof \SimpleXMLElement) ? $el : null;
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($prevErrors);
+        }
+    }
+}
+
 if (!function_exists('mdash_resolve_safe_path')) {
     function mdash_resolve_safe_path(string $baseDir, string $fileName): ?string
     {

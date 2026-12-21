@@ -1,8 +1,8 @@
 Options -Indexes
 DirectoryIndex index.php index.html
 
-# Protect configuration, environment, SQL, and log files if placed under web root
-<FilesMatch "(^config\.(ini|php)(\.example)?$|\.(ini|env(\..+)?|sql|log|bak|sh)$|^composer\.(json|lock)$)">
+# Protect configuration, environment, SQL, archive, and log files if placed under web root
+<FilesMatch "(^config\.(ini|php)(\.example)?$|\.(ini|env(\..+)?|sql|log|bak|sh|zip|tar|gz|tgz|7z|rar)$|^composer\.(json|lock)$)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -11,6 +11,16 @@ DirectoryIndex index.php index.html
         Deny from all
     </IfModule>
 </FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on'"
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
+</IfModule>
 
 <IfModule mod_rewrite.c>
     RewriteEngine On

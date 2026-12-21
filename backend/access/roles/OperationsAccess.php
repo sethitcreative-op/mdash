@@ -223,28 +223,9 @@ class OperationsAccess
 
     public static function updateGoal(mysqli $conn, string $filterType, string $monthValue, $goalAmount): bool
     {
-        self::guard();
-        $clean = str_replace([',', '$', '₱', ' '], '', (string)$goalAmount);
-        if ($clean === '' || !is_numeric($clean) || (float)$clean < 0) {
-            throw new \InvalidArgumentException('Invalid goal amount.');
-        }
-        $filter = in_array(strtolower(trim($filterType)), ['today', 'week', 'month', 'year'], true)
-            ? strtolower(trim($filterType))
-            : 'month';
-        $ym = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', trim($monthValue)) ? trim($monthValue) : date('Y-m');
-        $periodValue = ($filter === 'month') ? $ym : date('Y-m');
-
-        Connection::ensureDashboardGoalsTable($conn);
-
-        Connection::execute(
-            $conn,
-            "INSERT INTO dashboard_goals (period_type, period_value, goal_amount)
-             VALUES ('month', ?, ?)
-             ON DUPLICATE KEY UPDATE goal_amount = VALUES(goal_amount)",
-            'sd',
-            [$periodValue, (float)$clean]
-        );
-        return true;
+        AuthGuard::requireAuth(true);
+        RoleGuard::requireRole(['ADMIN', 'ACCOUNTING', 'ADMIN_SALES'], true);
+        return \Mdash\Services\DashboardService::updateGoal($conn, $filterType, $monthValue, $goalAmount);
     }
 
     public static function listTraining(mysqli $conn): array

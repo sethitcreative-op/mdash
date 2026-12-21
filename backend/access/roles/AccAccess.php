@@ -152,7 +152,47 @@ class AccAccess
         if ($empId === $currentUserId) {
             throw new \InvalidArgumentException('You cannot delete your own account.');
         }
-        Connection::execute($conn, 'DELETE FROM user WHERE emp_id = ?', 'i', [$empId]);
+
+        $target = null;
+        $conn->begin_transaction();
+        try {
+            $target = Connection::fetchOne(
+                $conn,
+                'SELECT emp_id, emp_name, emp_user, emp_type, is_blocked FROM user WHERE emp_id = ? LIMIT 1 FOR UPDATE',
+                'i',
+                [$empId]
+            );
+            if (!$target) {
+                throw new \RuntimeException('Member account not found.', 404);
+            }
+            if (strtoupper(trim((string)($target['emp_type'] ?? ''))) === 'ADMIN' && (int)($target['is_blocked'] ?? 0) === 0) {
+                $otherAdmin = Connection::fetchOne(
+                    $conn,
+                    "SELECT COUNT(*) AS cnt FROM user WHERE emp_type = 'ADMIN' AND (is_blocked = 0 OR is_blocked IS NULL) AND emp_id <> ? FOR UPDATE",
+                    'i',
+                    [$empId]
+                );
+                if ((int)($otherAdmin['cnt'] ?? 0) <= 0) {
+                    throw new \RuntimeException('Cannot delete the last active ADMIN account.', 409);
+                }
+            }
+
+            $affected = Connection::execute($conn, 'DELETE FROM user WHERE emp_id = ?', 'i', [$empId]);
+            if ($affected <= 0) {
+                throw new \RuntimeException('Member account not found.', 404);
+            }
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
+        \Mdash\Services\AuditLogService::writeActivity(
+            $conn,
+            "{$actor} deleted user account #{$empId} ({$target['emp_user']}, role: {$target['emp_type']}).",
+            'User Management'
+        );
         return true;
     }
 }

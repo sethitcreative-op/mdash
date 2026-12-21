@@ -1257,6 +1257,12 @@
 }
 
 @media (max-width: 768px) {
+    .ar-topbar__period,
+    .ar-topbar__right {
+        flex-wrap: wrap;
+        max-width: 100%;
+    }
+
     .ar-page .ar-header {
         flex-direction: column;
         align-items: flex-start;

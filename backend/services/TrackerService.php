@@ -5,6 +5,8 @@ namespace Mdash\Services;
 use Mdash\Database\Connection;
 use mysqli;
 
+require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
+
 /**
  * Pure-PHP Trackers & Order Logs Service
  * Serves main_tracker (all/open/processed), process_tracker, legacy sales_orders, and transactions.
@@ -666,7 +668,7 @@ class TrackerService
                 'Uploaded By',
             ]);
             foreach ($rows as $r) {
-                fputcsv($out, [
+                fputcsv($out, mdash_sanitize_csv_row([
                     $r['id'] ?? '',
                     $r['date'] ?? '',
                     $r['account_name'] ?? '',
@@ -677,7 +679,7 @@ class TrackerService
                     $r['tracking_number'] ?? '',
                     $r['notes'] ?? '',
                     $r['uploaded_by'] ?? 'N/A',
-                ]);
+                ]));
             }
             fclose($out);
             exit;
@@ -739,7 +741,7 @@ class TrackerService
                 $totalFmt = isset($r['total_amount']) && $r['total_amount'] !== '' && $r['total_amount'] !== null
                     ? '$' . number_format((float)$r['total_amount'], 2)
                     : '$0.00';
-                fputcsv($out, [
+                fputcsv($out, mdash_sanitize_csv_row([
                     $salesDate,
                     $r['customer_name'] ?? 'N/A',
                     $r['order_no'] ?? 'N/A',
@@ -751,7 +753,7 @@ class TrackerService
                     $r['payment_status'] ?? 'N/A',
                     $r['delivery_status'] ?? 'Pending',
                     $uploadedAt,
-                ]);
+                ]));
             }
             fclose($out);
             exit;
@@ -800,7 +802,7 @@ class TrackerService
             $out = self::openCsvOutput($filename);
             fputcsv($out, ['ID', 'Date', 'Card / Account', 'Pharmacy Name', 'Invoice #', 'Processed Amount', 'Authorization / Rep', 'Transaction #', 'Status', 'Email', 'Notes']);
             foreach ($rows as $r) {
-                fputcsv($out, [
+                fputcsv($out, mdash_sanitize_csv_row([
                     $r['proc_trackerid'] ?? '',
                     $r['date'] ?? '',
                     $r['ccdigit'] ?? '',
@@ -812,7 +814,7 @@ class TrackerService
                     $r['status'] ?? '',
                     $r['email'] ?? '',
                     $r['notes'] ?? '',
-                ]);
+                ]));
             }
             fclose($out);
             exit;
@@ -858,7 +860,7 @@ class TrackerService
             $out = self::openCsvOutput($filename);
             fputcsv($out, ['ID', 'Date', 'Trans #', 'Invoice #', 'Pharmacy Name', 'Amount', 'Payment Method', 'Last 4', 'Status', 'AR Comment']);
             foreach ($rows as $r) {
-                fputcsv($out, [
+                fputcsv($out, mdash_sanitize_csv_row([
                     $r['trans_id'] ?? '',
                     $r['trans_date'] ?? '',
                     $r['trans_no'] ?? '',
@@ -869,7 +871,7 @@ class TrackerService
                     $r['trans_cc'] ?? '',
                     $r['trans_status'] ?? '',
                     $r['ar_comment'] ?? '',
-                ]);
+                ]));
             }
             fclose($out);
             exit;

@@ -120,7 +120,7 @@ export const ProductsPage: React.FC = () => {
                   <th>Product Name</th>
                   <th>Collection</th>
                   <th className="cust-right">Price</th>
-                  <th className="cust-right">Unit Cost</th>
+                  {canPurchasing && <th className="cust-right">Unit Cost</th>}
                   <th className="cust-right">Stock</th>
                   <th>Location</th>
                   {canPurchasing && <th className="cust-right">Action</th>}
@@ -129,7 +129,7 @@ export const ProductsPage: React.FC = () => {
               <tbody>
                 {!pageItems.length ? (
                   <tr>
-                    <td colSpan={canPurchasing ? 8 : 7} className="cust-empty-cell">
+                    <td colSpan={canPurchasing ? 8 : 6} className="cust-empty-cell">
                       <div className="cust-empty-box">No products found.</div>
                     </td>
                   </tr>
@@ -156,7 +156,7 @@ export const ProductsPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
-                      <td className="cust-right cust-num">{fmtMoney(p.unit_cost || 0)}</td>
+                      {canPurchasing && <td className="cust-right cust-num">{fmtMoney(p.unit_cost || 0)}</td>}
                       <td className="cust-right cust-num">{p.stock_qty}</td>
                       <td><span className="cust-plain">{p.default_location || 'MAIN WAREHOUSE'}</span></td>
                       {canPurchasing && (

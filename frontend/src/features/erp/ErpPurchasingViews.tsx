@@ -310,7 +310,7 @@ export const ErpPurchaseOrderEditorView: React.FC<ErpPurchaseOrderEditorViewProp
                               onChange={(e) =>
                                 onItemsChange(
                                   poItems.map((r, j) =>
-                                    j === idx ? { ...r, pack_qty: parseFloat(e.target.value) || 1 } : r
+                                    j === idx ? { ...r, pack_qty: Math.max(0.01, parseFloat(e.target.value) || 1) } : r
                                   )
                                 )
                               }
@@ -324,7 +324,7 @@ export const ErpPurchaseOrderEditorView: React.FC<ErpPurchaseOrderEditorViewProp
                               step="0.01"
                               value={it.qty}
                               onChange={(e) => {
-                                const qVal = parseFloat(e.target.value) || 0;
+                                const qVal = Math.max(0, parseFloat(e.target.value) || 0);
                                 onItemsChange(
                                   poItems.map((r, j) =>
                                     j === idx ? { ...r, qty: qVal, outstanding_qty: qVal } : r
@@ -351,7 +351,7 @@ export const ErpPurchaseOrderEditorView: React.FC<ErpPurchaseOrderEditorViewProp
                               onChange={(e) =>
                                 onItemsChange(
                                   poItems.map((r, j) =>
-                                    j === idx ? { ...r, unit_price: parseFloat(e.target.value) || 0 } : r
+                                    j === idx ? { ...r, unit_price: Math.max(0, parseFloat(e.target.value) || 0) } : r
                                   )
                                 )
                               }

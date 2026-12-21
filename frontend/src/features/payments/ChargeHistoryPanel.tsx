@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { paymentService } from '../../services';
 import { fmtDate, fmtMoney } from '../../lib/format';
+import { csvCell } from '../../lib/csv';
 import { useToast } from '../../context/ToastContext';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
@@ -93,14 +94,6 @@ function shiftAnchor(mode: DatePeriodMode, anchorYmd: string, delta: number): st
     d.setMonth(d.getMonth() + delta);
   }
   return toYmd(d);
-}
-
-function csvCell(val: unknown): string {
-  const str = String(val ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
 }
 
 interface ChargeHistoryPanelProps {

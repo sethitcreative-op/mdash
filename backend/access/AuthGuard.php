@@ -43,6 +43,10 @@ class AuthGuard
                 $sessionExpired = true;
             }
 
+            if (!$sessionExpired) {
+                $sessionExpired = !self::revalidateSessionUserFromDb();
+            }
+
             $isPolling = false;
             $uri = (string)($_SERVER['REQUEST_URI'] ?? '');
             if (
@@ -129,5 +133,59 @@ class AuthGuard
             'photo_url'     => '/img/userspic/' . rawurlencode($photo),
             'portal_prefix' => RoleGuard::portalPrefixForRole($role),
         ];
+    }
+
+    /**
+     * Re-validates the signed-in user against the DB on every request so blocked,
+     * deleted, password-reset, or role-changed accounts lose access immediately.
+     */
+    private static function revalidateSessionUserFromDb(): bool
+    {
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        if ($userId <= 0 || !class_exists(\Mdash\Database\Connection::class)) {
+            return false;
+        }
+        try {
+            $conn = \Mdash\Database\Connection::getConnection();
+            $hasSessionVer = \Mdash\Database\Connection::columnExists($conn, 'user', 'session_version');
+            $cols = $hasSessionVer
+                ? 'emp_type, is_blocked, session_version, emp_name, emp_user, email, photo'
+                : 'emp_type, is_blocked, emp_name, emp_user, email, photo';
+            $row = \Mdash\Database\Connection::fetchOne(
+                $conn,
+                "SELECT {$cols} FROM user WHERE emp_id = ? LIMIT 1",
+                'i',
+                [$userId]
+            );
+            if (!$row) {
+                return false;
+            }
+            if (isset($row['is_blocked']) && (int)$row['is_blocked'] === 1) {
+                return false;
+            }
+
+            $dbRole = strtoupper(trim((string)($row['emp_type'] ?? '')));
+            $sessRole = strtoupper(trim((string)($_SESSION['user_type'] ?? '')));
+            if ($dbRole === '' || $dbRole !== $sessRole) {
+                return false;
+            }
+
+            if ($hasSessionVer) {
+                $dbVer = (int)($row['session_version'] ?? 1);
+                $sessVer = (int)($_SESSION['session_version'] ?? 1);
+                if ($dbVer !== $sessVer) {
+                    return false;
+                }
+            }
+
+            $_SESSION['full_name'] = (string)($row['emp_name'] ?? $_SESSION['full_name'] ?? '');
+            $_SESSION['username']  = (string)($row['emp_user'] ?? $_SESSION['username'] ?? '');
+            $_SESSION['email']     = (string)($row['email'] ?? $_SESSION['email'] ?? '');
+            $_SESSION['photo']     = (string)($row['photo'] ?? $_SESSION['photo'] ?? '');
+            return true;
+        } catch (\Throwable $e) {
+            error_log('AuthGuard::revalidateSessionUserFromDb error: ' . $e->getMessage());
+            return false;
+        }
     }
 }

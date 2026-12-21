@@ -84,3 +84,31 @@ if (!function_exists('normalize_upper_array')) {
         return array_map('normalize_upper', $values);
     }
 }
+
+if (!function_exists('mdash_sanitize_csv_cell')) {
+    /**
+     * Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) on CSV export cells.
+     */
+    function mdash_sanitize_csv_cell($value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+        $str = (string)$value;
+        $trimmed = ltrim($str, "\0\x0B");
+        if ($trimmed !== '' && preg_match('/^[=+\-@\t\r]/', $trimmed)) {
+            return "'" . $str;
+        }
+        return $str;
+    }
+}
+
+if (!function_exists('mdash_sanitize_csv_row')) {
+    /**
+     * Sanitize every cell in an exported CSV row against formula injection.
+     */
+    function mdash_sanitize_csv_row(array $row): array
+    {
+        return array_map('mdash_sanitize_csv_cell', $row);
+    }
+}

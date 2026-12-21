@@ -80,6 +80,7 @@ class ErpDocumentService
             return array_merge([
                 'docType'        => 'quote',
                 'docId'          => $id,
+                'customerId'     => (int)($doc['customer_id'] ?? 0),
                 'filename'       => $doc['quote_code'] . '.pdf',
                 'title'          => 'QUOTE',
                 'docNumber'      => (string)$doc['quote_code'],
@@ -115,6 +116,7 @@ class ErpDocumentService
             return array_merge([
                 'docType'        => 'so',
                 'docId'          => $id,
+                'customerId'     => (int)($doc['customer_id'] ?? 0),
                 'filename'       => $doc['so_code'] . '.pdf',
                 'title'          => 'SALES ORDER',
                 'docNumber'      => (string)$doc['so_code'],
@@ -669,6 +671,28 @@ class ErpDocumentService
             throw new \InvalidArgumentException('Please enter a valid recipient email address.');
         }
         $pdfRes = self::generateDocumentPdf($conn, $docType, $docId, $verifiedOnly);
+        if (!RoleGuard::hasRole(RoleGuard::INVOICE_MANAGERS)) {
+            $meta = (in_array(strtolower(trim($docType)), ['quote', 'so'], true))
+                ? self::buildStructuredDocumentPayload($conn, strtolower(trim($docType)), $docId, $verifiedOnly)
+                : [];
+            $allowedEmails = [];
+            $primary = strtolower(trim((string)($meta['recipientEmail'] ?? '')));
+            if ($primary !== '') {
+                $allowedEmails[$primary] = true;
+            }
+            $custId = (int)($meta['customerId'] ?? 0);
+            if ($custId > 0 && Connection::tableExists($conn, 'erp_customer_contacts')) {
+                foreach (Connection::fetchAll($conn, 'SELECT email FROM erp_customer_contacts WHERE customer_id = ?', 'i', [$custId]) as $cRow) {
+                    $ce = strtolower(trim((string)($cRow['email'] ?? '')));
+                    if ($ce !== '') {
+                        $allowedEmails[$ce] = true;
+                    }
+                }
+            }
+            if (!isset($allowedEmails[strtolower($cleanTo)])) {
+                throw new \RuntimeException('Employees can only email documents to a registered email address on the customer record.', 403);
+            }
+        }
         $emailCfg = function_exists('mdash_email_config')
             ? mdash_email_config()
             : ['host' => '', 'port' => 587, 'username' => '', 'password' => ''];

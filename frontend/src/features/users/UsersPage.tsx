@@ -255,8 +255,15 @@ export const UsersPage: React.FC = () => {
     }
   };
 
+  const STRONG_PW_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,128}$/;
+  const STRONG_SEC_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,32}$/;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (password && !STRONG_PW_REGEX.test(password)) {
+      notify('Password must be 8–128 non-space chars with uppercase, lowercase, number, and special character.', 'warning');
+      return;
+    }
     setBusy(true);
     try {
       const fd = new FormData();
@@ -270,8 +277,8 @@ export const UsersPage: React.FC = () => {
       if (empType === 'ADMIN' || empType === 'ACCOUNTING') {
         const trimmedCode = paySecCode.trim();
         if (trimmedCode !== '') {
-          if (trimmedCode.length < 4 || trimmedCode.length > 32) {
-            notify('Payment security code must be 4 to 32 characters.', 'error');
+          if (!STRONG_SEC_REGEX.test(trimmedCode)) {
+            notify('Payment security code must be 8–32 non-space chars with uppercase, lowercase, number, and special character.', 'error');
             setBusy(false);
             return;
           }
@@ -303,8 +310,8 @@ export const UsersPage: React.FC = () => {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget) return;
-    if (resetPassword.length < 8) {
-      notify('Password must be at least 8 characters.', 'warning');
+    if (!STRONG_PW_REGEX.test(resetPassword)) {
+      notify('Password must be 8–128 non-space chars with uppercase, lowercase, number, and special character.', 'warning');
       return;
     }
     if (resetPassword !== resetConfirm) {
@@ -962,8 +969,8 @@ export const UsersPage: React.FC = () => {
               </div>
               <div className="usr-helper-text">
                 {empId > 0
-                  ? 'Minimum 8 characters recommended (uppercase, lowercase, number, and symbol match self-service policy).'
-                  : 'Minimum 8 characters recommended (uppercase, lowercase, number, and symbol match self-service policy).'}
+                  ? 'Leave blank to keep current password. New passwords require 8–128 chars with uppercase, lowercase, number, and symbol.'
+                  : 'Required: 8–128 non-space chars with uppercase, lowercase, number, and symbol.'}
               </div>
 
               {empId > 0 && password.length > 0 && (

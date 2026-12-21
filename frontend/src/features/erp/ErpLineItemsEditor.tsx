@@ -70,7 +70,7 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
                           step="0.01"
                           disabled={readOnly}
                           value={it.pack_qty}
-                          onChange={(e) => updateRow(idx, { pack_qty: parseFloat(e.target.value) || 1 })}
+                          onChange={(e) => updateRow(idx, { pack_qty: Math.max(0.01, parseFloat(e.target.value) || 1) })}
                           className="cust-input cust-input--sm cust-right"
                         />
                       </td>
@@ -81,7 +81,7 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
                           step="0.01"
                           disabled={readOnly}
                           value={it.qty}
-                          onChange={(e) => updateRow(idx, { qty: parseFloat(e.target.value) || 0 })}
+                          onChange={(e) => updateRow(idx, { qty: Math.max(0, parseFloat(e.target.value) || 0) })}
                           className="cust-input cust-input--sm cust-right"
                         />
                       </td>
@@ -92,7 +92,7 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
                           step="0.01"
                           disabled={readOnly}
                           value={it.unit_price}
-                          onChange={(e) => updateRow(idx, { unit_price: parseFloat(e.target.value) || 0 })}
+                          onChange={(e) => updateRow(idx, { unit_price: Math.max(0, parseFloat(e.target.value) || 0) })}
                           className="cust-input cust-input--sm cust-right"
                         />
                       </td>
@@ -104,7 +104,7 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
                           step="0.01"
                           disabled={readOnly}
                           value={it.discount_pct}
-                          onChange={(e) => updateRow(idx, { discount_pct: parseFloat(e.target.value) || 0 })}
+                          onChange={(e) => updateRow(idx, { discount_pct: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)) })}
                           className="cust-input cust-input--sm cust-right"
                         />
                       </td>

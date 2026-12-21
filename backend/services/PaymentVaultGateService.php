@@ -30,7 +30,7 @@ class PaymentVaultGateService
         }
         self::$schemaEnsured = true;
 
-        Connection::runSchemaOnce($conn, 'schema_v_payment_module', '2', static function (mysqli $db): void {
+        Connection::runSchemaOnce($conn, 'schema_v_payment_module', '3', static function (mysqli $db): void {
             $statements = [];
             if (!Connection::columnExists($db, 'user', 'payment_security_code')) {
                 $statements[] = "ALTER TABLE `user` ADD COLUMN IF NOT EXISTS `payment_security_code` VARCHAR(255) NULL, ADD COLUMN IF NOT EXISTS `payment_security_code_updated_at` DATETIME NULL";
@@ -63,6 +63,9 @@ class PaymentVaultGateService
                     ADD COLUMN IF NOT EXISTS `charged_by_name` VARCHAR(150) NULL,
                     ADD COLUMN IF NOT EXISTS `receipt_emailed_to` VARCHAR(255) NULL,
                     ADD COLUMN IF NOT EXISTS `receipt_emailed_at` DATETIME NULL";
+            }
+            if (Connection::tableExists($db, 'process_tracker') && !Connection::columnExists($db, 'process_tracker', 'idempotency_key')) {
+                $statements[] = "ALTER TABLE `process_tracker` ADD COLUMN `idempotency_key` VARCHAR(80) NULL, ADD UNIQUE KEY `uq_pt_idempotency` (`idempotency_key`)";
             }
             if (!Connection::tableExists($db, 'payment_charge_logs')) {
                 $statements[] = "CREATE TABLE IF NOT EXISTS `payment_charge_logs` (
@@ -289,11 +292,17 @@ class PaymentVaultGateService
         }
 
         $cleanNew = trim($newCode);
-        if (strlen($cleanNew) < 4 || strlen($cleanNew) > 32) {
-            return ['success' => false, 'code' => 400, 'message' => 'Security code must be between 4 and 32 characters.'];
+        if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,32}$/', $cleanNew)) {
+            return ['success' => false, 'code' => 400, 'message' => 'Security code must be 8–32 non-space chars with uppercase, lowercase, digit, and special character.'];
         }
         if (trim($loginPassword) === '') {
             return ['success' => false, 'code' => 400, 'message' => 'Your MDash login password is required to set or update your security code.'];
+        }
+
+        $rl = mdash_rate_limit_check($conn, 'set_security_code', (string)$userId);
+        if ($rl['blocked']) {
+            $mins = max(1, (int)ceil($rl['retry_after'] / 60));
+            return ['success' => false, 'code' => 429, 'message' => "Too many failed password attempts. Try again in {$mins} minute(s)."];
         }
 
         $userRow = Connection::fetchOne($conn, 'SELECT emp_pass FROM user WHERE emp_id = ? LIMIT 1', 'i', [$userId]);
@@ -303,8 +312,16 @@ class PaymentVaultGateService
 
         $pwdCheck = AuthService::verifyUserPasswordValue($loginPassword, (string)($userRow['emp_pass'] ?? ''));
         if (!$pwdCheck['matched']) {
-            return ['success' => false, 'code' => 403, 'message' => 'Incorrect MDash login password.'];
+            $attempts = mdash_rate_limit_hit($conn, 'set_security_code', (string)$userId, 0, 900);
+            if ($attempts >= 5) {
+                mdash_rate_limit_set_lock($conn, 'set_security_code', (string)$userId, 900);
+            }
+            $msg = $attempts >= 5
+                ? 'Too many failed password attempts (5 of 5). Locked for 15 minutes.'
+                : 'Incorrect MDash login password.';
+            return ['success' => false, 'code' => $attempts >= 5 ? 429 : 403, 'message' => $msg];
         }
+        mdash_rate_limit_reset($conn, 'set_security_code', (string)$userId);
 
         $hash = password_hash($cleanNew, PASSWORD_DEFAULT);
         Connection::execute(
@@ -697,6 +714,10 @@ class PaymentVaultGateService
         }
 
         $storedHash = (string)($row['cc_password'] ?? '');
+        if ($storedHash === '' && Connection::tableExists($conn, 'system_settings')) {
+            $defSetting = Connection::fetchOne($conn, "SELECT setting_value FROM system_settings WHERE setting_key = 'payment_default_cc_password_hash' LIMIT 1");
+            $storedHash = trim((string)($defSetting['setting_value'] ?? ''));
+        }
         if ($storedHash === '') {
             AuditLogService::logSensitiveAccess($conn, 'REVEAL_FAILED', 'payment', $payId, (int)$row['customer_id'], 'FAILED', 'Vault password not configured');
             return ['success' => false, 'code' => 400, 'message' => 'No vault password is configured for this payment method.'];
@@ -798,6 +819,25 @@ class PaymentVaultGateService
         }
         $rawFallback = self::pickNonEmptyField($row, ['customer_cc_enc', 'customer_cc']);
         return self::safeDecryptField($rawFallback, $ccFlag);
+    }
+
+    public static function resolveNewMethodVaultPasswordHash(mysqli $conn, string $explicitPassword = ''): string
+    {
+        $clean = trim($explicitPassword);
+        if ($clean !== '') {
+            if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,64}$/', $clean)) {
+                throw new \InvalidArgumentException('Payment vault password must be 8–64 chars with uppercase, lowercase, digit, and special character.');
+            }
+            return (string)password_hash($clean, PASSWORD_DEFAULT);
+        }
+        if (Connection::tableExists($conn, 'system_settings')) {
+            $row = Connection::fetchOne($conn, "SELECT setting_value FROM system_settings WHERE setting_key = 'payment_default_cc_password_hash' LIMIT 1");
+            $hash = trim((string)($row['setting_value'] ?? ''));
+            if ($hash !== '') {
+                return $hash;
+            }
+        }
+        return '';
     }
 
 }

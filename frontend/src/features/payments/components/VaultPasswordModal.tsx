@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Eye, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { paymentService } from '../../../services';
 import { useToast } from '../../../context/ToastContext';
@@ -27,6 +27,8 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
   onVerified,
 }) => {
   const { notify } = useToast();
+  const formId = useId();
+  const pwdInputId = useId();
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,7 +100,7 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
           </button>
           <button
             type="submit"
-            form="vault-password-gate-form"
+            form={formId}
             disabled={busy || !password}
             className="cust-btn cust-btn--primary"
           >
@@ -107,7 +109,7 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
         </>
       }
     >
-      <form id="vault-password-gate-form" onSubmit={handleSubmit} className="space-y-4">
+      <form id={formId} onSubmit={handleSubmit} className="space-y-4">
         <div className="cust-warning-banner">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
@@ -116,12 +118,12 @@ export const VaultPasswordModal: React.FC<VaultPasswordModalProps> = ({
         </div>
         <div className="cust-modal-panel !mt-0">
           <div className="cust-modal-section-label">Vault verification</div>
-          <label className="cust-label" htmlFor="vault-modal-pwd">
+          <label className="cust-label" htmlFor={pwdInputId}>
             Vault Password <span className="cust-req">*</span>
           </label>
           <div className="usr-pw-wrap">
             <input
-              id="vault-modal-pwd"
+              id={pwdInputId}
               type={showPwd ? 'text' : 'password'}
               required
               value={password}

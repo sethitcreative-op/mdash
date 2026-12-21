@@ -408,15 +408,33 @@ class ErpInvoiceService
             throw new \InvalidArgumentException('Please select a Customer.');
         }
 
-        $items = is_array($input['items'] ?? null) ? $input['items'] : [];
+        $custCheck = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'i',
+            [$customerId]
+        );
+        if (!$custCheck) {
+            throw new \InvalidArgumentException('Selected customer does not exist or is archived.');
+        }
+
+        $rawItems = is_array($input['items'] ?? null) ? $input['items'] : [];
+        $items = array_values(array_filter($rawItems, static fn($it): bool => is_array($it) && trim((string)($it['description'] ?? '')) !== ''));
         $discRate = min(100.0, max(0.0, (float)($input['discount_rate'] ?? 0)));
-        $calc = !empty($items)
-            ? ErpDirectoryService::computeTotals($items, $discRate)
-            : [
-                'subtotal' => max(0.0, (float)($input['subtotal'] ?? 0)),
-                'discAmt'  => max(0.0, (float)($input['discount_amount'] ?? 0)),
-                'total'    => max(0.0, (float)($input['total_amount'] ?? 0)),
-            ];
+        if ($id <= 0 && empty($items)) {
+            throw new \InvalidArgumentException('At least one invoice line item is required.');
+        }
+        if (!empty($items)) {
+            $calc = ErpDirectoryService::computeTotals($items, $discRate);
+        } else {
+            $persistedItems = Connection::tableExists($conn, 'erp_invoice_items')
+                ? Connection::fetchAll($conn, 'SELECT qty, unit_price, discount_pct, description FROM erp_invoice_items WHERE erp_invoice_id = ?', 'i', [$id])
+                : [];
+            if (empty($persistedItems)) {
+                throw new \InvalidArgumentException('At least one invoice line item is required.');
+            }
+            $calc = ErpDirectoryService::computeTotals($persistedItems, $discRate);
+        }
 
         $invoiceDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($input['invoice_date'] ?? '')) ? (string)$input['invoice_date'] : date('Y-m-d');
         $terms = trim((string)($input['payment_terms'] ?? 'Due on receipt')) ?: 'Due on receipt';
@@ -453,8 +471,7 @@ class ErpInvoiceService
         $conn->begin_transaction();
         try {
             if ($id <= 0) {
-                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(erp_invoice_id), 0) + 1001 AS n FROM erp_invoices');
-                $invNo = 'CINV-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+                $invNo = 'TMP-' . bin2hex(random_bytes(4));
                 $initPaid = ($status === 'Paid') ? $calc['total'] : 0.0;
                 $initBal = ($status === 'Unpaid') ? $calc['total'] : 0.0;
                 if ($hasInvExt) {
@@ -487,6 +504,8 @@ class ErpInvoiceService
                                 $userId,
                             ]
                         );
+                        $invNo = 'CINV-' . (1000 + $id);
+                        Connection::execute($conn, 'UPDATE erp_invoices SET invoice_no = ? WHERE erp_invoice_id = ?', 'si', [$invNo, $id]);
                         if ($status === 'Paid' && $canVerifyPaid) {
                             $payMethod = trim((string)($input['payment_method'] ?? '')) ?: 'Verified Paid';
                             if ($hasPayVerifiedCols) {
@@ -530,6 +549,8 @@ class ErpInvoiceService
                                 $userId,
                             ]
                         );
+                        $invNo = 'CINV-' . (1000 + $id);
+                        Connection::execute($conn, 'UPDATE erp_invoices SET invoice_no = ? WHERE erp_invoice_id = ?', 'si', [$invNo, $id]);
                     }
                 } else {
                     $id = Connection::insert(
@@ -539,9 +560,11 @@ class ErpInvoiceService
                         'sissdddsi',
                         [$invNo, $customerId, $invoiceDate, $dueDate, $calc['subtotal'], $calc['discAmt'], $calc['total'], $status, $userId]
                     );
+                    $invNo = 'CINV-' . (1000 + $id);
+                    Connection::execute($conn, 'UPDATE erp_invoices SET invoice_no = ? WHERE erp_invoice_id = ?', 'si', [$invNo, $id]);
                 }
             } else {
-                $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$id]);
+                $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1 FOR UPDATE', 'i', [$id]);
                 if (!$existing) {
                     throw new \RuntimeException('Invoice not found.', 404);
                 }
@@ -560,6 +583,11 @@ class ErpInvoiceService
                 $invNo = (string)$existing['invoice_no'];
                 $prevPaid = round((float)($existing['amount_paid'] ?? 0), 2);
                 $prevCred = round((float)($existing['credit_applied'] ?? 0), 2);
+                if (!$leavingPaid && ($prevPaid + $prevCred) > ($calc['total'] + 0.005)) {
+                    throw new \InvalidArgumentException(
+                        'Invoice total ($' . number_format($calc['total'], 2) . ') cannot be reduced below already paid and credited amount ($' . number_format($prevPaid + $prevCred, 2) . ').'
+                    );
+                }
                 $nextPaid = $prevPaid;
 
                 if ($leavingPaid && Connection::tableExists($conn, 'process_tracker')) {
@@ -731,55 +759,51 @@ class ErpInvoiceService
             throw new \InvalidArgumentException('Invalid Invoice ID.');
         }
 
-        $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$invoiceId]);
-        if (!$existing) {
-            throw new \RuntimeException('Invoice not found.', 404);
-        }
-
-        $currStatus = (string)($existing['status'] ?? 'Unpaid');
-        if (strcasecmp($currStatus, 'Cancelled') === 0) {
-            throw new \RuntimeException('Cannot verify a Cancelled invoice as Paid.', 409);
-        }
-        if (strcasecmp($currStatus, 'Draft') === 0) {
-            throw new \RuntimeException('Please finalize the Draft invoice to Unpaid before verifying payment as Paid.', 409);
-        }
-
-        $custId = (int)($existing['customer_id'] ?? 0);
-        $invNo = trim((string)($existing['invoice_no'] ?? ('INV-' . $invoiceId)));
-        $invNoUpper = strtoupper($invNo);
-        $total = round((float)($existing['total_amount'] ?? 0), 2);
-        $currPaid = Connection::columnExists($conn, 'erp_invoices', 'amount_paid') ? round((float)($existing['amount_paid'] ?? 0), 2) : 0.0;
-        $currCred = Connection::columnExists($conn, 'erp_invoices', 'credit_applied') ? round((float)($existing['credit_applied'] ?? 0), 2) : 0.0;
-        $nextPaid = ($total > 0.004 && ($currPaid + $currCred) < ($total - 0.004))
-            ? max(0.0, round($total - $currCred, 2))
-            : $currPaid;
-        if ($total <= 0.004 && $currPaid <= 0.004) {
-            $nextPaid = 0.0;
-        }
-
-        $methodClean = trim($paymentMethod) ?: (trim((string)($existing['payment_method'] ?? '')) ?: 'Verified Paid');
-        $noteClean = trim($notes);
-        $cleanRef = normalize_upper($paymentRef);
-        $userId = (int)($_SESSION['user_id'] ?? 0);
-        $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
-        $actorRole = (string)($_SESSION['user_type'] ?? '');
-        $payDate = date('Y-m-d');
-
-        $custRow = $custId > 0
-            ? Connection::fetchOne($conn, 'SELECT customer_name, customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$custId])
-            : null;
-        $custName = !empty($custRow['customer_name']) ? normalize_upper((string)$custRow['customer_name']) : 'UNKNOWN CUSTOMER';
-        $custEmail = !empty($custRow['customer_email']) ? normalize_email((string)$custRow['customer_email']) : '';
-
-        $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
-        $hasBalCol = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
-        $hasPayVerifiedCols = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
-        $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
-        $hasPtErpId = Connection::tableExists($conn, 'process_tracker')
-            && Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
-
         $conn->begin_transaction();
         try {
+            $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1 FOR UPDATE', 'i', [$invoiceId]);
+            if (!$existing) {
+                throw new \RuntimeException('Invoice not found.', 404);
+            }
+
+            $currStatus = (string)($existing['status'] ?? 'Unpaid');
+            if (strcasecmp($currStatus, 'Cancelled') === 0) {
+                throw new \RuntimeException('Cannot verify a Cancelled invoice as Paid.', 409);
+            }
+            if (strcasecmp($currStatus, 'Draft') === 0) {
+                throw new \RuntimeException('Please finalize the Draft invoice to Unpaid before verifying payment as Paid.', 409);
+            }
+            if (strcasecmp($currStatus, 'Paid') === 0) {
+                throw new \RuntimeException('This invoice has already been verified as Paid.', 409);
+            }
+
+            $custId = (int)($existing['customer_id'] ?? 0);
+            $invNo = trim((string)($existing['invoice_no'] ?? ('INV-' . $invoiceId)));
+            $invNoUpper = strtoupper($invNo);
+            $total = round((float)($existing['total_amount'] ?? 0), 2);
+            $currPaid = $hasAmountPaidCol ? round((float)($existing['amount_paid'] ?? 0), 2) : 0.0;
+            $currCred = $hasCredCol ? round((float)($existing['credit_applied'] ?? 0), 2) : 0.0;
+            $nextPaid = ($total > 0.004 && ($currPaid + $currCred) < ($total - 0.004))
+                ? max(0.0, round($total - $currCred, 2))
+                : $currPaid;
+            if ($total <= 0.004 && $currPaid <= 0.004) {
+                $nextPaid = 0.0;
+            }
+
+            $methodClean = trim($paymentMethod) ?: (trim((string)($existing['payment_method'] ?? '')) ?: 'Verified Paid');
+            $noteClean = trim($notes);
+            $cleanRef = normalize_upper($paymentRef);
+            $userId = (int)($_SESSION['user_id'] ?? 0);
+            $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+            $actorRole = (string)($_SESSION['user_type'] ?? '');
+            $payDate = date('Y-m-d');
+
+            $custRow = $custId > 0
+                ? Connection::fetchOne($conn, 'SELECT customer_name, customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$custId])
+                : null;
+            $custName = !empty($custRow['customer_name']) ? normalize_upper((string)$custRow['customer_name']) : 'UNKNOWN CUSTOMER';
+            $custEmail = !empty($custRow['customer_email']) ? normalize_email((string)$custRow['customer_email']) : '';
+
             if ($hasBalCol) {
                 Connection::execute(
                     $conn,

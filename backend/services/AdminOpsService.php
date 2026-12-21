@@ -199,8 +199,8 @@ class AdminOpsService
         }
 
         $cleanCode = trim($newCode);
-        if (strlen($cleanCode) < 4 || strlen($cleanCode) > 32) {
-            throw new \InvalidArgumentException('Vault Code must be between 4 and 32 characters.');
+        if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,32}$/', $cleanCode)) {
+            throw new \InvalidArgumentException('Vault Code must be 8–32 non-space chars with uppercase, lowercase, digit, and special character.');
         }
 
         $user = Connection::fetchOne(
@@ -280,16 +280,8 @@ class AdminOpsService
     public static function addUser(mysqli $conn, array $input, ?array $photoFile = null): array
     {
         PaymentService::ensurePaymentModuleSchema($conn);
+        AuthService::ensureAuthSecuritySchema($conn);
         $data = self::validateUserInput($input, false);
-
-        $dupUser = Connection::fetchOne($conn, 'SELECT emp_id FROM user WHERE emp_user = ? LIMIT 1', 's', [$data['emp_user']]);
-        if ($dupUser) {
-            throw new \InvalidArgumentException('Username already exists');
-        }
-        $dupEmail = Connection::fetchOne($conn, 'SELECT emp_id FROM user WHERE LOWER(email) = ? LIMIT 1', 's', [$data['email']]);
-        if ($dupEmail) {
-            throw new \InvalidArgumentException('Email already exists');
-        }
 
         $uploadDir = MDASH_PUBLIC_ROOT . '/img/userspic/';
         $photoFilename = self::handleUserPhotoUpload($photoFile, $uploadDir, 0);
@@ -322,15 +314,34 @@ class AdminOpsService
             $insParams[] = $data['can_manage_aging_periods'];
         }
 
+        $conn->begin_transaction();
         try {
+            $dupUser = Connection::fetchOne($conn, 'SELECT emp_id FROM user WHERE LOWER(TRIM(emp_user)) = LOWER(TRIM(?)) LIMIT 1 FOR UPDATE', 's', [$data['emp_user']]);
+            if ($dupUser) {
+                throw new \InvalidArgumentException('Username already exists');
+            }
+            $dupEmail = Connection::fetchOne($conn, 'SELECT emp_id FROM user WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1 FOR UPDATE', 's', [$data['email']]);
+            if ($dupEmail) {
+                throw new \InvalidArgumentException('Email already exists');
+            }
+
             $newId = Connection::insert(
                 $conn,
                 'INSERT INTO user (' . implode(', ', $insCols) . ') VALUES (' . implode(', ', $insPlaceholders) . ')',
                 $insTypes,
                 $insParams
             );
-        } catch (\Throwable $e) {
+            $conn->commit();
+        } catch (\InvalidArgumentException $e) {
+            $conn->rollback();
             self::removeUploadedPhoto($uploadDir, $photoFilename);
+            throw $e;
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            self::removeUploadedPhoto($uploadDir, $photoFilename);
+            if (str_contains($e->getMessage(), 'Duplicate entry')) {
+                throw new \InvalidArgumentException('Username or email already exists');
+            }
             error_log('AdminOpsService::addUser insert error: ' . $e->getMessage());
             throw new \RuntimeException('Failed to register employee. Please try again.', 500, $e);
         }
@@ -351,24 +362,16 @@ class AdminOpsService
     public static function updateUser(mysqli $conn, int $empId, array $input, ?array $photoFile = null): array
     {
         PaymentService::ensurePaymentModuleSchema($conn);
+        AuthService::ensureAuthSecuritySchema($conn);
         if ($empId <= 0) {
             throw new \InvalidArgumentException('Missing or invalid employee ID');
         }
 
         $data = self::validateUserInput($input, true);
 
-        $dup = Connection::fetchOne(
-            $conn,
-            'SELECT emp_id FROM user WHERE (emp_user = ? OR LOWER(email) = ?) AND emp_id <> ? LIMIT 1',
-            'ssi',
-            [$data['emp_user'], $data['email'], $empId]
-        );
-        if ($dup) {
-            throw new \InvalidArgumentException('Username or email is already used by another employee');
-        }
-
         $uploadDir = MDASH_PUBLIC_ROOT . '/img/userspic/';
         $photoPath = self::handleUserPhotoUpload($photoFile, $uploadDir, $empId);
+        $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 
         $updates = [
             'emp_name = ?',
@@ -422,15 +425,81 @@ class AdminOpsService
         $types .= 'i';
         $params[] = $empId;
 
+        $affected = 0;
+        $roleChanged = false;
+        $shouldBumpSession = false;
+
+        $conn->begin_transaction();
         try {
+            $existingUser = Connection::fetchOne(
+                $conn,
+                'SELECT emp_id, emp_type, is_blocked FROM user WHERE emp_id = ? LIMIT 1 FOR UPDATE',
+                'i',
+                [$empId]
+            );
+            if (!$existingUser) {
+                throw new \RuntimeException('Employee record not found.', 404);
+            }
+
+            $oldRole = strtoupper(trim((string)($existingUser['emp_type'] ?? '')));
+            $wasBlocked = (int)($existingUser['is_blocked'] ?? 0) === 1;
+            $roleChanged = ($oldRole !== $data['emp_type']);
+            $shouldBumpSession = $roleChanged || $data['password'] !== '' || ($data['unblock_user'] && $wasBlocked);
+
+            if ($oldRole === 'ADMIN' && !$wasBlocked && $data['emp_type'] !== 'ADMIN') {
+                if ($empId === $currentUserId) {
+                    throw new \RuntimeException('You cannot demote your own ADMIN account.', 409);
+                }
+                $otherAdmin = Connection::fetchOne(
+                    $conn,
+                    "SELECT COUNT(*) AS cnt FROM user WHERE emp_type = 'ADMIN' AND (is_blocked = 0 OR is_blocked IS NULL) AND emp_id <> ? FOR UPDATE",
+                    'i',
+                    [$empId]
+                );
+                if ((int)($otherAdmin['cnt'] ?? 0) <= 0) {
+                    throw new \RuntimeException('Cannot demote the last active ADMIN account.', 409);
+                }
+            }
+
+            $dup = Connection::fetchOne(
+                $conn,
+                'SELECT emp_id FROM user WHERE (LOWER(TRIM(emp_user)) = LOWER(TRIM(?)) OR LOWER(TRIM(email)) = LOWER(TRIM(?))) AND emp_id <> ? LIMIT 1 FOR UPDATE',
+                'ssi',
+                [$data['emp_user'], $data['email'], $empId]
+            );
+            if ($dup) {
+                throw new \InvalidArgumentException('Username or email is already used by another employee');
+            }
+
             $affected = Connection::execute(
                 $conn,
                 'UPDATE user SET ' . implode(', ', $updates) . ' WHERE emp_id = ?',
                 $types,
                 $params
             );
-        } catch (\Throwable $e) {
+
+            if ($shouldBumpSession) {
+                $newVer = AuthService::bumpSessionVersion($conn, $empId);
+                if ($empId === $currentUserId && !$roleChanged && $data['password'] !== '') {
+                    $_SESSION['session_version'] = $newVer;
+                }
+            }
+
+            $conn->commit();
+        } catch (\InvalidArgumentException $e) {
+            $conn->rollback();
             self::removeUploadedPhoto($uploadDir, $photoPath);
+            throw $e;
+        } catch (\RuntimeException $e) {
+            $conn->rollback();
+            self::removeUploadedPhoto($uploadDir, $photoPath);
+            throw $e;
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            self::removeUploadedPhoto($uploadDir, $photoPath);
+            if (str_contains($e->getMessage(), 'Duplicate entry')) {
+                throw new \InvalidArgumentException('Username or email is already used by another employee');
+            }
             error_log('AdminOpsService::updateUser error: ' . $e->getMessage());
             throw new \RuntimeException('Failed to update employee. Please try again.', 500, $e);
         }
@@ -518,8 +587,8 @@ class AdminOpsService
             if (!in_array($empType, ['ADMIN', 'ACCOUNTING'], true)) {
                 throw new \InvalidArgumentException('Payment Security Code is only applicable for ADMIN and ACCOUNTING users');
             }
-            if (strlen($paymentSecurityCode) < 4 || strlen($paymentSecurityCode) > 32) {
-                throw new \InvalidArgumentException('Payment Security Code must be 4 to 32 characters');
+            if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,32}$/', $paymentSecurityCode)) {
+                throw new \InvalidArgumentException('Payment Security Code must be 8–32 non-space chars with uppercase, lowercase, digit, and special character');
             }
         }
 
@@ -528,11 +597,11 @@ class AdminOpsService
         }
 
         if ($isUpdate) {
-            if ($password !== '' && strlen($password) < 6) {
-                throw new \InvalidArgumentException('New password must be at least 6 characters');
+            if ($password !== '' && !preg_match(AuthService::PASSWORD_POLICY_REGEX, $password)) {
+                throw new \InvalidArgumentException('New password must be 8–128 non-space chars with uppercase, lowercase, digit, and special character');
             }
-        } elseif (strlen($password) < 6) {
-            throw new \InvalidArgumentException('Password must be at least 6 characters');
+        } elseif (!preg_match(AuthService::PASSWORD_POLICY_REGEX, $password)) {
+            throw new \InvalidArgumentException('Password must be 8–128 non-space chars with uppercase, lowercase, digit, and special character');
         }
 
         return [

@@ -87,18 +87,72 @@ if (!function_exists('mdash_destroy_session')) {
     }
 }
 
+if (!function_exists('mdash_ip_in_cidr')) {
+    function mdash_ip_in_cidr(string $ip, string $cidr): bool
+    {
+        if (strpos($cidr, '/') === false) {
+            return $ip === $cidr;
+        }
+        [$subnet, $bitsStr] = explode('/', $cidr, 2);
+        $bits = (int)$bitsStr;
+        $ipBin = @inet_pton($ip);
+        $subBin = @inet_pton($subnet);
+        if ($ipBin === false || $subBin === false || strlen($ipBin) !== strlen($subBin)) {
+            return false;
+        }
+        $maxBits = strlen($ipBin) * 8;
+        if ($bits < 0 || $bits > $maxBits) {
+            return false;
+        }
+        $bytes = intdiv($bits, 8);
+        $rem = $bits % 8;
+        if ($bytes > 0 && substr($ipBin, 0, $bytes) !== substr($subBin, 0, $bytes)) {
+            return false;
+        }
+        if ($rem > 0) {
+            $mask = (0xFF << (8 - $rem)) & 0xFF;
+            if ((ord($ipBin[$bytes]) & $mask) !== (ord($subBin[$bytes]) & $mask)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+if (!function_exists('mdash_is_trusted_cloudflare_proxy')) {
+    function mdash_is_trusted_cloudflare_proxy(string $remoteAddr): bool
+    {
+        if ($remoteAddr === '' || !filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+            return false;
+        }
+        // Standard published Cloudflare edge CIDR ranges (only trust CF-Connecting-IP from verified Cloudflare origins)
+        $cfCidrs = [
+            '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+            '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+            '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+            '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+            '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32',
+            '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+        ];
+        foreach ($cfCidrs as $cidr) {
+            if (mdash_ip_in_cidr($remoteAddr, $cidr)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
 if (!function_exists('mdash_get_client_ip')) {
     function mdash_get_client_ip(): string
     {
-        $candidates = [
-            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
-            $_SERVER['REMOTE_ADDR'] ?? '',
-        ];
-        foreach ($candidates as $ip) {
-            $ip = trim((string)$ip);
-            if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
-                return $ip;
-            }
+        $remoteAddr = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        $cfIp = trim((string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+        if ($cfIp !== '' && filter_var($cfIp, FILTER_VALIDATE_IP) && mdash_is_trusted_cloudflare_proxy($remoteAddr)) {
+            return $cfIp;
+        }
+        if ($remoteAddr !== '' && filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+            return $remoteAddr;
         }
         return '0.0.0.0';
     }

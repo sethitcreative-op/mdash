@@ -157,7 +157,7 @@ class TrackerController extends BaseController
             self::jsonRaw(['success' => false, 'message' => $e->getMessage()], $httpCode);
         } catch (\Throwable $e) {
             error_log('TrackerController::handleMainDelete error: ' . $e->getMessage());
-            self::jsonRaw(['success' => false, 'message' => 'Error: ' . $e->getMessage()], 500);
+            self::jsonRaw(['success' => false, 'message' => 'Failed to delete tracker entry.'], 500);
         }
     }
 
@@ -272,6 +272,10 @@ class TrackerController extends BaseController
         } catch (\RuntimeException $e) {
             $code = (int)$e->getCode();
             $httpCode = in_array($code, [400, 403, 404, 409], true) ? $code : 500;
+            if ($httpCode === 500) {
+                error_log('TrackerController::handleSendPaidEmail runtime error: ' . $e->getMessage());
+                self::jsonRaw(['success' => false, 'message' => 'Failed to send paid invoice email.'], 500);
+            }
             self::jsonRaw(['success' => false, 'message' => $e->getMessage()], $httpCode);
         } catch (\Throwable $e) {
             error_log('TrackerController::handleSendPaidEmail error: ' . $e->getMessage());

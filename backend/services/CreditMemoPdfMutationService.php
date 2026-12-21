@@ -52,7 +52,6 @@ class CreditMemoPdfMutationService
                 throw new \InvalidArgumentException('Could not extract text from PDF.');
             }
 
-            error_log("=== PDF TEXT ===\n" . $text . "\n=== END ===");
             $pharmacyName = mb_substr($rawCustomerName, 0, 255);
 
             $dateString = self::extractFirstMatch($text, [
@@ -82,13 +81,25 @@ class CreditMemoPdfMutationService
 
             $dateObj = DateTime::createFromFormat('m/d/Y', $dateString);
             $dateFormatted = $dateObj ? $dateObj->format('Y-m-d') : date('Y-m-d');
-            $balanceNumeric = abs((float)str_replace([',', '$', ' '], '', $balanceCredit));
+            $balanceNumeric = round((float)str_replace([',', '$', ' '], '', $balanceCredit), 2);
+            if ($balanceNumeric <= 0.0) {
+                @unlink($targetPath);
+                throw new \InvalidArgumentException('Credit Memo Balance Credit must be greater than zero.');
+            }
             $uploadedBy = mb_substr((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User'), 0, 255);
             $creditNo = mb_substr((string)$creditNo, 0, 50);
 
-            $custRow = Connection::fetchOne($conn, 'SELECT customer_id FROM customer WHERE customer_name = ? LIMIT 1', 's', [$pharmacyName]);
+            $custRow = Connection::fetchOne(
+                $conn,
+                'SELECT customer_id, customer_name FROM customer WHERE LOWER(TRIM(customer_name)) = LOWER(TRIM(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                's',
+                [$pharmacyName]
+            );
             InvoiceSyncService::ensureAccountingSchema($conn);
             $customerIdVal = $custRow ? (int)$custRow['customer_id'] : 0;
+            if ($custRow && !empty($custRow['customer_name'])) {
+                $pharmacyName = mb_substr((string)$custRow['customer_name'], 0, 255);
+            }
             $irFileEmpty = '';
             $reasonVal = mb_substr(trim((string)($input['reason'] ?? 'Damaged Items')) ?: 'Damaged Items', 0, 120);
             $notesVal = trim((string)($input['notes'] ?? ''));
@@ -155,9 +166,10 @@ class CreditMemoPdfMutationService
     {
         $creditMemoId = (int)($input['creditmemo_id'] ?? 0);
         $date = trim((string)($input['date'] ?? ''));
-        $creditNo = trim((string)($input['credit_no'] ?? ''));
-        $balanceCredit = isset($input['balance_credit']) ? (float)$input['balance_credit'] : 0.0;
+        $creditNo = mb_substr(trim((string)($input['credit_no'] ?? '')), 0, 100);
+        $balanceCredit = round((float)($input['balance_credit'] ?? 0), 2);
         $pharmacyName = trim((string)($input['pharmacy_name'] ?? ''));
+        $requestedCustomerId = (int)($input['customer_id'] ?? 0);
 
         if ($creditMemoId <= 0) {
             throw new \InvalidArgumentException('Invalid Credit Memo ID.');
@@ -165,41 +177,82 @@ class CreditMemoPdfMutationService
         if ($date === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || $creditNo === '') {
             throw new \InvalidArgumentException('Valid Date and Credit No. are required.');
         }
-
-        $oldRow = Connection::fetchOne(
-            $conn,
-            'SELECT customer_id, pharmacy_name, credit_no, balance_credit, date FROM credit_memo WHERE creditmemo_id = ? LIMIT 1',
-            'i',
-            [$creditMemoId]
-        );
-        if (!$oldRow) {
-            throw new \RuntimeException('Credit Memo record not found.', 404);
+        if ($balanceCredit <= 0.0) {
+            throw new \InvalidArgumentException('Credit amount must be greater than zero.');
         }
 
-        $finalPharmacy = $pharmacyName !== '' ? mb_substr($pharmacyName, 0, 255) : (string)$oldRow['pharmacy_name'];
-        $finalCustomerId = (int)$oldRow['customer_id'];
-
-        if ($pharmacyName !== '' && strcasecmp($finalPharmacy, (string)$oldRow['pharmacy_name']) !== 0) {
-            $custRow = Connection::fetchOne(
+        $finalPharmacy = '';
+        $conn->begin_transaction();
+        try {
+            $oldRow = Connection::fetchOne(
                 $conn,
-                'SELECT customer_id FROM customer WHERE LOWER(TRIM(customer_name)) = LOWER(TRIM(?)) LIMIT 1',
-                's',
-                [$finalPharmacy]
+                'SELECT customer_id, pharmacy_name, credit_no, balance_credit, date FROM credit_memo WHERE creditmemo_id = ? LIMIT 1 FOR UPDATE',
+                'i',
+                [$creditMemoId]
             );
-            if ($custRow) {
-                $finalCustomerId = (int)$custRow['customer_id'];
+            if (!$oldRow) {
+                throw new \RuntimeException('Credit Memo record not found.', 404);
             }
-        }
 
-        Connection::execute(
-            $conn,
-            'UPDATE credit_memo SET customer_id = ?, pharmacy_name = ?, date = ?, credit_no = ?, balance_credit = ? WHERE creditmemo_id = ?',
-            'isssdi',
-            [$finalCustomerId, $finalPharmacy, $date, $creditNo, $balanceCredit, $creditMemoId]
-        );
+            if (Connection::tableExists($conn, 'erp_credit_memo_applications')) {
+                $appSum = Connection::fetchOne(
+                    $conn,
+                    'SELECT COALESCE(SUM(applied_amount), 0) AS applied FROM erp_credit_memo_applications WHERE creditmemo_id = ? AND is_reversed = 0',
+                    'i',
+                    [$creditMemoId]
+                );
+                $appliedAmt = round((float)($appSum['applied'] ?? 0), 2);
+                if ($balanceCredit + 0.005 < $appliedAmt) {
+                    throw new \InvalidArgumentException('Credit amount cannot be less than already-applied Store Credit ($' . number_format($appliedAmt, 2) . ').');
+                }
+            }
 
-        if (Connection::columnExists($conn, 'credit_memo', 'remaining_credit')) {
-            CreditMemoService::refreshCreditMemoTotals($conn, $creditMemoId);
+            $finalPharmacy = $pharmacyName !== '' ? mb_substr($pharmacyName, 0, 255) : (string)$oldRow['pharmacy_name'];
+            $finalCustomerId = (int)$oldRow['customer_id'];
+
+            if ($requestedCustomerId > 0) {
+                $custRow = Connection::fetchOne(
+                    $conn,
+                    'SELECT customer_id, customer_name FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                    'i',
+                    [$requestedCustomerId]
+                );
+                if (!$custRow) {
+                    throw new \InvalidArgumentException('Selected customer not found or is archived.');
+                }
+                $finalCustomerId = (int)$custRow['customer_id'];
+                if ($pharmacyName === '') {
+                    $finalPharmacy = mb_substr((string)$custRow['customer_name'], 0, 255);
+                }
+            } elseif ($pharmacyName !== '' && strcasecmp($finalPharmacy, (string)$oldRow['pharmacy_name']) !== 0) {
+                $custRow = Connection::fetchOne(
+                    $conn,
+                    'SELECT customer_id, customer_name FROM customer WHERE LOWER(TRIM(customer_name)) = LOWER(TRIM(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                    's',
+                    [$finalPharmacy]
+                );
+                if ($custRow) {
+                    $finalCustomerId = (int)$custRow['customer_id'];
+                    $finalPharmacy = mb_substr((string)$custRow['customer_name'], 0, 255);
+                } else {
+                    $finalCustomerId = 0;
+                }
+            }
+
+            Connection::execute(
+                $conn,
+                'UPDATE credit_memo SET customer_id = ?, pharmacy_name = ?, date = ?, credit_no = ?, balance_credit = ? WHERE creditmemo_id = ?',
+                'isssdi',
+                [$finalCustomerId, $finalPharmacy, $date, $creditNo, $balanceCredit, $creditMemoId]
+            );
+
+            if (Connection::columnExists($conn, 'credit_memo', 'remaining_credit')) {
+                CreditMemoService::refreshCreditMemoTotals($conn, $creditMemoId);
+            }
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
         }
 
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
@@ -225,6 +278,16 @@ class CreditMemoPdfMutationService
             throw new \InvalidArgumentException((string)($pdfCheck['error'] ?? 'Invalid PDF upload.'));
         }
 
+        $existing = Connection::fetchOne(
+            $conn,
+            'SELECT creditmemo_id, IRfile FROM credit_memo WHERE creditmemo_id = ? LIMIT 1',
+            'i',
+            [$creditMemoId]
+        );
+        if (!$existing) {
+            throw new \RuntimeException('Credit Memo record not found.', 404);
+        }
+
         $uploadDir = mdash_storage_path('incident_reports') . DIRECTORY_SEPARATOR;
         if (!is_dir($uploadDir)) {
             @mkdir($uploadDir, 0755, true);
@@ -243,6 +306,12 @@ class CreditMemoPdfMutationService
                 'si',
                 [$newFilename, $creditMemoId]
             );
+            if (!empty($existing['IRfile']) && (string)$existing['IRfile'] !== $newFilename) {
+                $oldIr = mdash_resolve_safe_path(mdash_storage_path('incident_reports'), (string)$existing['IRfile']);
+                if ($oldIr !== null) {
+                    @unlink($oldIr);
+                }
+            }
             return ['success' => true, 'message' => 'Supporting document uploaded successfully!'];
         } catch (\Throwable $e) {
             if (is_file($targetPath)) {

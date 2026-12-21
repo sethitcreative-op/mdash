@@ -42,6 +42,11 @@ class CompanySettingsController extends BaseController
             RoleGuard::requireRole(['ADMIN'], true);
             verify_csrf_token();
 
+            if ($action === 'request_admin_email_otp') {
+                $res = CompanySettingsService::requestAdminEmailChangeOtp($conn, (string)($input['current_password'] ?? ''));
+                self::jsonSuccess($res, !empty($res['otp_required']) ? 'Verification OTP sent to current Admin / OTP email.' : 'Password verified.');
+            }
+
             if ($action === 'remove_logo') {
                 $input['remove_logo'] = '1';
                 $updated = CompanySettingsService::saveSettings($conn, $input, null);
@@ -57,9 +62,16 @@ class CompanySettingsController extends BaseController
             self::jsonError('Unsupported company_settings action.', 400);
         } catch (\InvalidArgumentException $e) {
             self::jsonError($e->getMessage(), 400);
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [400, 401, 403, 404, 409, 429], true) ? $code : 500;
+            if ($httpCode >= 500) {
+                error_log('CompanySettingsController error: ' . $e->getMessage());
+            }
+            self::jsonError($httpCode >= 500 ? 'Unable to process company settings.' : $e->getMessage(), $httpCode);
         } catch (\Throwable $e) {
             error_log('CompanySettingsController error: ' . $e->getMessage());
-            self::jsonError($e->getMessage() ?: 'Unable to process company settings.', 500);
+            self::jsonError('Unable to process company settings.', 500);
         }
     }
 }

@@ -6,6 +6,7 @@ use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
 use mysqli;
 
+require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 require_once MDASH_BACKEND_ROOT . '/services/AgingReportService.php';
 
@@ -246,7 +247,7 @@ class AgingEndpointService
         fputcsv($out, ['Pharmacy', 'Current', '1-10', '11-30', '31-60', '61-90', '90+', 'Total Due', 'Collected', 'Balance']);
 
         foreach ($filteredRows as $row) {
-            fputcsv($out, [
+            fputcsv($out, mdash_sanitize_csv_row([
                 $row['pharmacy_name'],
                 $fmt($row['current'], true),
                 $fmt($row['1_10'], true),
@@ -257,7 +258,7 @@ class AgingEndpointService
                 $fmt($row['total_due'], false),
                 $fmt($row['collected'], false),
                 $fmt($row['balance'], false),
-            ]);
+            ]));
         }
 
         fputcsv($out, [
@@ -1033,11 +1034,24 @@ class AgingEndpointService
             throw new \InvalidArgumentException('Universal Password is required to reopen a closed month.');
         }
 
+        $rateKey = (int)($actor['id'] ?? 0) > 0
+            ? (string)$actor['id']
+            : (function_exists('mdash_get_client_ip') ? mdash_get_client_ip() : '0.0.0.0');
+        $rl = mdash_rate_limit_check($conn, 'aging_reopen', $rateKey);
+        if ($rl['blocked']) {
+            $mins = max(1, (int)ceil($rl['retry_after'] / 60));
+            throw new \RuntimeException("Too many failed reopen attempts. Please try again in {$mins} minute(s).", 429);
+        }
+
         $pwdCheck = agingVerifyUniversalPassword($conn, $password);
         if (!$pwdCheck['configured']) {
             throw new \RuntimeException('Universal Password is not configured in system settings.', 500);
         }
         if (!$pwdCheck['valid']) {
+            $attempts = mdash_rate_limit_hit($conn, 'aging_reopen', $rateKey, 0, 900);
+            if ($attempts >= 5) {
+                mdash_rate_limit_set_lock($conn, 'aging_reopen', $rateKey, 900);
+            }
             agingWriteAuditLog(
                 $conn,
                 'reopen_month_failed',
@@ -1048,11 +1062,15 @@ class AgingEndpointService
                 'Incorrect Universal Password',
                 'closed',
                 'closed',
-                "{$actor['name']} failed to reopen Aging Report for {$month}: incorrect Universal Password."
+                "{$actor['name']} failed to reopen Aging Report for {$month}: incorrect Universal Password (attempt #{$attempts})."
             );
-            throw new \RuntimeException('Incorrect Universal Password.', 403);
+            $msg = $attempts >= 5
+                ? 'Too many failed reopen attempts (5 of 5). Locked for 15 minutes.'
+                : "Incorrect Universal Password (attempt {$attempts} of 5 before 15-minute lockout).";
+            throw new \RuntimeException($msg, 403);
         }
 
+        mdash_rate_limit_reset($conn, 'aging_reopen', $rateKey);
         $reopenedReport = agingReopenPeriod($conn, $month, 'Verified via Universal Password', $actor);
         return [
             'success' => true,

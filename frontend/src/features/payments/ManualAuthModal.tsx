@@ -69,6 +69,12 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
   const [busy, setBusy] = useState(false);
   const [validatingCard, setValidatingCard] = useState(false);
   const [cardValidation, setCardValidation] = useState<CardValidationResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
+  const makeIdemKey = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `ma_${crypto.randomUUID()}`
+      : `ma_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(makeIdemKey);
   const [result, setResult] = useState<{
     proc_trackerid: number;
     auth_code: string;
@@ -172,6 +178,7 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
 
     setBusyState(true);
     setResult(null);
+    setErrorMsg('');
     try {
       const res = await paymentService.manualAuthorization({
         customer_id: customerId,
@@ -190,10 +197,12 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
         cc_emails: ccEmails.trim() || undefined,
         email_subject: emailSubject.trim() || undefined,
         email_message: emailMessage.trim() || undefined,
+        idempotency_key: idempotencyKey,
       });
 
       if (res?.success && res.data) {
         setResult(res.data);
+        setIdempotencyKey(makeIdemKey());
         if (res.data.card_validation) {
           setCardValidation(res.data.card_validation);
         }
@@ -208,13 +217,17 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
         }
         onSuccess?.();
       } else {
-        notify(res?.message || 'Unable to process manual authorization.', 'error');
+        const msg = res?.message || 'Unable to process manual authorization.';
+        setErrorMsg(msg);
+        notify(msg, 'error');
       }
     } catch (err: any) {
       if (err?.status === 423) {
         triggerPaymentGateLockEvent();
       }
-      notify(err?.message || 'Manual authorization failed.', 'error');
+      const msg = err?.message || 'Manual authorization failed.';
+      setErrorMsg(msg);
+      notify(msg, 'error');
     } finally {
       setBusyState(false);
     }
@@ -244,6 +257,21 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
 
   return (
     <div className="space-y-4">
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-200 flex items-center justify-between gap-3"
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setIdempotencyKey(makeIdemKey())}
+            className="shrink-0 underline font-semibold hover:no-underline"
+          >
+            New Retry Key
+          </button>
+        </div>
+      )}
       {result && (
         <div className="pay-auth-success">
           <div className="flex flex-wrap items-start justify-between gap-3">

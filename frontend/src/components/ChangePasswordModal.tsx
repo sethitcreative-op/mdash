@@ -31,6 +31,7 @@ export const ChangePasswordModal: React.FC<Props> = ({ open, onClose }) => {
   };
 
   const handleClose = () => {
+    if (busy) return;
     reset();
     onClose();
   };
@@ -39,7 +40,7 @@ export const ChangePasswordModal: React.FC<Props> = ({ open, onClose }) => {
     e.preventDefault();
     setError('');
     if (!verifyPwd) {
-      setError('Please enter your current password or universal password.');
+      setError('Please enter your current account password.');
       return;
     }
     setBusy(true);
@@ -102,7 +103,7 @@ export const ChangePasswordModal: React.FC<Props> = ({ open, onClose }) => {
         <form onSubmit={handleVerify} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Current Password or Universal Authorization Password
+              Current Account Password
             </label>
             <input
               type="password"

@@ -936,7 +936,11 @@ class PdfGeneratorService
         $W = 215.9 - (2 * $M);
         $pdf->SetMargins($M, 14.0, $M);
         $pdf->SetAutoPageBreak(false);
-        $pdf->SetTitle($safe('CC Charge Receipt - ' . ($data['inv_number'] ?? 'Manual Auth')));
+        $payMethodUpper = strtoupper(trim((string)($data['payment_method'] ?? 'CREDIT CARD')));
+        $isCcReceipt = ($payMethodUpper === 'CREDIT CARD');
+        $receiptPrefix = $isCcReceipt ? 'CC' : 'ACH';
+        $receiptHeading = $isCcReceipt ? 'CREDIT CARD CHARGE RECEIPT' : 'ACH / BANK CHARGE RECEIPT';
+        $pdf->SetTitle($safe("{$receiptPrefix} Charge Receipt - " . ($data['inv_number'] ?? 'Manual Auth')));
         $pdf->AddPage();
 
         $company = is_array($data['company'] ?? null) ? $data['company'] : [];
@@ -958,7 +962,7 @@ class PdfGeneratorService
         $pdf->SetXY($M, 13.0);
         $pdf->SetFont('Helvetica', 'B', 15.0);
         $pdf->SetTextColor(17, 24, 39);
-        $pdf->Cell($W, 7.0, 'CREDIT CARD CHARGE RECEIPT', 0, 0, 'R');
+        $pdf->Cell($W, 7.0, $receiptHeading, 0, 0, 'R');
         $pdf->SetXY($M, 20.5);
         $pdf->SetFont('Helvetica', 'B', 10.0);
         $pdf->SetTextColor(79, 70, 229);
@@ -1011,13 +1015,16 @@ class PdfGeneratorService
             ['Billing Address', (string)($data['billing_address'] ?? '—')],
         ]);
         $last4 = trim((string)($data['card_last4'] ?? ''));
-        $masked = $last4 !== '' ? ('**** **** **** ' . $last4) : 'N/A';
-        $yRight = self::drawKvSection($pdf, $M + $halfW + $gap, $y, $halfW, 'PAYMENT METHOD DETAILS', [
+        $masked = $last4 !== '' ? ($isCcReceipt ? ('**** **** **** ' . $last4) : ('****' . $last4)) : 'N/A';
+        $methodDetails = [
             ['Mode of Payment', (string)($data['payment_method'] ?? 'CREDIT CARD')],
-            ['Cardholder / Account', (string)($data['card_name'] ?? '—')],
-            ['Card / Account #', $masked],
-            ['Expiration', (string)($data['expiration'] ?? '—')],
-        ]);
+            [$isCcReceipt ? 'Cardholder' : 'Account / Bank', (string)($data['card_name'] ?? '—')],
+            [$isCcReceipt ? 'Card #' : 'Account #', $masked],
+        ];
+        if ($isCcReceipt) {
+            $methodDetails[] = ['Expiration', (string)($data['expiration'] ?? '—')];
+        }
+        $yRight = self::drawKvSection($pdf, $M + $halfW + $gap, $y, $halfW, 'PAYMENT METHOD DETAILS', $methodDetails);
         $y = max($yLeft, $yRight) + 6.0;
 
         // Section 2: Charge Summary Table
@@ -1242,7 +1249,7 @@ class PdfGeneratorService
 
             $drawField($M + 3.0, $b2Y + 14.0, 86.0, 'Number:', $ccRaw);
             $drawField($M + 91.0, $b2Y + 14.0, 52.0, 'Exp. Date:', (string)($data['expiration'] ?? ''));
-            $drawField($M + 145.0, $b2Y + 14.0, $W - 148.0, 'CVV:', (string)($data['cvv'] ?? ''));
+            $drawField($M + 145.0, $b2Y + 14.0, $W - 148.0, 'CVV:', '');
 
             $drawField($M + 3.0, $b2Y + 20.8, $W - 6.0, 'Name as it appears on the Card:', (string)($data['card_name'] ?? ''));
             $drawField($M + 3.0, $b2Y + 27.6, $W - 6.0, 'Billing Address:', $ccBillParts['street']);
@@ -1382,7 +1389,7 @@ class PdfGeneratorService
                 'date'            => $dateStr,
                 'cc_num'          => $ccRaw,
                 'expiration'      => (string)($data['expiration'] ?? ''),
-                'cvv'             => (string)($data['cvv'] ?? ''),
+                'cvv'             => '',
                 'card_name'       => (string)($data['card_name'] ?? ''),
                 'billing_address' => (string)($data['cc_billing_address'] ?? ''),
             ];
@@ -1486,7 +1493,7 @@ class PdfGeneratorService
                 (string)($r['date'] ?? ''),
                 (string)($r['cc_num'] ?? ''),
                 (string)($r['expiration'] ?? ''),
-                (string)($r['cvv'] ?? ''),
+                '',
                 (string)($r['card_name'] ?? ''),
                 (string)($r['billing_address'] ?? ''),
             ]);

@@ -27,9 +27,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { erpService, paymentService } from '../../services';
+import { csvCell } from '../../lib/csv';
 import { fmtMoney } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useVaultReveal } from '../../context/VaultRevealContext';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { AppHeaderSlot } from '../../components/AppShell';
@@ -147,6 +149,8 @@ function PaymentsPageInner({
     last4: string;
   } | null>(null);
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const { setRevealed } = useVaultReveal();
 
   useEffect(() => {
     if (openMenuId === null) return;
@@ -203,7 +207,9 @@ function PaymentsPageInner({
   };
 
   const handleDeletePayment = async (p: PaymentRow) => {
+    if (deletingId === p.pay_id) return;
     if (!window.confirm(`Delete payment method for ${p.customer_name}?`)) return;
+    setDeletingId(p.pay_id);
     try {
       const res = await paymentService.deletePayment(p.pay_id);
       if (res?.success || res?.status === 'success') {
@@ -214,6 +220,8 @@ function PaymentsPageInner({
       }
     } catch (err: any) {
       notify(err?.message || 'Delete failed.', 'error');
+    } finally {
+      setDeletingId((prev) => (prev === p.pay_id ? null : prev));
     }
   };
 
@@ -247,10 +255,6 @@ function PaymentsPageInner({
       notify('No payment methods to export.', 'warning');
       return;
     }
-    const esc = (v: unknown) => {
-      const s = String(v ?? '');
-      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
     const headers = [
       'Customer',
       'Customer ID',
@@ -258,7 +262,6 @@ function PaymentsPageInner({
       'Mode of Payment',
       'Terms',
       'Cardholder / Bank',
-      'Routing #',
       'Masked Last 4',
       'Expiration',
       'Billing Address',
@@ -266,7 +269,7 @@ function PaymentsPageInner({
       'Status',
     ];
     const lines = [
-      headers.map(esc).join(','),
+      headers.map(csvCell).join(','),
       ...visibleRows.map((p) =>
         [
           p.customer_name,
@@ -275,14 +278,13 @@ function PaymentsPageInner({
           p.customer_mop || '',
           p.payment_terms || '',
           p.card_name || p.bank_name || '',
-          p.routing_number || '',
           p.customer_cc_last4 ? `**** ${p.customer_cc_last4}` : '',
           p.expiration || '',
           p.cc_billing_address || p.bank_billing_address || '',
           p.processed_by || '',
           p.customer_status || '',
         ]
-          .map(esc)
+          .map(csvCell)
           .join(',')
       ),
     ];
@@ -940,17 +942,22 @@ function PaymentsPageInner({
                                         <History />
                                         <span>Charge History &amp; Logs</span>
                                       </button>
-                                      <a
-                                        href={paymentService.exportAuthFormUrl(p.pay_id)}
-                                        target="_blank"
-                                        rel="noreferrer"
+                                      <button
+                                        type="button"
                                         role="menuitem"
-                                        onClick={() => setOpenMenuId(null)}
+                                        onClick={async () => {
+                                          setOpenMenuId(null);
+                                          try {
+                                            await paymentService.exportAuthFormPdf({ pay_id: p.pay_id });
+                                          } catch (err: any) {
+                                            notify(err?.message || 'Failed to export authorization form.', 'error');
+                                          }
+                                        }}
                                         className="pay-action-item"
                                       >
                                         <FileDown />
                                         <span>Export Auth Form PDF</span>
-                                      </a>
+                                      </button>
                                     </>
                                   )}
                                   <button
@@ -1006,7 +1013,8 @@ function PaymentsPageInner({
         onClose={() => setVaultPromptPay(null)}
         onVerified={(verifiedPay, revealed) => {
           setVaultPromptPay(null);
-          navigate(`/payments/vault/${verifiedPay.pay_id}`, { state: { revealed } });
+          setRevealed(verifiedPay.pay_id, revealed);
+          navigate(`/payments/vault/${verifiedPay.pay_id}`);
         }}
       />
 

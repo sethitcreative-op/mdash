@@ -170,7 +170,7 @@ function agingUpdatePeriodAsOfDate(mysqli $conn, string $month, string $newAsOfD
 /**
  * Load or create the aging_report_period record for YYYY-MM.
  */
-function agingGetOrCreatePeriod(mysqli $conn, string $month): array
+function agingGetOrCreatePeriod(mysqli $conn, string $month, bool $createIfMissing = true): array
 {
     $validMonth = agingParseMonth($month) ?? agingGetToday()->format('Y-m');
     $defaultDay = agingGetDefaultAsOfDay($conn);
@@ -199,6 +199,20 @@ function agingGetOrCreatePeriod(mysqli $conn, string $month): array
         if ($row) {
             return $row;
         }
+    }
+
+    if (!$createIfMissing) {
+        return [
+            'id'            => null,
+            'month'         => $validMonth,
+            'as_of_date'    => $defaultAsOf,
+            'status'        => 'open',
+            'closed_at'     => null,
+            'closed_by'     => null,
+            'reopened_at'   => null,
+            'reopened_by'   => null,
+            'reopen_reason' => null,
+        ];
     }
 
     $ins = $conn->prepare("INSERT IGNORE INTO aging_report_period (month, as_of_date, status) VALUES (?, ?, 'open')");
@@ -1008,7 +1022,7 @@ function agingFetchMonthlyReportFromDb(
     }
 
     $targetMonth = agingParseMonth($month) ?? $todayObj->format('Y-m');
-    $period = agingGetOrCreatePeriod($conn, $targetMonth);
+    $period = agingGetOrCreatePeriod($conn, $targetMonth, false);
 
     $inputs = agingFetchLiveInputsFromDb($conn);
     $fileMap = $inputs['file_map'] ?? [];

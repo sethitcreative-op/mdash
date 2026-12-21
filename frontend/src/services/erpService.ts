@@ -13,10 +13,21 @@ export const erpService = {
         api_key: string;
         geoapify_api_key: string;
         google_maps_api_key: string;
+        geoapify_configured?: boolean;
+        google_configured?: boolean;
         configured: boolean;
       };
     }>(API_ENDPOINTS.erp.api, {
       action: 'maps_config',
+    }),
+
+  geocodeAutocomplete: (q: string) =>
+    apiGet<{
+      success: boolean;
+      data: { results: any[] };
+    }>(API_ENDPOINTS.erp.api, {
+      action: 'geocode_autocomplete',
+      q,
     }),
 
   saveMapsConfig: (apiKey: string, provider: 'geoapify' | 'google' = 'geoapify') =>
@@ -28,6 +39,8 @@ export const erpService = {
         api_key: string;
         geoapify_api_key: string;
         google_maps_api_key: string;
+        geoapify_configured?: boolean;
+        google_configured?: boolean;
         configured: boolean;
       };
     }>(`${API_ENDPOINTS.erp.api}?action=save_maps_config`, {

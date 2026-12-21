@@ -100,8 +100,7 @@ class ErpPurchasingService
         $conn->begin_transaction();
         try {
             if ($id <= 0) {
-                $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(po_id), 0) + 1001 AS n FROM erp_purchase_orders');
-                $poCode = 'CPO-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+                $tmpCode = 'TMP-' . bin2hex(random_bytes(4));
                 $id = Connection::insert(
                     $conn,
                     "INSERT INTO erp_purchase_orders
@@ -109,7 +108,7 @@ class ErpPurchasingService
                      VALUES (?, ?, ?, ?, ?, ?, ?, 'Not Received', ?, ?, ?, ?, ?, ?, ?)",
                     'sisssssddddssi',
                     [
-                        $poCode,
+                        $tmpCode,
                         $vendorId,
                         $vendorAddr,
                         $recipient,
@@ -125,10 +124,15 @@ class ErpPurchasingService
                         $userId,
                     ]
                 );
+                $poCode = 'CPO-' . (1000 + $id);
+                Connection::execute($conn, 'UPDATE erp_purchase_orders SET po_code = ? WHERE po_id = ?', 'si', [$poCode, $id]);
             } else {
-                $existing = Connection::fetchOne($conn, 'SELECT status FROM erp_purchase_orders WHERE po_id = ? LIMIT 1', 'i', [$id]);
-                if ($existing && $existing['status'] === 'Billed') {
-                    throw new \RuntimeException('Billed purchase orders are locked and cannot be edited.');
+                $existing = Connection::fetchOne($conn, 'SELECT status FROM erp_purchase_orders WHERE po_id = ? LIMIT 1 FOR UPDATE', 'i', [$id]);
+                if (!$existing) {
+                    throw new \RuntimeException('Purchase order not found.', 404);
+                }
+                if (in_array((string)($existing['status'] ?? ''), ['Received', 'Billed'], true)) {
+                    throw new \RuntimeException('Received or Billed purchase orders are locked and cannot be edited.', 409);
                 }
                 Connection::execute(
                     $conn,
@@ -179,31 +183,46 @@ class ErpPurchasingService
         if (!Connection::tableExists($conn, 'erp_receiving_notes')) {
             throw new \RuntimeException('ERP schema is not initialized.');
         }
-        $po = Connection::fetchOne(
-            $conn,
-            "SELECT po.*, COALESCE(v.payment_terms_label, po.payment_terms, 'Due on receipt') AS resolved_terms
-             FROM erp_purchase_orders po
-             LEFT JOIN erp_vendors v ON v.vendor_id = po.vendor_id
-             WHERE po.po_id = ? LIMIT 1",
-            'i',
-            [$poId]
-        );
-        if (!$po) {
-            throw new \RuntimeException('Purchase order not found.');
-        }
         if (trim($supInv) === '') {
             throw new \InvalidArgumentException('Supplier Invoice / Ref # is required.');
         }
 
         $rDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $receiveDate) ? $receiveDate : date('Y-m-d');
         $userId = (int)($_SESSION['user_id'] ?? 0);
-        $terms = trim((string)($po['payment_terms'] ?: $po['resolved_terms'] ?: 'Due on receipt'));
-        $dueMeta = InvoiceSyncService::resolveTermsAndDueDate($rDate, $terms);
 
         $conn->begin_transaction();
         try {
-            $nextRow = Connection::fetchOne($conn, 'SELECT COALESCE(MAX(rn_id), 0) + 1001 AS n FROM erp_receiving_notes');
-            $rnCode = 'RN-' . (int)($nextRow['n'] ?? random_int(1000, 9999));
+            $po = Connection::fetchOne(
+                $conn,
+                "SELECT po.*, COALESCE(v.payment_terms_label, po.payment_terms, 'Due on receipt') AS resolved_terms
+                 FROM erp_purchase_orders po
+                 LEFT JOIN erp_vendors v ON v.vendor_id = po.vendor_id
+                 WHERE po.po_id = ? LIMIT 1 FOR UPDATE",
+                'i',
+                [$poId]
+            );
+            if (!$po) {
+                throw new \RuntimeException('Purchase order not found.', 404);
+            }
+            if (in_array((string)($po['status'] ?? ''), ['Received', 'Billed'], true)) {
+                throw new \RuntimeException('Purchase order has already been received or billed.', 409);
+            }
+
+            $poItems = [];
+            if (Connection::tableExists($conn, 'erp_purchase_order_items')) {
+                $poItems = Connection::fetchAll($conn, 'SELECT product_id, qty, outstanding_qty FROM erp_purchase_order_items WHERE po_id = ? FOR UPDATE', 'i', [$poId]);
+                $remQty = 0.0;
+                foreach ($poItems as $pi) {
+                    $remQty += max(0.0, (float)($pi['outstanding_qty'] ?? $pi['qty'] ?? 0));
+                }
+                if (!empty($poItems) && $remQty <= 0.004) {
+                    throw new \RuntimeException('All line items on this purchase order have already been received.', 409);
+                }
+            }
+
+            $terms = trim((string)($po['payment_terms'] ?: $po['resolved_terms'] ?: 'Due on receipt'));
+            $dueMeta = InvoiceSyncService::resolveTermsAndDueDate($rDate, $terms);
+            $tmpRnCode = 'TMP-' . bin2hex(random_bytes(4));
 
             $hasApCols = Connection::columnExists($conn, 'erp_receiving_notes', 'due_date');
             if ($hasApCols) {
@@ -212,7 +231,7 @@ class ErpPurchasingService
                     "INSERT INTO erp_receiving_notes (rn_code, po_id, vendor_id, supplier_invoice_no, receive_date, payment_terms, due_date, total_amount, amount_paid, status, payment_status, notes, created_by)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.00, 'To Bill', 'Unpaid', ?, ?)",
                     'siissssdsi',
-                    [$rnCode, $poId, $po['vendor_id'], $supInv, $rDate, $dueMeta['label'], $dueMeta['due_date'], $po['total_amount'], $notes, $userId]
+                    [$tmpRnCode, $poId, $po['vendor_id'], $supInv, $rDate, $dueMeta['label'], $dueMeta['due_date'], $po['total_amount'], $notes, $userId]
                 );
             } else {
                 $rnId = Connection::insert(
@@ -220,13 +239,14 @@ class ErpPurchasingService
                     "INSERT INTO erp_receiving_notes (rn_code, po_id, vendor_id, supplier_invoice_no, receive_date, total_amount, status, notes, created_by)
                      VALUES (?, ?, ?, ?, ?, ?, 'To Bill', ?, ?)",
                     'siissdsi',
-                    [$rnCode, $poId, $po['vendor_id'], $supInv, $rDate, $po['total_amount'], $notes, $userId]
+                    [$tmpRnCode, $poId, $po['vendor_id'], $supInv, $rDate, $po['total_amount'], $notes, $userId]
                 );
             }
+            $rnCode = 'RN-' . (1000 + $rnId);
+            Connection::execute($conn, 'UPDATE erp_receiving_notes SET rn_code = ? WHERE rn_id = ?', 'si', [$rnCode, $rnId]);
 
             // Increment product inventory stock for catalog items received
-            if (Connection::tableExists($conn, 'erp_purchase_order_items') && Connection::columnExists($conn, 'products', 'stock_qty')) {
-                $poItems = Connection::fetchAll($conn, 'SELECT product_id, qty, outstanding_qty FROM erp_purchase_order_items WHERE po_id = ?', 'i', [$poId]);
+            if (!empty($poItems) && Connection::columnExists($conn, 'products', 'stock_qty')) {
                 foreach ($poItems as $pi) {
                     $pid = (int)($pi['product_id'] ?? 0);
                     $addQty = (int)round((float)($pi['outstanding_qty'] ?? $pi['qty'] ?? 0));

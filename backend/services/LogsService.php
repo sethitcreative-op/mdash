@@ -16,6 +16,8 @@
 const SYSTEM_LOGS_DISPLAY_TZ = 'America/New_York';
 const SYSTEM_LOGS_DB_TZ = 'UTC';
 
+require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
+
 const SYSTEM_LOGS_ALLOWED_ROLES = ['ADMIN', 'ACCOUNTING', 'ADMIN_SALES', 'EMPLOYEE'];
 const SYSTEM_LOGS_SENSITIVE_ROLES = ['ADMIN', 'ACCOUNTING'];
 
@@ -55,7 +57,7 @@ function systemLogsIsRoleAllowed(?string $role): bool
 
 /**
  * Determine if the role can view a specific log source.
- * Sensitive card-reveal audit logs are restricted to ADMIN and ACCOUNTING.
+ * Activity, sensitive card-reveal, and payment-charge logs are restricted to ADMIN and ACCOUNTING.
  */
 function systemLogsCanViewSource(string $source, ?string $role): bool
 {
@@ -64,7 +66,7 @@ function systemLogsCanViewSource(string $source, ?string $role): bool
         return false;
     }
 
-    if ($source === 'sensitive' || $source === 'payment_charges') {
+    if (in_array($source, ['activity', 'sensitive', 'payment_charges'], true)) {
         return in_array($normRole, SYSTEM_LOGS_SENSITIVE_ROLES, true);
     }
 
@@ -250,11 +252,7 @@ function systemLogsDescribeUserAgent(?string $userAgent): string
  */
 function systemLogsSanitizeCsvCell($value): string
 {
-    $str = (string)$value;
-    if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str)) {
-        return "'" . $str;
-    }
-    return $str;
+    return mdash_sanitize_csv_cell($value);
 }
 
 /**
@@ -295,18 +293,25 @@ function systemLogsClassifyEntry(string $source, array $row): array
         $actionType = strtoupper(trim((string)($row['action_type'] ?? '')));
         $map = [
             'UPDATE_CUSTOMER_TERMS' => ['update', 'Terms Edit'],
-            'OVERRIDE_DUE_DATE' => ['update', 'Due Override'],
+            'TERMS_EDIT'            => ['update', 'Terms Edit'],
+            'OVERRIDE_DUE_DATE'     => ['update', 'Due Override'],
+            'DUE_DATE_OVERRIDE'     => ['update', 'Due Override'],
             'CLEAR_DUE_DATE_OVERRIDE' => ['update', 'Override Cleared'],
-            'CLOSE_MONTH' => ['security', 'Month Closed'],
-            'REOPEN_MONTH' => ['delete', 'Month Reopened'],
-            'RESOLVE_REVIEW' => ['create', 'Review Resolved'],
-            'UPDATE_AS_OF_DATE' => ['update', 'As-Of Date'],
+            'CLOSE_MONTH'           => ['security', 'Month Closed'],
+            'REOPEN_MONTH'          => ['delete', 'Month Reopened'],
+            'REOPEN_MONTH_FAILED'   => ['failed', 'Reopen Failed'],
+            'RESOLVE_REVIEW'        => ['create', 'Review Resolved'],
+            'UPDATE_AS_OF_DATE'     => ['update', 'As-Of Date'],
+            'AS_OF_DATE_EDIT'       => ['update', 'As-Of Date'],
             'UPDATE_DEFAULT_AS_OF_DAY' => ['update', 'Default As-Of'],
         ];
         if (isset($map[$actionType])) {
             return ['key' => $map[$actionType][0], 'label' => $map[$actionType][1]];
         }
         $label = $actionType !== '' ? ucwords(strtolower(str_replace('_', ' ', $actionType))) : 'Aging Audit';
+        if ($actionType !== '' && substr($actionType, -7) === '_FAILED') {
+            return ['key' => 'failed', 'label' => $label];
+        }
         return ['key' => 'update', 'label' => $label];
     }
 
@@ -907,23 +912,25 @@ function systemLogsFetch(mysqli $conn, array $params, string $userRole): array
                 SUM(CASE WHEN UPPER(a.action_type) IN ('CLOSE_MONTH') THEN 1 ELSE 0 END) AS sec_cnt,
                 SUM(CASE WHEN UPPER(a.action_type) IN ('RESOLVE_REVIEW') THEN 1 ELSE 0 END) AS create_cnt,
                 SUM(CASE WHEN UPPER(a.action_type) IN ('REOPEN_MONTH') THEN 1 ELSE 0 END) AS del_cnt,
-                SUM(CASE WHEN UPPER(a.action_type) NOT IN ('CLOSE_MONTH', 'RESOLVE_REVIEW', 'REOPEN_MONTH') THEN 1 ELSE 0 END) AS upd_cnt
+                SUM(CASE WHEN UPPER(a.action_type) IN ('REOPEN_MONTH_FAILED') OR UPPER(a.action_type) LIKE '%_FAILED' THEN 1 ELSE 0 END) AS fail_cnt,
+                SUM(CASE WHEN UPPER(a.action_type) NOT IN ('CLOSE_MONTH', 'RESOLVE_REVIEW', 'REOPEN_MONTH', 'REOPEN_MONTH_FAILED') AND UPPER(a.action_type) NOT LIKE '%_FAILED' THEN 1 ELSE 0 END) AS upd_cnt
             FROM aging_report_audit_log a
             WHERE {$baseSqlWhere}
         ";
         $sumRow = systemLogsExecPrepared($conn, $sumSql, $baseTypes, $baseParams)[0] ?? [];
+        $failCnt = (int)($sumRow['fail_cnt'] ?? 0);
         $summary = [
             'total' => (int)($sumRow['total_cnt'] ?? 0),
             'security' => (int)($sumRow['sec_cnt'] ?? 0),
             'changes' => (int)($sumRow['create_cnt'] ?? 0) + (int)($sumRow['upd_cnt'] ?? 0) + (int)($sumRow['del_cnt'] ?? 0),
-            'failed' => 0,
+            'failed' => $failCnt,
             'counts' => [
                 'all' => (int)($sumRow['total_cnt'] ?? 0),
                 'security' => (int)($sumRow['sec_cnt'] ?? 0),
                 'create' => (int)($sumRow['create_cnt'] ?? 0),
                 'update' => (int)($sumRow['upd_cnt'] ?? 0),
                 'delete' => (int)($sumRow['del_cnt'] ?? 0),
-                'failed' => 0,
+                'failed' => $failCnt,
             ],
         ];
 
@@ -937,8 +944,10 @@ function systemLogsFetch(mysqli $conn, array $params, string $userRole): array
             $filteredWhere .= " AND UPPER(a.action_type) IN ('RESOLVE_REVIEW')";
         } elseif ($category === 'delete') {
             $filteredWhere .= " AND UPPER(a.action_type) IN ('REOPEN_MONTH')";
+        } elseif ($category === 'failed') {
+            $filteredWhere .= " AND (UPPER(a.action_type) IN ('REOPEN_MONTH_FAILED') OR UPPER(a.action_type) LIKE '%_FAILED')";
         } elseif ($category === 'update') {
-            $filteredWhere .= " AND UPPER(a.action_type) NOT IN ('CLOSE_MONTH', 'RESOLVE_REVIEW', 'REOPEN_MONTH')";
+            $filteredWhere .= " AND UPPER(a.action_type) NOT IN ('CLOSE_MONTH', 'RESOLVE_REVIEW', 'REOPEN_MONTH', 'REOPEN_MONTH_FAILED') AND UPPER(a.action_type) NOT LIKE '%_FAILED'";
         }
 
         $cntRow = systemLogsExecPrepared(

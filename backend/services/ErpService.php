@@ -51,9 +51,9 @@ class ErpService
         return ErpDirectoryService::saveVendor($conn, $input);
     }
 
-    public static function listProducts(mysqli $conn, string $q = ''): array
+    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true): array
     {
-        return ErpDirectoryService::listProducts($conn, $q);
+        return ErpDirectoryService::listProducts($conn, $q, $includeCost);
     }
 
     public static function saveProduct(mysqli $conn, array $input): array
@@ -94,6 +94,11 @@ class ErpService
     public static function saveMapsConfig(mysqli $conn, string $apiKey, string $provider = ''): array
     {
         return ErpDirectoryService::saveMapsConfig($conn, $apiKey, $provider);
+    }
+
+    public static function geocodeAutocomplete(mysqli $conn, string $query): array
+    {
+        return ErpDirectoryService::geocodeAutocomplete($conn, $query);
     }
 
     public static function listQuotes(mysqli $conn, string $q = '', string $status = 'All'): array

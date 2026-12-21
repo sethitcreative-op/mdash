@@ -638,6 +638,7 @@ class InvoiceSyncService
 
         // Sum active collected payments from process_tracker
         $paidTotal = 0.0;
+        $hasPtRowsForInvoice = false;
         $latestCollectedStatus = '';
         $latestCollectedMethod = trim($latestPayMethod);
         $latestCollectedDate = $latestPayDate;
@@ -675,6 +676,7 @@ class InvoiceSyncService
                     . ($hasPtMethod ? ', payment_method' : ", '' AS payment_method")
                     . ' FROM process_tracker WHERE (' . implode(' OR ', $ptWhere) . ') ORDER BY date DESC, proc_trackerid DESC';
                 foreach (Connection::fetchAll($conn, $ptSql, $ptTypes, $ptParams) as $pt) {
+                    $hasPtRowsForInvoice = true;
                     $stUpper = strtoupper(trim((string)($pt['status'] ?? '')));
                     if (in_array($stUpper, self::COLLECTED_STATUSES, true)) {
                         $amt = round((float)($pt['processed_amount'] ?? 0), 2);
@@ -739,27 +741,34 @@ class InvoiceSyncService
             $verifierId = (int)($_SESSION['user_id'] ?? 0);
             $verifierName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? ''));
 
+            $preserveDirectVerifiedPaid = ($invTotal <= 0.004 && strcasecmp($currStatus, 'Paid') === 0 && !empty($erpInv['payment_verified_by']))
+                || ($paidTotal <= 0.004 && $creditApplied <= 0.004 && empty($hasPtRowsForInvoice) && strcasecmp($currStatus, 'Paid') === 0 && !empty($erpInv['payment_verified_by']) && round((float)($erpInv['amount_paid'] ?? 0), 2) >= ($invTotal - 0.004));
+
             if (strcasecmp($currStatus, 'Cancelled') !== 0 && strcasecmp($currStatus, 'Draft') !== 0) {
-                if ($isFullySettled) {
+                if ($isFullySettled || $preserveDirectVerifiedPaid) {
                     $nextStatus = 'Paid';
+                    $effectivePaidTotal = $preserveDirectVerifiedPaid
+                        ? max($paidTotal, round((float)($erpInv['amount_paid'] ?? $invTotal), 2))
+                        : $paidTotal;
+                    $effectiveBalanceDue = $preserveDirectVerifiedPaid ? 0.0 : $balanceDue;
                     $paidAtVal = ($latestCollectedDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', $latestCollectedDate))
                         ? ($latestCollectedDate . ' ' . date('H:i:s'))
                         : date('Y-m-d H:i:s');
-                    $paidMethodVal = $latestCollectedMethod !== '' ? $latestCollectedMethod : ($creditApplied > 0 && $paidTotal <= 0 ? 'Credit Memo' : ($erpInv['payment_method'] ?? null));
+                    $paidMethodVal = $latestCollectedMethod !== '' ? $latestCollectedMethod : ($creditApplied > 0 && $effectivePaidTotal <= 0 ? 'Credit Memo' : ($erpInv['payment_method'] ?? null));
                     if (Connection::columnExists($conn, 'erp_invoices', 'amount_paid')) {
                         if ($hasPayVerifiedCols && RoleGuard::canVerifyInvoicePayment() && $verifierName !== '') {
                             Connection::execute(
                                 $conn,
                                 'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = ?, paid_at = COALESCE(paid_at, ?), payment_verified_by = COALESCE(payment_verified_by, ?), payment_verified_by_name = COALESCE(payment_verified_by_name, ?), payment_verified_at = COALESCE(payment_verified_at, NOW()) WHERE erp_invoice_id = ?',
                                 'dddsssisi',
-                                [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $verifierId > 0 ? $verifierId : null, $verifierName, $erpInvoiceId]
+                                [$effectivePaidTotal, $creditApplied, $effectiveBalanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $verifierId > 0 ? $verifierId : null, $verifierName, $erpInvoiceId]
                             );
                         } else {
                             Connection::execute(
                                 $conn,
                                 'UPDATE erp_invoices SET amount_paid = ?, credit_applied = ?, balance_due = ?, status = ?, payment_method = ?, paid_at = COALESCE(paid_at, ?) WHERE erp_invoice_id = ?',
                                 'dddsssi',
-                                [$paidTotal, $creditApplied, $balanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $erpInvoiceId]
+                                [$effectivePaidTotal, $creditApplied, $effectiveBalanceDue, $nextStatus, $paidMethodVal, $paidAtVal, $erpInvoiceId]
                             );
                         }
                     } else {

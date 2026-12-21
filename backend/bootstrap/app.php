@@ -51,14 +51,21 @@ if (!function_exists('mdash_bootstrap_api_error_handling')) {
     function mdash_bootstrap_api_error_handling(): void
     {
         static $initialized = false;
-        if ($initialized || !mdash_is_api_request()) {
+        if ($initialized || PHP_SAPI === 'cli') {
             return;
         }
         $initialized = true;
 
-        // Prevent PHP notices/warnings from leaking HTML into JSON API responses.
+        // Suppress PHP warnings/errors from leaking paths or stack details in HTTP responses.
         @ini_set('display_errors', '0');
         @ini_set('html_errors', '0');
+        if (!headers_sent()) {
+            @header_remove('X-Powered-By');
+        }
+
+        if (!mdash_is_api_request()) {
+            return;
+        }
 
         $uriPath = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
         $isApiPath = preg_match('#^/api(/|$)#i', $uriPath) === 1;
@@ -120,16 +127,26 @@ if (!function_exists('mdash_apply_cors')) {
         }
         $normOrigin = rtrim(strtolower($origin), '/');
         $matched = false;
+        $matchedWildcard = false;
         foreach ($allowedList as $allowed) {
-            if ($allowed === '*' || $normOrigin === rtrim(strtolower($allowed), '/')) {
+            if ($allowed === '*') {
+                $matched = true;
+                $matchedWildcard = true;
+                break;
+            }
+            if ($normOrigin === rtrim(strtolower($allowed), '/')) {
                 $matched = true;
                 break;
             }
         }
         if ($matched) {
-            header('Access-Control-Allow-Origin: ' . $origin);
-            header('Vary: Origin');
-            header('Access-Control-Allow-Credentials: true');
+            if ($matchedWildcard) {
+                header('Access-Control-Allow-Origin: *');
+            } else {
+                header('Access-Control-Allow-Origin: ' . $origin);
+                header('Vary: Origin');
+                header('Access-Control-Allow-Credentials: true');
+            }
             header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
             header('Access-Control-Allow-Headers: Content-Type, X-CSRF-TOKEN, X-Requested-With');
             if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'OPTIONS') {

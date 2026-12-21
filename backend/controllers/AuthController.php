@@ -45,13 +45,12 @@ class AuthController extends BaseController
             $input = $method === 'POST' ? self::readJsonOrPost() : $_GET;
             $action = strtolower(trim((string)($_GET['action'] ?? $input['action'] ?? 'status')));
 
-            if ($method === 'POST' || $action === 'logout') {
-                if ($method === 'POST') {
-                    verify_csrf_token();
+            if ($action === 'logout') {
+                if ($method !== 'POST') {
+                    self::jsonError('Method not allowed. Use POST to log out.', 405);
                 }
-                if ($action === 'logout') {
-                    self::jsonRaw(AuthService::logout());
-                }
+                verify_csrf_token();
+                self::jsonRaw(AuthService::logout());
             }
 
             self::jsonRaw(AuthService::getSessionResponse());
