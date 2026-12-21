@@ -979,16 +979,81 @@ class TrackerMutationService
             }
         }
 
+        $sendEmail = filter_var($input['send_email'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $sendToEmail = normalize_email((string)($input['send_to_email'] ?? $input['email'] ?? ''));
+        $sendCcEmails = trim((string)($input['cc_emails'] ?? ''));
+        $sendSubject = trim((string)($input['email_subject'] ?? ''));
+        $sendMessage = trim((string)($input['email_message'] ?? ''));
+
+        $emailSent = false;
+        $emailTo = '';
+        $emailError = '';
+        $hasPaidWord = (preg_match('/\bPAID\b/i', $newStatusUpper) === 1);
+        if (!$hasPaidWord && $new['inv_number'] !== '' && Connection::tableExists($conn, 'erp_invoices')) {
+            $chkInv = $erpInvParam
+                ? Connection::fetchOne($conn, 'SELECT status FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$erpInvParam])
+                : null;
+            if ($chkInv && preg_match('/\bPAID\b/i', (string)($chkInv['status'] ?? '')) === 1) {
+                $hasPaidWord = true;
+            }
+        }
+        if (!$hasPaidWord && $new['inv_number'] !== '' && Connection::tableExists($conn, 'mgp_maintracker')) {
+            $chkMt = Connection::fetchOne(
+                $conn,
+                'SELECT payment_status FROM mgp_maintracker WHERE UPPER(TRIM(inv_no)) = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY mgptracker_id DESC LIMIT 1',
+                's',
+                [$new['inv_number']]
+            );
+            if ($chkMt && preg_match('/\bPAID\b/i', (string)($chkMt['payment_status'] ?? '')) === 1) {
+                $hasPaidWord = true;
+            }
+        }
+
+        if ($sendEmail && $hasPaidWord) {
+            try {
+                $mailRes = PaymentChargeService::sendChargeReceiptEmail(
+                    $conn,
+                    $finalId,
+                    $sendToEmail,
+                    $sendCcEmails,
+                    $sendSubject,
+                    $sendMessage
+                );
+                $emailSent = true;
+                $emailTo = (string)($mailRes['sent_to'] ?? $sendToEmail);
+            } catch (\Throwable $mailEx) {
+                $emailError = $mailEx->getMessage();
+                error_log('TrackerMutationService::saveProcessTracker email failed: ' . $emailError);
+            }
+        }
+
+        $msgParts = [];
+        if ($isReversal) {
+            $msgParts[] = "Reverted to {$new['status']}. Transaction marked for audit history and invoice reopened.";
+        } else {
+            $msgParts[] = $autoSavedMethod
+                ? 'Saved and logged. Payment method was automatically registered in Credit Cards.'
+                : 'Saved and logged successfully.';
+        }
+        if ($sendEmail && $hasPaidWord) {
+            if ($emailSent) {
+                $msgParts[] = "Email sent to {$emailTo}.";
+            } else {
+                $msgParts[] = 'Email could not be sent: ' . ($emailError ?: 'Check SMTP settings.');
+            }
+        }
+
         return [
             'success'                   => true,
-            'message'                   => $isReversal
-                ? "Reverted to {$new['status']}. Transaction marked for audit history and invoice reopened."
-                : ($autoSavedMethod
-                    ? 'Saved and logged. Payment method was automatically registered in Credit Cards.'
-                    : 'Saved and Logged successfully'),
+            'id'                        => $finalId,
+            'proc_trackerid'            => $finalId,
+            'message'                   => implode(' ', $msgParts),
             'reverted'                  => $isReversal,
             'pay_id'                    => $resolvedPayId > 0 ? $resolvedPayId : null,
             'payment_method_auto_saved' => $autoSavedMethod,
+            'email_sent'                => $emailSent,
+            'email_to'                  => $emailTo,
+            'email_error'               => $emailError,
         ];
     }
 
@@ -1000,11 +1065,12 @@ class TrackerMutationService
     {
         $cust = Connection::fetchOne(
             $conn,
-            'SELECT customer_id FROM customer WHERE TRIM(LOWER(customer_name)) = TRIM(LOWER(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'SELECT customer_id, customer_email FROM customer WHERE TRIM(LOWER(customer_name)) = TRIM(LOWER(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
             's',
             [$pharmacyName]
         );
         $custId = $cust ? (int)$cust['customer_id'] : 0;
+        $custEmail = $cust ? trim((string)($cust['customer_email'] ?? '')) : '';
 
         $seen = [];
         $openList = [];
@@ -1033,27 +1099,51 @@ class TrackerMutationService
                     continue;
                 }
                 $seen[$key] = true;
+                $eid = (int)$er['erp_invoice_id'];
                 $totalAmt = round((float)($er['total_amount'] ?? 0), 2);
                 $balAmt = round(max(0, (float)($er['balance_due'] ?? $totalAmt)), 2);
                 $statusStr = trim((string)($er['status'] ?? 'Unpaid'));
-                $isPaid = in_array(strtoupper($statusStr), ['PAID', 'PAID IN ONE UP', 'CANCELLED', 'CANCELED'], true) || $balAmt <= 0.004;
+                $containsPaid = preg_match('/\bPAID\b/i', $statusStr) === 1;
+                $isPaid = $containsPaid || in_array(strtoupper($statusStr), ['CANCELLED', 'CANCELED'], true) || $balAmt <= 0.004;
                 $item = [
-                    'inv_no'            => $rawNo,
-                    'erp_invoice_id'    => (int)$er['erp_invoice_id'],
-                    'date'              => (string)($er['invoice_date'] ?? ''),
-                    'due_date'          => (string)($er['due_date'] ?? ''),
-                    'total_amount'      => number_format($totalAmt, 2, '.', ''),
-                    'balance_due'       => number_format($balAmt, 2, '.', ''),
-                    'formatted_amount'  => number_format($totalAmt, 2),
-                    'formatted_balance' => number_format($balAmt, 2),
-                    'payment_status'    => $statusStr,
-                    'is_paid'           => $isPaid,
-                    'source'            => 'erp',
+                    'inv_no'               => $rawNo,
+                    'erp_invoice_id'       => $eid,
+                    'date'                 => (string)($er['invoice_date'] ?? ''),
+                    'due_date'             => (string)($er['due_date'] ?? ''),
+                    'total_amount'         => number_format($totalAmt, 2, '.', ''),
+                    'balance_due'          => number_format($balAmt, 2, '.', ''),
+                    'formatted_amount'     => number_format($totalAmt, 2),
+                    'formatted_balance'    => number_format($balAmt, 2),
+                    'payment_status'       => $statusStr,
+                    'is_paid'              => $isPaid,
+                    'contains_paid'        => $containsPaid,
+                    'source'               => 'erp',
+                    'invoice_view_url'     => '/table_settings/erp_so_pdf.php?type=inv&id=' . $eid,
+                    'invoice_download_url' => '/table_settings/erp_so_pdf.php?type=inv&id=' . $eid . '&download=1',
                 ];
                 if ($isPaid) {
                     $closedList[] = $item;
                 } else {
                     $openList[] = $item;
+                }
+            }
+        }
+
+        $legacyPdfByNo = [];
+        if ($custId > 0 && Connection::tableExists($conn, 'invoice')) {
+            $legRows = Connection::fetchAll(
+                $conn,
+                "SELECT invoice_id, invoice_no FROM invoice
+                 WHERE customerID = ? AND (is_deleted = 0 OR is_deleted IS NULL)
+                   AND invoice_file IS NOT NULL AND TRIM(invoice_file) != ''
+                 ORDER BY invoice_id DESC",
+                'i',
+                [$custId]
+            );
+            foreach ($legRows as $lr) {
+                $lk = ErpService::normalizeInvoiceNoKey((string)($lr['invoice_no'] ?? ''));
+                if ($lk !== '' && !isset($legacyPdfByNo[$lk])) {
+                    $legacyPdfByNo[$lk] = (int)$lr['invoice_id'];
                 }
             }
         }
@@ -1098,19 +1188,37 @@ class TrackerMutationService
                 $totalAmt = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['total_amount'] ?? '0')), 2);
                 $balAmt = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['balance_due'] ?? $totalAmt)), 2);
                 $statusStr = trim((string)($mr['payment_status'] ?? 'PENDING')) ?: 'PENDING';
-                $isPaid = InvoiceSyncService::isTrackerPaidStatus($statusStr) || in_array(strtoupper($statusStr), ['CANCELLED', 'CANCELED'], true);
+                $containsPaid = preg_match('/\bPAID\b/i', $statusStr) === 1;
+                $isPaid = $containsPaid || InvoiceSyncService::isTrackerPaidStatus($statusStr) || in_array(strtoupper($statusStr), ['CANCELLED', 'CANCELED'], true);
+                $mtErpId = !empty($mr['erp_invoice_id']) ? (int)$mr['erp_invoice_id'] : null;
+                $legInvId = $legacyPdfByNo[$key] ?? 0;
+
+                if ($mtErpId && $mtErpId > 0) {
+                    $viewUrl = '/table_settings/erp_so_pdf.php?type=inv&id=' . $mtErpId;
+                    $dlUrl = $viewUrl . '&download=1';
+                } elseif ($legInvId > 0) {
+                    $viewUrl = '/table_settings/download_invoice.php?invoice_id=' . $legInvId . '&inline=1';
+                    $dlUrl = '/table_settings/download_invoice.php?invoice_id=' . $legInvId;
+                } else {
+                    $viewUrl = '';
+                    $dlUrl = '';
+                }
+
                 $item = [
-                    'inv_no'            => $rawNo,
-                    'erp_invoice_id'    => !empty($mr['erp_invoice_id']) ? (int)$mr['erp_invoice_id'] : null,
-                    'date'              => (string)($mr['date'] ?? ''),
-                    'due_date'          => (string)($mr['due_date'] ?? ''),
-                    'total_amount'      => number_format($totalAmt, 2, '.', ''),
-                    'balance_due'       => number_format($balAmt, 2, '.', ''),
-                    'formatted_amount'  => number_format($totalAmt, 2),
-                    'formatted_balance' => number_format($balAmt, 2),
-                    'payment_status'    => $statusStr,
-                    'is_paid'           => $isPaid,
-                    'source'            => 'tracker',
+                    'inv_no'               => $rawNo,
+                    'erp_invoice_id'       => $mtErpId,
+                    'date'                 => (string)($mr['date'] ?? ''),
+                    'due_date'             => (string)($mr['due_date'] ?? ''),
+                    'total_amount'         => number_format($totalAmt, 2, '.', ''),
+                    'balance_due'          => number_format($balAmt, 2, '.', ''),
+                    'formatted_amount'     => number_format($totalAmt, 2),
+                    'formatted_balance'    => number_format($balAmt, 2),
+                    'payment_status'       => $statusStr,
+                    'is_paid'              => $isPaid,
+                    'contains_paid'        => $containsPaid,
+                    'source'               => 'tracker',
+                    'invoice_view_url'     => $viewUrl,
+                    'invoice_download_url' => $dlUrl,
                 ];
                 if ($isPaid) {
                     $closedList[] = $item;
@@ -1121,10 +1229,11 @@ class TrackerMutationService
         }
 
         return [
-            'success'      => true,
-            'invoices'     => array_merge($openList, $closedList),
-            'open_count'   => count($openList),
-            'closed_count' => count($closedList),
+            'success'        => true,
+            'customer_email' => $custEmail,
+            'invoices'       => array_merge($openList, $closedList),
+            'open_count'     => count($openList),
+            'closed_count'   => count($closedList),
         ];
     }
 

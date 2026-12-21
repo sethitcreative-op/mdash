@@ -362,6 +362,11 @@ export const TrackersPage: React.FC = () => {
   const [ptCardsLoading, setPtCardsLoading] = useState(false);
   const [ptInvoices, setPtInvoices] = useState<PharmacyInvoiceOption[]>([]);
   const [ptInvoicesLoading, setPtInvoicesLoading] = useState(false);
+  const [ptSendEmail, setPtSendEmail] = useState(false);
+  const [ptEmailCc, setPtEmailCc] = useState('');
+  const [ptEmailSubject, setPtEmailSubject] = useState('');
+  const [ptEmailMessage, setPtEmailMessage] = useState('');
+  const [ptInvPreviewOpen, setPtInvPreviewOpen] = useState(false);
 
   // Import ACH/CC Modal + Inline Vault Gate Unlock for Tracker -> Payments
   const [importOpen, setImportOpen] = useState(false);
@@ -566,6 +571,9 @@ export const TrackersPage: React.FC = () => {
       }
       if (invRes?.success) {
         setPtInvoices(invRes.invoices || []);
+        if (invRes.customer_email) {
+          setPtEmail((prev) => (prev.trim() === '' ? invRes.customer_email || '' : prev));
+        }
       } else {
         setPtInvoices([]);
       }
@@ -667,17 +675,41 @@ export const TrackersPage: React.FC = () => {
     setPtAvailableCards([]);
     setPtUnavailableCardsCount(0);
     setPtInvoices([]);
+    setPtSendEmail(false);
+    setPtEmailCc('');
+    setPtEmailSubject('');
+    setPtEmailMessage('');
+    setPtInvPreviewOpen(false);
   };
+
+  const hasPaidWord = (val?: string | null): boolean => /\bPAID\b/i.test(String(val || '').trim());
 
   const PAID_STATUS_SET = new Set(['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID']);
   const ptOldWasPaid = Boolean(ptModal.row && PAID_STATUS_SET.has(String(ptModal.row.status || '').trim().toUpperCase()));
   const ptOldWasCollected = Boolean(ptModal.row && isPaidOrCollectedStatusValue(ptModal.row.status));
   const ptNewIsPaid = PAID_STATUS_SET.has(String(ptStatus || '').trim().toUpperCase());
   const ptRequiresRevertReason = ptOldWasPaid && !ptNewIsPaid;
+
+  const selectedPtInvoice =
+    ptInvoices.find((inv) => inv.inv_no.trim().toUpperCase() === ptInv.trim().toUpperCase()) || null;
+  const ptStatusHasPaid = hasPaidWord(ptStatus);
+  const ptInvoiceHasPaid = Boolean(
+    selectedPtInvoice && (selectedPtInvoice.contains_paid || hasPaidWord(selectedPtInvoice.payment_status)),
+  );
+  const showPtEmailPanel = ptStatusHasPaid || ptInvoiceHasPaid;
+
+  const ptPreviewUrl =
+    selectedPtInvoice?.invoice_view_url ||
+    (ptErpInvId && ptErpInvId > 0 ? `/table_settings/erp_so_pdf.php?type=inv&id=${ptErpInvId}` : '');
+  const ptDownloadUrl =
+    selectedPtInvoice?.invoice_download_url ||
+    (ptErpInvId && ptErpInvId > 0 ? `/table_settings/erp_so_pdf.php?type=inv&id=${ptErpInvId}&download=1` : '');
+
   const isPtSectionOneComplete = Boolean(ptDate.trim() && ptPharmacy.trim() && ptInv.trim());
   const isPtSectionTwoComplete = Boolean(
     ptStatus.trim() && (!ptRequiresRevertReason || ptRevertReason.trim())
   );
+  const isPtSectionThreeComplete = !ptSendEmail || Boolean(ptEmail.trim());
 
   const renderSectionBadge = (complete: boolean) => (
     <span
@@ -706,6 +738,10 @@ export const TrackersPage: React.FC = () => {
       notify('Please enter a reversal reason before changing a Paid entry back to ' + ptStatus + '.', 'warning');
       return;
     }
+    if (showPtEmailPanel && ptSendEmail && !ptEmail.trim()) {
+      notify('Please enter the customer email address to send the paid invoice email (or uncheck Send to Customer).', 'warning');
+      return;
+    }
     setMtBusy(true);
     try {
       const res = await trackerService.saveProcessTracker({
@@ -724,10 +760,24 @@ export const TrackersPage: React.FC = () => {
         revert_reason: ptRequiresRevertReason ? ptRevertReason.trim() : '',
         email: ptEmail,
         notes: ptNotes,
+        ...(showPtEmailPanel && ptSendEmail
+          ? {
+              send_email: 1,
+              send_to_email: ptEmail.trim(),
+              cc_emails: ptEmailCc.trim(),
+              email_subject: ptEmailSubject.trim(),
+              email_message: ptEmailMessage.trim(),
+            }
+          : {}),
       });
       if (res?.success) {
-        notify(res.message || 'Process tracker entry saved.', 'success');
+        if (showPtEmailPanel && ptSendEmail && res.email_error) {
+          notify(res.message || 'Saved, but email could not be sent.', 'warning');
+        } else {
+          notify(res.message || 'Payment process entry saved.', 'success');
+        }
         setPtModal({ open: false, row: null });
+        setPtInvPreviewOpen(false);
         loadRows();
       } else {
         notify(res?.message || 'Could not save record.', 'error');
@@ -2150,43 +2200,67 @@ export const TrackersPage: React.FC = () => {
           )}
         </Modal>
 
-        {/* Process Tracker Modal */}
+        {/* New / Edit Payment Process Modal */}
         <Modal
           open={ptModal.open}
-          onClose={() => !mtBusy && setPtModal({ open: false, row: null })}
-          title={ptModal.row ? 'Edit Process Tracker Record' : 'New Process Tracker Record'}
+          onClose={() => {
+            if (!mtBusy) {
+              setPtModal({ open: false, row: null });
+              setPtInvPreviewOpen(false);
+            }
+          }}
+          title={ptModal.row ? 'Edit Payment Process' : 'New Payment Process'}
           subtitle="Enter card authorization, pharmacy, and invoice processing details"
           icon={<CreditCard />}
           tone={ptModal.row ? 'amber' : 'pink'}
-          size="xl"
+          size={showPtEmailPanel ? '3xl' : '2xl'}
           footer={
-            <>
-              <button
-                type="button"
-                disabled={mtBusy}
-                onClick={() => setPtModal({ open: false, row: null })}
-                className="cust-btn cust-btn--secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="pt-entry-form"
-                disabled={mtBusy}
-                className="cust-btn cust-btn--primary"
-              >
-                <Check />
-                <span>{mtBusy ? 'Saving...' : 'Save'}</span>
-              </button>
-            </>
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {ptInv.trim() !== '' && ptPreviewUrl !== '' && (
+                  <button
+                    type="button"
+                    disabled={mtBusy}
+                    onClick={() => setPtInvPreviewOpen(true)}
+                    className="cust-btn cust-btn--secondary"
+                    title={`Preview invoice ${ptInv}`}
+                  >
+                    <Eye />
+                    <span>Preview Invoice</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={mtBusy}
+                  onClick={() => {
+                    setPtModal({ open: false, row: null });
+                    setPtInvPreviewOpen(false);
+                  }}
+                  className="cust-btn cust-btn--secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="pt-entry-form"
+                  disabled={mtBusy}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Check />
+                  <span>{mtBusy ? 'Saving...' : showPtEmailPanel && ptSendEmail ? 'Save & Send Email' : 'Save'}</span>
+                </button>
+              </div>
+            </div>
           }
         >
           <form
             id="pt-entry-form"
             onSubmit={saveProcessTracker}
-            className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch"
+            className={`grid grid-cols-1 gap-4 items-stretch ${showPtEmailPanel ? 'lg:grid-cols-12' : 'md:grid-cols-12'}`}
           >
-            <div className="cust-modal-panel !mt-0 md:col-span-6 flex flex-col">
+            <div className={`cust-modal-panel !mt-0 flex flex-col ${showPtEmailPanel ? 'lg:col-span-4' : 'md:col-span-6'}`}>
               <div className="flex items-center justify-between gap-2 mb-3">
                 <div className="cust-modal-section-label !mb-0">Card &amp; invoice details</div>
                 {renderSectionBadge(isPtSectionOneComplete)}
@@ -2330,6 +2404,9 @@ export const TrackersPage: React.FC = () => {
                               ? found.balance_due
                               : found.total_amount;
                             setPtAmt(amtToUse);
+                            if (found.contains_paid || hasPaidWord(found.payment_status)) {
+                              setPtSendEmail(true);
+                            }
                           }
                         }}
                         className="cust-select trk-select-full"
@@ -2418,7 +2495,7 @@ export const TrackersPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="cust-modal-panel !mt-0 md:col-span-6 flex flex-col">
+            <div className={`cust-modal-panel !mt-0 flex flex-col ${showPtEmailPanel ? 'lg:col-span-4' : 'md:col-span-6'}`}>
               <div className="flex items-center justify-between gap-2 mb-3">
                 <div className="cust-modal-section-label !mb-0">Transaction status &amp; notes</div>
                 {renderSectionBadge(isPtSectionTwoComplete)}
@@ -2447,7 +2524,13 @@ export const TrackersPage: React.FC = () => {
                     id="pt-status"
                     disabled={!canVerifyPaid && ptOldWasCollected}
                     value={ptStatus}
-                    onChange={(e) => setPtStatus(e.target.value)}
+                    onChange={(e) => {
+                      const nextStatus = e.target.value;
+                      setPtStatus(nextStatus);
+                      if (hasPaidWord(nextStatus) && !ptModal.row) {
+                        setPtSendEmail(true);
+                      }
+                    }}
                     className="cust-select trk-select-full"
                   >
                     <option value="Pending">Pending</option>
@@ -2542,7 +2625,157 @@ export const TrackersPage: React.FC = () => {
                 />
               </div>
             </div>
+
+            {showPtEmailPanel && (
+              <div className="cust-modal-panel !mt-0 lg:col-span-4 flex flex-col space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="cust-modal-section-label !mb-0">Send to Customer (Email)</div>
+                  {renderSectionBadge(isPtSectionThreeComplete)}
+                </div>
+
+                {ptInvoiceHasPaid && !ptStatusHasPaid && (
+                  <div className="cust-info-banner text-xs">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      Selected invoice <strong>{ptInv}</strong> is marked <strong>{selectedPtInvoice?.payment_status}</strong> — email confirmation enabled.
+                    </span>
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={ptSendEmail}
+                    onChange={(e) => setPtSendEmail(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Send email automatically on Save</span>
+                </label>
+
+                {ptSendEmail && (
+                  <div className="space-y-2.5 flex flex-col flex-1">
+                    <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-800/50 bg-indigo-50/60 dark:bg-indigo-950/30 px-3 py-2 text-[11px] text-indigo-700 dark:text-indigo-200 flex items-start gap-2">
+                      <Mail className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Auto-attaches <strong>Payment Receipt PDF</strong> + <strong>Invoice PDF</strong> to the customer&apos;s email.
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="cust-label" htmlFor="pt-send-to">
+                        <Mail className="trk-label-icon" />
+                        <span>Customer Email <span className="cust-req">*</span></span>
+                      </label>
+                      <input
+                        id="pt-send-to"
+                        type="email"
+                        required={ptSendEmail}
+                        value={ptEmail}
+                        onChange={(e) => setPtEmail(e.target.value)}
+                        placeholder="billing@pharmacy.com"
+                        className="cust-input"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="cust-label" htmlFor="pt-send-cc">
+                        <Mail className="trk-label-icon" />
+                        <span>CC Emails (optional)</span>
+                      </label>
+                      <input
+                        id="pt-send-cc"
+                        type="text"
+                        value={ptEmailCc}
+                        onChange={(e) => setPtEmailCc(e.target.value)}
+                        placeholder="Comma-separated CC emails"
+                        className="cust-input"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="cust-label" htmlFor="pt-send-subject">
+                        <FileText className="trk-label-icon" />
+                        <span>Subject (optional)</span>
+                      </label>
+                      <input
+                        id="pt-send-subject"
+                        type="text"
+                        value={ptEmailSubject}
+                        onChange={(e) => setPtEmailSubject(e.target.value)}
+                        placeholder={`Payment Receipt & Invoice${ptInv ? ` #${ptInv}` : ''} — ${companyDisplay}`}
+                        className="cust-input"
+                      />
+                    </div>
+
+                    <div className="flex flex-col flex-1">
+                      <label className="cust-label" htmlFor="pt-send-message">
+                        <PenLine className="trk-label-icon" />
+                        <span>Message (optional)</span>
+                      </label>
+                      <textarea
+                        id="pt-send-message"
+                        rows={3}
+                        value={ptEmailMessage}
+                        onChange={(e) => setPtEmailMessage(e.target.value)}
+                        placeholder="Leave blank for standard paid invoice & receipt message..."
+                        className="cust-input flex-1 min-h-[78px]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </form>
+        </Modal>
+
+        {/* Invoice Preview Modal (opened from lower-left Preview Invoice button) */}
+        <Modal
+          open={ptInvPreviewOpen && ptPreviewUrl !== ''}
+          onClose={() => setPtInvPreviewOpen(false)}
+          title={`Invoice Preview — ${ptInv || 'Document'}`}
+          subtitle={
+            selectedPtInvoice
+              ? `${selectedPtInvoice.payment_status} · Total $${selectedPtInvoice.formatted_amount}${
+                  !selectedPtInvoice.is_paid ? ` · Balance $${selectedPtInvoice.formatted_balance}` : ''
+                }`
+              : 'PDF Preview'
+          }
+          icon={<Eye />}
+          tone="indigo"
+          size="3xl"
+          footer={
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {ptDownloadUrl && (
+                  <a href={ptDownloadUrl} download className="cust-btn cust-btn--export">
+                    <FileDown />
+                    <span>Download PDF</span>
+                  </a>
+                )}
+                {ptPreviewUrl && (
+                  <a href={ptPreviewUrl} target="_blank" rel="noreferrer" className="cust-btn cust-btn--secondary">
+                    <ExternalLink />
+                    <span>Open in New Tab</span>
+                  </a>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPtInvPreviewOpen(false)}
+                className="cust-btn cust-btn--primary"
+              >
+                Close Preview
+              </button>
+            </div>
+          }
+        >
+          <div className="w-full h-[76vh] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900">
+            <iframe
+              src={ptPreviewUrl}
+              title={`Invoice Preview ${ptInv}`}
+              className="w-full h-full border-0"
+            />
+          </div>
         </Modal>
 
         {/* Add Transaction Modal */}

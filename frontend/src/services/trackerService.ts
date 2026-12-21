@@ -34,7 +34,10 @@ export interface PharmacyInvoiceOption {
   formatted_balance: string;
   payment_status: string;
   is_paid: boolean;
+  contains_paid?: boolean;
   source: 'erp' | 'tracker';
+  invoice_view_url?: string;
+  invoice_download_url?: string;
 }
 
 export const trackerService = {
@@ -51,7 +54,7 @@ export const trackerService = {
     ),
 
   getPharmacyInvoices: (pharmacyName: string) =>
-    apiPostFormUrlEncoded<{ success: boolean; invoices: PharmacyInvoiceOption[]; open_count?: number; closed_count?: number }>(
+    apiPostFormUrlEncoded<{ success: boolean; customer_email?: string; invoices: PharmacyInvoiceOption[]; open_count?: number; closed_count?: number }>(
       API_ENDPOINTS.trackers.processTracker,
       { action: 'get_pharmacy_invoices', pharmacy_name: pharmacyName }
     ),

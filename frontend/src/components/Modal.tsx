@@ -6,7 +6,7 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
   children: React.ReactNode;
   footer?: React.ReactNode;
   /** Optional header icon (rendered inside the gradient icon chip). */
@@ -20,7 +20,8 @@ const SIZE_MAP: Record<string, string> = {
   md: 'max-w-xl',
   lg: 'max-w-3xl',
   xl: 'max-w-5xl',
-  '2xl': 'max-w-6xl',
+  '2xl': 'max-w-[82rem]',
+  '3xl': 'max-w-[94vw] xl:max-w-[1440px]',
 };
 
 const TONE_CLASS: Record<string, string> = {
