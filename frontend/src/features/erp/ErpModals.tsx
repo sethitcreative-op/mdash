@@ -21,6 +21,7 @@ import {
   Truck,
   User,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
@@ -1272,9 +1273,11 @@ export const ErpProductPickerModal: React.FC<{
 
   const selectedList = Object.values(selectedMap);
   const selectedCount = selectedList.length;
+  const selectedTotalValue = selectedList.reduce((acc, p) => acc + (Number(p.final_price) || 0), 0);
   const visibleSelectedCount = rows.filter((p) => Boolean(selectedMap[p.id])).length;
   const allVisibleSelected = rows.length > 0 && visibleSelectedCount === rows.length;
   const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+  const hasActiveFilter = q.trim().length > 0 || category !== 'All';
 
   const toggleProduct = (p: ErpProduct) => {
     setSelectedMap((prev) => {
@@ -1320,24 +1323,32 @@ export const ErpProductPickerModal: React.FC<{
       subtitle="Search or filter by category — check multiple items for bulk add, or click Add for a single item"
       icon={<ShoppingCart />}
       tone="pink"
-      size="lg"
+      size="2xl"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3 w-full">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <span className={`cust-count-pill ${selectedCount > 0 ? 'cust-count-pill--teal' : ''}`}>
               {selectedCount} selected
             </span>
             {selectedCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedMap({})}
-                className="cust-btn cust-btn--ghost cust-btn--sm"
-              >
-                Clear selection
-              </button>
+              <>
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Est. subtotal:{' '}
+                  <span className="text-slate-900 dark:text-slate-100 tabular-nums">
+                    {fmtMoney(selectedTotalValue)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMap({})}
+                  className="cust-btn cust-btn--ghost cust-btn--sm"
+                >
+                  Clear all
+                </button>
+              </>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
               Close
             </button>
@@ -1354,17 +1365,18 @@ export const ErpProductPickerModal: React.FC<{
         </div>
       }
     >
-      <div className="space-y-4">
-        <div className="cust-modal-panel !mt-0 !p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-              <div className="cust-search flex-1 min-w-[200px]">
+      <div className="space-y-3.5">
+        {/* Clean single-row toolbar on desktop */}
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/80 dark:bg-slate-800/40 p-3.5 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 min-w-0">
+              <div className="cust-search flex-1 !min-w-0 !max-w-none">
                 <Search />
                 <input
                   type="text"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search products or SKU..."
+                  placeholder="Search by product name, description, or SKU..."
                   className="cust-input"
                   autoFocus
                 />
@@ -1372,7 +1384,7 @@ export const ErpProductPickerModal: React.FC<{
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="cust-select"
+                className="cust-select sm:w-52 shrink-0"
                 aria-label="Filter products by category"
               >
                 <option value="All">All Categories</option>
@@ -1382,8 +1394,24 @@ export const ErpProductPickerModal: React.FC<{
                   </option>
                 ))}
               </select>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQ('');
+                    setCategory('All');
+                  }}
+                  className="cust-btn cust-btn--ghost cust-btn--sm shrink-0"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0 lg:pl-2 lg:border-l lg:border-slate-200 dark:lg:border-slate-700">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums px-1">
+                {loading ? 'Loading...' : `${rows.length} ${rows.length === 1 ? 'item' : 'items'}`}
+              </span>
               {rows.length > 0 && (
                 <button
                   type="button"
@@ -1417,103 +1445,193 @@ export const ErpProductPickerModal: React.FC<{
               )}
             </div>
           </div>
+
+          {/* Persistent selected items chip tray */}
+          {selectedCount > 0 && (
+            <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center gap-2 flex-wrap max-h-24 overflow-y-auto erp-scroll-thin">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 shrink-0 mr-1">
+                Selected:
+              </span>
+              {selectedList.map((p) => (
+                <span
+                  key={`sel-${p.id}`}
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-xs font-medium bg-teal-50 text-teal-800 border border-teal-200 dark:bg-teal-950/60 dark:text-teal-200 dark:border-teal-800/70 max-w-[260px]"
+                >
+                  <span className="truncate">{p.sku ? `${p.sku} · ${p.name}` : p.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleProduct(p)}
+                    className="p-0.5 rounded-full hover:bg-teal-200/70 dark:hover:bg-teal-800/70 transition-colors shrink-0"
+                    title={`Remove ${p.name} from selection`}
+                    aria-label={`Remove ${p.name}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="cust-table-scroll max-h-96 overflow-y-auto erp-scroll-thin">
-          <table className="cust-table">
-            <thead className="sticky top-0 z-10">
-              <tr className="cust-col-row">
-                <th className="cust-center w-12">
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    ref={(el) => {
-                      if (el) el.indeterminate = someVisibleSelected;
-                    }}
-                    onChange={toggleSelectAllVisible}
-                    disabled={!rows.length}
-                    aria-label="Select all visible products"
-                    className="w-4 h-4 rounded cursor-pointer"
-                  />
-                </th>
-                <th>SKU</th>
-                <th>Product</th>
-                <th>Category</th>
-                <th className="cust-right">Price</th>
-                <th className="cust-right">Stock</th>
-                <th className="cust-right">Quick Add</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={7} className="cust-empty-cell">
-                    <div className="cust-empty-box">Searching...</div>
-                  </td>
+        {/* Spacious, unclipped product table */}
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+          <div className="overflow-x-auto overflow-y-auto max-h-[54vh] erp-scroll-thin">
+            <table className="cust-table w-full min-w-[780px] table-fixed">
+              <colgroup>
+                <col className="w-12" />
+                <col className="w-[155px]" />
+                <col />
+                <col className="w-[140px]" />
+                <col className="w-[115px]" />
+                <col className="w-[82px]" />
+                <col className="w-[106px]" />
+              </colgroup>
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-gradient-to-r from-indigo-50 via-slate-50 to-violet-50 dark:from-slate-800 dark:via-slate-800 dark:to-indigo-950/80 border-b border-slate-200 dark:border-slate-700">
+                  <th className="py-3 px-3 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = someVisibleSelected;
+                      }}
+                      onChange={toggleSelectAllVisible}
+                      disabled={!rows.length}
+                      aria-label="Select all visible products"
+                      className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                    />
+                  </th>
+                  <th className="py-3 px-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    SKU
+                  </th>
+                  <th className="py-3 px-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Product
+                  </th>
+                  <th className="py-3 px-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Category
+                  </th>
+                  <th className="py-3 px-3 text-right text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Price
+                  </th>
+                  <th className="py-3 px-3 text-right text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Stock
+                  </th>
+                  <th className="py-3 px-3 text-right text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Quick Add
+                  </th>
                 </tr>
-              ) : !rows.length ? (
-                <tr>
-                  <td colSpan={7} className="cust-empty-cell">
-                    <div className="cust-empty-box">No products found.</div>
-                  </td>
-                </tr>
-              ) : (
-                rows.map((p) => {
-                  const isChecked = Boolean(selectedMap[p.id]);
-                  return (
-                    <tr
-                      key={p.id}
-                      onClick={() => toggleProduct(p)}
-                      className={`cursor-pointer transition-colors ${isChecked ? 'cust-row--green' : ''}`}
-                    >
-                      <td className="cust-center" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleProduct(p)}
-                          aria-label={`Select ${p.name}`}
-                          className="w-4 h-4 rounded cursor-pointer"
-                        />
-                      </td>
-                      <td>
-                        {p.sku ? (
-                          <span className="cust-no-chip cust-mono">{p.sku}</span>
-                        ) : (
-                          <span className="cust-empty-dash">—</span>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} className="cust-empty-cell py-12">
+                      <div className="cust-empty-box">Searching catalog...</div>
+                    </td>
+                  </tr>
+                ) : !rows.length ? (
+                  <tr>
+                    <td colSpan={7} className="cust-empty-cell py-12">
+                      <div className="cust-empty-box space-y-2">
+                        <div>No products match your search or category filter.</div>
+                        {hasActiveFilter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQ('');
+                              setCategory('All');
+                            }}
+                            className="cust-btn cust-btn--secondary cust-btn--sm"
+                          >
+                            Reset filters
+                          </button>
                         )}
-                      </td>
-                      <td>
-                        <div className="cust-pharm-name">{p.name}</div>
-                        {p.description && p.description !== p.name && (
-                          <span className="cust-sub">{p.description}</span>
-                        )}
-                      </td>
-                      <td>
-                        <span className="cust-status-pill cust-status-pill--violet">
-                          {p.collection || 'GENERAL'}
-                        </span>
-                      </td>
-                      <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
-                      <td className="cust-right cust-num">{p.stock_qty}</td>
-                      <td className="cust-right" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelect(p);
-                            onClose();
-                          }}
-                          className="cust-btn cust-btn--teal cust-btn--sm"
-                        >
-                          <Plus />
-                          <span>Add</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((p) => {
+                    const isChecked = Boolean(selectedMap[p.id]);
+                    const stockQty = Number(p.stock_qty) || 0;
+                    return (
+                      <tr
+                        key={p.id}
+                        onClick={() => toggleProduct(p)}
+                        className={`cursor-pointer transition-colors ${
+                          isChecked
+                            ? 'bg-emerald-50/75 hover:bg-emerald-50 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/50'
+                            : 'hover:bg-indigo-50/45 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <td className="py-3 px-3 text-center align-middle" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleProduct(p)}
+                            aria-label={`Select ${p.name}`}
+                            className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-3 px-3 align-middle">
+                          {p.sku ? (
+                            <span className="cust-no-chip cust-mono whitespace-nowrap inline-block max-w-full truncate">
+                              {p.sku}
+                            </span>
+                          ) : (
+                            <span className="cust-empty-dash">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 align-middle min-w-0">
+                          <div className="font-semibold text-[13px] leading-snug text-slate-900 dark:text-slate-100 break-words">
+                            {p.name}
+                          </div>
+                          {p.description && p.description !== p.name && (
+                            <div
+                              className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 break-words"
+                              title={p.description}
+                            >
+                              {p.description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 align-middle">
+                          <span className="cust-status-pill cust-status-pill--violet whitespace-nowrap inline-flex max-w-full truncate">
+                            {p.collection || 'GENERAL'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right align-middle font-semibold text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+                          {fmtMoney(p.final_price)}
+                        </td>
+                        <td className="py-3 px-3 text-right align-middle tabular-nums whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
+                              stockQty > 0
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                            }`}
+                          >
+                            {stockQty}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right align-middle whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelect(p);
+                              onClose();
+                            }}
+                            className="cust-btn cust-btn--teal cust-btn--sm whitespace-nowrap"
+                          >
+                            <Plus />
+                            <span>Add</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </Modal>
