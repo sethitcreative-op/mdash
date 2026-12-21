@@ -18,6 +18,7 @@ require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 class AuthService
 {
     public const PASSWORD_POLICY_REGEX = '/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,128}$/';
+    private const OTP_TIMEZONE = 'Asia/Manila';
 
     public static function ensureAuthSecuritySchema(mysqli $conn): void
     {
@@ -173,18 +174,12 @@ class AuthService
                     $_SESSION['temp_user_type'] = $row['emp_type'] ?? '';
                     $_SESSION['temp_user_name'] = $row['emp_name'] ?? '';
 
-                    $now = new DateTime('now', new DateTimeZone('America/New_York'));
-                    $expiry = (new DateTime('now', new DateTimeZone('America/New_York')))->modify('+15 minutes');
+                    $otpTz = new DateTimeZone(self::OTP_TIMEZONE);
+                    $now = new DateTime('now', $otpTz);
+                    $expiry = self::computeNextOtpExpiry($now);
 
                     $existingOtp = trim((string)($row['otp_code'] ?? ''));
-                    $existingExpiry = null;
-                    if (!empty($row['otp_expiry'])) {
-                        try {
-                            $existingExpiry = new DateTime((string)$row['otp_expiry'], new DateTimeZone('America/New_York'));
-                        } catch (\Throwable $e) {
-                            $existingExpiry = null;
-                        }
-                    }
+                    $existingExpiry = self::parseOtpExpiry($row['otp_expiry'] ?? null, $otpTz);
 
                     $needNewOtp = ($existingOtp === '' || !$existingExpiry || $now >= $existingExpiry);
                     if ($needNewOtp) {
@@ -352,16 +347,10 @@ class AuthService
                 return ['status' => 'error', 'message' => self::blockedAccountMessage($conn)];
             }
 
-            $now = new DateTime('now', new DateTimeZone('America/New_York'));
+            $otpTz = new DateTimeZone(self::OTP_TIMEZONE);
+            $now = new DateTime('now', $otpTz);
             $storedOtp = trim((string)($user['otp_code'] ?? ''));
-            $expiry = null;
-            if (!empty($user['otp_expiry'])) {
-                try {
-                    $expiry = new DateTime((string)$user['otp_expiry'], new DateTimeZone('America/New_York'));
-                } catch (\Throwable $e) {
-                    $expiry = null;
-                }
-            }
+            $expiry = self::parseOtpExpiry($user['otp_expiry'] ?? null, $otpTz);
 
             $otpNotExpired = ($expiry !== null && $now < $expiry);
             $otpMatches = false;
@@ -375,12 +364,7 @@ class AuthService
             }
 
             if ($otpMatches && $otpNotExpired) {
-                Connection::execute(
-                    $conn,
-                    'UPDATE user SET otp_code = NULL, otp_expiry = NULL WHERE emp_id = ?',
-                    'i',
-                    [$userId]
-                );
+                // Keep the hashed OTP active until the 7:00 AM Asia/Manila cutoff so re-logins reuse it.
                 mdash_rate_limit_reset($conn, 'otp_user', (string)$userId);
                 mdash_rate_limit_reset($conn, 'otp_ip', $clientIp);
                 AuditLogService::writeActivity($conn, "{$email} verified OTP and logged into the system from {$clientIp}.", 'Login', $user['emp_user'] ?? null);
@@ -558,6 +542,35 @@ class AuthService
             'matched'       => hash_equals($storedHash, $password),
             'needs_upgrade' => true,
         ];
+    }
+
+    /**
+     * Compute the next 7:00 AM cutoff in the OTP timezone.
+     */
+    private static function computeNextOtpExpiry(DateTime $now): DateTime
+    {
+        $tz = $now->getTimezone();
+        $expiry = new DateTime($now->format('Y-m-d') . ' 07:00:00', $tz);
+        if ((int)$now->format('G') >= 7) {
+            $expiry->modify('+1 day');
+        }
+        return $expiry;
+    }
+
+    /**
+     * Parse a stored otp_expiry DATETIME string in the OTP timezone.
+     */
+    private static function parseOtpExpiry($rawExpiry, DateTimeZone $tz): ?DateTime
+    {
+        $value = trim((string)$rawExpiry);
+        if ($value === '') {
+            return null;
+        }
+        try {
+            return new DateTime($value, $tz);
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     private static function blockedAccountMessage(mysqli $conn): string
