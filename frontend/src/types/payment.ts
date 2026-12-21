@@ -133,6 +133,7 @@ export interface ChargeAuditLog {
 
 export interface ChargeHistoryResponse {
   history: ChargeHistoryItem[];
+  pending_invoices?: OpenInvoiceOption[];
   audit_logs: ChargeAuditLog[];
   summary: {
     total_charged: number;
@@ -142,6 +143,8 @@ export interface ChargeHistoryResponse {
     pending_count: number;
     voided_count?: number;
     voided_amount?: number;
+    pending_invoices_count?: number;
+    pending_invoices_amount?: number;
     last_charge_date?: string | null;
   };
 }

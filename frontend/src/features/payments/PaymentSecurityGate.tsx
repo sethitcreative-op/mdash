@@ -77,7 +77,7 @@ export const PaymentSecurityGate: React.FC<{
       if (res?.success && res.unlocked) {
         setCodeInput('');
         setStatus((prev) => ({ ...prev, unlocked: true, has_code: true }));
-        notify('Payments vault unlocked.', 'success');
+        notify('Credit Cards vault unlocked.', 'success');
       } else {
         notify(res?.message || 'Incorrect personal security code.', 'error');
       }
@@ -131,7 +131,7 @@ export const PaymentSecurityGate: React.FC<{
     } finally {
       setStatus((prev) => ({ ...prev, unlocked: false }));
       setCodeInput('');
-      notify('Payments module locked.', 'info');
+      notify('Credit Cards module locked.', 'info');
     }
   }, [notify]);
 
@@ -172,7 +172,7 @@ export const PaymentSecurityGate: React.FC<{
               </div>
               <h1 className="pay-gate-title">Restricted Access</h1>
               <p className="pay-gate-sub">
-                The Payment Module is restricted strictly to <strong>Admin</strong> and <strong>Accounting</strong> staff with personal security codes.
+                The Credit Cards module is restricted strictly to <strong>Admin</strong> and <strong>Accounting</strong> staff with personal security codes.
               </p>
             </div>
           </div>
@@ -196,12 +196,12 @@ export const PaymentSecurityGate: React.FC<{
               </div>
 
               <h1 className="pay-gate-title">
-                {status.has_code ? 'Enter Your Payment Security Code' : 'Set Your Personal Payment Security Code'}
+                {status.has_code ? 'Enter Your Security Code' : 'Set Your Personal Security Code'}
               </h1>
               <p className="pay-gate-sub">
                 {status.has_code
-                  ? 'Only Admin and Accounting users have individual security codes. Enter your personal code to unlock customer payment vaults.'
-                  : 'Before entering Payments for the first time, create your personal security code (or ask an Admin to assign one in Manage Users).'}
+                  ? 'Only Admin and Accounting users have individual security codes. Enter your personal code to unlock customer credit card vaults.'
+                  : 'Before entering Credit Cards for the first time, create your personal security code (or ask an Admin to assign one in Manage Users).'}
               </p>
 
               {status.has_code ? (
@@ -233,7 +233,7 @@ export const PaymentSecurityGate: React.FC<{
                   </div>
                   <button type="submit" disabled={busy} className="cust-btn cust-btn--primary w-full justify-center">
                     <Unlock />
-                    <span>{busy ? 'Verifying...' : 'Unlock Payments Module'}</span>
+                    <span>{busy ? 'Verifying...' : 'Unlock Credit Cards Module'}</span>
                   </button>
                 </form>
               ) : (
@@ -297,7 +297,7 @@ export const PaymentSecurityGate: React.FC<{
                   </div>
                   <button type="submit" disabled={busy} className="cust-btn cust-btn--primary w-full justify-center">
                     <ShieldCheck />
-                    <span>{busy ? 'Saving...' : 'Save & Unlock Payments'}</span>
+                    <span>{busy ? 'Saving...' : 'Save & Unlock Credit Cards'}</span>
                   </button>
                 </form>
               )}

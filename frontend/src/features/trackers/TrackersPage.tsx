@@ -18,6 +18,7 @@ import {
   Flag,
   Hash,
   History,
+  Lock,
   Mail,
   PackageCheck,
   Paperclip,
@@ -30,12 +31,14 @@ import {
   Shield,
   Trash2,
   Truck,
+  Unlock,
   Upload,
   UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
-import { erpService, trackerService } from '../../services';
+import { erpService, paymentService, trackerService } from '../../services';
+import type { PharmacyAvailableCard, PharmacyInvoiceOption, ProcessTrackerSummary } from '../../services/trackerService';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
@@ -44,6 +47,7 @@ import { AppHeaderSlot } from '../../components';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
+import { ImportPaymentModal } from '../payments/ImportPaymentModal';
 import { canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
@@ -71,7 +75,7 @@ interface ViewMeta {
 
 const TOP_TABS: TopTabMeta[] = [
   { key: 'orders', label: 'Orders & Delivery', icon: <Truck /> },
-  { key: 'process', label: 'Payment Queue', icon: <CreditCard /> },
+  { key: 'process', label: 'Payments', icon: <CreditCard /> },
   { key: 'transactions', label: 'Transaction History', icon: <Receipt /> },
 ];
 
@@ -131,14 +135,14 @@ const ORDER_VIEW_META: Record<OrderFilterMode, ViewMeta> = {
 
 const EXTRA_VIEW_META: Record<'process' | 'transactions', ViewMeta> = {
   process: {
-    cardTitle: 'Payment queue (Process Tracker)',
-    cardSub: 'Monitor payment authorizations, processed amounts, and invoice settlement status',
+    cardTitle: 'Payments (Process Tracker)',
+    cardSub: 'Monitor payment authorizations, processed amounts, and invoice settlement status. New payment methods auto-save to Credit Cards.',
     icon: <CreditCard />,
     cardIconMod: 'cust-card-icon--pink',
     countPillMod: '',
     emptyIconMod: 'trk-empty-icon--pink',
     searchPlaceholder: 'Search pharmacy, invoice #, CC digits, trans #, notes...',
-    emptyTitle: 'No process tracker records found',
+    emptyTitle: 'No payment records found',
     emptyDesc: 'Payment authorizations and card processing records will appear here.',
   },
   transactions: {
@@ -284,7 +288,20 @@ export const TrackersPage: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
-  const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'unpaid' | 'processed'>('all');
+  const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'paid' | 'declined' | 'unpaid' | 'processed'>('all');
+  const [ptSummary, setPtSummary] = useState<ProcessTrackerSummary>({
+    pending_count: 0,
+    paid_count: 0,
+    declined_count: 0,
+    processed_amount: 0,
+    pending_amount: 0,
+    declined_amount: 0,
+    mtd_processed_amount: 0,
+    mtd_processed_count: 0,
+    mtd_label: '',
+  });
+  const [kpiCountMode, setKpiCountMode] = useState<'pending' | 'paid' | 'declined'>('pending');
+  const [kpiAmountMode, setKpiAmountMode] = useState<'processed' | 'pending' | 'declined'>('processed');
   const [page, setPage] = useState(1);
   const limit = 25;
 
@@ -329,6 +346,8 @@ export const TrackersPage: React.FC = () => {
   const [ptDate, setPtDate] = useState(todayYmd());
   const [ptPharmacy, setPtPharmacy] = useState('');
   const [ptInv, setPtInv] = useState('');
+  const [ptErpInvId, setPtErpInvId] = useState<number | null>(null);
+  const [ptPayId, setPtPayId] = useState<number>(0);
   const [ptCc, setPtCc] = useState('');
   const [ptAmt, setPtAmt] = useState('0.00');
   const [ptAuthBy, setPtAuthBy] = useState('');
@@ -338,6 +357,17 @@ export const TrackersPage: React.FC = () => {
   const [ptRevertReason, setPtRevertReason] = useState('');
   const [ptEmail, setPtEmail] = useState('');
   const [ptNotes, setPtNotes] = useState('');
+  const [ptAvailableCards, setPtAvailableCards] = useState<PharmacyAvailableCard[]>([]);
+  const [ptUnavailableCardsCount, setPtUnavailableCardsCount] = useState(0);
+  const [ptCardsLoading, setPtCardsLoading] = useState(false);
+  const [ptInvoices, setPtInvoices] = useState<PharmacyInvoiceOption[]>([]);
+  const [ptInvoicesLoading, setPtInvoicesLoading] = useState(false);
+
+  // Import ACH/CC Modal + Inline Vault Gate Unlock for Tracker -> Payments
+  const [importOpen, setImportOpen] = useState(false);
+  const [gateUnlockOpen, setGateUnlockOpen] = useState(false);
+  const [gateCodeInput, setGateCodeInput] = useState('');
+  const [gateBusy, setGateBusy] = useState(false);
 
   // Add Transaction Modal
   const [trModalOpen, setTrModalOpen] = useState(false);
@@ -387,6 +417,9 @@ export const TrackersPage: React.FC = () => {
       if (res?.success && res.data) {
         setRows(res.data.rows || []);
         setTotal(res.data.total || 0);
+        if (tab === 'process' && res.data.summary) {
+          setPtSummary(res.data.summary);
+        }
       }
     } catch (err: any) {
       notify(err?.message || 'Unable to load tracker records.', 'error');
@@ -509,12 +542,119 @@ export const TrackersPage: React.FC = () => {
     }
   };
 
+  const fetchPharmacyLookupData = useCallback(async (pharmacyName: string) => {
+    const clean = pharmacyName.trim();
+    if (!clean) {
+      setPtAvailableCards([]);
+      setPtUnavailableCardsCount(0);
+      setPtInvoices([]);
+      return;
+    }
+    setPtCardsLoading(true);
+    setPtInvoicesLoading(true);
+    try {
+      const [cardsRes, invRes] = await Promise.all([
+        trackerService.getPharmacyCards(clean).catch(() => null),
+        trackerService.getPharmacyInvoices(clean).catch(() => null),
+      ]);
+      if (cardsRes?.success) {
+        setPtAvailableCards(cardsRes.cards || []);
+        setPtUnavailableCardsCount(cardsRes.unavailable_count || 0);
+      } else {
+        setPtAvailableCards([]);
+        setPtUnavailableCardsCount(0);
+      }
+      if (invRes?.success) {
+        setPtInvoices(invRes.invoices || []);
+      } else {
+        setPtInvoices([]);
+      }
+    } finally {
+      setPtCardsLoading(false);
+      setPtInvoicesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ptModal.open) return;
+    const clean = ptPharmacy.trim();
+    if (!clean) {
+      setPtAvailableCards([]);
+      setPtUnavailableCardsCount(0);
+      setPtInvoices([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void fetchPharmacyLookupData(clean);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [ptModal.open, ptPharmacy, fetchPharmacyLookupData]);
+
+  useEffect(() => {
+    const onGateLocked = () => {
+      if (importOpen) {
+        setImportOpen(false);
+        setGateUnlockOpen(true);
+      }
+    };
+    window.addEventListener('mdash:payment-gate-locked', onGateLocked);
+    return () => window.removeEventListener('mdash:payment-gate-locked', onGateLocked);
+  }, [importOpen]);
+
+  const handleOpenImportAchCc = async () => {
+    await ensureCustomers();
+    try {
+      const st = await paymentService.securityStatus();
+      if (st?.success && st.data) {
+        if (!st.data.allowed) {
+          notify('Only Admin and Accounting can import ACH/CC forms.', 'warning');
+          return;
+        }
+        if (!st.data.has_code) {
+          notify('Please set your personal security code in Credit Cards first.', 'warning');
+          return;
+        }
+        if (!st.data.unlocked) {
+          setGateCodeInput('');
+          setGateUnlockOpen(true);
+          return;
+        }
+      }
+      setImportOpen(true);
+    } catch (err: any) {
+      notify(err?.message || 'Unable to verify Credit Card vault access.', 'error');
+    }
+  };
+
+  const handleUnlockGateForImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gateCodeInput.trim()) return;
+    setGateBusy(true);
+    try {
+      const res = await paymentService.verifySecurityCode(gateCodeInput.trim());
+      if (res?.success && res.unlocked) {
+        setGateUnlockOpen(false);
+        setGateCodeInput('');
+        setImportOpen(true);
+        notify('Credit Cards vault unlocked. Ready to import ACH/CC forms.', 'success');
+      } else {
+        notify(res?.message || 'Incorrect security code.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Security code verification failed.', 'error');
+    } finally {
+      setGateBusy(false);
+    }
+  };
+
   const openPtModal = (r: any | null) => {
     ensureCustomers();
     setPtModal({ open: true, row: r });
     setPtDate(r?.date || todayYmd());
     setPtPharmacy(r?.pharmacy_name || '');
     setPtInv(r?.inv_number || '');
+    setPtErpInvId(r?.erp_invoice_id ? Number(r.erp_invoice_id) : null);
+    setPtPayId(r?.pay_id ? Number(r.pay_id) : 0);
     setPtCc(r?.ccdigit || '');
     setPtAmt(String(r?.processed_amount ?? '0.00'));
     setPtAuthBy(r?.authorization_form || '');
@@ -524,6 +664,9 @@ export const TrackersPage: React.FC = () => {
     setPtRevertReason('');
     setPtEmail(r?.email || '');
     setPtNotes(r?.notes || '');
+    setPtAvailableCards([]);
+    setPtUnavailableCardsCount(0);
+    setPtInvoices([]);
   };
 
   const PAID_STATUS_SET = new Set(['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID']);
@@ -570,6 +713,8 @@ export const TrackersPage: React.FC = () => {
         date: ptDate,
         pharmacy_name: ptPharmacy,
         inv_number: ptInv,
+        ...(ptErpInvId ? { erp_invoice_id: ptErpInvId } : {}),
+        ...(ptPayId > 0 ? { pay_id: ptPayId } : {}),
         ccdigit: ptCc,
         processed_amount: ptAmt,
         authorization_form: ptAuthBy,
@@ -901,7 +1046,7 @@ export const TrackersPage: React.FC = () => {
         <header className="cust-header">
           <div className="cust-header__titles">
             <h1 className="cust-title">Trackers &amp; Order Logs</h1>
-            <p className="cust-subtitle">Orders &amp; Delivery, Payment Queue &amp; Transaction History</p>
+            <p className="cust-subtitle">Orders &amp; Delivery, Payments &amp; Transaction History</p>
           </div>
 
           <div className="cust-actions">
@@ -932,10 +1077,21 @@ export const TrackersPage: React.FC = () => {
             )}
             {tab === 'process' && (
               <>
+                {canVerifyPaid && (
+                  <button
+                    type="button"
+                    onClick={handleOpenImportAchCc}
+                    className="cust-btn cust-btn--secondary"
+                    title="Import ACH / Credit Card authorization forms directly into Credit Cards & Payments"
+                  >
+                    <Upload />
+                    <span>Import ACH/CC</span>
+                  </button>
+                )}
                 <a
                   href={trackerService.exportProcessTrackerCsvUrl(ptFilter, q, startDate, endDate)}
                   className="cust-btn cust-btn--export"
-                  title="Download Payment Queue CSV"
+                  title="Download Payments CSV"
                 >
                   <Download />
                   <span>CSV</span>
@@ -946,7 +1102,7 @@ export const TrackersPage: React.FC = () => {
                   className="cust-btn cust-btn--primary"
                 >
                   <Plus />
-                  <span>Add Process Entry</span>
+                  <span>Add Entry</span>
                 </button>
               </>
             )}
@@ -992,6 +1148,162 @@ export const TrackersPage: React.FC = () => {
         <div className="trk-tabs-wrap md:hidden">
           {renderTabsList(false)}
         </div>
+
+        {/* Payments (Process Tracker) 3-Card KPI Strip */}
+        {tab === 'process' && (
+          <section className="trk-kpi-grid" aria-label="Payments summary metrics">
+            {/* Card 1: Pending / Paid / Declined Count Dropdown */}
+            <article
+              className={`trk-kpi-card ${
+                kpiCountMode === 'paid'
+                  ? 'trk-kpi-card--teal'
+                  : kpiCountMode === 'declined'
+                    ? 'trk-kpi-card--rose'
+                    : 'trk-kpi-card--amber'
+              }`}
+            >
+              <div className="trk-kpi-top">
+                <select
+                  value={kpiCountMode}
+                  onChange={(e) => setKpiCountMode(e.target.value as 'pending' | 'paid' | 'declined')}
+                  className="trk-kpi-select"
+                  aria-label="Select payment status count metric"
+                >
+                  <option value="pending">Pending</option>
+                  <option value="paid">Paid</option>
+                  <option value="declined">Declined</option>
+                </select>
+                <span
+                  className={`trk-kpi-icon ${
+                    kpiCountMode === 'paid'
+                      ? 'trk-kpi-icon--teal'
+                      : kpiCountMode === 'declined'
+                        ? 'trk-kpi-icon--rose'
+                        : 'trk-kpi-icon--amber'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {kpiCountMode === 'paid' ? (
+                    <CheckCircle2 />
+                  ) : kpiCountMode === 'declined' ? (
+                    <XCircle />
+                  ) : (
+                    <Clock />
+                  )}
+                </span>
+              </div>
+              <div className="trk-kpi-value">
+                {(kpiCountMode === 'paid'
+                  ? ptSummary.paid_count
+                  : kpiCountMode === 'declined'
+                    ? ptSummary.declined_count
+                    : ptSummary.pending_count
+                ).toLocaleString()}
+              </div>
+              <div className="trk-kpi-foot">
+                <span>
+                  {kpiCountMode === 'paid'
+                    ? 'Settled & verified payments'
+                    : kpiCountMode === 'declined'
+                      ? 'Declined / failed attempts'
+                      : 'Awaiting payment processing'}
+                </span>
+                <button
+                  type="button"
+                  className="trk-kpi-filter-link"
+                  onClick={() => {
+                    setPage(1);
+                    setPtFilter(kpiCountMode);
+                  }}
+                >
+                  Filter list
+                </button>
+              </div>
+            </article>
+
+            {/* Card 2: Amount Processed / Pending Amount / Declined Amount Dropdown */}
+            <article
+              className={`trk-kpi-card ${
+                kpiAmountMode === 'processed'
+                  ? 'trk-kpi-card--teal'
+                  : kpiAmountMode === 'declined'
+                    ? 'trk-kpi-card--rose'
+                    : 'trk-kpi-card--amber'
+              }`}
+            >
+              <div className="trk-kpi-top">
+                <select
+                  value={kpiAmountMode}
+                  onChange={(e) => setKpiAmountMode(e.target.value as 'processed' | 'pending' | 'declined')}
+                  className="trk-kpi-select"
+                  aria-label="Select payment amount metric"
+                >
+                  <option value="processed">Amount Processed</option>
+                  <option value="pending">Pending Amount</option>
+                  <option value="declined">Declined Amount</option>
+                </select>
+                <span
+                  className={`trk-kpi-icon ${
+                    kpiAmountMode === 'processed'
+                      ? 'trk-kpi-icon--teal'
+                      : kpiAmountMode === 'declined'
+                        ? 'trk-kpi-icon--rose'
+                        : 'trk-kpi-icon--amber'
+                  }`}
+                  aria-hidden="true"
+                >
+                  <DollarSign />
+                </span>
+              </div>
+              <div className="trk-kpi-value">
+                {fmtMoney(
+                  kpiAmountMode === 'processed'
+                    ? ptSummary.processed_amount
+                    : kpiAmountMode === 'declined'
+                      ? ptSummary.declined_amount
+                      : ptSummary.pending_amount,
+                )}
+              </div>
+              <div className="trk-kpi-foot">
+                <span>
+                  {kpiAmountMode === 'processed'
+                    ? 'Total settled volume'
+                    : kpiAmountMode === 'declined'
+                      ? 'Total declined volume'
+                      : 'Total awaiting collection'}
+                </span>
+                <button
+                  type="button"
+                  className="trk-kpi-filter-link"
+                  onClick={() => {
+                    setPage(1);
+                    setPtFilter(kpiAmountMode === 'processed' ? 'paid' : kpiAmountMode);
+                  }}
+                >
+                  View rows
+                </button>
+              </div>
+            </article>
+
+            {/* Card 3: MTD Processed */}
+            <article className="trk-kpi-card trk-kpi-card--indigo">
+              <div className="trk-kpi-top">
+                <span className="trk-kpi-label">MTD Processed</span>
+                <span className="trk-kpi-icon" aria-hidden="true">
+                  <CreditCard />
+                </span>
+              </div>
+              <div className="trk-kpi-value">{fmtMoney(ptSummary.mtd_processed_amount)}</div>
+              <div className="trk-kpi-foot">
+                <span>
+                  Paid &amp; settled in {ptSummary.mtd_label || 'this month'} ·{' '}
+                  {ptSummary.mtd_processed_count.toLocaleString()} record
+                  {ptSummary.mtd_processed_count === 1 ? '' : 's'}
+                </span>
+              </div>
+            </article>
+          </section>
+        )}
 
         {/* Active Tracker Card */}
         <section className="cust-card" aria-label={activeMeta.cardTitle}>
@@ -1093,15 +1405,17 @@ export const TrackersPage: React.FC = () => {
                 value={ptFilter}
                 onChange={(e) => {
                   setPage(1);
-                  setPtFilter(e.target.value as 'all' | 'pending' | 'unpaid' | 'processed');
+                  setPtFilter(e.target.value as 'all' | 'pending' | 'paid' | 'declined' | 'unpaid' | 'processed');
                 }}
                 className="cust-select"
-                aria-label="Filter process queue status"
+                aria-label="Filter payments status"
               >
-                <option value="all">All Queue</option>
+                <option value="all">All Payments</option>
                 <option value="pending">Pending / Unpaid Only</option>
+                <option value="paid">Paid / Processed</option>
+                <option value="declined">Declined Only</option>
                 <option value="unpaid">Unpaid / Past Due / Declined</option>
-                <option value="processed">Processed Only</option>
+                <option value="processed">All Settled / Closed</option>
               </select>
             )}
           </div>
@@ -1371,9 +1685,9 @@ export const TrackersPage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => openPtModal(r)}
-                                  className="cust-icon-btn"
-                                  title="Edit process record"
-                                  aria-label={`Edit process record for ${r.pharmacy_name || ''}`}
+                                  className="cust-icon-btn cust-icon-btn--warning"
+                                  title="Edit Payment"
+                                  aria-label={`Edit Payment for ${r.pharmacy_name || ''}`}
                                 >
                                   <Pencil />
                                 </button>
@@ -1902,8 +2216,11 @@ export const TrackersPage: React.FC = () => {
                     type="text"
                     placeholder="e.g. 1234"
                     value={ptCc}
-                    onChange={(e) => setPtCc(e.target.value)}
-                    className="cust-input"
+                    onChange={(e) => {
+                      setPtCc(e.target.value);
+                      setPtPayId(0);
+                    }}
+                    className="cust-input cust-mono"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -1918,7 +2235,11 @@ export const TrackersPage: React.FC = () => {
                     placeholder="Search pharmacy name"
                     list="ptCustList"
                     value={ptPharmacy}
-                    onChange={(e) => setPtPharmacy(e.target.value)}
+                    onChange={(e) => {
+                      setPtPharmacy(e.target.value);
+                      setPtPayId(0);
+                      setPtErpInvId(null);
+                    }}
                     className="cust-input"
                   />
                   <datalist id="ptCustList">
@@ -1927,6 +2248,122 @@ export const TrackersPage: React.FC = () => {
                     ))}
                   </datalist>
                 </div>
+
+                {/* Registered AVAILABLE Credit Cards Picker */}
+                {ptPharmacy.trim() !== '' && (ptCardsLoading || ptAvailableCards.length > 0 || ptUnavailableCardsCount > 0) && (
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="cust-label !mb-0" htmlFor="pt-saved-card">
+                        <CreditCard className="trk-label-icon" />
+                        <span>Registered Credit Cards (AVAILABLE only)</span>
+                      </label>
+                      {!ptCardsLoading && ptAvailableCards.length > 0 && (
+                        <span className="trk-picker-meta">
+                          {ptAvailableCards.length} available
+                        </span>
+                      )}
+                    </div>
+                    {ptCardsLoading ? (
+                      <div className="trk-picker-hint">Checking registered AVAILABLE credit cards...</div>
+                    ) : ptAvailableCards.length > 0 ? (
+                      <select
+                        id="pt-saved-card"
+                        value={ptPayId || ''}
+                        onChange={(e) => {
+                          const selectedId = Number(e.target.value || 0);
+                          setPtPayId(selectedId);
+                          const card = ptAvailableCards.find((c) => c.pay_id === selectedId);
+                          if (card) {
+                            setPtCc(card.last4 || '');
+                            setPtMethod('CREDIT CARD');
+                            if (!ptAuthBy.trim() && card.card_name && card.card_name !== 'Unnamed Card') {
+                              setPtAuthBy(card.card_name);
+                            }
+                          }
+                        }}
+                        className="cust-select trk-select-full"
+                      >
+                        <option value="">-- Select AVAILABLE credit card --</option>
+                        {ptAvailableCards.map((c) => (
+                          <option key={c.pay_id} value={c.pay_id}>
+                            {c.card_brand ? `${c.card_brand} ` : ''}•••• {c.last4 || 'XXXX'} — {c.card_name}
+                            {c.expiration ? ` (Exp ${c.expiration})` : ''} · AVAILABLE
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="trk-picker-hint">
+                        {ptUnavailableCardsCount} card(s) on file are not AVAILABLE and were hidden. Enter last 4 digits manually if needed.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Existing Invoices Picker (ALL registered invoices for pharmacy) */}
+                {ptPharmacy.trim() !== '' && (ptInvoicesLoading || ptInvoices.length > 0) && (
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="cust-label !mb-0" htmlFor="pt-existing-inv">
+                        <Receipt className="trk-label-icon" />
+                        <span>Existing Pharmacy Invoices</span>
+                      </label>
+                      {!ptInvoicesLoading && ptInvoices.length > 0 && (
+                        <span className="trk-picker-meta">
+                          {ptInvoices.length} invoice{ptInvoices.length === 1 ? '' : 's'} found
+                        </span>
+                      )}
+                    </div>
+                    {ptInvoicesLoading ? (
+                      <div className="trk-picker-hint">Fetching existing invoices...</div>
+                    ) : (
+                      <select
+                        id="pt-existing-inv"
+                        value={ptInv}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val) return;
+                          const found = ptInvoices.find((inv) => inv.inv_no === val);
+                          if (found) {
+                            setPtInv(found.inv_no);
+                            setPtErpInvId(found.erp_invoice_id ?? null);
+                            const amtToUse = !found.is_paid && Number(found.balance_due) > 0
+                              ? found.balance_due
+                              : found.total_amount;
+                            setPtAmt(amtToUse);
+                          }
+                        }}
+                        className="cust-select trk-select-full"
+                      >
+                        <option value="">-- Select existing invoice or type below --</option>
+                        {ptInvoices.some((i) => !i.is_paid) && (
+                          <optgroup label="Open / Unpaid Invoices">
+                            {ptInvoices
+                              .filter((i) => !i.is_paid)
+                              .map((inv) => (
+                                <option key={`open-${inv.source}-${inv.inv_no}`} value={inv.inv_no}>
+                                  {inv.inv_no} — Balance ${inv.formatted_balance} ({inv.payment_status})
+                                  {inv.date ? ` · ${inv.date}` : ''}
+                                </option>
+                              ))}
+                          </optgroup>
+                        )}
+                        {ptInvoices.some((i) => i.is_paid) && (
+                          <optgroup label="Paid / Closed Invoices">
+                            {ptInvoices
+                              .filter((i) => i.is_paid)
+                              .map((inv) => (
+                                <option key={`closed-${inv.source}-${inv.inv_no}`} value={inv.inv_no}>
+                                  {inv.inv_no} — ${inv.formatted_amount} ({inv.payment_status})
+                                  {inv.date ? ` · ${inv.date}` : ''}
+                                </option>
+                              ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label className="cust-label" htmlFor="pt-inv">
                     <Receipt className="trk-label-icon" />
@@ -1938,8 +2375,11 @@ export const TrackersPage: React.FC = () => {
                     required
                     placeholder="Enter invoice number"
                     value={ptInv}
-                    onChange={(e) => setPtInv(e.target.value)}
-                    className="cust-input"
+                    onChange={(e) => {
+                      setPtInv(e.target.value);
+                      setPtErpInvId(null);
+                    }}
+                    className="cust-input cust-mono"
                   />
                 </div>
                 <div>
@@ -2526,6 +2966,67 @@ export const TrackersPage: React.FC = () => {
                 </div>
               )}
             </div>
+          </form>
+        </Modal>
+
+        {/* Import ACH / Credit Card Forms Modal */}
+        <ImportPaymentModal
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          customers={customers}
+          onImported={() => {
+            loadRows();
+          }}
+        />
+
+        {/* Inline Credit Cards Vault Unlock Modal (for Import ACH/CC from Trackers) */}
+        <Modal
+          open={gateUnlockOpen}
+          onClose={() => !gateBusy && setGateUnlockOpen(false)}
+          title="Unlock Credit Cards Vault"
+          subtitle="Enter your personal security code to import ACH/CC authorization forms"
+          icon={<Lock />}
+          tone="amber"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={gateBusy}
+                onClick={() => setGateUnlockOpen(false)}
+                className="cust-btn cust-btn--secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="trk-gate-unlock-form"
+                disabled={gateBusy || !gateCodeInput.trim()}
+                className="cust-btn cust-btn--primary"
+              >
+                <Unlock />
+                <span>{gateBusy ? 'Verifying...' : 'Unlock & Import'}</span>
+              </button>
+            </>
+          }
+        >
+          <form id="trk-gate-unlock-form" onSubmit={handleUnlockGateForImport} className="space-y-3">
+            <label className="cust-label" htmlFor="trk-gate-code">
+              Personal Security Code <span className="cust-req">*</span>
+            </label>
+            <input
+              id="trk-gate-code"
+              type="password"
+              required
+              autoFocus
+              value={gateCodeInput}
+              onChange={(e) => setGateCodeInput(e.target.value)}
+              placeholder="Enter your personal security code"
+              className="cust-input cust-mono"
+            />
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Imported ACH and credit card records are encrypted and automatically saved in the Credit Cards module.
+            </p>
           </form>
         </Modal>
       </div>

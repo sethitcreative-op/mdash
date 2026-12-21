@@ -147,7 +147,7 @@ function CustomerPaymentPageInner({
             </Link>
             <Link to="/payments" className="cust-btn cust-btn--secondary cust-btn--sm">
               <ArrowLeft />
-              <span>All Payments</span>
+              <span>All Credit Cards</span>
             </Link>
             <button
               type="button"
@@ -175,7 +175,7 @@ function CustomerPaymentPageInner({
         <div className="cust-inner">
           <header className="cust-header">
             <div className="cust-header__titles">
-              <span className="cust-kicker">Payments / Customer Vault</span>
+              <span className="cust-kicker">Credit Cards / Customer Vault</span>
               <h1 className="cust-title">
                 {loading ? 'Customer Payment Profile' : cust?.customer_name || `Customer #${custId}`}
               </h1>

@@ -366,18 +366,118 @@ class PaymentChargeService
 
         usort($auditLogs, static fn($a, $b) => strcmp((string)$b['created_at'], (string)$a['created_at']));
 
+        // Fetch pending / unpaid registered invoices for this customer that aren't already in charge history
+        $pendingInvoices = [];
+        $pendingInvoicesAmount = 0.0;
+        $includePendingInvoices = ($statusNorm === '' || $statusNorm === 'ALL' || $statusNorm === 'PENDING');
+        if ($includePendingInvoices && $customerId > 0) {
+            $registeredInvKeys = [];
+            foreach ($history as $h) {
+                $k = ErpService::normalizeInvoiceNoKey((string)($h['inv_number'] ?? ''));
+                if ($k !== '') {
+                    $registeredInvKeys[$k] = true;
+                }
+            }
+
+            if (Connection::tableExists($conn, 'erp_invoices')) {
+                $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+                $balExpr = $hasBalCols
+                    ? 'COALESCE(balance_due, GREATEST(0, total_amount - amount_paid - credit_applied))'
+                    : 'total_amount';
+                $erpOpen = Connection::fetchAll(
+                    $conn,
+                    "SELECT erp_invoice_id, invoice_no, invoice_date, due_date, total_amount, {$balExpr} AS balance_due, status
+                     FROM erp_invoices
+                     WHERE customer_id = ?
+                       AND LOWER(COALESCE(status, '')) NOT IN ('paid', 'cancelled', 'draft')
+                       AND {$balExpr} > 0.004
+                     ORDER BY invoice_date DESC, erp_invoice_id DESC
+                     LIMIT 100",
+                    'i',
+                    [$customerId]
+                );
+                foreach ($erpOpen as $er) {
+                    $invNo = trim((string)($er['invoice_no'] ?? ''));
+                    $k = ErpService::normalizeInvoiceNoKey($invNo);
+                    if ($invNo === '' || isset($registeredInvKeys[$k])) {
+                        continue;
+                    }
+                    $registeredInvKeys[$k] = true;
+                    $bal = round((float)$er['balance_due'], 2);
+                    $pendingInvoicesAmount += $bal;
+                    $pendingInvoices[] = [
+                        'source'         => 'erp',
+                        'erp_invoice_id' => (int)$er['erp_invoice_id'],
+                        'mgptracker_id'  => null,
+                        'invoice_no'     => $invNo,
+                        'invoice_date'   => (string)($er['invoice_date'] ?? ''),
+                        'due_date'       => (string)($er['due_date'] ?? ''),
+                        'total_amount'   => round((float)$er['total_amount'], 2),
+                        'balance_due'    => $bal,
+                        'status'         => (string)($er['status'] ?: 'PENDING'),
+                    ];
+                }
+            }
+
+            if (Connection::tableExists($conn, 'mgp_maintracker')) {
+                $custNameRow = Connection::fetchOne($conn, 'SELECT customer_name FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$customerId]);
+                $custNameStr = trim((string)($custNameRow['customer_name'] ?? ''));
+                $hasMtBal = Connection::columnExists($conn, 'mgp_maintracker', 'balance_due');
+                $hasMtErp = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id');
+                $mtBalExpr = $hasMtBal ? 'COALESCE(balance_due, total_amount)' : 'total_amount';
+                $mtErpExpr = $hasMtErp ? 'erp_invoice_id' : 'NULL AS erp_invoice_id';
+
+                $mtOpen = Connection::fetchAll(
+                    $conn,
+                    "SELECT mgptracker_id, {$mtErpExpr}, inv_no, date, due_date, total_amount, {$mtBalExpr} AS balance_due, payment_status
+                     FROM mgp_maintracker
+                     WHERE (customerID = ? " . ($custNameStr !== '' ? 'OR UPPER(TRIM(account_name)) = UPPER(TRIM(?))' : '') . ")
+                       AND (is_deleted = 0 OR is_deleted IS NULL)
+                       AND UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'CANCELLED', 'DECLINE')
+                     ORDER BY date DESC, mgptracker_id DESC
+                     LIMIT 100",
+                    $custNameStr !== '' ? 'is' : 'i',
+                    $custNameStr !== '' ? [$customerId, $custNameStr] : [$customerId]
+                );
+                foreach ($mtOpen as $mr) {
+                    $invNo = trim((string)($mr['inv_no'] ?? ''));
+                    $k = ErpService::normalizeInvoiceNoKey($invNo);
+                    if ($invNo === '' || isset($registeredInvKeys[$k])) {
+                        continue;
+                    }
+                    $registeredInvKeys[$k] = true;
+                    $bal = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['balance_due'] ?? $mr['total_amount'] ?? '0')), 2);
+                    $pendingInvoicesAmount += $bal;
+                    $pendingInvoices[] = [
+                        'source'         => 'tracker',
+                        'erp_invoice_id' => !empty($mr['erp_invoice_id']) ? (int)$mr['erp_invoice_id'] : null,
+                        'mgptracker_id'  => (int)$mr['mgptracker_id'],
+                        'invoice_no'     => $invNo,
+                        'invoice_date'   => (string)($mr['date'] ?? ''),
+                        'due_date'       => (string)($mr['due_date'] ?? ''),
+                        'total_amount'   => round((float)preg_replace('/[^0-9.]/', '', (string)($mr['total_amount'] ?? '0')), 2),
+                        'balance_due'    => $bal,
+                        'status'         => (string)($mr['payment_status'] ?: 'PENDING'),
+                    ];
+                }
+            }
+        }
+
         return [
-            'history'    => $history,
-            'audit_logs' => array_slice($auditLogs, 0, 200),
-            'summary'    => [
-                'total_charged'    => round($totalCharged, 2),
-                'charge_count'     => count($history),
-                'paid_count'       => $paidCount,
-                'declined_count'   => $declinedCount,
-                'pending_count'    => $pendingCount,
-                'voided_count'     => $voidedCount,
-                'voided_amount'    => round($voidedAmount, 2),
-                'last_charge_date' => $lastChargeDate,
+            'history'          => $history,
+            'pending_invoices' => $pendingInvoices,
+            'audit_logs'       => array_slice($auditLogs, 0, 200),
+            'summary'          => [
+                'total_charged'           => round($totalCharged, 2),
+                'charge_count'            => count($history),
+                'paid_count'              => $paidCount,
+                'declined_count'          => $declinedCount,
+                'pending_count'           => $pendingCount,
+                'voided_count'            => $voidedCount,
+                'voided_amount'           => round($voidedAmount, 2),
+                'pending_invoices_count'  => count($pendingInvoices),
+                'pending_invoices_amount' => round($pendingInvoicesAmount, 2),
+                'last_charge_date'        => $lastChargeDate,
             ],
         ];
     }

@@ -388,6 +388,233 @@
     color: #fda4af;
 }
 
+/* Tracker -> Payments KPI Grid (3 balanced cards with inline metric dropdowns) */
+.mt-page .trk-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 16px;
+}
+
+.mt-page .trk-kpi-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 15px 18px;
+    border-radius: 18px;
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    background: linear-gradient(135deg, #ffffff 0%, #f5f7ff 100%);
+    box-shadow: 0 8px 22px rgba(79, 70, 229, 0.06);
+    min-width: 0;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.mt-page .trk-kpi-card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 26px rgba(79, 70, 229, 0.1);
+}
+
+.mt-page .trk-kpi-card--amber {
+    background: linear-gradient(135deg, #ffffff 0%, #fff7e6 100%);
+    border-color: rgba(245, 158, 11, 0.24);
+}
+
+.mt-page .trk-kpi-card--teal {
+    background: linear-gradient(135deg, #ffffff 0%, #ecfdf5 100%);
+    border-color: rgba(16, 185, 129, 0.24);
+}
+
+.mt-page .trk-kpi-card--rose {
+    background: linear-gradient(135deg, #ffffff 0%, #fff1f2 100%);
+    border-color: rgba(244, 63, 94, 0.24);
+}
+
+.mt-page .trk-kpi-card--indigo {
+    background: linear-gradient(135deg, #ffffff 0%, #eef2ff 100%);
+    border-color: rgba(99, 102, 241, 0.24);
+}
+
+.dark .mt-page .trk-kpi-card {
+    background: linear-gradient(135deg, #131c31 0%, #171f36 100%);
+    border-color: rgba(139, 108, 255, 0.24);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+.dark .mt-page .trk-kpi-card--amber {
+    background: linear-gradient(135deg, #131c31 0%, #2a2110 100%);
+    border-color: rgba(245, 158, 11, 0.34);
+}
+
+.dark .mt-page .trk-kpi-card--teal {
+    background: linear-gradient(135deg, #131c31 0%, #0f2925 100%);
+    border-color: rgba(16, 185, 129, 0.34);
+}
+
+.dark .mt-page .trk-kpi-card--rose {
+    background: linear-gradient(135deg, #131c31 0%, #2e1520 100%);
+    border-color: rgba(244, 63, 94, 0.34);
+}
+
+.dark .mt-page .trk-kpi-card--indigo {
+    background: linear-gradient(135deg, #131c31 0%, #1b1f42 100%);
+    border-color: rgba(99, 102, 241, 0.34);
+}
+
+.mt-page .trk-kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.mt-page .trk-kpi-select {
+    height: 29px;
+    min-width: 118px;
+    max-width: 100%;
+    padding: 0 26px 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.36);
+    background-color: rgba(255, 255, 255, 0.85);
+    color: var(--cust-ink);
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='7' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mt-page .trk-kpi-select:hover {
+    border-color: #6366f1;
+}
+
+.mt-page .trk-kpi-select:focus {
+    outline: none;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+}
+
+.dark .mt-page .trk-kpi-select {
+    background-color: rgba(15, 23, 42, 0.82);
+    border-color: rgba(148, 163, 184, 0.32);
+    color: #f8fafc;
+}
+
+.mt-page .trk-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--cust-subtle);
+}
+
+.mt-page .trk-kpi-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    color: #ffffff;
+    background: linear-gradient(135deg, #7c5cff 0%, #2f6bff 100%);
+    box-shadow: 0 6px 14px rgba(79, 70, 229, 0.24);
+    flex-shrink: 0;
+}
+
+.mt-page .trk-kpi-icon svg {
+    width: 17px;
+    height: 17px;
+}
+
+.mt-page .trk-kpi-icon--amber {
+    background: linear-gradient(135deg, #fbbf24 0%, #f97316 100%);
+    box-shadow: 0 6px 14px rgba(249, 115, 22, 0.24);
+}
+
+.mt-page .trk-kpi-icon--teal {
+    background: linear-gradient(135deg, #34d399 0%, #0ea5a4 100%);
+    box-shadow: 0 6px 14px rgba(14, 165, 164, 0.24);
+}
+
+.mt-page .trk-kpi-icon--rose {
+    background: linear-gradient(135deg, #fb7185 0%, #e11d48 100%);
+    box-shadow: 0 6px 14px rgba(225, 29, 72, 0.24);
+}
+
+.mt-page .trk-kpi-value {
+    font-size: 1.55rem;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: var(--cust-ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.mt-page .trk-kpi-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.72rem;
+    color: var(--cust-subtle);
+}
+
+.mt-page .trk-kpi-filter-link {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #4f46e5;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.mt-page .trk-kpi-filter-link:hover {
+    text-decoration: underline;
+}
+
+.dark .mt-page .trk-kpi-filter-link {
+    color: #a5b4fc;
+}
+
+@media (max-width: 960px) {
+    .mt-page .trk-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Modal picker chip helpers for pharmacy cards & invoices */
+.cust-modal__body .trk-picker-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: #0f766e;
+}
+
+.dark .cust-modal__body .trk-picker-meta {
+    color: #5eead4;
+}
+
+.cust-modal__body .trk-picker-hint {
+    margin-top: 4px;
+    font-size: 0.7rem;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.dark .cust-modal__body .trk-picker-hint {
+    color: #94a3b8;
+}
+
 /* Responsive adjustments */
 @media (max-width: 767px) {
     .mt-page .trk-tabs {

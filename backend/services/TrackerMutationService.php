@@ -527,32 +527,77 @@ class TrackerMutationService
                 }
                 return ['success' => true, 'history' => $history];
 
+            case 'get_pharmacy_invoices':
+            case 'get_all_invoices':
+                $name = trim((string)($input['pharmacy_name'] ?? ''));
+                if ($name === '') {
+                    return ['success' => false, 'message' => 'Pharmacy name required', 'invoices' => []];
+                }
+                return self::fetchPharmacyAllInvoices($conn, $name);
+
             case 'get_pharmacy_cards':
                 $name = trim((string)($input['pharmacy_name'] ?? ''));
+                if ($name === '') {
+                    return ['success' => true, 'cards' => [], 'unavailable_count' => 0];
+                }
                 $cust = Connection::fetchOne(
                     $conn,
-                    'SELECT customer_id FROM customer WHERE TRIM(LOWER(customer_name)) = TRIM(LOWER(?)) AND is_deleted = 0 LIMIT 1',
+                    'SELECT customer_id FROM customer WHERE TRIM(LOWER(customer_name)) = TRIM(LOWER(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
                     's',
                     [$name]
                 );
                 if (!$cust) {
-                    return ['success' => true, 'cards' => []];
+                    return ['success' => true, 'cards' => [], 'unavailable_count' => 0];
                 }
+                $cid = (int)$cust['customer_id'];
+                $expExpr = PaymentVaultGateService::paymentExpSelectExpr($conn, 'p');
+                $hasBrand = Connection::columnExists($conn, 'payment', 'card_brand');
+                $brandSel = $hasBrand ? 'p.card_brand' : 'NULL AS card_brand';
+
                 $rows = Connection::fetchAll(
                     $conn,
-                    "SELECT customer_cc_last4, customer_mop, card_name FROM payment WHERE customer_id = ? AND customer_status = 'AVAILABLE'",
+                    "SELECT p.pay_id, p.customer_cc_last4, p.customer_mop, p.card_name, p.customer_status, {$expExpr}, {$brandSel}
+                     FROM payment p
+                     WHERE p.customer_id = ?
+                       AND UPPER(TRIM(COALESCE(p.customer_status, ''))) = 'AVAILABLE'
+                       AND UPPER(TRIM(COALESCE(p.customer_mop, ''))) LIKE '%CARD%'
+                     ORDER BY p.pay_id DESC",
                     'i',
-                    [(int)$cust['customer_id']]
+                    [$cid]
                 );
+                $unavailRow = Connection::fetchOne(
+                    $conn,
+                    "SELECT COUNT(*) AS cnt
+                     FROM payment
+                     WHERE customer_id = ?
+                       AND UPPER(TRIM(COALESCE(customer_mop, ''))) LIKE '%CARD%'
+                       AND UPPER(TRIM(COALESCE(customer_status, ''))) != 'AVAILABLE'",
+                    'i',
+                    [$cid]
+                );
+
                 $cards = [];
                 foreach ($rows as $row) {
+                    $expRaw = trim((string)($row['expiration'] ?? ''));
+                    $expDisp = $expRaw;
+                    if (preg_match('/^(\d{4})-(\d{2})/', $expRaw, $m)) {
+                        $expDisp = $m[2] . '/' . $m[1];
+                    }
                     $cards[] = [
-                        'last4'     => $row['customer_cc_last4'],
-                        'mop'       => $row['customer_mop'],
-                        'card_name' => $row['card_name'] ?: 'Unnamed Card',
+                        'pay_id'     => (int)$row['pay_id'],
+                        'last4'      => trim((string)($row['customer_cc_last4'] ?? '')),
+                        'mop'        => (string)($row['customer_mop'] ?? 'CREDIT CARD'),
+                        'card_name'  => trim((string)($row['card_name'] ?? '')) ?: 'Unnamed Card',
+                        'card_brand' => trim((string)($row['card_brand'] ?? '')),
+                        'expiration' => $expDisp,
+                        'status'     => 'AVAILABLE',
                     ];
                 }
-                return ['success' => true, 'cards' => $cards];
+                return [
+                    'success'           => true,
+                    'cards'             => $cards,
+                    'unavailable_count' => (int)($unavailRow['cnt'] ?? 0),
+                ];
 
             default:
                 throw new \InvalidArgumentException('Unsupported process tracker action.');
@@ -697,6 +742,7 @@ class TrackerMutationService
         $paymentMethod = normalize_upper((string)($input['payment_method'] ?? ''));
         $revertReason = trim((string)($input['revert_reason'] ?? ''));
         $reqErpInvId = isset($input['erp_invoice_id']) && is_numeric($input['erp_invoice_id']) ? (int)$input['erp_invoice_id'] : 0;
+        $reqPayId = isset($input['pay_id']) && is_numeric($input['pay_id']) ? (int)$input['pay_id'] : 0;
 
         $old = $id > 0
             ? Connection::fetchOne($conn, "SELECT * FROM {$table} WHERE {$primaryKey} = ?", 'i', [$id])
@@ -779,6 +825,23 @@ class TrackerMutationService
         $erpInvParam = $erpInvId > 0 ? $erpInvId : null;
 
         $hasPtExt = Connection::columnExists($conn, $table, 'payment_method') && Connection::columnExists($conn, $table, 'revert_reason');
+        $hasPtPayId = Connection::columnExists($conn, $table, 'pay_id');
+
+        // Auto-register stored payment method into Credit Cards module (`payment` table)
+        $resolvedPayId = $reqPayId > 0 ? $reqPayId : (int)($old['pay_id'] ?? 0);
+        $autoSavedMethod = false;
+        if ($custId && $custId > 0) {
+            [$resolvedPayId, $autoSavedMethod] = self::ensurePaymentMethodRegisteredFromTracker(
+                $conn,
+                $custId,
+                $resolvedPayId,
+                $new['ccdigit'],
+                $paymentMethod,
+                $new['authorization_form'],
+                $new['date'],
+                $userName
+            );
+        }
 
         if ($id === 0) {
             if ($hasPtExt) {
@@ -825,6 +888,10 @@ class TrackerMutationService
         }
 
         Connection::execute($conn, 'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)', 'is', [$finalId, $description]);
+
+        if ($hasPtPayId && $resolvedPayId > 0) {
+            Connection::execute($conn, "UPDATE {$table} SET pay_id = ? WHERE {$primaryKey} = ?", 'ii', [$resolvedPayId, $finalId]);
+        }
 
         $transNoClean = trim($new['trans_number']);
         $transNoValid = ($transNoClean !== '' && $transNoClean !== '0');
@@ -913,12 +980,287 @@ class TrackerMutationService
         }
 
         return [
-            'success'  => true,
-            'message'  => $isReversal
+            'success'                   => true,
+            'message'                   => $isReversal
                 ? "Reverted to {$new['status']}. Transaction marked for audit history and invoice reopened."
-                : 'Saved and Logged successfully',
-            'reverted' => $isReversal,
+                : ($autoSavedMethod
+                    ? 'Saved and logged. Payment method was automatically registered in Credit Cards.'
+                    : 'Saved and Logged successfully'),
+            'reverted'                  => $isReversal,
+            'pay_id'                    => $resolvedPayId > 0 ? $resolvedPayId : null,
+            'payment_method_auto_saved' => $autoSavedMethod,
         ];
+    }
+
+    /**
+     * Fetch ALL existing invoices (open/unpaid first, then paid/closed) for a pharmacy
+     * from both OneUp ERP (`erp_invoices`) and `mgp_maintracker`.
+     */
+    private static function fetchPharmacyAllInvoices(mysqli $conn, string $pharmacyName): array
+    {
+        $cust = Connection::fetchOne(
+            $conn,
+            'SELECT customer_id FROM customer WHERE TRIM(LOWER(customer_name)) = TRIM(LOWER(?)) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            's',
+            [$pharmacyName]
+        );
+        $custId = $cust ? (int)$cust['customer_id'] : 0;
+
+        $seen = [];
+        $openList = [];
+        $closedList = [];
+
+        if ($custId > 0 && Connection::tableExists($conn, 'erp_invoices')) {
+            $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+            $balExpr = $hasBalCols
+                ? 'COALESCE(balance_due, GREATEST(0, total_amount - amount_paid - credit_applied))'
+                : 'total_amount';
+            $erpRows = Connection::fetchAll(
+                $conn,
+                "SELECT erp_invoice_id, invoice_no, invoice_date, due_date, total_amount, {$balExpr} AS balance_due, status
+                 FROM erp_invoices
+                 WHERE customer_id = ?
+                   AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('draft')
+                 ORDER BY invoice_date DESC, erp_invoice_id DESC
+                 LIMIT 250",
+                'i',
+                [$custId]
+            );
+            foreach ($erpRows as $er) {
+                $rawNo = trim((string)($er['invoice_no'] ?? ''));
+                $key = ErpService::normalizeInvoiceNoKey($rawNo);
+                if ($rawNo === '' || isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $totalAmt = round((float)($er['total_amount'] ?? 0), 2);
+                $balAmt = round(max(0, (float)($er['balance_due'] ?? $totalAmt)), 2);
+                $statusStr = trim((string)($er['status'] ?? 'Unpaid'));
+                $isPaid = in_array(strtoupper($statusStr), ['PAID', 'PAID IN ONE UP', 'CANCELLED', 'CANCELED'], true) || $balAmt <= 0.004;
+                $item = [
+                    'inv_no'            => $rawNo,
+                    'erp_invoice_id'    => (int)$er['erp_invoice_id'],
+                    'date'              => (string)($er['invoice_date'] ?? ''),
+                    'due_date'          => (string)($er['due_date'] ?? ''),
+                    'total_amount'      => number_format($totalAmt, 2, '.', ''),
+                    'balance_due'       => number_format($balAmt, 2, '.', ''),
+                    'formatted_amount'  => number_format($totalAmt, 2),
+                    'formatted_balance' => number_format($balAmt, 2),
+                    'payment_status'    => $statusStr,
+                    'is_paid'           => $isPaid,
+                    'source'            => 'erp',
+                ];
+                if ($isPaid) {
+                    $closedList[] = $item;
+                } else {
+                    $openList[] = $item;
+                }
+            }
+        }
+
+        if (Connection::tableExists($conn, 'mgp_maintracker')) {
+            $hasMtBal = Connection::columnExists($conn, 'mgp_maintracker', 'balance_due');
+            $hasMtErp = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id');
+            $mtBalExpr = $hasMtBal ? 'COALESCE(balance_due, total_amount)' : 'total_amount';
+            $mtErpExpr = $hasMtErp ? 'erp_invoice_id' : 'NULL AS erp_invoice_id';
+
+            $mtRows = $custId > 0
+                ? Connection::fetchAll(
+                    $conn,
+                    "SELECT inv_no, date, due_date, total_amount, {$mtBalExpr} AS balance_due, payment_status, {$mtErpExpr}
+                     FROM mgp_maintracker
+                     WHERE (customerID = ? OR TRIM(LOWER(account_name)) = TRIM(LOWER(?)))
+                       AND (is_deleted = 0 OR is_deleted IS NULL)
+                     ORDER BY date DESC, mgptracker_id DESC
+                     LIMIT 250",
+                    'is',
+                    [$custId, $pharmacyName]
+                )
+                : Connection::fetchAll(
+                    $conn,
+                    "SELECT inv_no, date, due_date, total_amount, {$mtBalExpr} AS balance_due, payment_status, {$mtErpExpr}
+                     FROM mgp_maintracker
+                     WHERE TRIM(LOWER(account_name)) = TRIM(LOWER(?))
+                       AND (is_deleted = 0 OR is_deleted IS NULL)
+                     ORDER BY date DESC, mgptracker_id DESC
+                     LIMIT 250",
+                    's',
+                    [$pharmacyName]
+                );
+
+            foreach ($mtRows as $mr) {
+                $rawNo = trim((string)($mr['inv_no'] ?? ''));
+                $key = ErpService::normalizeInvoiceNoKey($rawNo);
+                if ($rawNo === '' || isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $totalAmt = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['total_amount'] ?? '0')), 2);
+                $balAmt = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['balance_due'] ?? $totalAmt)), 2);
+                $statusStr = trim((string)($mr['payment_status'] ?? 'PENDING')) ?: 'PENDING';
+                $isPaid = InvoiceSyncService::isTrackerPaidStatus($statusStr) || in_array(strtoupper($statusStr), ['CANCELLED', 'CANCELED'], true);
+                $item = [
+                    'inv_no'            => $rawNo,
+                    'erp_invoice_id'    => !empty($mr['erp_invoice_id']) ? (int)$mr['erp_invoice_id'] : null,
+                    'date'              => (string)($mr['date'] ?? ''),
+                    'due_date'          => (string)($mr['due_date'] ?? ''),
+                    'total_amount'      => number_format($totalAmt, 2, '.', ''),
+                    'balance_due'       => number_format($balAmt, 2, '.', ''),
+                    'formatted_amount'  => number_format($totalAmt, 2),
+                    'formatted_balance' => number_format($balAmt, 2),
+                    'payment_status'    => $statusStr,
+                    'is_paid'           => $isPaid,
+                    'source'            => 'tracker',
+                ];
+                if ($isPaid) {
+                    $closedList[] = $item;
+                } else {
+                    $openList[] = $item;
+                }
+            }
+        }
+
+        return [
+            'success'      => true,
+            'invoices'     => array_merge($openList, $closedList),
+            'open_count'   => count($openList),
+            'closed_count' => count($closedList),
+        ];
+    }
+
+    /**
+     * Automatically ensure any stored/registered payment method entered in Tracker -> Payments
+     * is saved in the Credit Cards module (`payment` table) without duplicating existing records.
+     *
+     * @return array{0: int, 1: bool} [resolvedPayId, wasCreated]
+     */
+    private static function ensurePaymentMethodRegisteredFromTracker(
+        mysqli $conn,
+        int $custId,
+        int $existingPayId,
+        string $ccDigitRaw,
+        string $paymentMethodRaw,
+        string $authorizedBy,
+        string $payDate,
+        string $actorName
+    ): array {
+        if ($custId <= 0 || !Connection::tableExists($conn, 'payment')) {
+            return [$existingPayId, false];
+        }
+
+        $digits = preg_replace('/\D+/', '', $ccDigitRaw) ?? '';
+        $last4 = strlen($digits) >= 4 ? substr($digits, -4) : '';
+
+        if ($existingPayId > 0) {
+            $verified = Connection::fetchOne(
+                $conn,
+                'SELECT pay_id FROM payment WHERE pay_id = ? AND customer_id = ? LIMIT 1',
+                'ii',
+                [$existingPayId, $custId]
+            );
+            if ($verified) {
+                return [(int)$verified['pay_id'], false];
+            }
+        }
+
+        if ($last4 === '') {
+            return [0, false];
+        }
+
+        $dup = Connection::fetchOne(
+            $conn,
+            "SELECT pay_id FROM payment
+             WHERE customer_id = ? AND RIGHT(TRIM(COALESCE(customer_cc_last4, '')), 4) = ?
+             ORDER BY pay_id DESC LIMIT 1",
+            'is',
+            [$custId, $last4]
+        );
+        if ($dup) {
+            return [(int)$dup['pay_id'], false];
+        }
+
+        $allowedMops = ['CREDIT CARD', 'ACH', 'CHEQUE', 'ACH CHEQUE', 'COD'];
+        $mop = in_array($paymentMethodRaw, $allowedMops, true) ? $paymentMethodRaw : 'CREDIT CARD';
+
+        $custMeta = Connection::fetchOne(
+            $conn,
+            'SELECT customer_name, billing_address, payment_terms_label FROM customer WHERE customer_id = ? LIMIT 1',
+            'i',
+            [$custId]
+        );
+        $allowedTerms = ['NET 30', 'NET 15', 'NET 10', 'NET 7', 'NET 60', 'AUTOPAY ON DUE', 'AUTOPAY COD', 'CC', 'ACH', 'COD', 'PREPAID'];
+        $rawTerms = strtoupper(trim((string)($custMeta['payment_terms_label'] ?? 'NET 30')));
+        $terms = in_array($rawTerms, $allowedTerms, true) ? $rawTerms : 'NET 30';
+        $billAddr = normalize_upper((string)($custMeta['billing_address'] ?? ''));
+        $isCard = ($mop === 'CREDIT CARD');
+        $cardName = $isCard ? normalize_upper($authorizedBy) : '';
+        $nameOnBank = !$isCard ? normalize_upper($authorizedBy) : '';
+        $ccBill = $isCard ? $billAddr : '';
+        $bankBill = !$isCard ? $billAddr : '';
+        $dateVal = preg_match('/^\d{4}-\d{2}-\d{2}$/', $payDate) ? $payDate : date('Y-m-d');
+
+        $defaultVaultHash = '';
+        try {
+            $defaultVaultHash = PaymentVaultGateService::resolveNewMethodVaultPasswordHash($conn);
+        } catch (\Throwable $e) {
+            $defaultVaultHash = '';
+        }
+
+        $nullVal = null;
+        $zeroVal = 0;
+        $emptyStr = '';
+        $statusAvail = 'AVAILABLE';
+
+        try {
+            $newPayId = Connection::insert(
+                $conn,
+                "INSERT INTO payment
+                    (customer_id, bank_name, routing_number, customer_mop,
+                     customer_cc, customer_cc_last4, customer_cc_encrypted,
+                     customer_exp, customer_status, card_name, payment_terms,
+                     security_code, security_code_encrypted, cc_password,
+                     cc_billing_address, name_on_bank, bank_billing_address, payment_date)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                'isssssisssssisssss',
+                [
+                    $custId,
+                    $emptyStr,
+                    $emptyStr,
+                    $mop,
+                    $nullVal,
+                    $last4,
+                    $zeroVal,
+                    $nullVal,
+                    $statusAvail,
+                    $cardName,
+                    $terms,
+                    $nullVal,
+                    $zeroVal,
+                    $defaultVaultHash,
+                    $ccBill,
+                    $nameOnBank,
+                    $bankBill,
+                    $dateVal,
+                ]
+            );
+
+            $custName = (string)($custMeta['customer_name'] ?? "Customer #{$custId}");
+            $logMsg = "{$actorName} auto-registered {$mop} (•••• {$last4}) for {$custName} in Credit Cards module from Tracker → Payments.";
+            AuditLogService::writeActivity($conn, $logMsg, 'Payment Vault');
+            PaymentVaultGateService::logChargeActivity($conn, [
+                'pay_id'      => $newPayId,
+                'customer_id' => $custId,
+                'card_last4'  => $last4,
+                'action_type' => 'METHOD_AUTO_SAVED_FROM_TRACKER',
+                'status'      => $statusAvail,
+                'details'     => $logMsg,
+            ]);
+
+            return [$newPayId, true];
+        } catch (\Throwable $e) {
+            error_log('TrackerMutationService::ensurePaymentMethodRegisteredFromTracker failed: ' . $e->getMessage());
+            return [0, false];
+        }
     }
 
     private static function isLinkedErpInvoicePaid(mysqli $conn, int $idOrTrackerId, string $invNo, bool $byMainTrackerId): bool

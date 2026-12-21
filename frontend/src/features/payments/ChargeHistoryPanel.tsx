@@ -133,6 +133,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<ChargeHistoryResponse>({
     history: [],
+    pending_invoices: [],
     audit_logs: [],
     summary: {
       total_charged: 0,
@@ -142,6 +143,8 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
       pending_count: 0,
       voided_count: 0,
       voided_amount: 0,
+      pending_invoices_count: 0,
+      pending_invoices_amount: 0,
       last_charge_date: null,
     },
   });
@@ -185,6 +188,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
       if (res?.success) {
         setData({
           history: res.history || [],
+          pending_invoices: res.pending_invoices || [],
           audit_logs: res.audit_logs || [],
           summary: res.summary || {
             total_charged: 0,
@@ -194,6 +198,8 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
             pending_count: 0,
             voided_count: 0,
             voided_amount: 0,
+            pending_invoices_count: 0,
+            pending_invoices_amount: 0,
             last_charge_date: null,
           },
         });
@@ -400,7 +406,11 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
             <div className="pay-mini-stat__value cust-num">
               {data.summary.pending_count} / {data.summary.declined_count}
             </div>
-            <div className="pay-kpi-sub">Awaiting / Declined</div>
+            <div className="pay-kpi-sub">
+              {data.pending_invoices && data.pending_invoices.length > 0
+                ? `+${data.pending_invoices.length} pending invoice${data.pending_invoices.length === 1 ? '' : 's'} (${fmtMoney(data.summary.pending_invoices_amount ?? 0)})`
+                : 'Awaiting / Declined'}
+            </div>
           </div>
 
           <div className="pay-mini-stat pay-mini-stat--rose pay-kpi-card col-span-2 md:col-span-1">
@@ -882,6 +892,78 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
               </tbody>
             </table>
           </div>
+
+          {/* Pending Registered Invoices (visible alongside Paid charge history) */}
+          {data.pending_invoices && data.pending_invoices.length > 0 && (
+            <div className="rounded-2xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/50 dark:bg-amber-950/20 overflow-hidden">
+              <div className="px-4 py-3 border-b border-amber-200/70 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                    <Clock className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>Pending Registered Invoices</span>
+                      <span className="cust-count-pill cust-count-pill--amber !py-0.5 !px-2 !text-[11px]">
+                        {data.pending_invoices.length}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Registered unpaid invoices awaiting card/ACH charge settlement
+                    </div>
+                  </div>
+                </div>
+                <div className="text-xs font-bold text-amber-700 dark:text-amber-300 cust-num">
+                  Total Open: {fmtMoney(data.summary.pending_invoices_amount ?? 0)}
+                </div>
+              </div>
+              <div className="cust-table-scroll erp-scroll-thin">
+                <table className="cust-table">
+                  <thead>
+                    <tr className="cust-col-row">
+                      <th>Invoice Date</th>
+                      <th>Invoice #</th>
+                      <th>Due Date</th>
+                      <th>Source</th>
+                      <th className="cust-right">Total Amount</th>
+                      <th className="cust-right">Balance Due</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.pending_invoices.map((inv) => (
+                      <tr key={`pend-${inv.source}-${inv.invoice_no}`}>
+                        <td className="whitespace-nowrap text-xs">{fmtDate(inv.invoice_date || '') || '—'}</td>
+                        <td>
+                          {inv.erp_invoice_id ? (
+                            <a
+                              href={`/erp?view=edit_invoice&invoice_id=${inv.erp_invoice_id}`}
+                              className="cust-no-chip cust-mono hover:underline"
+                            >
+                              {inv.invoice_no}
+                            </a>
+                          ) : (
+                            <span className="cust-no-chip cust-mono">{inv.invoice_no}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap text-xs">{fmtDate(inv.due_date || '') || '—'}</td>
+                        <td className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {inv.source === 'erp' ? 'OneUp ERP' : 'Main Tracker'}
+                        </td>
+                        <td className="cust-right cust-num text-xs">{fmtMoney(inv.total_amount)}</td>
+                        <td className="cust-right cust-num text-xs font-bold text-amber-700 dark:text-amber-300">
+                          {fmtMoney(inv.balance_due)}
+                        </td>
+                        <td>
+                          <StatusBadge status={inv.status || 'PENDING'} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </>
       )}
 

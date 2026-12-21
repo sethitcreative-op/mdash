@@ -394,31 +394,54 @@ class TrackerService
         $params = [];
 
         if ($filterStatus === 'pending') {
-            $where[] = "(status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) IN ('pending', 'unpaid'))";
+            $where[] = "(status IS NULL OR TRIM(status) = '' OR UPPER(TRIM(status)) IN ('PENDING', 'UNPAID', 'TO PROCESS'))";
+        } elseif ($filterStatus === 'paid') {
+            $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED', 'WEBSITE', 'PAYLINK', 'SENT')";
+        } elseif ($filterStatus === 'declined') {
+            $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('DECLINED', 'DECLINE')";
         } elseif ($filterStatus === 'processed') {
             $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('COMPLETED', 'CANCELLED', 'PAID', 'PAID IN ONE UP', 'DECLINED', 'WEBSITE', 'TO PROCESS', 'PAST DUE', 'WEBSITE ORDER', 'WEBSITE PAID', 'PAYLINK', 'PAYLINK PAID', 'SENT')";
         } elseif ($filterStatus === 'unpaid') {
             $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'UNPAID', 'DECLINED', 'PAST DUE')";
         }
 
+        // Base filter (search + date range) for KPI summary counts & amounts
+        $kpiWhere = ['1=1'];
+        $kpiTypes = '';
+        $kpiParams = [];
+
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
             $where[] = '(pharmacy_name LIKE ? OR inv_number LIKE ? OR ccdigit LIKE ? OR trans_number LIKE ? OR status LIKE ? OR notes LIKE ?)';
             array_push($params, $like, $like, $like, $like, $like, $like);
             $types .= 'ssssss';
+
+            $kpiWhere[] = '(pharmacy_name LIKE ? OR inv_number LIKE ? OR ccdigit LIKE ? OR trans_number LIKE ? OR status LIKE ? OR notes LIKE ?)';
+            array_push($kpiParams, $like, $like, $like, $like, $like, $like);
+            $kpiTypes .= 'ssssss';
         }
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
             $where[] = 'DATE(date) >= ?';
             $params[] = $startDate;
             $types .= 's';
+
+            $kpiWhere[] = 'DATE(date) >= ?';
+            $kpiParams[] = $startDate;
+            $kpiTypes .= 's';
         }
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
             $where[] = 'DATE(date) <= ?';
             $params[] = $endDate;
             $types .= 's';
+
+            $kpiWhere[] = 'DATE(date) <= ?';
+            $kpiParams[] = $endDate;
+            $kpiTypes .= 's';
         }
 
         $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $kpiWhereSql = 'WHERE ' . implode(' AND ', $kpiWhere);
+
         $countRow = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM process_tracker {$whereSql}", $types, $params);
         $rows = Connection::fetchAll(
             $conn,
@@ -427,9 +450,51 @@ class TrackerService
             array_merge($params, [$offset, $limit])
         );
 
+        $paidSetSql = "('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED', 'WEBSITE', 'PAYLINK', 'SENT')";
+        $pendingSetSql = "('', 'PENDING', 'UNPAID', 'TO PROCESS')";
+        $declinedSetSql = "('DECLINED', 'DECLINE')";
+
+        $kpiRow = Connection::fetchOne(
+            $conn,
+            "SELECT
+                SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN {$pendingSetSql} THEN 1 ELSE 0 END) AS pending_count,
+                SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN {$paidSetSql} THEN 1 ELSE 0 END) AS paid_count,
+                SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN {$declinedSetSql} THEN 1 ELSE 0 END) AS declined_count,
+                COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN {$paidSetSql} THEN CAST(REPLACE(REPLACE(COALESCE(processed_amount, '0'), ',', ''), '$', '') AS DECIMAL(14,2)) ELSE 0 END), 0) AS processed_amount,
+                COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN {$pendingSetSql} THEN CAST(REPLACE(REPLACE(COALESCE(processed_amount, '0'), ',', ''), '$', '') AS DECIMAL(14,2)) ELSE 0 END), 0) AS pending_amount,
+                COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN {$declinedSetSql} THEN CAST(REPLACE(REPLACE(COALESCE(processed_amount, '0'), ',', ''), '$', '') AS DECIMAL(14,2)) ELSE 0 END), 0) AS declined_amount
+             FROM process_tracker {$kpiWhereSql}",
+            $kpiTypes,
+            $kpiParams
+        );
+
+        $monthYm = date('Y-m');
+        $mtdRow = Connection::fetchOne(
+            $conn,
+            "SELECT
+                COUNT(*) AS mtd_count,
+                COALESCE(SUM(CAST(REPLACE(REPLACE(COALESCE(processed_amount, '0'), ',', ''), '$', '') AS DECIMAL(14,2))), 0) AS mtd_amount
+             FROM process_tracker
+             WHERE UPPER(TRIM(COALESCE(status, ''))) IN {$paidSetSql}
+               AND DATE_FORMAT(date, '%Y-%m') = ?",
+            's',
+            [$monthYm]
+        );
+
         return [
-            'rows'  => $rows,
-            'total' => (int)($countRow['total'] ?? 0),
+            'rows'    => $rows,
+            'total'   => (int)($countRow['total'] ?? 0),
+            'summary' => [
+                'pending_count'        => (int)($kpiRow['pending_count'] ?? 0),
+                'paid_count'           => (int)($kpiRow['paid_count'] ?? 0),
+                'declined_count'       => (int)($kpiRow['declined_count'] ?? 0),
+                'processed_amount'     => round((float)($kpiRow['processed_amount'] ?? 0), 2),
+                'pending_amount'       => round((float)($kpiRow['pending_amount'] ?? 0), 2),
+                'declined_amount'      => round((float)($kpiRow['declined_amount'] ?? 0), 2),
+                'mtd_processed_amount' => round((float)($mtdRow['mtd_amount'] ?? 0), 2),
+                'mtd_processed_count'  => (int)($mtdRow['mtd_count'] ?? 0),
+                'mtd_label'            => date('M Y'),
+            ],
         ];
     }
 
@@ -765,7 +830,11 @@ class TrackerService
             $params = [];
 
             if ($filterStatus === 'pending') {
-                $where[] = "(status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) IN ('pending', 'unpaid'))";
+                $where[] = "(status IS NULL OR TRIM(status) = '' OR UPPER(TRIM(status)) IN ('PENDING', 'UNPAID', 'TO PROCESS'))";
+            } elseif ($filterStatus === 'paid') {
+                $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED', 'WEBSITE', 'PAYLINK', 'SENT')";
+            } elseif ($filterStatus === 'declined') {
+                $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('DECLINED', 'DECLINE')";
             } elseif ($filterStatus === 'processed') {
                 $where[] = "UPPER(TRIM(COALESCE(status, ''))) IN ('COMPLETED', 'CANCELLED', 'PAID', 'PAID IN ONE UP', 'DECLINED', 'WEBSITE', 'TO PROCESS', 'PAST DUE', 'WEBSITE ORDER', 'WEBSITE PAID', 'PAYLINK', 'PAYLINK PAID', 'SENT')";
             } elseif ($filterStatus === 'unpaid') {

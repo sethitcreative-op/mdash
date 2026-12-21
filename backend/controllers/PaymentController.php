@@ -300,11 +300,12 @@ class PaymentController extends BaseController
                 (string)($_GET['doc_type'] ?? 'All')
             );
             self::jsonRaw([
-                'success'    => true,
-                'data'       => $data,
-                'history'    => $data['history'],
-                'audit_logs' => $data['audit_logs'],
-                'summary'    => $data['summary'],
+                'success'          => true,
+                'data'             => $data,
+                'history'          => $data['history'],
+                'pending_invoices' => $data['pending_invoices'] ?? [],
+                'audit_logs'       => $data['audit_logs'],
+                'summary'          => $data['summary'],
             ]);
         } catch (\RuntimeException $e) {
             $code = (int)$e->getCode();

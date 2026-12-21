@@ -397,11 +397,11 @@ function PaymentsPageInner({
           <header className="cust-header">
             <div className="cust-header__titles">
               <span className="cust-kicker">
-                <ShieldCheck className="w-3.5 h-3.5" /> Restricted Financial Vault · AES-256-GCM
+                <ShieldCheck className="w-3.5 h-3.5" /> Restricted Credit Card Vault · AES-256-GCM
               </span>
-              <h1 className="cust-title">Payment Vault &amp; Billing Methods</h1>
+              <h1 className="cust-title">Credit Cards &amp; Billing Methods</h1>
               <p className="cust-subtitle">
-                Encrypted cards &amp; ACH accounts with audited reveal, role-based access, and instant charge authorization
+                Encrypted credit cards &amp; ACH accounts synced with Tracker Payments, audited reveal, and instant charge authorization
               </p>
             </div>
             {canModify && (
@@ -514,7 +514,7 @@ function PaymentsPageInner({
               </span>
               <div>
                 <h2 id="payMethodsTitle" className="cust-card-title">
-                  Payment methods
+                  Credit cards &amp; payment methods
                 </h2>
               </div>
               <span className="cust-count-pill">{countBadgeText}</span>

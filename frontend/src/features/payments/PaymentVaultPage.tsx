@@ -276,7 +276,7 @@ function PaymentVaultPageInner({
               ) : null}
               <Link to="/payments" className="cust-btn cust-btn--secondary">
                 <ArrowLeft />
-                <span>Back to Payments</span>
+                <span>Back to Credit Cards</span>
               </Link>
               {pay && revealedData && (
                 <button
@@ -308,7 +308,7 @@ function PaymentVaultPageInner({
                   <p>Payment method #{numericPayId} could not be found or is no longer available.</p>
                   <Link to="/payments" className="cust-btn cust-btn--primary">
                     <ArrowLeft />
-                    <span>Back to Payments</span>
+                    <span>Back to Credit Cards</span>
                   </Link>
                 </div>
               </div>
@@ -324,7 +324,7 @@ function PaymentVaultPageInner({
                     </p>
                     <Link to="/payments" className="cust-btn cust-btn--secondary">
                       <ArrowLeft />
-                      <span>Back to Payments</span>
+                      <span>Back to Credit Cards</span>
                     </Link>
                   </div>
                 </div>
