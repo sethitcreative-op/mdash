@@ -13,7 +13,6 @@ import {
   BarChart3,
   BookOpen,
   LayoutGrid,
-  Users,
   Building2,
   CreditCard,
   Landmark,
@@ -1236,7 +1235,6 @@ export const OneUpErpPage: React.FC = () => {
       label: 'Sales',
       icon: <TrendingUp />,
       items: [
-        { key: 'customers', label: 'Customers', icon: <Users />, count: summary?.customers_count },
         { key: 'quotes', label: 'Quotes', icon: <FileText />, count: summary?.open_quotes_count, matches: ['quotes', 'new_quote'] },
         { key: 'sales_orders', label: 'Sales Orders', icon: <FileSpreadsheet />, count: summary?.open_so_count, matches: ['sales_orders', 'new_sales_order'] },
       ],
