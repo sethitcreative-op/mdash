@@ -1237,10 +1237,12 @@ export const ErpProductPickerModal: React.FC<{
   const [loading, setLoading] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const [selectedMap, setSelectedMap] = useState<Record<number, ErpProduct>>({});
+  const [viewMode, setViewMode] = useState<'all' | 'selected'>('all');
 
   useEffect(() => {
     if (!open) return;
     setSelectedMap({});
+    setViewMode('all');
     setQ('');
     setCategory('All');
     erpService.listProductCategories()
@@ -1274,10 +1276,24 @@ export const ErpProductPickerModal: React.FC<{
   const selectedList = Object.values(selectedMap);
   const selectedCount = selectedList.length;
   const selectedTotalValue = selectedList.reduce((acc, p) => acc + (Number(p.final_price) || 0), 0);
-  const visibleSelectedCount = rows.filter((p) => Boolean(selectedMap[p.id])).length;
-  const allVisibleSelected = rows.length > 0 && visibleSelectedCount === rows.length;
+  const activeViewMode: 'all' | 'selected' = selectedCount === 0 ? 'all' : viewMode;
+  const displayedRows = activeViewMode === 'selected'
+    ? selectedList.filter((p) => {
+        if (category !== 'All' && String(p.collection || 'GENERAL').toUpperCase() !== category.toUpperCase()) {
+          return false;
+        }
+        const term = q.trim().toLowerCase();
+        if (!term) return true;
+        return `${p.name || ''} ${p.sku || ''} ${p.description || ''} ${p.collection || ''}`.toLowerCase().includes(term);
+      })
+    : rows;
+  const visibleSelectedCount = displayedRows.filter((p) => Boolean(selectedMap[p.id])).length;
+  const allVisibleSelected = displayedRows.length > 0 && visibleSelectedCount === displayedRows.length;
   const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
   const hasActiveFilter = q.trim().length > 0 || category !== 'All';
+  const INLINE_CHIP_LIMIT = 4;
+  const previewChips = selectedCount <= INLINE_CHIP_LIMIT ? selectedList : selectedList.slice(0, 3);
+  const hiddenChipCount = selectedCount - previewChips.length;
 
   const toggleProduct = (p: ErpProduct) => {
     setSelectedMap((prev) => {
@@ -1292,11 +1308,11 @@ export const ErpProductPickerModal: React.FC<{
     setSelectedMap((prev) => {
       const next = { ...prev };
       if (allVisibleSelected) {
-        rows.forEach((p) => {
+        displayedRows.forEach((p) => {
           delete next[p.id];
         });
       } else {
-        rows.forEach((p) => {
+        displayedRows.forEach((p) => {
           next[p.id] = p;
         });
       }
@@ -1410,9 +1426,11 @@ export const ErpProductPickerModal: React.FC<{
 
             <div className="flex flex-wrap items-center gap-2 shrink-0 lg:pl-2 lg:border-l lg:border-slate-200 dark:lg:border-slate-700">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums px-1">
-                {loading ? 'Loading...' : `${rows.length} ${rows.length === 1 ? 'item' : 'items'}`}
+                {loading && activeViewMode === 'all'
+                  ? 'Loading...'
+                  : `${displayedRows.length} ${displayedRows.length === 1 ? 'item' : 'items'}`}
               </span>
-              {rows.length > 0 && (
+              {displayedRows.length > 0 && (
                 <button
                   type="button"
                   onClick={toggleSelectAllVisible}
@@ -1446,29 +1464,83 @@ export const ErpProductPickerModal: React.FC<{
             </div>
           </div>
 
-          {/* Persistent selected items chip tray */}
+          {/* Compact single-line selection summary bar (no chip overflow or mid-row clipping) */}
           {selectedCount > 0 && (
-            <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center gap-2 flex-wrap max-h-24 overflow-y-auto erp-scroll-thin">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 shrink-0 mr-1">
-                Selected:
-              </span>
-              {selectedList.map((p) => (
-                <span
-                  key={`sel-${p.id}`}
-                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-xs font-medium bg-teal-50 text-teal-800 border border-teal-200 dark:bg-teal-950/60 dark:text-teal-200 dark:border-teal-800/70 max-w-[260px]"
-                >
-                  <span className="truncate">{p.sku ? `${p.sku} · ${p.name}` : p.name}</span>
+            <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                <div className="inline-flex items-center rounded-full p-0.5 bg-slate-200/75 dark:bg-slate-700/70 shrink-0">
                   <button
                     type="button"
-                    onClick={() => toggleProduct(p)}
-                    className="p-0.5 rounded-full hover:bg-teal-200/70 dark:hover:bg-teal-800/70 transition-colors shrink-0"
-                    title={`Remove ${p.name} from selection`}
-                    aria-label={`Remove ${p.name}`}
+                    onClick={() => setViewMode('all')}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                      activeViewMode === 'all'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
                   >
-                    <X className="w-3 h-3" />
+                    Catalog ({rows.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('selected')}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                      activeViewMode === 'selected'
+                        ? 'bg-teal-600 text-white shadow-sm'
+                        : 'text-teal-700 dark:text-teal-300 hover:text-teal-900 dark:hover:text-teal-200'
+                    }`}
+                  >
+                    Selected ({selectedCount})
+                  </button>
+                </div>
+
+                <div className="hidden xl:flex items-center gap-1.5 min-w-0 overflow-hidden">
+                  {previewChips.map((p) => (
+                    <span
+                      key={`sel-${p.id}`}
+                      title={p.sku ? `${p.sku} — ${p.name}` : p.name}
+                      className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200 dark:bg-teal-950/60 dark:text-teal-200 dark:border-teal-800/70 max-w-[190px] shrink-0"
+                    >
+                      <span className="truncate">{p.sku || p.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleProduct(p)}
+                        className="p-0.5 rounded-full hover:bg-teal-200/70 dark:hover:bg-teal-800/70 transition-colors shrink-0"
+                        aria-label={`Remove ${p.name}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {hiddenChipCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('selected')}
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 hover:bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      +{hiddenChipCount} more
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  Est. subtotal:{' '}
+                  <strong className="text-slate-900 dark:text-slate-100 tabular-nums">
+                    {fmtMoney(selectedTotalValue)}
+                  </strong>
                 </span>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMap({});
+                    setViewMode('all');
+                  }}
+                  className="text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 hover:underline whitespace-nowrap"
+                >
+                  Clear all
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1496,7 +1568,7 @@ export const ErpProductPickerModal: React.FC<{
                         if (el) el.indeterminate = someVisibleSelected;
                       }}
                       onChange={toggleSelectAllVisible}
-                      disabled={!rows.length}
+                      disabled={!displayedRows.length}
                       aria-label="Select all visible products"
                       className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
                     />
@@ -1522,17 +1594,21 @@ export const ErpProductPickerModal: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {loading ? (
+                {loading && activeViewMode === 'all' ? (
                   <tr>
                     <td colSpan={7} className="cust-empty-cell py-12">
                       <div className="cust-empty-box">Searching catalog...</div>
                     </td>
                   </tr>
-                ) : !rows.length ? (
+                ) : !displayedRows.length ? (
                   <tr>
                     <td colSpan={7} className="cust-empty-cell py-12">
                       <div className="cust-empty-box space-y-2">
-                        <div>No products match your search or category filter.</div>
+                        <div>
+                          {activeViewMode === 'selected'
+                            ? 'No selected products match your current search or category filter.'
+                            : 'No products match your search or category filter.'}
+                        </div>
                         {hasActiveFilter && (
                           <button
                             type="button"
@@ -1549,7 +1625,7 @@ export const ErpProductPickerModal: React.FC<{
                     </td>
                   </tr>
                 ) : (
-                  rows.map((p) => {
+                  displayedRows.map((p) => {
                     const isChecked = Boolean(selectedMap[p.id]);
                     const stockQty = Number(p.stock_qty) || 0;
                     return (
