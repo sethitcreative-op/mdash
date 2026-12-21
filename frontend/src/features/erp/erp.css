@@ -1450,3 +1450,438 @@
         flex-shrink: 0;
     }
 }
+
+/* ---------- Quotes Uploaded-By Agent Chip ---------- */
+.erp-page .erp-agent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.erp-page .erp-agent-chip__avatar {
+    width: 24px;
+    height: 24px;
+    font-size: 0.625rem;
+    flex-shrink: 0;
+}
+
+/* ---------- Smart Customer / Lead Combobox ---------- */
+.erp-page .erp-cust-combo {
+    position: relative;
+    width: 100%;
+}
+.erp-page .erp-cust-combo.is-disabled {
+    opacity: 0.72;
+    pointer-events: none;
+}
+.erp-page .erp-cust-combo__input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 14px;
+    border: 1.5px solid var(--cust-border-strong);
+    background: var(--cust-surface);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    cursor: text;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.erp-page .erp-cust-combo__input-wrap:hover {
+    border-color: #a5b4fc;
+}
+.erp-page .erp-cust-combo__input-wrap.is-focused {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.14);
+}
+.dark .erp-page .erp-cust-combo__input-wrap {
+    background: #0f172a;
+    border-color: rgba(139, 108, 255, 0.36);
+}
+.dark .erp-page .erp-cust-combo__input-wrap.is-focused {
+    border-color: #8b6cff;
+    box-shadow: 0 0 0 4px rgba(139, 108, 255, 0.22);
+}
+.erp-page .erp-cust-combo__search-icon {
+    width: 16px;
+    height: 16px;
+    color: #6366f1;
+    flex-shrink: 0;
+}
+.dark .erp-page .erp-cust-combo__search-icon {
+    color: #a5b4fc;
+}
+.erp-page .erp-cust-combo__input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 40px;
+    border: 0;
+    background: transparent;
+    color: var(--cust-ink);
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+.erp-page .erp-cust-combo__input::placeholder {
+    color: var(--cust-subtle);
+    font-weight: 400;
+}
+.erp-page .erp-cust-combo__input:focus {
+    outline: none;
+    box-shadow: none;
+}
+.erp-page .erp-cust-combo__selected {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 52px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    border: 1.5px solid rgba(99, 102, 241, 0.38);
+    background: linear-gradient(135deg, rgba(238, 242, 255, 0.72) 0%, #ffffff 70%);
+    box-shadow: 0 2px 10px rgba(79, 70, 229, 0.08);
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.erp-page .erp-cust-combo__selected:hover {
+    border-color: #6366f1;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.12);
+}
+.dark .erp-page .erp-cust-combo__selected {
+    border-color: rgba(139, 108, 255, 0.45);
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.16) 0%, #0f172a 70%);
+}
+.erp-page .erp-cust-combo__avatar {
+    width: 34px;
+    height: 34px;
+    font-size: 0.72rem;
+    flex-shrink: 0;
+}
+.erp-page .erp-cust-combo__selected-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.erp-page .erp-cust-combo__selected-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.erp-page .erp-cust-combo__selected-name {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--cust-ink);
+    line-height: 1.25;
+}
+.erp-page .erp-cust-combo__no {
+    font-size: 0.6875rem;
+    padding: 1px 6px;
+}
+.erp-page .erp-cust-combo__stage {
+    font-size: 0.65rem;
+    padding: 1px 7px;
+}
+.erp-page .erp-cust-combo__selected-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 2px;
+    font-size: 0.72rem;
+    color: var(--cust-subtle);
+}
+.erp-page .erp-cust-combo__selected-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.erp-page .erp-cust-combo__icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--cust-subtle);
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+.erp-page .erp-cust-combo__icon-btn:hover {
+    background: rgba(99, 102, 241, 0.12);
+    color: #4f46e5;
+}
+.dark .erp-page .erp-cust-combo__icon-btn:hover {
+    background: rgba(139, 108, 255, 0.22);
+    color: #e0e7ff;
+}
+.erp-page .erp-cust-combo__chevron {
+    width: 16px;
+    height: 16px;
+    color: var(--cust-subtle);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s ease;
+}
+.erp-page .erp-cust-combo__chevron.is-rotated {
+    transform: rotate(180deg);
+}
+.erp-page .erp-cust-combo__menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 60;
+    border-radius: 16px;
+    border: 1px solid #c7d2fe;
+    background: #ffffff;
+    box-shadow: 0 22px 48px rgba(15, 23, 42, 0.18), 0 8px 18px rgba(79, 70, 229, 0.12);
+    overflow: hidden;
+}
+.dark .erp-page .erp-cust-combo__menu {
+    background: #0f172a;
+    border-color: rgba(139, 108, 255, 0.42);
+    box-shadow: 0 24px 52px rgba(0, 0, 0, 0.62);
+}
+.erp-page .erp-cust-combo__menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 12px;
+    background: linear-gradient(90deg, #f5f7ff 0%, #f8fafc 100%);
+    border-bottom: 1px solid var(--cust-border);
+}
+.dark .erp-page .erp-cust-combo__menu-head {
+    background: linear-gradient(90deg, #172038 0%, #111827 100%);
+}
+.erp-page .erp-cust-combo__stage-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+.erp-page .erp-cust-combo__stage-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--cust-border);
+    background: var(--cust-surface);
+    color: var(--cust-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.erp-page .erp-cust-combo__stage-btn:hover {
+    border-color: #a5b4fc;
+    color: #4f46e5;
+}
+.erp-page .erp-cust-combo__stage-btn.is-active {
+    background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+    border-color: transparent;
+    color: #ffffff;
+}
+.erp-page .erp-cust-combo__stage-count {
+    font-size: 0.66rem;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.08);
+}
+.erp-page .erp-cust-combo__stage-btn.is-active .erp-cust-combo__stage-count {
+    background: rgba(255, 255, 255, 0.24);
+}
+.dark .erp-page .erp-cust-combo__stage-btn:not(.is-active) .erp-cust-combo__stage-count {
+    background: rgba(148, 163, 184, 0.2);
+}
+.erp-page .erp-cust-combo__match-hint {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--cust-subtle);
+}
+.erp-page .erp-cust-combo__list {
+    max-height: 310px;
+    overflow-y: auto;
+    padding: 6px;
+}
+.erp-page .erp-cust-combo__option {
+    width: 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 10px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.1s ease, border-color 0.1s ease;
+}
+.erp-page .erp-cust-combo__option.is-active {
+    background: #eef2ff;
+    border-color: rgba(99, 102, 241, 0.22);
+}
+.erp-page .erp-cust-combo__option.is-selected {
+    background: linear-gradient(90deg, rgba(204, 251, 241, 0.55) 0%, rgba(238, 242, 255, 0.7) 100%);
+    border-color: rgba(20, 184, 166, 0.32);
+}
+.dark .erp-page .erp-cust-combo__option.is-active {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: rgba(139, 108, 255, 0.35);
+}
+.dark .erp-page .erp-cust-combo__option.is-selected {
+    background: rgba(20, 184, 166, 0.16);
+    border-color: rgba(45, 212, 191, 0.34);
+}
+.erp-page .erp-cust-combo__opt-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.erp-page .erp-cust-combo__opt-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.erp-page .erp-cust-combo__opt-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--cust-ink);
+}
+.erp-page .erp-cust-combo__opt-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+    margin-top: 3px;
+    font-size: 0.72rem;
+    color: var(--cust-muted);
+}
+.erp-page .erp-cust-combo__opt-addr {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    margin-top: 2px;
+    font-size: 0.7rem;
+    color: var(--cust-subtle);
+}
+.erp-page .erp-cust-combo__check {
+    color: #0d9488;
+    display: inline-flex;
+    align-items: center;
+    padding-top: 4px;
+    flex-shrink: 0;
+}
+.dark .erp-page .erp-cust-combo__check {
+    color: #5eead4;
+}
+.erp-page .erp-cust-mark {
+    background: rgba(250, 204, 21, 0.42);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+}
+.dark .erp-page .erp-cust-mark {
+    background: rgba(250, 204, 21, 0.28);
+    color: #fef08a;
+}
+.erp-page .erp-cust-combo__empty {
+    padding: 24px 16px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+.erp-page .erp-cust-combo__empty-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: rgba(99, 102, 241, 0.1);
+    color: #6366f1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 4px;
+}
+.erp-page .erp-cust-combo__empty-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--cust-ink);
+}
+.erp-page .erp-cust-combo__empty-sub {
+    font-size: 0.74rem;
+    color: var(--cust-subtle);
+    max-width: 300px;
+}
+.erp-page .erp-cust-combo__menu-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 7px 12px;
+    border-top: 1px solid var(--cust-border);
+    background: var(--cust-surface-muted);
+    font-size: 0.69rem;
+    color: var(--cust-subtle);
+}
+.erp-page .erp-cust-combo__kbd-guide kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--cust-border);
+    background: var(--cust-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.64rem;
+}
+
+/* ---------- Enhanced Attachment & Recording Field ---------- */
+.erp-page .erp-upload-zone.is-dragging {
+    border-color: #4f46e5;
+    background: rgba(99, 102, 241, 0.14);
+}
+.erp-page .erp-upload-zone__hint {
+    font-size: 0.7rem;
+    font-weight: 400;
+    color: var(--cust-subtle);
+    text-align: center;
+}
+.erp-page .erp-attached-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.erp-page .erp-attached-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: #be123c;
+    cursor: pointer;
+    padding: 1px;
+    border-radius: 999px;
+}
+.erp-page .erp-attached-remove:hover {
+    background: rgba(244, 63, 94, 0.14);
+}
+.dark .erp-page .erp-attached-remove {
+    color: #fda4af;
+}
+.erp-page .erp-media-player {
+    width: 100%;
+    height: 38px;
+    border-radius: 10px;
+}
+.erp-page .erp-media-player--video {
+    height: auto;
+    max-height: 220px;
+    background: #0f172a;
+}

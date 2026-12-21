@@ -33,6 +33,7 @@ class CreditMemoService
         int $limit = 100
     ): array {
         InvoiceSyncService::ensureAccountingSchema($conn);
+        self::ensureApprovalSchema($conn);
         if (!Connection::tableExists($conn, 'credit_memo')) {
             return ['rows' => [], 'total' => 0, 'summary' => []];
         }
@@ -42,6 +43,7 @@ class CreditMemoService
         $offset = ($page - 1) * $limit;
 
         $hasExt = Connection::columnExists($conn, 'credit_memo', 'remaining_credit');
+        $hasApproval = Connection::columnExists($conn, 'credit_memo', 'approved_by_id');
         $where = ['1=1'];
         $types = '';
         $params = [];
@@ -63,9 +65,9 @@ class CreditMemoService
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
             if ($hasExt) {
-                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.source_invoice_no LIKE ? OR cm.reason LIKE ? OR cm.date LIKE ?)';
-                array_push($params, $like, $like, $like, $like, $like);
-                $types .= 'sssss';
+                $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.source_invoice_no LIKE ? OR cm.reason LIKE ? OR cm.date LIKE ? OR cm.uploaded_by LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like, $like);
+                $types .= 'ssssss';
             } else {
                 $where[] = '(cm.pharmacy_name LIKE ? OR cm.credit_no LIKE ? OR cm.date LIKE ?)';
                 array_push($params, $like, $like, $like);
@@ -76,16 +78,23 @@ class CreditMemoService
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $cnt = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM credit_memo cm {$whereSql}", $types, $params);
 
+        $approvalCols = $hasApproval
+            ? ', cm.submitted_by_id, cm.submitted_by_name, cm.approved_by_id, cm.approved_by_name, cm.approved_at, cm.approval_notes'
+            : ", NULL AS submitted_by_id, cm.uploaded_by AS submitted_by_name, NULL AS approved_by_id, NULL AS approved_by_name, NULL AS approved_at, NULL AS approval_notes";
+
         $selectCols = $hasExt
-            ? 'cm.creditmemo_id, cm.customer_id, cm.source_invoice_id, cm.source_invoice_no, cm.source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, cm.applied_amount, cm.remaining_credit, cm.status, cm.reason, cm.notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at'
-            : "cm.creditmemo_id, cm.customer_id, NULL AS source_invoice_id, '' AS source_invoice_no, NULL AS source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, 0.00 AS applied_amount, 0.00 AS remaining_credit, 'Legacy' AS status, 'Damaged Items' AS reason, '' AS notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at";
+            ? "cm.creditmemo_id, cm.customer_id, cm.source_invoice_id, cm.source_invoice_no, cm.source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, cm.applied_amount, cm.remaining_credit, cm.status, cm.reason, cm.notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at{$approvalCols}"
+            : "cm.creditmemo_id, cm.customer_id, NULL AS source_invoice_id, '' AS source_invoice_no, NULL AS source_main_tracker_id, cm.date, cm.pharmacy_name, cm.credit_no, cm.balance_credit, 0.00 AS applied_amount, 0.00 AS remaining_credit, 'Legacy' AS status, 'Damaged Items' AS reason, '' AS notes, cm.creditfile, cm.IRfile, cm.uploaded_by, cm.uploaded_at{$approvalCols}";
 
         $rows = Connection::fetchAll(
             $conn,
             "SELECT {$selectCols}
              FROM credit_memo cm
              {$whereSql}
-             ORDER BY cm.date DESC, cm.creditmemo_id DESC
+             ORDER BY
+               CASE WHEN cm.status = 'Pending Approval' THEN 0 ELSE 1 END ASC,
+               cm.date DESC,
+               cm.creditmemo_id DESC
              LIMIT ?, ?",
             $types . 'ii',
             array_merge($params, [$offset, $limit])
@@ -131,12 +140,14 @@ class CreditMemoService
 
         $sumSql = $hasExt
             ? "SELECT
-                    COALESCE(SUM(balance_credit), 0) AS total_issued,
+                    COALESCE(SUM(CASE WHEN status NOT IN ('Pending Approval', 'Rejected', 'Void') THEN balance_credit ELSE 0 END), 0) AS total_issued,
                     COALESCE(SUM(CASE WHEN status IN ('Available', 'Partially Applied') THEN remaining_credit ELSE 0 END), 0) AS available_store_credit,
-                    COALESCE(SUM(applied_amount), 0) AS applied_total,
-                    COALESCE(SUM(CASE WHEN status IN ('Available', 'Partially Applied') AND remaining_credit > 0.004 THEN 1 ELSE 0 END), 0) AS available_count
+                    COALESCE(SUM(CASE WHEN status NOT IN ('Pending Approval', 'Rejected', 'Void') THEN applied_amount ELSE 0 END), 0) AS applied_total,
+                    COALESCE(SUM(CASE WHEN status IN ('Available', 'Partially Applied') AND remaining_credit > 0.004 THEN 1 ELSE 0 END), 0) AS available_count,
+                    COALESCE(SUM(CASE WHEN status = 'Pending Approval' THEN 1 ELSE 0 END), 0) AS pending_approval_count,
+                    COALESCE(SUM(CASE WHEN status = 'Pending Approval' THEN balance_credit ELSE 0 END), 0) AS pending_approval_total
                FROM credit_memo"
-            : "SELECT COALESCE(SUM(balance_credit), 0) AS total_issued, 0 AS available_store_credit, 0 AS applied_total, 0 AS available_count FROM credit_memo";
+            : "SELECT COALESCE(SUM(balance_credit), 0) AS total_issued, 0 AS available_store_credit, 0 AS applied_total, 0 AS available_count, 0 AS pending_approval_count, 0 AS pending_approval_total FROM credit_memo";
         $summaryRow = Connection::fetchOne($conn, $sumSql) ?: [];
 
         return [
@@ -147,6 +158,8 @@ class CreditMemoService
                 'available_store_credit' => round((float)($summaryRow['available_store_credit'] ?? 0), 2),
                 'applied_total'          => round((float)($summaryRow['applied_total'] ?? 0), 2),
                 'available_count'        => (int)($summaryRow['available_count'] ?? 0),
+                'pending_approval_count' => (int)($summaryRow['pending_approval_count'] ?? 0),
+                'pending_approval_total' => round((float)($summaryRow['pending_approval_total'] ?? 0), 2),
             ],
         ];
     }
@@ -487,18 +500,45 @@ class CreditMemoService
         });
     }
 
+    public static function ensureApprovalSchema(mysqli $conn): void
+    {
+        Connection::runSchemaOnce($conn, 'schema_v_credit_memo_approval', '1', static function (mysqli $db): void {
+            if (!Connection::tableExists($db, 'credit_memo') || Connection::columnExists($db, 'credit_memo', 'approved_by_id')) {
+                return;
+            }
+            try {
+                @$db->query(
+                    "ALTER TABLE `credit_memo`
+                     ADD COLUMN `submitted_by_id` INT NULL AFTER `uploaded_at`,
+                     ADD COLUMN `submitted_by_name` VARCHAR(150) NULL AFTER `submitted_by_id`,
+                     ADD COLUMN `approved_by_id` INT NULL AFTER `submitted_by_name`,
+                     ADD COLUMN `approved_by_name` VARCHAR(150) NULL AFTER `approved_by_id`,
+                     ADD COLUMN `approved_at` DATETIME NULL AFTER `approved_by_name`,
+                     ADD COLUMN `approval_notes` TEXT NULL AFTER `approved_at`"
+                );
+            } catch (\Throwable $e) {
+                // Ignore cleanly if DDL is restricted
+            }
+        });
+    }
+
     /**
      * Creates a Credit Memo inside OneUp ERP (with optional PDF & Incident Report upload),
      * auto-applying directly if linked to an Unpaid invoice or holding as Available Store Credit if Paid.
+     * Submissions by Agents (EMPLOYEE) are always placed in 'Pending Approval' for Admin review.
      */
     public static function createCreditMemo(
         mysqli $conn,
         array $input,
         ?array $cmPdfFile = null,
-        ?array $irPdfFile = null
+        ?array $irPdfFile = null,
+        string $actorRole = 'ADMIN'
     ): array {
         InvoiceSyncService::ensureAccountingSchema($conn);
         self::ensureCreditMemoItemsSchema($conn);
+        self::ensureApprovalSchema($conn);
+
+        $isAgentSubmission = (strtoupper(trim($actorRole)) === 'EMPLOYEE');
 
         $customerId = (int)($input['customer_id'] ?? 0);
         $pharmacyName = trim((string)($input['pharmacy_name'] ?? ''));
@@ -597,8 +637,12 @@ class CreditMemoService
             }
         }
 
+        $userId = (int)($_SESSION['user_id'] ?? 0);
         $actorName = mb_substr((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'), 0, 100);
         $hasExt = Connection::columnExists($conn, 'credit_memo', 'remaining_credit');
+        $hasApproval = Connection::columnExists($conn, 'credit_memo', 'approved_by_id');
+        $initialStatus = $isAgentSubmission ? 'Pending Approval' : 'Available';
+        $initialRemaining = $isAgentSubmission ? 0.00 : $amount;
 
         if ($sourceInvId && $sourceInvNo === '' && Connection::tableExists($conn, 'erp_invoices')) {
             $srcInv = Connection::fetchOne($conn, 'SELECT invoice_no FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$sourceInvId]);
@@ -617,8 +661,8 @@ class CreditMemoService
                     $conn,
                     "INSERT INTO credit_memo
                         (customer_id, source_invoice_id, source_invoice_no, source_main_tracker_id, date, pharmacy_name, credit_no, balance_credit, applied_amount, remaining_credit, status, reason, notes, creditfile, uploaded_by, uploaded_at, IRfile)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, 'Available', ?, ?, ?, ?, NOW(), ?)",
-                    'iisisssddsssss',
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, NOW(), ?)",
+                    'iisisssddssssss',
                     [
                         $customerId,
                         $sourceInvId,
@@ -628,7 +672,8 @@ class CreditMemoService
                         $pharmacyName,
                         $insertCreditNo,
                         $amount,
-                        $amount,
+                        $initialRemaining,
+                        $initialStatus,
                         $reason,
                         $notes !== '' ? $notes : null,
                         $cmFileName,
@@ -651,6 +696,24 @@ class CreditMemoService
                 Connection::execute($conn, 'UPDATE credit_memo SET credit_no = ? WHERE creditmemo_id = ?', 'si', [$creditNo, $cmId]);
             }
 
+            if ($hasApproval) {
+                if ($isAgentSubmission) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE credit_memo SET submitted_by_id = ?, submitted_by_name = ? WHERE creditmemo_id = ?',
+                        'isi',
+                        [$userId ?: null, $actorName, $cmId]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE credit_memo SET submitted_by_id = ?, submitted_by_name = ?, approved_by_id = ?, approved_by_name = ?, approved_at = NOW() WHERE creditmemo_id = ?',
+                        'isisi',
+                        [$userId ?: null, $actorName, $userId ?: null, $actorName, $cmId]
+                    );
+                }
+            }
+
             if (Connection::columnExists($conn, 'credit_memo', 'subtotal')) {
                 Connection::execute(
                     $conn,
@@ -664,8 +727,8 @@ class CreditMemoService
                 ErpService::insertDocumentItems($conn, 'erp_credit_memo_items', 'creditmemo_id', $cmId, $validItems);
             }
 
-            // Direct link if source invoice is Unpaid; otherwise holds as Available Store Credit
-            if ($hasExt && ($sourceInvId || $sourceMtId)) {
+            // Direct link only for non-agent (pre-approved) Credit Memos
+            if (!$isAgentSubmission && $hasExt && ($sourceInvId || $sourceMtId)) {
                 $targetType = $sourceInvId ? 'ERP_INVOICE' : 'MAIN_TRACKER';
                 $targetId = (int)($sourceInvId ?: $sourceMtId);
                 $targetMeta = self::getTargetInvoiceMeta($conn, $targetType, $targetId, true);
@@ -699,23 +762,194 @@ class CreditMemoService
             throw $e;
         }
 
-        AuditLogService::writeActivity(
-            $conn,
-            "{$actorName} created Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . ", {$reason})" . ($autoApplied ? ' — directly applied to unpaid invoice.' : ' — held as Available Store Credit.'),
-            'Credit Memo'
-        );
+        if ($isAgentSubmission) {
+            AuditLogService::writeActivity(
+                $conn,
+                "{$actorName} submitted Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . ", {$reason}) — Pending Admin Approval.",
+                'Credit Memo'
+            );
 
-        AuditLogService::notifyRoles(
-            $conn,
-            ['ACCOUNTING', 'ADMIN_SALES'],
-            'credit_memo',
-            "New Credit Memo #{$creditNo}",
-            "{$actorName} recorded Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}).",
-            '/credit-memos',
-            $actorName
-        );
+            AuditLogService::notifyRoles(
+                $conn,
+                ['ADMIN'],
+                'credit_memo_pending',
+                "Credit Memo Pending Approval #{$creditNo}",
+                "{$actorName} submitted Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}) awaiting Admin approval.",
+                '/credit-memos?status=Pending+Approval',
+                $actorName
+            );
+        } else {
+            AuditLogService::writeActivity(
+                $conn,
+                "{$actorName} created Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . ", {$reason})" . ($autoApplied ? ' — directly applied to unpaid invoice.' : ' — held as Available Store Credit.'),
+                'Credit Memo'
+            );
+
+            AuditLogService::notifyRoles(
+                $conn,
+                ['ACCOUNTING', 'ADMIN_SALES'],
+                'credit_memo',
+                "New Credit Memo #{$creditNo}",
+                "{$actorName} recorded Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}).",
+                '/credit-memos',
+                $actorName
+            );
+        }
 
         return Connection::fetchOne($conn, 'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1', 'i', [$cmId]) ?: ['creditmemo_id' => $cmId];
+    }
+
+    /**
+     * Admin approval or rejection of an Agent-submitted Credit Memo ('Pending Approval').
+     */
+    public static function reviewCreditMemo(
+        mysqli $conn,
+        int $creditMemoId,
+        string $decision,
+        string $notes = ''
+    ): array {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        self::ensureApprovalSchema($conn);
+
+        if ($creditMemoId <= 0) {
+            throw new \InvalidArgumentException('Invalid Credit Memo ID.');
+        }
+        $decisionNorm = strtolower(trim($decision));
+        if (!in_array($decisionNorm, ['approve', 'reject'], true)) {
+            throw new \InvalidArgumentException('Decision must be approve or reject.');
+        }
+
+        $cleanNotes = trim($notes);
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $actorName = mb_substr((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin'), 0, 100);
+        $hasApproval = Connection::columnExists($conn, 'credit_memo', 'approved_by_id');
+        $autoApplied = false;
+        $cm = null;
+
+        $conn->begin_transaction();
+        try {
+            $cm = Connection::fetchOne($conn, 'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1 FOR UPDATE', 'i', [$creditMemoId]);
+            if (!$cm) {
+                throw new \RuntimeException('Credit Memo not found.', 404);
+            }
+            if ((string)($cm['status'] ?? '') !== 'Pending Approval') {
+                throw new \RuntimeException('Only Credit Memos pending approval can be reviewed.', 409);
+            }
+
+            $amount = round((float)($cm['balance_credit'] ?? 0), 2);
+            if ($decisionNorm === 'approve') {
+                if ($hasApproval) {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE credit_memo
+                         SET status = 'Available', applied_amount = 0.00, remaining_credit = ?,
+                             approved_by_id = ?, approved_by_name = ?, approved_at = NOW(), approval_notes = ?
+                         WHERE creditmemo_id = ?",
+                        'dissi',
+                        [$amount, $userId ?: null, $actorName, $cleanNotes !== '' ? $cleanNotes : null, $creditMemoId]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE credit_memo SET status = 'Available', applied_amount = 0.00, remaining_credit = ? WHERE creditmemo_id = ?",
+                        'di',
+                        [$amount, $creditMemoId]
+                    );
+                }
+
+                $sourceInvId = !empty($cm['source_invoice_id']) ? (int)$cm['source_invoice_id'] : 0;
+                $sourceMtId = !empty($cm['source_main_tracker_id']) ? (int)$cm['source_main_tracker_id'] : 0;
+                if ($sourceInvId > 0 || $sourceMtId > 0) {
+                    $targetType = $sourceInvId > 0 ? 'ERP_INVOICE' : 'MAIN_TRACKER';
+                    $targetId = $sourceInvId > 0 ? $sourceInvId : $sourceMtId;
+                    $targetMeta = self::getTargetInvoiceMeta($conn, $targetType, $targetId, true);
+                    if ($targetMeta && (float)$targetMeta['balance_due'] > 0.004) {
+                        $applyAmt = min($amount, (float)$targetMeta['balance_due']);
+                        self::applyCreditMemoLocked(
+                            $conn,
+                            $creditMemoId,
+                            $targetType,
+                            $targetId,
+                            $applyAmt,
+                            'Direct link applied upon Admin approval',
+                            'Direct Invoice Credit'
+                        );
+                        $autoApplied = true;
+                    }
+                }
+            } else {
+                if ($hasApproval) {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE credit_memo
+                         SET status = 'Rejected', remaining_credit = 0.00,
+                             approved_by_id = ?, approved_by_name = ?, approved_at = NOW(), approval_notes = ?
+                         WHERE creditmemo_id = ?",
+                        'issi',
+                        [$userId ?: null, $actorName, $cleanNotes !== '' ? $cleanNotes : null, $creditMemoId]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE credit_memo SET status = 'Rejected', remaining_credit = 0.00 WHERE creditmemo_id = ?",
+                        'i',
+                        [$creditMemoId]
+                    );
+                }
+            }
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
+
+        $creditNo = (string)($cm['credit_no'] ?? ('#' . $creditMemoId));
+        $pharmacy = (string)($cm['pharmacy_name'] ?? '');
+        $amtStr = '$' . number_format((float)($cm['balance_credit'] ?? 0), 2);
+        $submitterId = (int)($cm['submitted_by_id'] ?? 0);
+
+        if ($decisionNorm === 'approve') {
+            AuditLogService::writeActivity(
+                $conn,
+                "{$actorName} approved Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})" . ($autoApplied ? ' and applied to linked invoice.' : ' as Available Store Credit.'),
+                'Credit Memo'
+            );
+            ErpDirectoryService::notifyUser(
+                $conn,
+                $submitterId,
+                'credit_memo_approved',
+                "Credit Memo Approved #{$creditNo}",
+                "{$actorName} approved your Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})." . ($cleanNotes !== '' ? " Note: {$cleanNotes}" : ''),
+                '/credit-memos',
+                $actorName
+            );
+            AuditLogService::notifyRoles(
+                $conn,
+                ['ACCOUNTING', 'ADMIN_SALES'],
+                'credit_memo',
+                "Credit Memo Approved #{$creditNo}",
+                "{$actorName} approved Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr}).",
+                '/credit-memos',
+                $actorName
+            );
+        } else {
+            AuditLogService::writeActivity(
+                $conn,
+                "{$actorName} rejected Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})." . ($cleanNotes !== '' ? " Reason: {$cleanNotes}" : ''),
+                'Credit Memo'
+            );
+            ErpDirectoryService::notifyUser(
+                $conn,
+                $submitterId,
+                'credit_memo_rejected',
+                "Credit Memo Rejected #{$creditNo}",
+                "{$actorName} rejected your Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})." . ($cleanNotes !== '' ? " Reason: {$cleanNotes}" : ''),
+                '/credit-memos?status=Rejected',
+                $actorName
+            );
+        }
+
+        return Connection::fetchOne($conn, 'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1', 'i', [$creditMemoId]) ?: ['creditmemo_id' => $creditMemoId];
     }
 
     /**
@@ -785,7 +1019,7 @@ class CreditMemoService
             throw new \RuntimeException('This Credit Memo is not assigned to a customer. Please edit and assign a Customer before applying store credit.', 409);
         }
 
-        if (in_array((string)($cm['status'] ?? ''), ['Legacy', 'Void'], true)) {
+        if (in_array((string)($cm['status'] ?? ''), ['Legacy', 'Void', 'Pending Approval', 'Rejected'], true)) {
             throw new \RuntimeException('This Credit Memo is not active for store credit application.', 409);
         }
 
@@ -1063,7 +1297,7 @@ class CreditMemoService
     public static function refreshCreditMemoTotals(mysqli $conn, int $creditMemoId): void
     {
         $cm = Connection::fetchOne($conn, 'SELECT balance_credit, status FROM credit_memo WHERE creditmemo_id = ? LIMIT 1 FOR UPDATE', 'i', [$creditMemoId]);
-        if (!$cm || in_array((string)($cm['status'] ?? ''), ['Legacy', 'Void'], true)) {
+        if (!$cm || in_array((string)($cm['status'] ?? ''), ['Legacy', 'Void', 'Pending Approval', 'Rejected'], true)) {
             return;
         }
 

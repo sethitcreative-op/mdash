@@ -51,9 +51,14 @@ class ErpService
         return ErpDirectoryService::saveVendor($conn, $input);
     }
 
-    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true): array
+    public static function listProductCategories(mysqli $conn): array
     {
-        return ErpDirectoryService::listProducts($conn, $q, $includeCost);
+        return ErpDirectoryService::listProductCategories($conn);
+    }
+
+    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true, string $category = ''): array
+    {
+        return ErpDirectoryService::listProducts($conn, $q, $includeCost, $category);
     }
 
     public static function saveProduct(mysqli $conn, array $input): array

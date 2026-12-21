@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   Wallet,
@@ -30,12 +31,18 @@ import { Pagination } from '../../components/Pagination';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ErpDocumentViewerModal } from '../erp/ErpDocumentViewerModal';
-import { canDeleteCreditMemo, canManageCreditMemos } from '../../types';
+import {
+  canApproveCreditMemo,
+  canDeleteCreditMemo,
+  canManageCreditMemos,
+  canSubmitCreditMemo,
+} from '../../types';
 import type { CustomerRow } from '../../types';
 import {
   ApplyCreditMemoModal,
   CreditMemoHistoryModal,
   NewCreditMemoModal,
+  ReviewCreditMemoModal,
 } from './CreditMemoModals';
 import '../erp/erp.css';
 import './credit-memos.css';
@@ -80,7 +87,10 @@ export const CreditMemosPage: React.FC = () => {
   const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const canManage = canManageCreditMemos(user?.role);
+  const canSubmit = canSubmitCreditMemo(user?.role);
+  const canApprove = canApproveCreditMemo(user?.role);
   const canDelete = canDeleteCreditMemo(user?.role);
+  const isAgent = user?.role === 'EMPLOYEE';
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'All');
@@ -104,6 +114,7 @@ export const CreditMemosPage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
 
   const [applyTargetCm, setApplyTargetCm] = useState<any>(null);
+  const [reviewTargetCm, setReviewTargetCm] = useState<any>(null);
   const [historyCm, setHistoryCm] = useState<any>(null);
 
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
@@ -183,10 +194,8 @@ export const CreditMemosPage: React.FC = () => {
       ensureCustomersLoaded();
     }
     if (actionParam === 'upload' || actionParam === 'new') {
-      if (canManage) {
-        if (actionParam === 'upload') openUploadModal();
-        else openCreateModal();
-      }
+      if (actionParam === 'upload' && canManage) openUploadModal();
+      else if (actionParam === 'new' && canSubmit) openCreateModal();
       const next = new URLSearchParams(searchParams);
       next.delete('action');
       setSearchParams(next, { replace: true });
@@ -374,25 +383,25 @@ export const CreditMemosPage: React.FC = () => {
               <span>Refresh</span>
             </button>
             {canManage && (
-              <>
-                <button
-                  type="button"
-                  onClick={openUploadModal}
-                  className="cust-btn cust-btn--secondary"
-                  title="Import and parse a OneUp Credit Memo PDF into Store Credit"
-                >
-                  <Upload />
-                  <span>Upload OneUp PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openCreateModal}
-                  className="cust-btn cust-btn--primary"
-                >
-                  <Plus />
-                  <span>New Credit Memo</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={openUploadModal}
+                className="cust-btn cust-btn--secondary"
+                title="Import and parse a OneUp Credit Memo PDF into Store Credit"
+              >
+                <Upload />
+                <span>Upload OneUp PDF</span>
+              </button>
+            )}
+            {canSubmit && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus />
+                <span>{isAgent ? 'Submit Credit Memo' : 'New Credit Memo'}</span>
+              </button>
             )}
           </div>
         </header>
@@ -472,6 +481,22 @@ export const CreditMemosPage: React.FC = () => {
               <span className="cust-count-pill cust-count-pill--amber">
                 {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
               </span>
+              {Number(summary.pending_approval_count || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('Pending Approval');
+                    setPage(1);
+                  }}
+                  className="cust-status-pill cust-status-pill--pending inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Filter Credit Memos awaiting Admin approval"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>
+                    {Number(summary.pending_approval_count).toLocaleString()} pending approval
+                  </span>
+                </button>
+              )}
               {customerFilter > 0 && (
                 <button
                   type="button"
@@ -524,10 +549,12 @@ export const CreditMemosPage: React.FC = () => {
               aria-label="Filter by credit memo status"
             >
               <option value="All">All Statuses</option>
+              <option value="Pending Approval">Pending Approval</option>
               <option value="Available Store Credit">Available Store Credit</option>
               <option value="Available">Available</option>
               <option value="Partially Applied">Partially Applied</option>
               <option value="Fully Applied">Fully Applied</option>
+              <option value="Rejected">Rejected</option>
               <option value="Legacy">Legacy Reference</option>
             </select>
           </div>
@@ -696,6 +723,19 @@ export const CreditMemosPage: React.FC = () => {
                                 IR Attached
                               </span>
                             )}
+                            {r.submitted_by_name && (r.status === 'Pending Approval' || r.status === 'Rejected') && (
+                              <span className="cust-sub">By {r.submitted_by_name}</span>
+                            )}
+                            {r.approved_by_name && r.status === 'Rejected' && (
+                              <span className="cust-sub text-rose-600 dark:text-rose-400" title={r.approval_notes || ''}>
+                                Rejected by {r.approved_by_name}
+                              </span>
+                            )}
+                            {r.approval_notes && (
+                              <span className="cust-sub truncate max-w-[170px]" title={r.approval_notes}>
+                                {r.approval_notes}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td>
@@ -737,6 +777,17 @@ export const CreditMemosPage: React.FC = () => {
                         </td>
                         <td className="cust-right">
                           <div className="cust-row-actions">
+                            {canApprove && r.status === 'Pending Approval' && (
+                              <button
+                                type="button"
+                                onClick={() => setReviewTargetCm(r)}
+                                className="cust-btn cust-btn--primary cust-btn--sm"
+                                title="Approve or Reject Agent Credit Memo"
+                              >
+                                <ShieldCheck />
+                                <span>Review</span>
+                              </button>
+                            )}
                             {canApply && (
                               <button
                                 type="button"
@@ -875,7 +926,14 @@ export const CreditMemosPage: React.FC = () => {
           onClose={() => setCreateOpen(false)}
           customers={customers}
           initialCustomerId={customerFilter}
+          isAgentSubmission={isAgent}
           onSaved={loadRows}
+        />
+
+        <ReviewCreditMemoModal
+          creditMemo={reviewTargetCm}
+          onClose={() => setReviewTargetCm(null)}
+          onReviewed={loadRows}
         />
 
         <ApplyCreditMemoModal

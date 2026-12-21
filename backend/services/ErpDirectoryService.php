@@ -243,7 +243,22 @@ class ErpDirectoryService
         return Connection::fetchOne($conn, 'SELECT * FROM erp_vendors WHERE vendor_id = ? LIMIT 1', 'i', [$id]) ?: [];
     }
 
-    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true): array
+    public static function listProductCategories(mysqli $conn): array
+    {
+        if (!Connection::tableExists($conn, 'products') || !Connection::columnExists($conn, 'products', 'collection')) {
+            return [];
+        }
+        $rows = Connection::fetchAll(
+            $conn,
+            "SELECT DISTINCT UPPER(TRIM(COALESCE(collection, ''))) AS cat
+             FROM products
+             WHERE TRIM(COALESCE(collection, '')) <> ''
+             ORDER BY cat ASC"
+        );
+        return array_values(array_filter(array_map(static fn($r) => (string)($r['cat'] ?? ''), $rows)));
+    }
+
+    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true, string $category = ''): array
     {
         InvoiceSyncService::ensureAccountingSchema($conn);
         if (!Connection::tableExists($conn, 'products')) {
@@ -253,26 +268,52 @@ class ErpDirectoryService
         $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
         $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
         $hasCost = Connection::columnExists($conn, 'products', 'unit_cost');
+        $hasCollection = Connection::columnExists($conn, 'products', 'collection');
 
         $idSel = $hasId ? 'id' : '0 AS id';
         $stockSel = $hasStock ? 'stock_qty' : '0 AS stock_qty';
         $locSel = $hasLoc ? 'default_location' : "'MAIN WAREHOUSE' AS default_location";
         $costSel = $includeCost ? ($hasCost ? 'unit_cost' : '0.00 AS unit_cost') : 'NULL AS unit_cost';
+        $collSel = $hasCollection ? 'collection' : "'GENERAL' AS collection";
 
-        if (trim($q) === '') {
-            $rows = Connection::fetchAll($conn, "SELECT {$idSel}, sku, name, description, collection, final_price, {$costSel}, {$stockSel}, {$locSel} FROM products ORDER BY name ASC LIMIT 250");
-        } else {
+        $where = ['1=1'];
+        $types = '';
+        $params = [];
+
+        if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
-            $rows = Connection::fetchAll(
-                $conn,
-                "SELECT {$idSel}, sku, name, description, collection, final_price, {$costSel}, {$stockSel}, {$locSel}
-                 FROM products
-                 WHERE name LIKE ? OR sku LIKE ? OR description LIKE ? OR collection LIKE ?
-                 ORDER BY name ASC LIMIT 250",
-                'ssss',
-                [$like, $like, $like, $like]
-            );
+            if ($hasCollection) {
+                $where[] = '(name LIKE ? OR sku LIKE ? OR description LIKE ? OR collection LIKE ?)';
+                array_push($params, $like, $like, $like, $like);
+                $types .= 'ssss';
+            } else {
+                $where[] = '(name LIKE ? OR sku LIKE ? OR description LIKE ?)';
+                array_push($params, $like, $like, $like);
+                $types .= 'sss';
+            }
         }
+
+        $cleanCat = trim($category);
+        if ($cleanCat !== '' && strcasecmp($cleanCat, 'All') !== 0 && $hasCollection) {
+            if (strcasecmp($cleanCat, 'GENERAL') === 0) {
+                $where[] = "(UPPER(TRIM(COALESCE(collection, ''))) = 'GENERAL' OR TRIM(COALESCE(collection, '')) = '')";
+            } else {
+                $where[] = "UPPER(TRIM(COALESCE(collection, ''))) = UPPER(?)";
+                $params[] = $cleanCat;
+                $types .= 's';
+            }
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $rows = Connection::fetchAll(
+            $conn,
+            "SELECT {$idSel}, sku, name, description, {$collSel}, final_price, {$costSel}, {$stockSel}, {$locSel}
+             FROM products
+             {$whereSql}
+             ORDER BY name ASC LIMIT 500",
+            $types,
+            $params
+        );
         if (!$includeCost) {
             foreach ($rows as &$row) {
                 unset($row['unit_cost']);
@@ -437,7 +478,7 @@ class ErpDirectoryService
 
     public static function uploadAttachment(array $file): string
     {
-        $check = mdash_validate_attachment_upload($file, 15 * 1024 * 1024);
+        $check = mdash_validate_attachment_upload($file, 15 * 1024 * 1024, true, 100 * 1024 * 1024);
         if (!$check['ok']) {
             throw new \InvalidArgumentException($check['error']);
         }
@@ -467,7 +508,7 @@ class ErpDirectoryService
             ['id' => 'act_view_rn', 'label' => 'Receiving & Vendor Payables', 'category' => 'Purchasing', 'type' => 'view', 'target' => 'payable_report', 'hideForAgent' => true],
             ['id' => 'act_trackers', 'label' => 'Open Trackers & Order Logs', 'category' => 'Reports', 'type' => 'link', 'target' => 'trackers'],
             ['id' => 'act_aging', 'label' => 'Open Aging Report', 'category' => 'Reports', 'type' => 'link', 'target' => 'aging'],
-            ['id' => 'act_credit', 'label' => 'Open Credit Memos', 'category' => 'Reports', 'type' => 'link', 'target' => 'credit', 'hideForAgent' => true],
+            ['id' => 'act_credit', 'label' => 'Open Credit Memos', 'category' => 'Reports', 'type' => 'link', 'target' => 'credit'],
             ['id' => 'act_users', 'label' => 'Manage Staff Users', 'category' => 'Admin', 'type' => 'link', 'target' => 'users', 'adminOnly' => true],
         ];
 

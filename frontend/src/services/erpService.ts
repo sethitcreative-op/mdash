@@ -88,8 +88,15 @@ export const erpService = {
       { action: 'save_vendor', ...payload }
     ),
 
-  listProducts: (q = '') =>
-    apiGet<{ success: boolean; data: ErpProduct[] }>(API_ENDPOINTS.erp.api, { action: 'products', q }),
+  listProductCategories: () =>
+    apiGet<{ success: boolean; data: string[] }>(API_ENDPOINTS.erp.api, { action: 'product_categories' }),
+
+  listProducts: (q = '', category = '') =>
+    apiGet<{ success: boolean; data: ErpProduct[] }>(API_ENDPOINTS.erp.api, {
+      action: 'products',
+      q,
+      ...(category && category !== 'All' ? { category } : {}),
+    }),
 
   saveProduct: (payload: Record<string, any>) =>
     apiPostJson<{ success: boolean; message?: string; data: ErpProduct }>(
@@ -275,6 +282,14 @@ export const erpService = {
     }
     return apiPostFormData<any>(`${API_ENDPOINTS.erp.api}?action=save_credit_memo`, formData);
   },
+
+  reviewCreditMemo: (creditmemoId: number, decision: 'approve' | 'reject', notes = '') =>
+    apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=review_credit_memo`, {
+      action: 'review_credit_memo',
+      creditmemo_id: creditmemoId,
+      decision,
+      notes,
+    }),
 
   applyCreditMemo: (payload: {
     creditmemo_id: number;

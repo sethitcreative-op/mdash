@@ -1246,7 +1246,7 @@ export const OneUpErpPage: React.FC = () => {
       items: [
         { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count, matches: ['invoices', 'edit_invoice'] },
         { key: 'customer_statement', label: 'Statement', icon: <BookOpen /> },
-        { key: 'credit_memos', label: 'Credit Memos', hide: !canConvert, icon: <Wallet />, count: summary?.open_credit_memos_count },
+        { key: 'credit_memos', label: 'Credit Memos', icon: <Wallet />, count: summary?.open_credit_memos_count },
       ],
     },
     {
@@ -1671,6 +1671,7 @@ export const OneUpErpPage: React.FC = () => {
             quoteItems={quoteItems}
             quoteConvertedSoNo={quoteConvertedSoNo}
             onCustomerChange={setQuoteCustomerId}
+            onSelectCustomer={(c) => applyCustomerPick(c, 'quote')}
             onPopulateCustomerDefaults={(cid) => populateCustomerDefaults(cid, 'quote', false)}
             onRecipientChange={setQuoteRecipient}
             onAddressChange={setQuoteAddress}
@@ -1682,7 +1683,7 @@ export const OneUpErpPage: React.FC = () => {
             onDocNoteChange={setQuoteDocNote}
             onItemsChange={setQuoteItems}
             onUploadAttachment={(file) => handleUploadAttachment('quote', file)}
-            onOpenCustomerPicker={() => setCustomerPickerModal({ open: true, target: 'quote' })}
+            onClearAttachment={() => setQuoteAttachFile('')}
             onOpenCreateCustomer={() => setCustModal({ open: true, id: 0, pickForQuote: true })}
             onOpenProductPicker={() => setPickerModal({ open: true, target: 'quote' })}
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'quote', docId })}
@@ -1723,6 +1724,7 @@ export const OneUpErpPage: React.FC = () => {
             soAvailableCredits={soAvailableCredits}
             soOtherReservations={soOtherReservations}
             onCustomerChange={(cid) => handleCustomerSelectChange(cid)}
+            onSelectCustomer={(c) => applyCustomerPick(c, 'so')}
             onRecipientChange={setSoRecipient}
             onAddressChange={setSoAddress}
             onPoNumChange={setSoPoNum}
@@ -1735,7 +1737,7 @@ export const OneUpErpPage: React.FC = () => {
             onItemsChange={setSoItems}
             onCreditPlanChange={setSoCreditPlan}
             onUploadAttachment={(file) => handleUploadAttachment('so', file)}
-            onOpenCustomerPicker={() => setCustomerPickerModal({ open: true, target: 'so' })}
+            onClearAttachment={() => setSoAttachFile('')}
             onOpenCreateCustomer={() => setCustModal({ open: true, id: 0, pickForSo: true })}
             onOpenProductPicker={() => setPickerModal({ open: true, target: 'so' })}
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'so', docId })}
@@ -2089,6 +2091,24 @@ export const OneUpErpPage: React.FC = () => {
             else if (pickerModal.target === 'quote') setQuoteItems((prev) => [...prev, item]);
             else if (pickerModal.target === 'inv') setInvItems((prev) => [...prev, item]);
             else setPoItems((prev) => [...prev, item]);
+          }}
+          onSelectMultiple={(products) => {
+            const newItems: ErpLineItem[] = products.map((p) => ({
+              product_id: p.id,
+              sku: p.sku || '',
+              description: p.name + (p.description && p.description !== p.name ? ` - ${p.description}` : ''),
+              pack_qty: 1,
+              qty: 1,
+              outstanding_qty: 1,
+              unit_price: p.final_price || 0,
+              discount_pct: 0,
+              location: p.default_location || 'MAIN WAREHOUSE',
+            }));
+            if (pickerModal.target === 'so') setSoItems((prev) => [...prev, ...newItems]);
+            else if (pickerModal.target === 'quote') setQuoteItems((prev) => [...prev, ...newItems]);
+            else if (pickerModal.target === 'inv') setInvItems((prev) => [...prev, ...newItems]);
+            else setPoItems((prev) => [...prev, ...newItems]);
+            notify(`Added ${newItems.length} ${newItems.length === 1 ? 'item' : 'items'} to line items.`, 'success');
           }}
         />
 

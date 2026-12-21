@@ -4,14 +4,12 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
-  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
-  Upload,
   XCircle,
 } from 'lucide-react';
 import { erpService } from '../../services';
@@ -19,12 +17,14 @@ import { fmtMoney } from '../../lib/format';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import type { CustomerRow, ErpDocKind, ErpLineItem, SoCreditPlan } from '../../types';
+import { ErpAttachmentField } from './ErpAttachmentField';
 import {
   type AvailableCreditRow,
   ErpCreditPlanSelector,
   type SoCreditReservationRow,
   computeCreditPlanPreview,
 } from './ErpCreditPlanSelector';
+import { ErpCustomerCombobox } from './ErpCustomerCombobox';
 import { ErpLineItemsEditor } from './ErpLineItemsEditor';
 import { ERP_PAGE_SIZE, avatarToneClass, computeTotals, getInitials, paginateItems } from './erpHelpers';
 
@@ -330,6 +330,7 @@ interface ErpSalesOrderEditorViewProps {
   soAvailableCredits: AvailableCreditRow[];
   soOtherReservations: SoCreditReservationRow[];
   onCustomerChange: (cid: number) => void;
+  onSelectCustomer: (c: CustomerRow) => void;
   onRecipientChange: (val: string) => void;
   onAddressChange: (val: string) => void;
   onPoNumChange: (val: string) => void;
@@ -342,7 +343,7 @@ interface ErpSalesOrderEditorViewProps {
   onItemsChange: (items: ErpLineItem[]) => void;
   onCreditPlanChange: (plan: SoCreditPlan) => void;
   onUploadAttachment: (file: File) => void;
-  onOpenCustomerPicker: () => void;
+  onClearAttachment: () => void;
   onOpenCreateCustomer: () => void;
   onOpenProductPicker: () => void;
   onViewPdf: (docId: number) => void;
@@ -384,6 +385,7 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
   soAvailableCredits,
   soOtherReservations,
   onCustomerChange,
+  onSelectCustomer,
   onRecipientChange,
   onAddressChange,
   onPoNumChange,
@@ -396,7 +398,7 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
   onItemsChange,
   onCreditPlanChange,
   onUploadAttachment,
-  onOpenCustomerPicker,
+  onClearAttachment,
   onOpenCreateCustomer,
   onOpenProductPicker,
   onViewPdf,
@@ -533,18 +535,10 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
               <div>
                 <div className="erp-label-row">
                   <label className="cust-label">
-                    Customer <span className="cust-req">*</span>
+                    Customer / Lead <span className="cust-req">*</span>
                   </label>
-                  <div className="erp-inline-links">
-                    <button
-                      type="button"
-                      disabled={soLocked}
-                      onClick={onOpenCustomerPicker}
-                      className="erp-inline-link"
-                    >
-                      View all Leads and Customers
-                    </button>
-                    {!soLocked && (
+                  {!soLocked && (
+                    <div className="erp-inline-links">
                       <button
                         type="button"
                         onClick={onOpenCreateCustomer}
@@ -552,22 +546,17 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
                       >
                         + Create Customer / Lead
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
-                <select
-                  disabled={soLocked}
+                <ErpCustomerCombobox
+                  customers={customers}
                   value={soCustomerId}
-                  onChange={(e) => onCustomerChange(Number(e.target.value))}
-                  className="cust-select erp-select-full"
-                >
-                  <option value="">-- Select Customer / Pharmacy --</option>
-                  {customers.map((c) => (
-                    <option key={c.customer_id} value={c.customer_id}>
-                      {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                    </option>
-                  ))}
-                </select>
+                  disabled={soLocked}
+                  onSelect={(c) => onSelectCustomer(c)}
+                  onClear={() => onCustomerChange(0)}
+                  onCreateNew={!soLocked ? onOpenCreateCustomer : undefined}
+                />
               </div>
               <div>
                 <label className="cust-label">Recipient</label>
@@ -692,48 +681,16 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
                 rows={2}
                 value={soDocNote}
                 onChange={(e) => onDocNoteChange(e.target.value)}
+                placeholder="Add order notes, delivery instructions, or call recording summary..."
                 className="cust-input erp-textarea"
               />
             </div>
-            {!soLocked && (
-              <label className="erp-upload-zone">
-                <Upload />
-                <span>Click to attach PDF/Image</span>
-                <input
-                  type="file"
-                  accept=".pdf,image/png,image/jpeg"
-                  className="hidden"
-                  onChange={(e) => e.target.files?.[0] && onUploadAttachment(e.target.files[0])}
-                />
-              </label>
-            )}
-            {soAttachFile && (
-              <div>
-                <span className="erp-attached-pill">
-                  <Paperclip className="w-3.5 h-3.5" />
-                  Attached:{' '}
-                  <a
-                    className="cust-link"
-                    target="_blank"
-                    rel="noreferrer"
-                    href={erpService.attachmentDownloadUrl(soAttachFile, false)}
-                    title="View attachment"
-                  >
-                    {soAttachFile}
-                  </a>
-                  <a
-                    className="cust-link"
-                    download={soAttachFile}
-                    href={erpService.attachmentDownloadUrl(soAttachFile, true)}
-                    title="Download attachment"
-                    aria-label="Download attachment"
-                    style={{ marginLeft: 4 }}
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                  </a>
-                </span>
-              </div>
-            )}
+            <ErpAttachmentField
+              attachFile={soAttachFile}
+              locked={soLocked}
+              onUpload={onUploadAttachment}
+              onClear={onClearAttachment}
+            />
           </div>
 
           <div className="erp-totals-card">

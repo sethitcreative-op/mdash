@@ -5,17 +5,17 @@ import {
   FileDown,
   FilePlus2,
   FileText,
-  Paperclip,
   Pencil,
   Plus,
   Search,
-  Upload,
 } from 'lucide-react';
 import { erpService } from '../../services';
 import { fmtMoney } from '../../lib/format';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import type { CustomerRow, ErpDocKind, ErpLineItem } from '../../types';
+import { ErpAttachmentField } from './ErpAttachmentField';
+import { ErpCustomerCombobox } from './ErpCustomerCombobox';
 import { ErpLineItemsEditor } from './ErpLineItemsEditor';
 import { ERP_PAGE_SIZE, avatarToneClass, computeTotals, getInitials, paginateItems } from './erpHelpers';
 
@@ -83,7 +83,7 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
           <Search />
           <input
             type="text"
-            placeholder="Search Quote#, Pharmacy, Sales Rep..."
+            placeholder="Search Quote#, Pharmacy, Sales Rep, Uploaded By..."
             value={quoteQ}
             onChange={(e) => {
               onQuoteQChange(e.target.value);
@@ -117,6 +117,7 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
               <th>Date</th>
               <th>Expiry</th>
               <th>Customer</th>
+              <th>Uploaded By</th>
               <th className="cust-right">Items</th>
               <th className="cust-right">Total</th>
               <th>Status</th>
@@ -127,7 +128,7 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
           <tbody>
             {!quotePaged.pageItems.length ? (
               <tr>
-                <td colSpan={9} className="cust-empty-cell">
+                <td colSpan={10} className="cust-empty-cell">
                   <div className="cust-empty-box">No quotes found.</div>
                 </td>
               </tr>
@@ -136,6 +137,7 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
                 const canEditThisQuote = canEditQuotes && r.status !== 'Converted';
                 const canConvertThisQuote =
                   canEditQuotes && r.status !== 'Converted' && r.status !== 'Rejected' && r.status !== 'Declined';
+                const uploadedBy = String(r.created_by_name || '').trim();
                 return (
                   <tr key={r.quote_id}>
                     <td>
@@ -154,6 +156,18 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
                         </span>
                         <span className="cust-pharm-name">{r.customer_name}</span>
                       </div>
+                    </td>
+                    <td>
+                      {uploadedBy ? (
+                        <div className="erp-agent-chip" title={`Created by ${uploadedBy}`}>
+                          <span className={`cust-avatar erp-agent-chip__avatar ${avatarToneClass(uploadedBy)}`}>
+                            {getInitials(uploadedBy)}
+                          </span>
+                          <span className="cust-plain truncate max-w-[140px]">{uploadedBy}</span>
+                        </div>
+                      ) : (
+                        <span className="cust-empty-dash">—</span>
+                      )}
                     </td>
                     <td className="cust-right cust-num">{r.item_count}</td>
                     <td className="cust-right cust-num">
@@ -256,6 +270,7 @@ interface ErpQuoteEditorViewProps {
   quoteItems: ErpLineItem[];
   quoteConvertedSoNo: string;
   onCustomerChange: (cid: number | '') => void;
+  onSelectCustomer: (c: CustomerRow) => void;
   onPopulateCustomerDefaults: (cid: number) => void;
   onRecipientChange: (val: string) => void;
   onAddressChange: (val: string) => void;
@@ -267,7 +282,7 @@ interface ErpQuoteEditorViewProps {
   onDocNoteChange: (val: string) => void;
   onItemsChange: (items: ErpLineItem[]) => void;
   onUploadAttachment: (file: File) => void;
-  onOpenCustomerPicker: () => void;
+  onClearAttachment: () => void;
   onOpenCreateCustomer: () => void;
   onOpenProductPicker: () => void;
   onViewPdf: (docId: number) => void;
@@ -295,7 +310,7 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
   quoteItems,
   quoteConvertedSoNo,
   onCustomerChange,
-  onPopulateCustomerDefaults,
+  onSelectCustomer,
   onRecipientChange,
   onAddressChange,
   onDateChange,
@@ -306,7 +321,7 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
   onDocNoteChange,
   onItemsChange,
   onUploadAttachment,
-  onOpenCustomerPicker,
+  onClearAttachment,
   onOpenCreateCustomer,
   onOpenProductPicker,
   onViewPdf,
@@ -406,16 +421,8 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
                   <label className="cust-label">
                     Customer / Lead <span className="cust-req">*</span>
                   </label>
-                  <div className="erp-inline-links">
-                    <button
-                      type="button"
-                      disabled={quoteLocked}
-                      onClick={onOpenCustomerPicker}
-                      className="erp-inline-link"
-                    >
-                      View all Leads and Customers
-                    </button>
-                    {!quoteLocked && (
+                  {!quoteLocked && (
+                    <div className="erp-inline-links">
                       <button
                         type="button"
                         onClick={onOpenCreateCustomer}
@@ -423,26 +430,17 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
                       >
                         + Create Customer / Lead
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
-                <select
-                  disabled={quoteLocked}
+                <ErpCustomerCombobox
+                  customers={customers}
                   value={quoteCustomerId}
-                  onChange={(e) => {
-                    const cid = Number(e.target.value);
-                    onCustomerChange(cid || '');
-                    if (cid) onPopulateCustomerDefaults(cid);
-                  }}
-                  className="cust-select erp-select-full"
-                >
-                  <option value="">-- Select Customer / Lead --</option>
-                  {customers.map((c) => (
-                    <option key={c.customer_id} value={c.customer_id}>
-                      {c.display_label || `${c.customer_name} (${c.customer_no})`}
-                    </option>
-                  ))}
-                </select>
+                  disabled={quoteLocked}
+                  onSelect={(c) => onSelectCustomer(c)}
+                  onClear={() => onCustomerChange('')}
+                  onCreateNew={!quoteLocked ? onOpenCreateCustomer : undefined}
+                />
               </div>
               <div>
                 <label className="cust-label">Recipient</label>
@@ -540,48 +538,16 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
                 rows={2}
                 value={quoteDocNote}
                 onChange={(e) => onDocNoteChange(e.target.value)}
+                placeholder="Add quote notes, delivery instructions, or call recording summary..."
                 className="cust-input erp-textarea"
               />
             </div>
-            {!quoteLocked && (
-              <label className="erp-upload-zone">
-                <Upload />
-                <span>Click to attach PDF/Image</span>
-                <input
-                  type="file"
-                  accept=".pdf,image/png,image/jpeg"
-                  className="hidden"
-                  onChange={(e) => e.target.files?.[0] && onUploadAttachment(e.target.files[0])}
-                />
-              </label>
-            )}
-            {quoteAttachFile && (
-              <div>
-                <span className="erp-attached-pill">
-                  <Paperclip className="w-3.5 h-3.5" />
-                  Attached:{' '}
-                  <a
-                    className="cust-link"
-                    target="_blank"
-                    rel="noreferrer"
-                    href={erpService.attachmentDownloadUrl(quoteAttachFile, false)}
-                    title="View attachment"
-                  >
-                    {quoteAttachFile}
-                  </a>
-                  <a
-                    className="cust-link"
-                    download={quoteAttachFile}
-                    href={erpService.attachmentDownloadUrl(quoteAttachFile, true)}
-                    title="Download attachment"
-                    aria-label="Download attachment"
-                    style={{ marginLeft: 4 }}
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                  </a>
-                </span>
-              </div>
-            )}
+            <ErpAttachmentField
+              attachFile={quoteAttachFile}
+              locked={quoteLocked}
+              onUpload={onUploadAttachment}
+              onClear={onClearAttachment}
+            />
           </div>
 
           <div className="erp-totals-card">

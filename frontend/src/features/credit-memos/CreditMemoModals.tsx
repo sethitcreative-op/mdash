@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   History,
   RotateCcw,
+  ShieldCheck,
   Wallet,
+  XCircle,
 } from 'lucide-react';
 import { erpService } from '../../services';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
@@ -29,6 +32,7 @@ interface NewCreditMemoModalProps {
   onClose: () => void;
   customers: CustomerRow[];
   initialCustomerId?: number;
+  isAgentSubmission?: boolean;
   onSaved: () => void;
 }
 
@@ -37,6 +41,7 @@ export const NewCreditMemoModal: React.FC<NewCreditMemoModalProps> = ({
   onClose,
   customers,
   initialCustomerId = 0,
+  isAgentSubmission = false,
   onSaved,
 }) => {
   const { notify } = useToast();
@@ -165,7 +170,13 @@ export const NewCreditMemoModal: React.FC<NewCreditMemoModalProps> = ({
 
       const res = await erpService.saveCreditMemo(fd);
       if (res?.success) {
-        notify('Credit Memo saved.', 'success');
+        notify(
+          res.message ||
+            (isAgentSubmission
+              ? 'Credit Memo submitted for Admin approval.'
+              : 'Credit Memo saved.'),
+          'success'
+        );
         onClose();
         onSaved();
       } else {
@@ -183,8 +194,12 @@ export const NewCreditMemoModal: React.FC<NewCreditMemoModalProps> = ({
       <Modal
         open={open}
         onClose={() => !busy && onClose()}
-        title="New Credit Memo"
-        subtitle="Add credited products or enter a lump-sum amount; auto-generates a Credit Memo PDF with optional PDF attachment"
+        title={isAgentSubmission ? 'Submit Credit Memo for Approval' : 'New Credit Memo'}
+        subtitle={
+          isAgentSubmission
+            ? 'Submit a credit memo request with items or lump-sum amount for Admin review and approval'
+            : 'Add credited products or enter a lump-sum amount; auto-generates a Credit Memo PDF with optional PDF attachment'
+        }
         icon={<Wallet />}
         tone="teal"
         size="2xl"
@@ -204,12 +219,27 @@ export const NewCreditMemoModal: React.FC<NewCreditMemoModalProps> = ({
               disabled={busy}
               className="cust-btn cust-btn--primary"
             >
-              {busy ? 'Saving...' : 'Save Credit Memo'}
+              {busy
+                ? isAgentSubmission
+                  ? 'Submitting...'
+                  : 'Saving...'
+                : isAgentSubmission
+                  ? 'Submit for Approval'
+                  : 'Save Credit Memo'}
             </button>
           </>
         }
       >
         <form id="erp-new-cm-form" onSubmit={handleCreateCm} className="space-y-4">
+          {isAgentSubmission && (
+            <div className="cust-info-banner">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span className="text-sm">
+                This Credit Memo will be placed in <strong>Pending Approval</strong> and sent to Admin
+                for review. It cannot be applied to invoices until approved.
+              </span>
+            </div>
+          )}
           <div className="erp-editor-grid">
             <div className="cust-info-card">
               <div className="cust-info-card__label">Customer &amp; Recipient Details</div>
@@ -461,8 +491,176 @@ export const NewCreditMemoModal: React.FC<NewCreditMemoModalProps> = ({
           };
           setCmItems((prev) => [...prev, item]);
         }}
+        onSelectMultiple={(products) => {
+          const nextItems: ErpLineItem[] = products.map((p) => ({
+            product_id: p.id,
+            sku: p.sku || '',
+            description: p.name + (p.description && p.description !== p.name ? ` - ${p.description}` : ''),
+            pack_qty: 1,
+            qty: 1,
+            unit_price: p.final_price || 0,
+            discount_pct: 0,
+            location: p.default_location || 'MAIN WAREHOUSE',
+          }));
+          setCmItems((prev) => [...prev, ...nextItems]);
+          notify(`Added ${nextItems.length} ${nextItems.length === 1 ? 'item' : 'items'} to credit memo.`, 'success');
+        }}
       />
     </>
+  );
+};
+
+interface ReviewCreditMemoModalProps {
+  creditMemo: any | null;
+  onClose: () => void;
+  onReviewed: () => void;
+}
+
+export const ReviewCreditMemoModal: React.FC<ReviewCreditMemoModalProps> = ({
+  creditMemo,
+  onClose,
+  onReviewed,
+}) => {
+  const { notify } = useToast();
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setNotes('');
+  }, [creditMemo]);
+
+  const handleDecision = async (decision: 'approve' | 'reject') => {
+    if (!creditMemo) return;
+    if (decision === 'reject' && !notes.trim()) {
+      notify('Please enter a reason when rejecting a credit memo.', 'warning');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await erpService.reviewCreditMemo(
+        Number(creditMemo.creditmemo_id),
+        decision,
+        notes.trim()
+      );
+      if (res?.success) {
+        notify(
+          res.message || (decision === 'approve' ? 'Credit Memo approved.' : 'Credit Memo rejected.'),
+          'success'
+        );
+        onClose();
+        onReviewed();
+      } else {
+        notify(res?.message || 'Unable to process review decision.', 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Unable to process review decision.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={Boolean(creditMemo)}
+      onClose={() => !busy && onClose()}
+      title={`Review Credit Memo ${creditMemo?.credit_no || ''}`}
+      subtitle="Approve to activate Store Credit / linked invoice deduction, or reject with a reason"
+      icon={<ShieldCheck />}
+      tone="amber"
+      size="md"
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="cust-btn cust-btn--secondary"
+          >
+            Cancel
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleDecision('reject')}
+              className="cust-btn cust-btn--danger"
+            >
+              <XCircle />
+              <span>Reject</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleDecision('approve')}
+              className="cust-btn cust-btn--primary"
+            >
+              <CheckCircle2 />
+              <span>{busy ? 'Processing...' : 'Approve Credit Memo'}</span>
+            </button>
+          </div>
+        </div>
+      }
+    >
+      {creditMemo && (
+        <div className="space-y-4">
+          <div className="cust-modal-panel !mt-0">
+            <div className="cust-modal-section-label">Submission Summary</div>
+            <div className="cust-kv">
+              <span>Pharmacy</span>
+              <span className="font-semibold">{creditMemo.pharmacy_name || '—'}</span>
+            </div>
+            <div className="cust-kv">
+              <span>Credit #</span>
+              <span className="cust-mono">{creditMemo.credit_no || '—'}</span>
+            </div>
+            <div className="cust-kv">
+              <span>Date</span>
+              <span className="cust-mono">{fmtDate(creditMemo.date)}</span>
+            </div>
+            <div className="cust-kv">
+              <span>Amount</span>
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                {fmtMoney(creditMemo.balance_credit)}
+              </span>
+            </div>
+            <div className="cust-kv">
+              <span>Reason</span>
+              <span>{creditMemo.reason || 'Damaged Items'}</span>
+            </div>
+            <div className="cust-kv">
+              <span>Submitted By</span>
+              <span>{creditMemo.submitted_by_name || creditMemo.uploaded_by || '—'}</span>
+            </div>
+            {creditMemo.source_invoice_no && (
+              <div className="cust-kv">
+                <span>Requested Invoice</span>
+                <span className="cust-no-chip">{creditMemo.source_invoice_no}</span>
+              </div>
+            )}
+            {creditMemo.notes && (
+              <div className="cust-kv">
+                <span>Agent Notes</span>
+                <span>{creditMemo.notes}</span>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="cmReviewNotes" className="cust-label">
+              Admin Review Notes <span className="text-[11px] font-normal text-slate-400">(required if rejecting)</span>
+            </label>
+            <textarea
+              id="cmReviewNotes"
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Approval note or reason for rejection..."
+              className="cust-input erp-textarea"
+            />
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 };
 

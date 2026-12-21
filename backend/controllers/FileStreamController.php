@@ -44,7 +44,7 @@ class FileStreamController extends BaseController
         if ($type === 'junk') {
             RoleGuard::requireRole(['ADMIN'], false);
         } elseif ($type === 'credit_memo' || $type === 'incident_report') {
-            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, false);
+            RoleGuard::requireRole(RoleGuard::ALL_ROLES, false);
         }
 
         try {

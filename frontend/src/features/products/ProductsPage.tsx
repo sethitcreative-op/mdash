@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pencil, Plus, Search, Tag } from 'lucide-react';
+import { Pencil, Plus, RotateCcw, Search, Tag } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { erpService } from '../../services';
 import { canManagePurchasing } from '../../types';
@@ -8,6 +8,7 @@ import type { ErpProduct } from '../../types';
 import { fmtMoney } from '../../lib/format';
 import { Pagination } from '../../components/Pagination';
 import { ErpProductModal } from './ProductModal';
+import { mergeProductCategories } from './productCategories';
 
 const PAGE_SIZE = 20;
 
@@ -31,6 +32,8 @@ export const ProductsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const canPurchasing = canManagePurchasing(user?.role || 'EMPLOYEE');
   const [products, setProducts] = useState<ErpProduct[]>([]);
+  const [categories, setCategories] = useState<string[]>(() => mergeProductCategories([]));
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [prodModalOpen, setProdModalOpen] = useState(false);
@@ -48,16 +51,39 @@ export const ProductsPage: React.FC = () => {
     }
   }, [searchParams, canPurchasing, setSearchParams]);
 
-  const loadProducts = useCallback((qVal = q) => {
-    erpService.listProducts(qVal)
-      .then((res) => setProducts(res?.data || []))
-      .catch(() => { });
-  }, [q]);
+  const loadCategories = useCallback(() => {
+    erpService.listProductCategories()
+      .then((res) => setCategories(mergeProductCategories(res?.data || [])))
+      .catch(() => setCategories((prev) => mergeProductCategories(prev)));
+  }, []);
 
   useEffect(() => {
-    const t = window.setTimeout(() => loadProducts(q), 250);
+    loadCategories();
+  }, [loadCategories]);
+
+  const loadProducts = useCallback((qVal = q, catVal = categoryFilter) => {
+    erpService.listProducts(qVal, catVal)
+      .then((res) => {
+        const list = res?.data || [];
+        setProducts(list);
+        if (catVal === 'All' && !qVal.trim() && list.length > 0) {
+          const foundCats = list
+            .map((p) => String(p.collection || '').trim())
+            .filter(Boolean);
+          if (foundCats.length) {
+            setCategories((prev) => mergeProductCategories([...prev, ...foundCats]));
+          }
+        }
+      })
+      .catch(() => { });
+  }, [q, categoryFilter]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => loadProducts(q, categoryFilter), 250);
     return () => window.clearTimeout(t);
-  }, [q, loadProducts]);
+  }, [q, categoryFilter, loadProducts]);
+
+  const hasFilters = q.trim().length > 0 || categoryFilter !== 'All';
 
   const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -110,6 +136,36 @@ export const ProductsPage: React.FC = () => {
                 className="cust-input"
               />
             </div>
+            <select
+              value={categoryFilter}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value);
+                setPage(1);
+              }}
+              className="cust-select"
+              aria-label="Filter products by category"
+            >
+              <option value="All">By Category: All</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQ('');
+                  setCategoryFilter('All');
+                  setPage(1);
+                }}
+                className="cust-btn cust-btn--ghost cust-btn--sm"
+              >
+                <RotateCcw />
+                <span>Clear</span>
+              </button>
+            )}
           </div>
 
           <div className="cust-table-scroll">
@@ -186,7 +242,10 @@ export const ProductsPage: React.FC = () => {
           open={prodModalOpen}
           product={editingProduct}
           onClose={() => { setProdModalOpen(false); setEditingProduct(null); }}
-          onSaved={() => loadProducts(q)}
+          onSaved={() => {
+            loadCategories();
+            loadProducts(q, categoryFilter);
+          }}
         />
       )}
     </div>

@@ -37,6 +37,16 @@ export function canVerifyInvoicePayment(role?: string | null): boolean {
   return r === 'ADMIN' || r === 'ACCOUNTING';
 }
 
+export function canSubmitCreditMemo(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING' || r === 'EMPLOYEE';
+}
+
+export function canApproveCreditMemo(role?: string | null): boolean {
+  const r = String(role || '').toUpperCase().trim();
+  return r === 'ADMIN';
+}
+
 export function canManageCreditMemos(role?: string | null): boolean {
   const r = String(role || '').toUpperCase().trim();
   return r === 'ADMIN' || r === 'ADMIN_SALES' || r === 'ACCOUNTING';

@@ -20,15 +20,22 @@ class ErpQuoteSalesService
         if (!Connection::tableExists($conn, 'erp_quotes')) {
             return [];
         }
+        $hasUserJoin = Connection::tableExists($conn, 'user') && Connection::columnExists($conn, 'erp_quotes', 'created_by');
         $where = ['1=1'];
         $types = '';
         $params = [];
 
         if (trim($q) !== '') {
             $like = '%' . trim($q) . '%';
-            $where[] = '(qt.quote_code LIKE ? OR c.customer_name LIKE ? OR qt.recipient_contact LIKE ?)';
-            array_push($params, $like, $like, $like);
-            $types .= 'sss';
+            if ($hasUserJoin) {
+                $where[] = '(qt.quote_code LIKE ? OR c.customer_name LIKE ? OR qt.recipient_contact LIKE ? OR u.emp_name LIKE ? OR u.emp_user LIKE ?)';
+                array_push($params, $like, $like, $like, $like, $like);
+                $types .= 'sssss';
+            } else {
+                $where[] = '(qt.quote_code LIKE ? OR c.customer_name LIKE ? OR qt.recipient_contact LIKE ?)';
+                array_push($params, $like, $like, $like);
+                $types .= 'sss';
+            }
         }
         if ($status !== '' && strcasecmp($status, 'All') !== 0) {
             $where[] = 'qt.status = ?';
@@ -36,13 +43,19 @@ class ErpQuoteSalesService
             $types .= 's';
         }
         $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $userSelect = $hasUserJoin
+            ? "COALESCE(NULLIF(TRIM(u.emp_name), ''), NULLIF(TRIM(u.emp_user), ''), '') AS created_by_name,"
+            : "'' AS created_by_name,";
+        $userJoin = $hasUserJoin ? 'LEFT JOIN `user` u ON qt.created_by = u.emp_id' : '';
 
         return Connection::fetchAll(
             $conn,
             "SELECT qt.*, COALESCE(c.customer_name, 'Unknown') AS customer_name,
+                    {$userSelect}
                     (SELECT COUNT(*) FROM erp_quote_items it WHERE it.quote_id = qt.quote_id) AS item_count
              FROM erp_quotes qt
              LEFT JOIN customer c ON qt.customer_id = c.customer_id
+             {$userJoin}
              {$whereSql}
              ORDER BY qt.quote_id DESC LIMIT 200",
             $types,
@@ -55,12 +68,18 @@ class ErpQuoteSalesService
         if (!Connection::tableExists($conn, 'erp_quotes')) {
             return null;
         }
+        $hasUserJoin = Connection::tableExists($conn, 'user') && Connection::columnExists($conn, 'erp_quotes', 'created_by');
+        $userSelect = $hasUserJoin
+            ? ", COALESCE(NULLIF(TRIM(u.emp_name), ''), NULLIF(TRIM(u.emp_user), ''), '') AS created_by_name"
+            : ", '' AS created_by_name";
+        $userJoin = $hasUserJoin ? 'LEFT JOIN `user` u ON qt.created_by = u.emp_id' : '';
         $hdr = Connection::fetchOne(
             $conn,
-            'SELECT qt.*, COALESCE(c.customer_name, "") AS customer_name
+            "SELECT qt.*, COALESCE(c.customer_name, '') AS customer_name{$userSelect}
              FROM erp_quotes qt
              LEFT JOIN customer c ON qt.customer_id = c.customer_id
-             WHERE qt.quote_id = ? LIMIT 1',
+             {$userJoin}
+             WHERE qt.quote_id = ? LIMIT 1",
             'i',
             [$id]
         );

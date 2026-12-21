@@ -72,8 +72,15 @@ class ErpController extends BaseController
                     case 'vendors':
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         self::jsonSuccess(ErpService::listVendors($conn, (string)($_GET['q'] ?? '')));
+                    case 'product_categories':
+                        self::jsonSuccess(ErpService::listProductCategories($conn));
                     case 'products':
-                        self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? ''), RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS)));
+                        self::jsonSuccess(ErpService::listProducts(
+                            $conn,
+                            (string)($_GET['q'] ?? ''),
+                            RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS),
+                            (string)($_GET['category'] ?? $_GET['collection'] ?? '')
+                        ));
                     case 'inventory_items':
                         RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
                         self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));
@@ -115,7 +122,7 @@ class ErpController extends BaseController
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         self::jsonSuccess(ErpService::listReceivingNotes($conn, (string)($_GET['q'] ?? ''), (string)($_GET['status'] ?? 'All')));
                     case 'credit_memos':
-                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                         self::jsonSuccess(CreditMemoService::listCreditMemos(
                             $conn,
                             (string)($_GET['q'] ?? ''),
@@ -125,7 +132,7 @@ class ErpController extends BaseController
                             (int)($_GET['limit'] ?? 100)
                         ));
                     case 'credit_memo_open_invoices':
-                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                         self::jsonSuccess(CreditMemoService::listCustomerOpenInvoicesForCredit($conn, (int)($_GET['customer_id'] ?? 0)));
                     case 'customer_available_credits':
                         self::jsonSuccess(CreditMemoService::listCustomerAvailableCredits($conn, (int)($_GET['customer_id'] ?? 0)));
@@ -178,7 +185,7 @@ class ErpController extends BaseController
                         if ($cType === 'po') {
                             RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         } elseif ($cType === 'cm') {
-                            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                            RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                         }
                         self::jsonSuccess(ErpService::getDocumentCustomization($conn, $cType, (int)($_GET['id'] ?? 0), true, $isAgent));
                     default:
@@ -321,15 +328,30 @@ class ErpController extends BaseController
                         'Invoice and linked records cancelled.'
                     );
                 case 'save_credit_memo':
-                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                    $savedCm = CreditMemoService::createCreditMemo(
+                        $conn,
+                        $input,
+                        $_FILES['credit_memo_pdf'] ?? null,
+                        $_FILES['incident_report_pdf'] ?? null,
+                        $role
+                    );
+                    $cmMsg = $isAgent
+                        ? 'Credit Memo submitted for Admin approval.'
+                        : 'Credit Memo recorded.';
+                    self::jsonSuccess($savedCm, $cmMsg);
+                case 'review_credit_memo':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    $revDecision = strtolower(trim((string)($input['decision'] ?? '')));
+                    $revRes = CreditMemoService::reviewCreditMemo(
+                        $conn,
+                        (int)($input['creditmemo_id'] ?? 0),
+                        $revDecision,
+                        (string)($input['notes'] ?? $input['approval_notes'] ?? '')
+                    );
                     self::jsonSuccess(
-                        CreditMemoService::createCreditMemo(
-                            $conn,
-                            $input,
-                            $_FILES['credit_memo_pdf'] ?? null,
-                            $_FILES['incident_report_pdf'] ?? null
-                        ),
-                        'Credit Memo recorded.'
+                        $revRes,
+                        $revDecision === 'approve' ? 'Credit Memo approved.' : 'Credit Memo rejected.'
                     );
                 case 'apply_credit_memo':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
@@ -503,8 +525,10 @@ class ErpController extends BaseController
 
         if ($type === 'po') {
             RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, false);
-        } elseif (in_array($type, ['cm', 'statement'], true)) {
+        } elseif ($type === 'statement') {
             RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, false);
+        } elseif ($type === 'cm') {
+            RoleGuard::requireRole(RoleGuard::ALL_ROLES, false);
         }
 
         $isAgent = (RoleGuard::currentRole() === 'EMPLOYEE');

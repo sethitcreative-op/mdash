@@ -32,7 +32,7 @@ class AdminOpsController extends BaseController
 
             switch ($action) {
                 case 'credit_memos':
-                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     $q = (string)($_GET['q'] ?? '');
                     $status = (string)($_GET['status'] ?? 'All');
                     $customerId = (int)($_GET['customer_id'] ?? 0);

@@ -143,7 +143,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/payments', label: 'Credit Cards', icon: CreditCard, show: role === 'ADMIN' || role === 'ACCOUNTING' },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
-    { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: role === 'ADMIN' || role === 'ACCOUNTING' || role === 'ADMIN_SALES' },
+    { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },
     { to: '/training', label: 'Training', icon: GraduationCap, show: true },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },

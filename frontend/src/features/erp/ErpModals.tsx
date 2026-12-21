@@ -31,6 +31,7 @@ import type { MapsProvider, ParsedGoogleAddress } from '../../lib/googleMaps';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { CustomerRow, ErpProduct, ErpVendor, SoCreditPlan } from '../../types';
+import { mergeProductCategories } from '../products/productCategories';
 import { ErpCreditPlanSelector, computeCreditPlanPreview, round2 } from './ErpCreditPlanSelector';
 
 // ---------------- Customer / Contact Modal ----------------
@@ -1225,55 +1226,174 @@ export const ErpProductPickerModal: React.FC<{
   canCreateProduct?: boolean;
   onClose: () => void;
   onSelect: (p: ErpProduct) => void;
+  onSelectMultiple?: (products: ErpProduct[]) => void;
   onOpenNewProduct: () => void;
-}> = ({ open, canCreateProduct = true, onClose, onSelect, onOpenNewProduct }) => {
+}> = ({ open, canCreateProduct = true, onClose, onSelect, onSelectMultiple, onOpenNewProduct }) => {
   const [q, setQ] = useState('');
+  const [category, setCategory] = useState('All');
+  const [categories, setCategories] = useState<string[]>([]);
   const [rows, setRows] = useState<ErpProduct[]>([]);
   const [loading, setLoading] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [selectedMap, setSelectedMap] = useState<Record<number, ErpProduct>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedMap({});
+    setQ('');
+    setCategory('All');
+    erpService.listProductCategories()
+      .then((res) => setCategories(mergeProductCategories(res?.data || [])))
+      .catch(() => setCategories(mergeProductCategories([])));
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     setLoading(true);
     const t = window.setTimeout(() => {
-      erpService.listProducts(q)
-        .then((res) => setRows(res?.data || []))
+      erpService.listProducts(q, category)
+        .then((res) => {
+          const list = res?.data || [];
+          setRows(list);
+          if (category === 'All' && !q.trim() && list.length > 0) {
+            const foundCats = list
+              .map((p) => String(p.collection || '').trim())
+              .filter(Boolean);
+            if (foundCats.length) {
+              setCategories((prev) => mergeProductCategories([...prev, ...foundCats]));
+            }
+          }
+        })
         .catch(() => setRows([]))
         .finally(() => setLoading(false));
     }, 150);
     return () => window.clearTimeout(t);
-  }, [open, q, reloadTick]);
+  }, [open, q, category, reloadTick]);
+
+  const selectedList = Object.values(selectedMap);
+  const selectedCount = selectedList.length;
+  const visibleSelectedCount = rows.filter((p) => Boolean(selectedMap[p.id])).length;
+  const allVisibleSelected = rows.length > 0 && visibleSelectedCount === rows.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+
+  const toggleProduct = (p: ErpProduct) => {
+    setSelectedMap((prev) => {
+      const next = { ...prev };
+      if (next[p.id]) delete next[p.id];
+      else next[p.id] = p;
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedMap((prev) => {
+      const next = { ...prev };
+      if (allVisibleSelected) {
+        rows.forEach((p) => {
+          delete next[p.id];
+        });
+      } else {
+        rows.forEach((p) => {
+          next[p.id] = p;
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmBulk = () => {
+    if (!selectedList.length) return;
+    if (onSelectMultiple) {
+      onSelectMultiple(selectedList);
+    } else {
+      selectedList.forEach((p) => onSelect(p));
+    }
+    setSelectedMap({});
+    onClose();
+  };
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Select Product or Service"
-      subtitle="Search catalog items by name or SKU to add as a line item"
+      title="Select Products or Services"
+      subtitle="Search or filter by category — check multiple items for bulk add, or click Add for a single item"
       icon={<ShoppingCart />}
       tone="pink"
       size="lg"
       footer={
-        <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
-          Close
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`cust-count-pill ${selectedCount > 0 ? 'cust-count-pill--teal' : ''}`}>
+              {selectedCount} selected
+            </span>
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedMap({})}
+                className="cust-btn cust-btn--ghost cust-btn--sm"
+              >
+                Clear selection
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
+              Close
+            </button>
+            <button
+              type="button"
+              disabled={selectedCount === 0}
+              onClick={handleConfirmBulk}
+              className="cust-btn cust-btn--primary"
+            >
+              <CheckSquare />
+              <span>{selectedCount > 0 ? `Add Selected (${selectedCount})` : 'Add Selected'}</span>
+            </button>
+          </div>
+        </div>
       }
     >
       <div className="space-y-4">
         <div className="cust-modal-panel !mt-0 !p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="cust-search">
-              <Search />
-              <input
-                type="text"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Search products or SKU..."
-                className="cust-input"
-                autoFocus
-              />
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="cust-search flex-1 min-w-[200px]">
+                <Search />
+                <input
+                  type="text"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search products or SKU..."
+                  className="cust-input"
+                  autoFocus
+                />
+              </div>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="cust-select"
+                aria-label="Filter products by category"
+              >
+                <option value="All">All Categories</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {rows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleSelectAllVisible}
+                  className="cust-btn cust-btn--secondary cust-btn--sm"
+                >
+                  {allVisibleSelected ? <Square /> : <CheckSquare />}
+                  <span>{allVisibleSelected ? 'Unselect All' : 'Select All'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setReloadTick((n) => n + 1)}
@@ -1303,59 +1423,94 @@ export const ErpProductPickerModal: React.FC<{
           <table className="cust-table">
             <thead className="sticky top-0 z-10">
               <tr className="cust-col-row">
+                <th className="cust-center w-12">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someVisibleSelected;
+                    }}
+                    onChange={toggleSelectAllVisible}
+                    disabled={!rows.length}
+                    aria-label="Select all visible products"
+                    className="w-4 h-4 rounded cursor-pointer"
+                  />
+                </th>
                 <th>SKU</th>
                 <th>Product</th>
+                <th>Category</th>
                 <th className="cust-right">Price</th>
                 <th className="cust-right">Stock</th>
-                <th className="cust-right"></th>
+                <th className="cust-right">Quick Add</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="cust-empty-cell">
+                  <td colSpan={7} className="cust-empty-cell">
                     <div className="cust-empty-box">Searching...</div>
                   </td>
                 </tr>
               ) : !rows.length ? (
                 <tr>
-                  <td colSpan={5} className="cust-empty-cell">
+                  <td colSpan={7} className="cust-empty-cell">
                     <div className="cust-empty-box">No products found.</div>
                   </td>
                 </tr>
               ) : (
-                rows.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      {p.sku ? (
-                        <span className="cust-no-chip cust-mono">{p.sku}</span>
-                      ) : (
-                        <span className="cust-empty-dash">—</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="cust-pharm-name">{p.name}</div>
-                      {p.description && p.description !== p.name && (
-                        <span className="cust-sub">{p.description}</span>
-                      )}
-                    </td>
-                    <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
-                    <td className="cust-right cust-num">{p.stock_qty}</td>
-                    <td className="cust-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelect(p);
-                          onClose();
-                        }}
-                        className="cust-btn cust-btn--teal cust-btn--sm"
-                      >
-                        <Plus />
-                        <span>Add</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                rows.map((p) => {
+                  const isChecked = Boolean(selectedMap[p.id]);
+                  return (
+                    <tr
+                      key={p.id}
+                      onClick={() => toggleProduct(p)}
+                      className={`cursor-pointer transition-colors ${isChecked ? 'cust-row--green' : ''}`}
+                    >
+                      <td className="cust-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleProduct(p)}
+                          aria-label={`Select ${p.name}`}
+                          className="w-4 h-4 rounded cursor-pointer"
+                        />
+                      </td>
+                      <td>
+                        {p.sku ? (
+                          <span className="cust-no-chip cust-mono">{p.sku}</span>
+                        ) : (
+                          <span className="cust-empty-dash">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="cust-pharm-name">{p.name}</div>
+                        {p.description && p.description !== p.name && (
+                          <span className="cust-sub">{p.description}</span>
+                        )}
+                      </td>
+                      <td>
+                        <span className="cust-status-pill cust-status-pill--violet">
+                          {p.collection || 'GENERAL'}
+                        </span>
+                      </td>
+                      <td className="cust-right cust-num">{fmtMoney(p.final_price)}</td>
+                      <td className="cust-right cust-num">{p.stock_qty}</td>
+                      <td className="cust-right" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelect(p);
+                            onClose();
+                          }}
+                          className="cust-btn cust-btn--teal cust-btn--sm"
+                        >
+                          <Plus />
+                          <span>Add</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
