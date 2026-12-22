@@ -949,12 +949,154 @@ class XlsReader
         }
         fclose($fh);
 
+        // Recover CSV exports that contain unescaped inner double quotes (e.g. 20" or 1/2" inside quoted text)
+        if (!empty($rows)) {
+            $colFreq = [];
+            foreach (array_slice($rows, 0, 50) as $r) {
+                $cnt = count($r);
+                if ($cnt >= 2) {
+                    $colFreq[$cnt] = ($colFreq[$cnt] ?? 0) + 1;
+                }
+            }
+            $expectedCols = count($rows[0]);
+            if (!empty($colFreq)) {
+                arsort($colFreq);
+                $expectedCols = (int)array_key_first($colFreq);
+            }
+
+            $mismatches = 0;
+            foreach ($rows as $r) {
+                if (count($r) !== $expectedCols) {
+                    $mismatches++;
+                }
+            }
+            if ($expectedCols >= 2 && ($mismatches > 0 || self::hasUnescapedQuoteArtifacts($raw))) {
+                $tolerantRows = self::parseTolerantDelimitedCsv($raw, $delimiter, $expectedCols);
+                if (!empty($tolerantRows)) {
+                    $tolMismatches = 0;
+                    foreach ($tolerantRows as $tr) {
+                        if (count($tr) !== $expectedCols) {
+                            $tolMismatches++;
+                        }
+                    }
+                    if ($tolMismatches < $mismatches || ($mismatches === 0 && $tolMismatches === 0 && count($tolerantRows) >= count($rows))) {
+                        $rows = $tolerantRows;
+                    }
+                }
+            }
+        }
+
         return [
             'format'         => $delimiter === "\t" ? 'tsv' : 'csv',
             'sheets'         => [['index' => 0, 'name' => 'Sheet1']],
             'selected_sheet' => 0,
             'rows'           => $rows,
         ];
+    }
+
+    private static function hasUnescapedQuoteArtifacts(string $raw): bool
+    {
+        return (bool)preg_match('/[0-9A-Za-z\/]"(?!")[A-Za-z0-9\-\s]|(?:^|[^"])"(?!")[^",\r\n]*"(?!")[^",\r\n]/', substr($raw, 0, 131072));
+    }
+
+    /**
+     * Tolerant CSV parser that keeps unescaped inner quotes (e.g., 20" or "Label")
+     * inside quoted fields when standard fgetcsv() splits or misaligns columns.
+     */
+    private static function parseTolerantDelimitedCsv(string $raw, string $delimiter, int $expectedCols): array
+    {
+        $text = preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw;
+        if ($text !== '' && !mb_check_encoding($text, 'UTF-8')) {
+            $text = self::convertEncoding($text, 'Windows-1252');
+        }
+        $text = str_replace(["\r\n", "\r"], "\n", $text);
+        $len = strlen($text);
+
+        $rows = [];
+        $row = [];
+        $field = '';
+        $inQuotes = false;
+        $atFieldStart = true;
+
+        $pushCell = static function (string $s): string {
+            return self::cleanCellString($s);
+        };
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $text[$i];
+            if ($inQuotes) {
+                if ($ch === '"') {
+                    $next = ($i + 1 < $len) ? $text[$i + 1] : '';
+                    $afterNext = ($i + 2 < $len) ? $text[$i + 2] : '';
+
+                    if ($next === '') {
+                        $inQuotes = false;
+                    } elseif ($next === '"') {
+                        if ($afterNext === $delimiter || $afterNext === "\n" || $afterNext === '') {
+                            // Unescaped trailing quote right before closing quote (e.g. Fits 48"-66"","42.68")
+                            $field .= '"';
+                            $inQuotes = false;
+                            $i++;
+                        } else {
+                            // Escaped double quote "" inside field
+                            $field .= '"';
+                            $i++;
+                        }
+                    } elseif ($next === $delimiter) {
+                        $inQuotes = false;
+                    } elseif ($next === "\n") {
+                        $nextLineCh = ($i + 2 < $len) ? $text[$i + 2] : '';
+                        $nextLineCh2 = ($i + 3 < $len) ? $text[$i + 3] : '';
+                        if ($nextLineCh === '"' && $nextLineCh2 === $delimiter) {
+                            // Multi-line field ended line with inch quote and closed on next line (e.g. Fits 44"-54"\n","42.68")
+                            $field .= '"';
+                        } elseif ($expectedCols > 1 && (count($row) + 1) < $expectedCols && $nextLineCh !== '"') {
+                            $field .= '"';
+                        } else {
+                            $inQuotes = false;
+                        }
+                    } else {
+                        // Unescaped inner quote followed by regular text (e.g. 20" Coca Cola or "TUB TIME TUNES")
+                        $field .= '"';
+                    }
+                } else {
+                    $field .= $ch;
+                }
+            } else {
+                if ($ch === '"' && $atFieldStart) {
+                    $inQuotes = true;
+                    $atFieldStart = false;
+                } elseif ($ch === $delimiter) {
+                    $row[] = $pushCell($field);
+                    $field = '';
+                    $atFieldStart = true;
+                } elseif ($ch === "\n") {
+                    $row[] = $pushCell($field);
+                    $field = '';
+                    $atFieldStart = true;
+                    if (self::rowHasContent($row)) {
+                        $rows[] = $row;
+                        if (count($rows) >= 10000) {
+                            $row = [];
+                            break;
+                        }
+                    }
+                    $row = [];
+                } else {
+                    $field .= $ch;
+                    $atFieldStart = false;
+                }
+            }
+        }
+
+        if ($field !== '' || !empty($row)) {
+            $row[] = $pushCell($field);
+            if (self::rowHasContent($row)) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
     }
 
     private static function colLettersToIndex(string $cellRef): int
