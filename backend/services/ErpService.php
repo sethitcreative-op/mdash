@@ -56,14 +56,29 @@ class ErpService
         return ErpDirectoryService::listProductCategories($conn);
     }
 
-    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true, string $category = ''): array
+    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true, string $category = '', int $limit = 500): array
     {
-        return ErpDirectoryService::listProducts($conn, $q, $includeCost, $category);
+        return ErpDirectoryService::listProducts($conn, $q, $includeCost, $category, $limit);
     }
 
     public static function saveProduct(mysqli $conn, array $input): array
     {
         return ErpDirectoryService::saveProduct($conn, $input);
+    }
+
+    public static function parseProductImport(mysqli $conn, array $file, int $sheetIndex = 0): array
+    {
+        return ProductImportService::parseImportFile($conn, $file, $sheetIndex);
+    }
+
+    public static function commitProductImport(mysqli $conn, array $records, string $duplicateMode = 'skip'): array
+    {
+        return ProductImportService::commitImportedProducts($conn, $records, $duplicateMode);
+    }
+
+    public static function buildProductImportTemplateCsv(): string
+    {
+        return ProductImportService::buildImportTemplateCsv();
     }
 
     public static function saveInventoryItem(mysqli $conn, array $input): array

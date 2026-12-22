@@ -79,8 +79,21 @@ class ErpController extends BaseController
                             $conn,
                             (string)($_GET['q'] ?? ''),
                             RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS),
-                            (string)($_GET['category'] ?? $_GET['collection'] ?? '')
+                            (string)($_GET['category'] ?? $_GET['collection'] ?? ''),
+                            (int)($_GET['limit'] ?? 500)
                         ));
+                    case 'product_import_template':
+                        RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                        $csv = ErpService::buildProductImportTemplateCsv();
+                        while (ob_get_level() > 0) {
+                            @ob_end_clean();
+                        }
+                        header('X-Content-Type-Options: nosniff');
+                        header('Content-Type: text/csv; charset=UTF-8');
+                        header('Content-Disposition: attachment; filename="product_import_template.csv"');
+                        header('Content-Length: ' . strlen($csv));
+                        echo $csv;
+                        exit;
                     case 'inventory_items':
                         RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
                         self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));
@@ -221,6 +234,26 @@ class ErpController extends BaseController
                 case 'save_product':
                     RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                     self::jsonSuccess(ErpService::saveProduct($conn, $input), 'Product added.');
+                case 'import_products_parse':
+                    RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    if (!isset($_FILES['file'])) {
+                        self::jsonError('Please choose an XLS, XLSX, CSV, or PDF file to import.', 400);
+                    }
+                    $sheetIdx = (int)($input['sheet_index'] ?? $_POST['sheet_index'] ?? $_GET['sheet_index'] ?? 0);
+                    $parsed = ErpService::parseProductImport($conn, $_FILES['file'], $sheetIdx);
+                    self::jsonSuccess($parsed, 'File parsed successfully.');
+                case 'import_products_commit':
+                    RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    $records = is_array($input['records'] ?? null) ? $input['records'] : [];
+                    $dupMode = (string)($input['duplicate_mode'] ?? 'skip');
+                    $res = ErpService::commitProductImport($conn, $records, $dupMode);
+                    self::jsonSuccess(
+                        $res,
+                        "Imported {$res['created_count']} new product(s)"
+                            . ($res['updated_count'] > 0 ? ", updated {$res['updated_count']}" : '')
+                            . ($res['skipped_count'] > 0 ? ", skipped {$res['skipped_count']}" : '')
+                            . '.'
+                    );
                 case 'save_inventory_item':
                     RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
                     self::jsonSuccess(ErpService::saveInventoryItem($conn, $input), 'Inventory item saved.');

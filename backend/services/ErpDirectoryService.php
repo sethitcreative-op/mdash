@@ -258,12 +258,13 @@ class ErpDirectoryService
         return array_values(array_filter(array_map(static fn($r) => (string)($r['cat'] ?? ''), $rows)));
     }
 
-    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true, string $category = ''): array
+    public static function listProducts(mysqli $conn, string $q = '', bool $includeCost = true, string $category = '', int $limit = 500): array
     {
         InvoiceSyncService::ensureAccountingSchema($conn);
         if (!Connection::tableExists($conn, 'products')) {
             return [];
         }
+        $safeLimit = max(1, min(5000, $limit));
         $hasId = Connection::columnExists($conn, 'products', 'id');
         $hasStock = Connection::columnExists($conn, 'products', 'stock_qty');
         $hasLoc = Connection::columnExists($conn, 'products', 'default_location');
@@ -310,7 +311,7 @@ class ErpDirectoryService
             "SELECT {$idSel}, sku, name, description, {$collSel}, final_price, {$costSel}, {$stockSel}, {$locSel}
              FROM products
              {$whereSql}
-             ORDER BY name ASC LIMIT 500",
+             ORDER BY name ASC LIMIT {$safeLimit}",
             $types,
             $params
         );

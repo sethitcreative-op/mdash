@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pencil, Plus, RotateCcw, Search, Tag } from 'lucide-react';
+import { Pencil, Plus, RotateCcw, Search, Tag, Upload } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { erpService } from '../../services';
 import { canManagePurchasing } from '../../types';
@@ -8,6 +8,7 @@ import type { ErpProduct } from '../../types';
 import { fmtMoney } from '../../lib/format';
 import { Pagination } from '../../components/Pagination';
 import { ErpProductModal } from './ProductModal';
+import { ImportProductsModal } from './ImportProductsModal';
 import { mergeProductCategories } from './productCategories';
 
 const PAGE_SIZE = 20;
@@ -37,13 +38,19 @@ export const ProductsPage: React.FC = () => {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [prodModalOpen, setProdModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ErpProduct | null>(null);
 
   useEffect(() => {
-    if (searchParams.get('action') === 'new') {
+    const act = searchParams.get('action');
+    if (act === 'new' || act === 'import') {
       if (canPurchasing) {
-        setEditingProduct(null);
-        setProdModalOpen(true);
+        if (act === 'import') {
+          setImportModalOpen(true);
+        } else {
+          setEditingProduct(null);
+          setProdModalOpen(true);
+        }
       }
       const next = new URLSearchParams(searchParams);
       next.delete('action');
@@ -62,7 +69,7 @@ export const ProductsPage: React.FC = () => {
   }, [loadCategories]);
 
   const loadProducts = useCallback((qVal = q, catVal = categoryFilter) => {
-    erpService.listProducts(qVal, catVal)
+    erpService.listProducts(qVal, catVal, 5000)
       .then((res) => {
         const list = res?.data || [];
         setProducts(list);
@@ -99,13 +106,22 @@ export const ProductsPage: React.FC = () => {
           </div>
           <div className="cust-header__actions">
             {canPurchasing && (
-              <button
-                type="button"
-                onClick={() => { setEditingProduct(null); setProdModalOpen(true); }}
-                className="cust-btn cust-btn--primary"
-              >
-                <Plus /> New Product
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(true)}
+                  className="cust-btn cust-btn--export"
+                >
+                  <Upload /> Import XLS / PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setEditingProduct(null); setProdModalOpen(true); }}
+                  className="cust-btn cust-btn--primary"
+                >
+                  <Plus /> New Product
+                </button>
+              </>
             )}
           </div>
         </header>
@@ -238,15 +254,25 @@ export const ProductsPage: React.FC = () => {
       </div>
 
       {canPurchasing && (
-        <ErpProductModal
-          open={prodModalOpen}
-          product={editingProduct}
-          onClose={() => { setProdModalOpen(false); setEditingProduct(null); }}
-          onSaved={() => {
-            loadCategories();
-            loadProducts(q, categoryFilter);
-          }}
-        />
+        <>
+          <ErpProductModal
+            open={prodModalOpen}
+            product={editingProduct}
+            onClose={() => { setProdModalOpen(false); setEditingProduct(null); }}
+            onSaved={() => {
+              loadCategories();
+              loadProducts(q, categoryFilter);
+            }}
+          />
+          <ImportProductsModal
+            open={importModalOpen}
+            onClose={() => setImportModalOpen(false)}
+            onImported={() => {
+              loadCategories();
+              loadProducts(q, categoryFilter);
+            }}
+          />
+        </>
       )}
     </div>
   );

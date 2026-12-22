@@ -143,3 +143,48 @@ export interface SoCreditPlan {
   requested_amount: number;
   items: SoCreditPlanItem[];
 }
+
+export type ProductImportMatchStatus = 'new' | 'existing_sku' | 'existing_name';
+
+export interface ProductImportPreviewRow {
+  row_index: number;
+  sku: string;
+  name: string;
+  description: string;
+  collection: string;
+  final_price: number;
+  unit_cost?: number;
+  stock_qty?: number;
+  default_location?: string;
+  match_status: ProductImportMatchStatus;
+  existing_product_id?: number | null;
+  existing_name?: string | null;
+  existing_price?: number | null;
+  duplicate_in_file: boolean;
+  warnings: string[];
+  valid: boolean;
+}
+
+export interface ProductImportSheetInfo {
+  index: number;
+  name: string;
+}
+
+export interface ProductImportParseResponse {
+  file_name: string;
+  format: string;
+  sheets: ProductImportSheetInfo[];
+  selected_sheet: number;
+  detected_headers: Record<string, string>;
+  can_manage_inventory: boolean;
+  total_rows: number;
+  truncated: boolean;
+  rows: ProductImportPreviewRow[];
+}
+
+export interface ProductImportCommitResult {
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  errors: string[];
+}

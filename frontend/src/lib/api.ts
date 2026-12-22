@@ -193,11 +193,12 @@ export function apiGet<T = any>(url: string, params?: Record<string, string | nu
   return coreRequest<T>(fullUrl, { method: 'GET' });
 }
 
-export function apiPostJson<T = any>(url: string, body: unknown): Promise<T> {
+export function apiPostJson<T = any>(url: string, body: unknown, timeoutMs?: number): Promise<T> {
   return coreRequest<T>(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
     body: JSON.stringify(body),
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
 }
 
@@ -218,12 +219,13 @@ export function apiPostFormUrlEncoded<T = any>(url: string, fields: Record<strin
   });
 }
 
-export function apiPostFormData<T = any>(url: string, formData: FormData): Promise<T> {
+export function apiPostFormData<T = any>(url: string, formData: FormData, timeoutMs?: number): Promise<T> {
   if (_csrfToken && !formData.has('csrf_token')) {
     formData.append('csrf_token', _csrfToken);
   }
   return coreRequest<T>(url, {
     method: 'POST',
     body: formData,
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
 }

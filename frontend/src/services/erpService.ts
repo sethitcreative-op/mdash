@@ -1,6 +1,16 @@
 import { API_ENDPOINTS } from '../config/endpoints';
 import { apiGet, apiPostFormData, apiPostJson } from '../lib/api';
-import type { CustomerRow, ErpDocCustomization, ErpDocKind, ErpDocumentPayload, ErpProduct, ErpVendor } from '../types';
+import type {
+  CustomerRow,
+  ErpDocCustomization,
+  ErpDocKind,
+  ErpDocumentPayload,
+  ErpProduct,
+  ErpVendor,
+  ProductImportCommitResult,
+  ProductImportParseResponse,
+  ProductImportPreviewRow,
+} from '../types';
 
 export const erpService = {
   getSummary: () => apiGet<{ success: boolean; data: any }>(API_ENDPOINTS.erp.api, { action: 'summary' }),
@@ -91,11 +101,12 @@ export const erpService = {
   listProductCategories: () =>
     apiGet<{ success: boolean; data: string[] }>(API_ENDPOINTS.erp.api, { action: 'product_categories' }),
 
-  listProducts: (q = '', category = '') =>
+  listProducts: (q = '', category = '', limit?: number) =>
     apiGet<{ success: boolean; data: ErpProduct[] }>(API_ENDPOINTS.erp.api, {
       action: 'products',
       q,
       ...(category && category !== 'All' ? { category } : {}),
+      ...(limit ? { limit } : {}),
     }),
 
   saveProduct: (payload: Record<string, any>) =>
@@ -103,6 +114,31 @@ export const erpService = {
       `${API_ENDPOINTS.erp.api}?action=save_product`,
       { action: 'save_product', ...payload }
     ),
+
+  parseProductImport: (file: File, sheetIndex = 0) => {
+    const fd = new FormData();
+    fd.append('action', 'import_products_parse');
+    fd.append('file', file);
+    fd.append('sheet_index', String(sheetIndex));
+    return apiPostFormData<{ success: boolean; message?: string; data: ProductImportParseResponse }>(
+      `${API_ENDPOINTS.erp.api}?action=import_products_parse`,
+      fd,
+      60000
+    );
+  },
+
+  commitProductImport: (records: ProductImportPreviewRow[], duplicateMode: 'skip' | 'update' = 'skip') =>
+    apiPostJson<{ success: boolean; message?: string; data: ProductImportCommitResult }>(
+      `${API_ENDPOINTS.erp.api}?action=import_products_commit`,
+      {
+        action: 'import_products_commit',
+        records,
+        duplicate_mode: duplicateMode,
+      },
+      60000
+    ),
+
+  productImportTemplateUrl: () => `${API_ENDPOINTS.erp.api}?action=product_import_template`,
 
   listInventoryItems: (q = '') =>
     apiGet<{ success: boolean; data: ErpProduct[] }>(API_ENDPOINTS.erp.api, { action: 'inventory_items', q }),

@@ -288,6 +288,140 @@ if (!function_exists('mdash_validate_tabular_upload')) {
     }
 }
 
+if (!function_exists('mdash_validate_product_import_upload')) {
+    /**
+     * Validates bulk product import uploads (.xls, .xlsx, .csv, .tsv, .txt, .pdf)
+     * with MIME/magic-byte sniffing, active-script rejection, and ZIP-bomb checks.
+     */
+    function mdash_validate_product_import_upload(array $file, int $maxBytes = 15728640, int $maxUncompressedBytes = 31457280): array
+    {
+        if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+            $errCode = (int)($file['error'] ?? -1);
+            if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+                return ['ok' => false, 'error' => 'Uploaded file exceeds the server upload size limit.'];
+            }
+            return ['ok' => false, 'error' => 'File upload failed. Please try again.'];
+        }
+        if (empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+            return ['ok' => false, 'error' => 'Invalid uploaded file.'];
+        }
+
+        $size = (int)($file['size'] ?? 0);
+        if ($size <= 0 || $size > $maxBytes) {
+            $mb = (int)round($maxBytes / (1024 * 1024));
+            return ['ok' => false, 'error' => "File size exceeds the maximum allowed limit ({$mb} MB)."];
+        }
+
+        $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+        if ($ext === 'pdf') {
+            return mdash_validate_pdf_upload($file, $maxBytes);
+        }
+
+        if ($ext === 'xlsx') {
+            return mdash_validate_tabular_upload($file, $maxBytes, $maxUncompressedBytes);
+        }
+
+        if (in_array($ext, ['csv', 'tsv', 'txt'], true)) {
+            $finfo = new finfo(FILEINFO_MIME_TYPE);
+            $detectedMime = strtolower(trim((string)$finfo->file($file['tmp_name'])));
+            $blockedMimes = [
+                'text/x-php',
+                'application/x-php',
+                'application/x-httpd-php',
+                'application/javascript',
+                'text/javascript',
+                'application/x-sh',
+                'application/x-executable',
+                'application/x-dosexec',
+            ];
+            if (in_array($detectedMime, $blockedMimes, true)) {
+                return ['ok' => false, 'error' => 'Invalid CSV/text file content.'];
+            }
+            $head = (string)@file_get_contents($file['tmp_name'], false, null, 0, 1024);
+            if (strpos($head, "\0") !== false) {
+                return ['ok' => false, 'error' => 'Uploaded CSV/text file appears to contain binary data.'];
+            }
+            return ['ok' => true, 'ext' => $ext, 'mime' => $detectedMime ?: 'text/csv'];
+        }
+
+        if ($ext === 'xls') {
+            $finfo = new finfo(FILEINFO_MIME_TYPE);
+            $detectedMime = strtolower(trim((string)$finfo->file($file['tmp_name'])));
+            $blockedMimes = [
+                'text/x-php',
+                'application/x-php',
+                'application/x-httpd-php',
+                'application/javascript',
+                'text/javascript',
+                'application/x-sh',
+                'application/x-executable',
+                'application/x-dosexec',
+            ];
+            if (in_array($detectedMime, $blockedMimes, true)) {
+                return ['ok' => false, 'error' => 'Uploaded .xls file contains an unsupported or unsafe format.'];
+            }
+
+            $head = (string)@file_get_contents($file['tmp_name'], false, null, 0, 16);
+            // ZIP container disguised with .xls extension (.xlsx saved as .xls)
+            if (strpos($head, "PK\x03\x04") === 0) {
+                if (!class_exists(\ZipArchive::class)) {
+                    return ['ok' => false, 'error' => 'PHP ZipArchive extension is required to read zipped Excel files.'];
+                }
+                $zip = new \ZipArchive();
+                if ($zip->open($file['tmp_name']) !== true) {
+                    return ['ok' => false, 'error' => 'Uploaded Excel archive is corrupted or invalid.'];
+                }
+                $totalUncompressed = 0;
+                $maxEntries = 150;
+                if ($zip->numFiles <= 0 || $zip->numFiles > $maxEntries) {
+                    $zip->close();
+                    return ['ok' => false, 'error' => 'Excel archive exceeds safe entry limits.'];
+                }
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $stat = $zip->statIndex($i);
+                    if (!is_array($stat)) {
+                        continue;
+                    }
+                    $entrySize = (int)($stat['size'] ?? 0);
+                    if ($entrySize < 0 || $entrySize > $maxUncompressedBytes) {
+                        $zip->close();
+                        return ['ok' => false, 'error' => 'Excel entry exceeds maximum safe decompressed size.'];
+                    }
+                    $totalUncompressed += $entrySize;
+                    if ($totalUncompressed > $maxUncompressedBytes) {
+                        $zip->close();
+                        return ['ok' => false, 'error' => 'Excel decompressed content exceeds safe size limit.'];
+                    }
+                }
+                $zip->close();
+                return ['ok' => true, 'ext' => 'xls', 'mime' => $detectedMime];
+            }
+
+            // Binary OLE2 Compound Document (.xls BIFF8/BIFF5)
+            if (substr($head, 0, 8) === "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") {
+                return ['ok' => true, 'ext' => 'xls', 'mime' => $detectedMime ?: 'application/vnd.ms-excel'];
+            }
+
+            // SpreadsheetML 2003 XML, HTML-table XLS export, or CSV/TSV saved as .xls
+            $sample = (string)@file_get_contents($file['tmp_name'], false, null, 0, 4096);
+            $trimmed = ltrim(preg_replace('/^\xEF\xBB\xBF/', '', $sample) ?? $sample);
+            if (
+                stripos($trimmed, '<workbook') !== false ||
+                stripos($trimmed, '<?xml') === 0 ||
+                stripos($trimmed, '<html') !== false ||
+                stripos($trimmed, '<table') !== false ||
+                strpos($sample, "\0") === false
+            ) {
+                return ['ok' => true, 'ext' => 'xls', 'mime' => $detectedMime ?: 'application/vnd.ms-excel'];
+            }
+
+            return ['ok' => false, 'error' => 'Uploaded .xls file format is not recognized as a valid Excel spreadsheet.'];
+        }
+
+        return ['ok' => false, 'error' => 'Unsupported file format. Upload XLS, XLSX, CSV, or PDF.'];
+    }
+}
+
 if (!function_exists('mdash_safe_load_xml')) {
     function mdash_safe_load_xml(string $xmlContent): ?\SimpleXMLElement
     {
