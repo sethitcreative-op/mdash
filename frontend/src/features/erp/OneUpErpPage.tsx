@@ -27,6 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { erpService } from '../../services';
 import { todayMdy, todayYmd } from '../../lib/format';
+import { DELIVERY_STATUS_OPTIONS, normalizeSelectOption } from '../../lib/trackerOptions';
 import {
   ErpConvertSoModal,
   ErpCustomerModal,
@@ -914,7 +915,7 @@ export const OneUpErpPage: React.FC = () => {
       setInvIsVerified(Number(d.is_verified ?? 1) === 1);
       setInvDiscRate(Number(d.discount_rate || 0));
       setInvDocNote(d.document_note || '');
-      setInvDeliveryStatus(d.delivery_status || '');
+      setInvDeliveryStatus(normalizeSelectOption(d.delivery_status, DELIVERY_STATUS_OPTIONS));
       setInvTrackingNumber(d.tracking_number || '');
       setInvItems(d.items || []);
       setInvVerifiedByName(d.verified_by_name || '');

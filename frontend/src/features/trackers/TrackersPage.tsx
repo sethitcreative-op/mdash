@@ -43,6 +43,12 @@ import {
 import { erpService, paymentService, trackerService } from '../../services';
 import type { PharmacyAvailableCard, PharmacyInvoiceOption, ProcessTrackerSummary } from '../../services/trackerService';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
+import {
+  DELIVERY_STATUS_OPTIONS,
+  MAIN_TRACKER_PAYMENT_STATUS_OPTIONS,
+  normalizeSelectOption,
+  withLegacySelectOption,
+} from '../../lib/trackerOptions';
 import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
@@ -51,7 +57,7 @@ import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { ImportPaymentModal } from '../payments/ImportPaymentModal';
-import { canVerifyInvoicePayment } from '../../types';
+import { canManageAccounting, canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
 
@@ -228,28 +234,12 @@ function isPaidOrCollectedStatusValue(status?: string | null): boolean {
   return /\bPAID\b/.test(upper);
 }
 
-const MT_PAYMENT_STATUS_OPTIONS = [
-  'PENDING',
-  'TO PROCESS',
-  'PAST DUE',
-  'PARTIAL',
-  'DECLINE',
-  'PAID',
-  'PAID IN ONE UP',
-  'WEBSITE',
-  'WEBSITE ORDER',
-  'WEBSITE PAID',
-  'PAYLINK',
-  'PAYLINK PAID',
-  'CANCELLED',
-  'OTHER',
-] as const;
-
 export const TrackersPage: React.FC = () => {
   const { user } = useAuth();
   const { settings: companySettings } = useCompanySettings();
   const companyDisplay = (companySettings.company_name || 'Medical General Products, LLC').trim();
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
+  const canManagePaymentStatus = canManageAccounting(user?.role);
   const { notify } = useToast();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -606,12 +596,12 @@ export const TrackersPage: React.FC = () => {
     setMtAccount(r?.account_name || '');
     setMtInv(r?.inv_no || '');
     setMtAmt(String(r?.total_amount ?? '0.00'));
-    const rawPayStat = String(r?.payment_status ?? '').trim();
-    const matchedPayStat = MT_PAYMENT_STATUS_OPTIONS.find(
-      (opt) => opt.toUpperCase() === rawPayStat.toUpperCase()
-    );
-    setMtPayStat(matchedPayStat || rawPayStat || 'PENDING');
-    setMtDelStat(r?.delivery_status || '');
+    if (r) {
+      setMtPayStat(normalizeSelectOption(r?.payment_status, MAIN_TRACKER_PAYMENT_STATUS_OPTIONS));
+    } else {
+      setMtPayStat('PENDING');
+    }
+    setMtDelStat(normalizeSelectOption(r?.delivery_status, DELIVERY_STATUS_OPTIONS));
     setMtTracking(r?.tracking_number || '');
     setMtNotes(r?.notes || '');
   };
@@ -634,16 +624,20 @@ export const TrackersPage: React.FC = () => {
 
   const saveMainTracker = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canVerifyPaid) {
-      if (isPaidOrCollectedStatusValue(mtPayStat) && !mtRowIsPaid) {
-        notify('Only Accounting and Admin can mark or verify an invoice as Paid.', 'warning');
-        return;
-      }
-      if (mtRowIsPaid && mtPayStat.trim().toUpperCase() !== String(mtModal.row?.payment_status || '').trim().toUpperCase()) {
-        notify('Only Accounting and Admin can change a Paid invoice payment status.', 'warning');
+    const lockedPayStat = mtModal.row
+      ? normalizeSelectOption(mtModal.row.payment_status, MAIN_TRACKER_PAYMENT_STATUS_OPTIONS)
+      : 'PENDING';
+    if (!canManagePaymentStatus) {
+      if (mtPayStat.trim().toUpperCase() !== lockedPayStat.toUpperCase()) {
+        notify('Only Accounting and Admin can set or change Payment status.', 'warning');
         return;
       }
     }
+    const effectivePayStat = canManagePaymentStatus
+      ? mtPayStat
+      : mtModal.row
+        ? String(mtModal.row.payment_status ?? '').trim()
+        : 'PENDING';
     setMtBusy(true);
     try {
       const payload: Record<string, string> = {
@@ -651,7 +645,7 @@ export const TrackersPage: React.FC = () => {
         account_name: mtAccount,
         inv_no: mtInv,
         total_amount: mtAmt,
-        payment_status: mtPayStat,
+        payment_status: effectivePayStat,
         delivery_status: mtDelStat,
         tracking_number: mtTracking,
         notes: mtNotes,
@@ -2402,30 +2396,20 @@ export const TrackersPage: React.FC = () => {
                   </label>
                   <select
                     id="mt-pay-stat"
-                    disabled={!canVerifyPaid && mtRowIsPaid}
+                    disabled={!canManagePaymentStatus}
                     value={mtPayStat}
                     onChange={(e) => setMtPayStat(e.target.value)}
                     className="cust-select trk-select-full"
                   >
-                    {(() => {
-                      const baseOptions = MT_PAYMENT_STATUS_OPTIONS.filter(
-                        (opt) => canVerifyPaid || !isPaidOrCollectedStatusValue(opt)
-                      );
-                      const hasCurrent =
-                        mtPayStat.trim() !== '' &&
-                        baseOptions.some((opt) => opt.toUpperCase() === mtPayStat.trim().toUpperCase());
-                      const options = hasCurrent || mtPayStat.trim() === ''
-                        ? baseOptions
-                        : [mtPayStat, ...baseOptions];
-                      return options.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ));
-                    })()}
+                    {mtPayStat.trim() === '' && <option value="">-- Not Set --</option>}
+                    {withLegacySelectOption(mtPayStat, MAIN_TRACKER_PAYMENT_STATUS_OPTIONS).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
                   </select>
-                  {!canVerifyPaid && (
-                    <div className="cust-sub mt-1">Only Accounting &amp; Admin can mark or verify Paid.</div>
+                  {!canManagePaymentStatus && (
+                    <div className="cust-sub mt-1">Only Accounting &amp; Admin can set or change Payment status.</div>
                   )}
                 </div>
                 <div>
@@ -2433,28 +2417,19 @@ export const TrackersPage: React.FC = () => {
                     <Truck className="trk-label-icon" />
                     <span>Delivery status</span>
                   </label>
-                  <input
+                  <select
                     id="mt-del-stat"
-                    type="text"
-                    list="mtDelStatList"
-                    placeholder="e.g. OUT FOR DELIVERY"
                     value={mtDelStat}
                     onChange={(e) => setMtDelStat(e.target.value)}
-                    className="cust-input"
-                  />
-                  <datalist id="mtDelStatList">
-                    <option value="TO SHIP" />
-                    <option value="ON THE WAY" />
-                    <option value="OUT FOR DELIVERY" />
-                    <option value="RECEIVED ORDER" />
-                    <option value="DELAYED ORDER" />
-                    <option value="CANCELLED ORDER" />
-                    <option value="WITH ISSUE" />
-                    <option value="MISSING ITEM" />
-                    <option value="REACH THE PHARMACY TO CONFIRM" />
-                    <option value="NO RESPONSE YET" />
-                    <option value="EMAILED WAITING FOR THE REPLY" />
-                  </datalist>
+                    className="cust-select trk-select-full"
+                  >
+                    <option value="">-- Select Delivery Status --</option>
+                    {withLegacySelectOption(mtDelStat, DELIVERY_STATUS_OPTIONS).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="cust-label" htmlFor="mt-tracking">

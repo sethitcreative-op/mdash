@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { agingService } from '../../../services';
 import { fmtMoney } from '../../../lib/format';
+import { withLegacySelectOption } from '../../../lib/trackerOptions';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
 import { Pagination } from '../../../components/Pagination';
@@ -622,13 +623,18 @@ export const AgingReviewModal: React.FC<AgingReviewModalProps> = ({
                   </div>
                   <div>
                     <label className="cust-label">Payment Status</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. UNPAID, PAID, PARTIAL"
+                    <select
                       value={revEdit.paymentStatus}
                       onChange={(e) => setRevEdit({ ...revEdit, paymentStatus: e.target.value })}
-                      className="cust-input"
-                    />
+                      className="cust-select !w-full"
+                    >
+                      <option value="">-- Select Payment Status --</option>
+                      {withLegacySelectOption(revEdit.paymentStatus, PAYMENT_STATUS_OPTIONS).map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div>
                     <label className="cust-label">Notes</label>

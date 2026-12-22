@@ -66,9 +66,14 @@ class TrackerMutationService
             throw new \InvalidArgumentException('Invoice or account name exceeds maximum length.');
         }
 
+        $canManagePaymentStatus = RoleGuard::hasRole(RoleGuard::ACCOUNTING_MANAGERS);
         $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
-        if (InvoiceSyncService::isTrackerPaidStatus($paymentStatus) && !$canVerifyPaid) {
-            throw new \RuntimeException('Only Accounting and Admin can mark or verify an invoice as Paid.', 403);
+        $payStatUpper = strtoupper($paymentStatus);
+        if (!$canManagePaymentStatus && $payStatUpper !== '' && $payStatUpper !== 'PENDING') {
+            throw new \RuntimeException('Only Accounting and Admin can set or change Payment Status.', 403);
+        }
+        if (!$canManagePaymentStatus && $payStatUpper === '') {
+            $paymentStatus = 'PENDING';
         }
 
         ErpService::ensureTrackerLinkSchema($conn);
@@ -150,21 +155,23 @@ class TrackerMutationService
             throw new \RuntimeException('Record not found.', 404);
         }
 
+        $canManagePaymentStatus = RoleGuard::hasRole(RoleGuard::ACCOUNTING_MANAGERS);
         $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
+        $hasPayStatInput = array_key_exists('payment_status', $input);
         $oldPayStatUpper = strtoupper(trim((string)($old['payment_status'] ?? '')));
+        if (!$canManagePaymentStatus && !$hasPayStatInput) {
+            $paymentStatus = (string)($old['payment_status'] ?? '');
+        }
         $newPayStatUpper = strtoupper(trim($paymentStatus));
         $oldIsPaid = InvoiceSyncService::isTrackerPaidStatus($oldPayStatUpper);
         $newIsPaid = InvoiceSyncService::isTrackerPaidStatus($newPayStatUpper);
         $linkedErpPaid = self::isLinkedErpInvoicePaid($conn, (int)($old['erp_invoice_id'] ?? 0), (string)($old['inv_no'] ?? ''), false);
 
-        if (!$canVerifyPaid) {
-            if ($newIsPaid && !$oldIsPaid) {
-                throw new \RuntimeException('Only Accounting and Admin can mark or verify an invoice as Paid.', 403);
+        if (!$canManagePaymentStatus) {
+            if ($hasPayStatInput && $newPayStatUpper !== $oldPayStatUpper) {
+                throw new \RuntimeException('Only Accounting and Admin can set or change Payment Status.', 403);
             }
             if ($oldIsPaid || $linkedErpPaid) {
-                if ($newPayStatUpper !== $oldPayStatUpper) {
-                    throw new \RuntimeException('Only Accounting and Admin can change a Paid invoice payment status.', 403);
-                }
                 if (
                     round((float)($old['total_amount'] ?? 0), 2) !== round($totalAmount, 2) ||
                     strtoupper(trim((string)($old['inv_no'] ?? ''))) !== strtoupper($invNo)

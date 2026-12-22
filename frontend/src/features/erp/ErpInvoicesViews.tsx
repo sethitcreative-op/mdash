@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { erpService } from '../../services';
 import { fmtMoney } from '../../lib/format';
+import { DELIVERY_STATUS_OPTIONS, withLegacySelectOption } from '../../lib/trackerOptions';
 import { useToast } from '../../context/ToastContext';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -858,28 +859,19 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
                     <label className="cust-label" htmlFor="erpInvDeliveryStatus">
                       Delivery Status
                     </label>
-                    <input
+                    <select
                       id="erpInvDeliveryStatus"
-                      type="text"
-                      list="erpInvDelStatList"
-                      placeholder="e.g. OUT FOR DELIVERY, RECEIVED ORDER"
                       value={invDeliveryStatus}
                       onChange={(e) => onDeliveryStatusChange(e.target.value)}
-                      className="cust-input"
-                    />
-                    <datalist id="erpInvDelStatList">
-                      <option value="TO SHIP" />
-                      <option value="ON THE WAY" />
-                      <option value="OUT FOR DELIVERY" />
-                      <option value="RECEIVED ORDER" />
-                      <option value="DELAYED ORDER" />
-                      <option value="CANCELLED ORDER" />
-                      <option value="WITH ISSUE" />
-                      <option value="MISSING ITEM" />
-                      <option value="REACH THE PHARMACY TO CONFIRM" />
-                      <option value="NO RESPONSE YET" />
-                      <option value="EMAILED WAITING FOR THE REPLY" />
-                    </datalist>
+                      className="cust-select erp-select-full"
+                    >
+                      <option value="">-- Select Delivery Status --</option>
+                      {withLegacySelectOption(invDeliveryStatus, DELIVERY_STATUS_OPTIONS).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div>
                     <label className="cust-label" htmlFor="erpInvTrackingNo">
