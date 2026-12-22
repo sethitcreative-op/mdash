@@ -222,6 +222,22 @@ export const OneUpErpPage: React.FC = () => {
   const [pickerModal, setPickerModal] = useState<{ open: boolean; target: 'so' | 'po' | 'quote' | 'inv' }>({ open: false, target: 'so' });
   const [customerPickerModal, setCustomerPickerModal] = useState<{ open: boolean; target: 'so' | 'quote' }>({ open: false, target: 'so' });
   const [vendorPickerOpen, setVendorPickerOpen] = useState(false);
+  const [zeroPriceModal, setZeroPriceModal] = useState<{
+    open: boolean;
+    source: 'editor' | 'list';
+    soId: number;
+    soCode: string;
+    overrideStatus?: string;
+    targetLabel: string;
+    items: { description: string; qty: number }[];
+  }>({
+    open: false,
+    source: 'editor',
+    soId: 0,
+    soCode: '',
+    targetLabel: 'Submit Anyway ($0.00)',
+    items: [],
+  });
   const [docViewer, setDocViewer] = useState<{ open: boolean; docType: ErpDocKind; docId: number }>({
     open: false,
     docType: 'inv',
@@ -921,7 +937,7 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const handleSaveSo = async (overrideStatus?: string) => {
+  const handleSaveSo = async (overrideStatus?: string, skipZeroPriceCheck = false) => {
     const validItems = soItems.filter((it) => it.description.trim() !== '');
     if (!soCustomerId) {
       notify('Please select a Customer / Pharmacy.', 'warning');
@@ -929,6 +945,27 @@ export const OneUpErpPage: React.FC = () => {
     }
     if (!validItems.length) {
       notify('Please add at least one product line item.', 'warning');
+      return;
+    }
+    const targetStatus = overrideStatus || soStatus;
+    const zeroPriceItems = validItems.filter((it) => (Number(it.unit_price) || 0) <= 0);
+    if (
+      !skipZeroPriceCheck &&
+      zeroPriceItems.length > 0 &&
+      ['Pending Verification', 'Verified', 'Confirmed'].includes(targetStatus)
+    ) {
+      setZeroPriceModal({
+        open: true,
+        source: 'editor',
+        soId: soHeaderId,
+        soCode,
+        overrideStatus,
+        targetLabel: targetStatus === 'Pending Verification' ? 'Submit Anyway ($0.00)' : 'Save Anyway ($0.00)',
+        items: zeroPriceItems.map((it) => ({
+          description: it.description,
+          qty: Number(it.qty) || 0,
+        })),
+      });
       return;
     }
     const soTotalCalc = validItems.reduce(
@@ -948,7 +985,7 @@ export const OneUpErpPage: React.FC = () => {
         order_date: soOrderDate,
         delivery_date: soDelivDate,
         payment_terms: soTerms,
-        status: overrideStatus || soStatus,
+        status: targetStatus,
         discount_rate: soDiscRate,
         document_note: soDocNote,
         attachment_file: soAttachFile,
@@ -961,10 +998,14 @@ export const OneUpErpPage: React.FC = () => {
         items: validItems,
       });
       if (res?.success) {
+        const draftZeroNote =
+          targetStatus === 'Open' && zeroPriceItems.length > 0
+            ? ` (${zeroPriceItems.length} item(s) still at $0.00)`
+            : '';
         notify(
           overrideStatus === 'Pending Verification'
             ? 'Sales Order submitted for Admin Sales verification.'
-            : res.message || 'Sales Order saved.',
+            : `${res.message || 'Sales Order saved.'}${draftZeroNote}`,
           'success'
         );
         loadSummary();
@@ -977,7 +1018,34 @@ export const OneUpErpPage: React.FC = () => {
     }
   };
 
-  const handleSubmitSoForVerification = async (id: number) => {
+  const handleSubmitSoForVerification = async (id: number, skipZeroPriceCheck = false) => {
+    if (!skipZeroPriceCheck) {
+      const listed = soList.find((r) => Number(r.so_header_id) === id);
+      if (Number(listed?.zero_price_count || 0) > 0) {
+        setBusyAction(true);
+        try {
+          const detail = await erpService.getSalesOrderDetail(id);
+          const rawItems = Array.isArray(detail?.data?.items) ? detail.data.items : [];
+          const zeroItems = rawItems.filter((it: any) => (Number(it.unit_price) || 0) <= 0);
+          setZeroPriceModal({
+            open: true,
+            source: 'list',
+            soId: id,
+            soCode: String(listed?.so_code || detail?.data?.so_code || ''),
+            targetLabel: 'Submit Anyway ($0.00)',
+            items: zeroItems.map((it: any) => ({
+              description: String(it.description || it.sku || 'Line item'),
+              qty: Number(it.qty) || 0,
+            })),
+          });
+        } catch (err: any) {
+          notify(err?.message || 'Unable to inspect sales order items.', 'error');
+        } finally {
+          setBusyAction(false);
+        }
+        return;
+      }
+    }
     setBusyAction(true);
     try {
       const res = await erpService.submitSalesOrder(id);
@@ -1754,7 +1822,13 @@ export const OneUpErpPage: React.FC = () => {
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'so', docId })}
             onOpenVerifyModal={() => {
               setVerifyNotes(soVerificationNotes || '');
-              setVerifyModal({ open: true, so: { so_header_id: soHeaderId, so_code: soCode, status: soStatus } });
+              const zeroCount = soItems.filter(
+                (it) => it.description.trim() !== '' && (Number(it.unit_price) || 0) <= 0
+              ).length;
+              setVerifyModal({
+                open: true,
+                so: { so_header_id: soHeaderId, so_code: soCode, status: soStatus, zero_price_count: zeroCount },
+              });
             }}
             onOpenConvertModal={() => {
               loadCustomers('', 'All');
@@ -2201,6 +2275,17 @@ export const OneUpErpPage: React.FC = () => {
           onCloseVerifyModal={() => setVerifyModal({ open: false, so: null })}
           onVerifyNotesChange={setVerifyNotes}
           onVerifySoDecision={handleVerifySoDecision}
+          zeroPriceModal={zeroPriceModal}
+          onCloseZeroPriceModal={() => setZeroPriceModal((prev) => ({ ...prev, open: false }))}
+          onConfirmZeroPriceSubmit={() => {
+            const modalSnapshot = zeroPriceModal;
+            setZeroPriceModal((prev) => ({ ...prev, open: false }));
+            if (modalSnapshot.source === 'list') {
+              handleSubmitSoForVerification(modalSnapshot.soId, true);
+            } else {
+              handleSaveSo(modalSnapshot.overrideStatus, true);
+            }
+          }}
           receiveModal={receiveModal}
           recSupInv={recSupInv}
           recDate={recDate}

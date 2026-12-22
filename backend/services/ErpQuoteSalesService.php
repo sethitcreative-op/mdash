@@ -416,7 +416,8 @@ class ErpQuoteSalesService
         return Connection::fetchAll(
             $conn,
             "SELECT so.*, COALESCE(c.customer_name, 'Unknown') AS customer_name,
-                    (SELECT COUNT(*) FROM erp_sales_order_items it WHERE it.so_header_id = so.so_header_id) AS item_count
+                    (SELECT COUNT(*) FROM erp_sales_order_items it WHERE it.so_header_id = so.so_header_id) AS item_count,
+                    (SELECT COUNT(*) FROM erp_sales_order_items it WHERE it.so_header_id = so.so_header_id AND COALESCE(it.unit_price, 0) <= 0) AS zero_price_count
              FROM erp_sales_orders so
              LEFT JOIN customer c ON so.customer_id = c.customer_id
              {$whereSql}

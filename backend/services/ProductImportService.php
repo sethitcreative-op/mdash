@@ -335,7 +335,7 @@ class ProductImportService
         $bestMap = [];
 
         for ($r = 0; $r < $scanLimit; $r++) {
-            $map = self::buildHeaderColumnMap($matrix[$r]);
+            $map = self::buildHeaderColumnMap($matrix[$r], $matrix, $r);
             $score = count(array_unique(array_values($map)));
             if ($score > $bestScore) {
                 $bestScore = $score;
@@ -351,12 +351,40 @@ class ProductImportService
             foreach ($bestMap as $colIdx => $field) {
                 $detectedHeaders[$field] = (string)($matrix[$bestRowIdx][$colIdx] ?? $field);
             }
+            $hasExplicitName = in_array('name', $bestMap, true);
+            $hasExplicitDesc = in_array('description', $bestMap, true);
+            $hasExplicitColl = in_array('collection', $bestMap, true);
+            $sizeColIdx = (!$hasExplicitName && !$hasExplicitDesc)
+                ? self::findContextualColumn($matrix[$bestRowIdx], ['size', 'item_size', 'dimensions', 'capacity', 'volume'])
+                : null;
+            $caseQtyColIdx = $sizeColIdx !== null
+                ? self::findContextualColumn($matrix[$bestRowIdx], ['qty_case', 'qty_per_case', 'qt', 'case_qty', 'pcs_case', 'pcs_per_case'])
+                : null;
+            $currentSection = self::findPrecedingSectionBanner($matrix, $bestRowIdx);
+            if ($sizeColIdx !== null && !isset($detectedHeaders['name'])) {
+                $detectedHeaders['name'] = ($currentSection !== '' ? 'Section + ' : '')
+                    . (string)($matrix[$bestRowIdx][$sizeColIdx] ?? 'Size');
+            }
+
             for ($r = $bestRowIdx + 1; $r < count($matrix); $r++) {
                 $row = $matrix[$r];
                 if (self::isMatrixHeaderRepeat($row, $bestMap) || self::isSummaryOrNoiseRow($row)) {
                     continue;
                 }
-                $rec = self::mapRowByColumns($row, $bestMap);
+                $bannerText = self::extractSingleCellSectionBanner($row);
+                if ($bannerText !== null) {
+                    $currentSection = $bannerText;
+                    continue;
+                }
+
+                $rec = self::mapMatrixProductRow(
+                    $row,
+                    $bestMap,
+                    $sizeColIdx,
+                    $caseQtyColIdx,
+                    $hasExplicitColl,
+                    $currentSection
+                );
                 if ($rec !== null) {
                     $items[] = $rec;
                 }
@@ -870,7 +898,7 @@ class ProductImportService
     /**
      * Maps a header row into [colIndex => canonicalField].
      */
-    private static function buildHeaderColumnMap(array $row): array
+    private static function buildHeaderColumnMap(array $row, array $matrix = [], int $headerRowIdx = -1): array
     {
         $map = [];
         $usedFields = [];
@@ -881,18 +909,142 @@ class ProductImportService
             if ($field === '') {
                 continue;
             }
-            if (!isset($usedFields[$field]) || $prio > $priorities[$field]) {
+            $cIdx = (int)$colIdx;
+            $shouldReplace = !isset($usedFields[$field]) || $prio > $priorities[$field];
+            if (
+                !$shouldReplace &&
+                $prio === $priorities[$field] &&
+                $headerRowIdx >= 0 &&
+                !empty($matrix)
+            ) {
+                // When identical headers appear twice (e.g. duplicate PO PRICE columns), prefer the fuller column
+                $prevFilled = self::countNonEmptyColumnCells($matrix, $headerRowIdx + 1, $usedFields[$field]);
+                $nextFilled = self::countNonEmptyColumnCells($matrix, $headerRowIdx + 1, $cIdx);
+                if ($nextFilled > $prevFilled) {
+                    $shouldReplace = true;
+                }
+            }
+            if ($shouldReplace) {
                 if (isset($usedFields[$field])) {
                     unset($map[$usedFields[$field]]);
                 }
-                $map[(int)$colIdx] = $field;
-                $usedFields[$field] = (int)$colIdx;
+                $map[$cIdx] = $field;
+                $usedFields[$field] = $cIdx;
                 $priorities[$field] = $prio;
             }
         }
 
         // If 'description' was detected without 'name', keep 'description' in map (row mapper promotes it to 'name')
         return $map;
+    }
+
+    private static function countNonEmptyColumnCells(array $matrix, int $startRow, int $colIdx): int
+    {
+        $count = 0;
+        $total = count($matrix);
+        for ($r = max(0, $startRow); $r < $total; $r++) {
+            if (trim((string)($matrix[$r][$colIdx] ?? '')) !== '') {
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    private static function normalizeHeaderToken(string $raw): string
+    {
+        $clean = strtolower(trim($raw));
+        if ($clean === '' || mb_strlen($clean, 'UTF-8') > 64) {
+            return '';
+        }
+        $clean = str_replace(['#', '%', '&', '/'], [' no ', ' pct ', ' and ', ' '], $clean);
+        return trim((string)preg_replace('/[^a-z0-9]+/', '_', $clean), '_');
+    }
+
+    private static function findContextualColumn(array $headerRow, array $tokens): ?int
+    {
+        foreach ($headerRow as $colIdx => $raw) {
+            $norm = self::normalizeHeaderToken((string)$raw);
+            if ($norm !== '' && in_array($norm, $tokens, true)) {
+                return (int)$colIdx;
+            }
+        }
+        return null;
+    }
+
+    private static function extractSingleCellSectionBanner(array $row): ?string
+    {
+        $nonEmpty = [];
+        foreach ($row as $cell) {
+            $text = self::cleanCellText((string)$cell);
+            if ($text !== '') {
+                $nonEmpty[] = $text;
+            }
+        }
+        if (count($nonEmpty) !== 1) {
+            return null;
+        }
+        $only = $nonEmpty[0];
+        if (mb_strlen($only, 'UTF-8') > 100 || !preg_match('/[A-Z]/i', $only)) {
+            return null;
+        }
+        // Ignore pure currency / numeric cells
+        if (preg_match('/^[\$\(\)\d,.\s%\-]+$/', $only)) {
+            return null;
+        }
+        return $only;
+    }
+
+    private static function findPrecedingSectionBanner(array $matrix, int $headerRowIdx): string
+    {
+        for ($r = $headerRowIdx - 1; $r >= 0; $r--) {
+            $banner = self::extractSingleCellSectionBanner($matrix[$r]);
+            if ($banner !== null) {
+                return $banner;
+            }
+            $nonEmpty = 0;
+            foreach ($matrix[$r] as $cell) {
+                if (trim((string)$cell) !== '') {
+                    $nonEmpty++;
+                }
+            }
+            if ($nonEmpty >= 2) {
+                break;
+            }
+        }
+        return '';
+    }
+
+    private static function mapMatrixProductRow(
+        array $row,
+        array $bestMap,
+        ?int $sizeColIdx,
+        ?int $caseQtyColIdx,
+        bool $hasExplicitColl,
+        string $currentSection
+    ): ?array {
+        if ($sizeColIdx === null) {
+            return self::mapRowByColumns($row, $bestMap);
+        }
+
+        $augRow = $row;
+        $augMap = $bestMap;
+        $sizeVal = self::cleanCellText((string)($row[$sizeColIdx] ?? ''));
+        if ($sizeVal !== '') {
+            $augRow['__ctx_name'] = $currentSection !== '' ? ($currentSection . ' - ' . $sizeVal) : $sizeVal;
+            $augMap['__ctx_name'] = 'name';
+        }
+        if ($caseQtyColIdx !== null) {
+            $caseVal = self::cleanCellText((string)($row[$caseQtyColIdx] ?? ''));
+            if ($caseVal !== '') {
+                $augRow['__ctx_desc'] = $caseVal . ' pcs/case';
+                $augMap['__ctx_desc'] = 'description';
+            }
+        }
+        if (!$hasExplicitColl && $currentSection !== '') {
+            $augRow['__ctx_coll'] = $currentSection;
+            $augMap['__ctx_coll'] = 'collection';
+        }
+        return self::mapRowByColumns($augRow, $augMap);
     }
 
     /**
@@ -988,39 +1140,54 @@ class ProductImportService
             'line'                => ['collection', 6],
 
             // Selling Price
-            'final_price'         => ['final_price', 10],
-            'selling_price'       => ['final_price', 10],
-            'sales_price'         => ['final_price', 10],
-            'sell_price'          => ['final_price', 10],
-            'sale_price'          => ['final_price', 9],
-            'unit_price'          => ['final_price', 9],
-            'price'               => ['final_price', 9],
-            'retail_price'        => ['final_price', 9],
-            'list_price'          => ['final_price', 8],
-            'msrp'                => ['final_price', 8],
-            'resale_price'        => ['final_price', 8],
-            'customer_price'      => ['final_price', 9],
-            'selling_price_usd'   => ['final_price', 10],
-            'price_usd'           => ['final_price', 9],
-            'rate'                => ['final_price', 7],
-            'amount'              => ['final_price', 6],
+            'final_price'          => ['final_price', 10],
+            'selling_price'        => ['final_price', 10],
+            'sales_price'          => ['final_price', 10],
+            'sell_price'           => ['final_price', 10],
+            'sale_price'           => ['final_price', 9],
+            'unit_price'           => ['final_price', 9],
+            'price'                => ['final_price', 9],
+            'original_price'       => ['final_price', 9],
+            'retail_price'         => ['final_price', 9],
+            'list_price'           => ['final_price', 8],
+            'website_price'        => ['final_price', 7],
+            'web_price'            => ['final_price', 7],
+            'msrp'                 => ['final_price', 8],
+            'resale_price'         => ['final_price', 8],
+            'customer_price'       => ['final_price', 9],
+            'selling_price_usd'    => ['final_price', 10],
+            'price_usd'            => ['final_price', 9],
+            'with_20_pct_discount' => ['final_price', 6],
+            'price_a'              => ['final_price', 6],
+            'price_b'              => ['final_price', 6],
+            'price_c'              => ['final_price', 6],
+            'price_disc_a'         => ['final_price', 6],
+            'price_disc_b'         => ['final_price', 6],
+            'price_disc_c'         => ['final_price', 6],
+            'rate'                 => ['final_price', 7],
+            'amount'               => ['final_price', 6],
 
             // Unit Cost
-            'unit_cost'           => ['unit_cost', 10],
-            'purchase_price'      => ['unit_cost', 10],
-            'cost'                => ['unit_cost', 9],
-            'cogs'                => ['unit_cost', 10],
-            'dealer_cost'         => ['unit_cost', 9],
-            'wholesale_cost'      => ['unit_cost', 9],
-            'wholesale_price'     => ['unit_cost', 8],
-            'buy_price'           => ['unit_cost', 9],
-            'vendor_cost'         => ['unit_cost', 9],
-            'net_cost'            => ['unit_cost', 9],
-            'standard_cost'       => ['unit_cost', 9],
-            'our_cost'            => ['unit_cost', 9],
-            'dealer_price'        => ['unit_cost', 8],
-            'unit_cost_usd'       => ['unit_cost', 10],
-            'cost_usd'            => ['unit_cost', 9],
+            'unit_cost'            => ['unit_cost', 10],
+            'purchase_price'       => ['unit_cost', 10],
+            'purchase_cost'        => ['unit_cost', 9],
+            'purchase_cost_zone_a' => ['unit_cost', 9],
+            'purchase_cost_zone_b' => ['unit_cost', 8],
+            'pallet_cost'          => ['unit_cost', 7],
+            'po_price'             => ['unit_cost', 9],
+            'cost'                 => ['unit_cost', 9],
+            'cogs'                 => ['unit_cost', 10],
+            'dealer_cost'          => ['unit_cost', 9],
+            'wholesale_cost'       => ['unit_cost', 9],
+            'wholesale_price'      => ['unit_cost', 8],
+            'buy_price'            => ['unit_cost', 9],
+            'vendor_cost'          => ['unit_cost', 9],
+            'net_cost'             => ['unit_cost', 9],
+            'standard_cost'        => ['unit_cost', 9],
+            'our_cost'             => ['unit_cost', 9],
+            'dealer_price'         => ['unit_cost', 8],
+            'unit_cost_usd'        => ['unit_cost', 10],
+            'cost_usd'             => ['unit_cost', 9],
 
             // Stock Qty
             'stock_qty'           => ['stock_qty', 10],
@@ -1055,7 +1222,7 @@ class ProductImportService
         }
 
         // Substring fallbacks for multi-word headers (e.g. "Unit Cost (COGS / USD)")
-        if (strpos($norm, 'unit_cost') !== false || strpos($norm, 'cogs') !== false || strpos($norm, 'dealer_cost') !== false) {
+        if (strpos($norm, 'unit_cost') !== false || strpos($norm, 'cogs') !== false || strpos($norm, 'dealer_cost') !== false || strpos($norm, 'purchase_cost') !== false || strpos($norm, 'po_price') !== false) {
             return ['unit_cost', 7];
         }
         if (strpos($norm, 'selling_price') !== false || strpos($norm, 'unit_price') !== false || strpos($norm, 'final_price') !== false) {

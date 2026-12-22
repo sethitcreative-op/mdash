@@ -186,6 +186,13 @@ export const ErpSalesOrdersListView: React.FC<ErpSalesOrdersListViewProps> = ({
                     <td className="cust-right cust-num">{r.item_count}</td>
                     <td className="cust-right cust-num">
                       <div>{fmtMoney(r.total_amount)}</div>
+                      {Number(r.zero_price_count || 0) > 0 && r.status !== 'Cancelled' && (
+                        <div className="mt-0.5">
+                          <span className="erp-zero-pill" title="Contains line items priced at $0.00">
+                            {Number(r.zero_price_count)} @ $0.00
+                          </span>
+                        </div>
+                      )}
                       {r.credit_choice === 'use' && Number(r.planned_credit_amount || 0) > 0.004 && (
                         <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                           Planned CM: -{fmtMoney(r.planned_credit_amount)}
@@ -658,6 +665,7 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
           onChange={onItemsChange}
           readOnly={soLocked}
           onOpenPicker={onOpenProductPicker}
+          warnZeroPrice
         />
 
         {(soAvailableCredits.length > 0 || soCreditPlan.mode === 'use') && (

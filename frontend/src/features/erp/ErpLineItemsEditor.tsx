@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, Search, Trash2 } from 'lucide-react';
 import { fmtMoney } from '../../lib/format';
 import type { ErpLineItem } from '../../types';
 
@@ -10,6 +10,7 @@ interface ErpLineItemsEditorProps {
   onOpenPicker: () => void;
   addPickerLabel?: string;
   emptyText?: string;
+  warnZeroPrice?: boolean;
 }
 
 export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
@@ -19,7 +20,11 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
   onOpenPicker,
   addPickerLabel = 'Add Product or Service',
   emptyText = 'No items added yet. Click "+ Add Product or Service".',
+  warnZeroPrice = false,
 }) => {
+  const zeroPriceCount = warnZeroPrice
+    ? items.filter((it) => it.description.trim() !== '' && (Number(it.unit_price) || 0) <= 0).length
+    : 0;
   const updateRow = (idx: number, patch: Partial<ErpLineItem>) => {
     onChange(items.map((r, j) => (j === idx ? { ...r, ...patch } : r)));
   };
@@ -93,7 +98,16 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
                           disabled={readOnly}
                           value={it.unit_price}
                           onChange={(e) => updateRow(idx, { unit_price: Math.max(0, parseFloat(e.target.value) || 0) })}
-                          className="cust-input cust-input--sm cust-right"
+                          title={
+                            warnZeroPrice && it.description.trim() !== '' && (Number(it.unit_price) || 0) <= 0
+                              ? 'Unit price is $0.00 — enter negotiated customer price if not free'
+                              : undefined
+                          }
+                          className={`cust-input cust-input--sm cust-right${
+                            warnZeroPrice && it.description.trim() !== '' && (Number(it.unit_price) || 0) <= 0
+                              ? ' erp-price-zero'
+                              : ''
+                          }`}
                         />
                       </td>
                       <td>
@@ -118,7 +132,19 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
                           className="cust-input cust-input--sm"
                         />
                       </td>
-                      {!readOnly && (
+                      {zeroPriceCount > 0 && (
+        <div className="cust-info-banner erp-zero-price-banner" role="status">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>
+              {zeroPriceCount} line {zeroPriceCount === 1 ? 'item has' : 'items have'} a $0.00 unit price.
+            </strong>{' '}
+            Enter the customer’s negotiated price and discount if applicable, or confirm before submitting for verification.
+          </div>
+        </div>
+      )}
+
+      {!readOnly && (
                         <td className="cust-center">
                           <button
                             type="button"
@@ -139,6 +165,18 @@ export const ErpLineItemsEditor: React.FC<ErpLineItemsEditorProps> = ({
           </table>
         </div>
       </div>
+
+      {zeroPriceCount > 0 && (
+        <div className="cust-info-banner erp-zero-price-banner" role="status">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>
+              {zeroPriceCount} line {zeroPriceCount === 1 ? 'item has' : 'items have'} a $0.00 unit price.
+            </strong>{' '}
+            Enter the customer’s negotiated price and discount if applicable, or confirm before submitting for verification.
+          </div>
+        </div>
+      )}
 
       {!readOnly && (
         <div className="erp-line-actions">

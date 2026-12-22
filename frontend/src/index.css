@@ -2397,3 +2397,37 @@ textarea.cust-input {
   background: rgba(16, 185, 129, 0.2);
   color: #6EE7B7;
 }
+
+.cust-input.erp-price-zero {
+  border-color: #F59E0B;
+  background: rgba(254, 243, 199, 0.55);
+  color: #92400E;
+}
+
+.dark .cust-input.erp-price-zero {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.14);
+  color: #FDE68A;
+}
+
+.erp-zero-price-banner {
+  margin-top: 10px;
+}
+
+.erp-zero-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+}
+
+.dark .erp-zero-pill {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #FCD34D;
+}

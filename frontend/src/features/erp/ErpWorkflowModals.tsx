@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   ArrowDownToLine,
   CheckCircle2,
   RotateCcw,
@@ -25,6 +26,16 @@ interface ErpWorkflowModalsProps {
   onCloseVerifyModal: () => void;
   onVerifyNotesChange: (val: string) => void;
   onVerifySoDecision: (decision: 'verify' | 'request_changes') => void;
+
+  // $0.00 Line Item Confirmation
+  zeroPriceModal: {
+    open: boolean;
+    soCode: string;
+    targetLabel: string;
+    items: { description: string; qty: number }[];
+  };
+  onCloseZeroPriceModal: () => void;
+  onConfirmZeroPriceSubmit: () => void;
 
   // Receive PO
   receiveModal: { open: boolean; poId: number; poCode: string };
@@ -92,6 +103,9 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
   onCloseVerifyModal,
   onVerifyNotesChange,
   onVerifySoDecision,
+  zeroPriceModal,
+  onCloseZeroPriceModal,
+  onConfirmZeroPriceSubmit,
   receiveModal,
   recSupInv,
   recDate,
@@ -186,6 +200,18 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
                 <StatusBadge status={verifyModal.so.status} />
               </div>
             )}
+            {Number(verifyModal.so?.zero_price_count || 0) > 0 && (
+              <div className="cust-info-banner" role="alert">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <strong>
+                    {Number(verifyModal.so.zero_price_count)} line{' '}
+                    {Number(verifyModal.so.zero_price_count) === 1 ? 'item has' : 'items have'} a $0.00 unit price.
+                  </strong>{' '}
+                  Confirm this is intentional before verifying, or request changes from the Sales Rep.
+                </div>
+              </div>
+            )}
             <div>
               <label className="cust-label">Verification / Review Notes</label>
               <textarea
@@ -196,6 +222,68 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
                 className="cust-input erp-textarea"
               />
             </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={zeroPriceModal.open}
+        onClose={() => !busyAction && onCloseZeroPriceModal()}
+        title={`Confirm $0.00 Line Item Pricing${zeroPriceModal.soCode ? ` (${zeroPriceModal.soCode})` : ''}`}
+        subtitle={`${zeroPriceModal.items.length} line ${zeroPriceModal.items.length === 1 ? 'item still has' : 'items still have'} a $0.00 unit price`}
+        icon={<AlertTriangle />}
+        tone="amber"
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={onCloseZeroPriceModal}
+              className="cust-btn cust-btn--secondary"
+            >
+              Go Back &amp; Edit Prices
+            </button>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={onConfirmZeroPriceSubmit}
+              className="cust-btn cust-btn--amber"
+            >
+              <AlertTriangle /> {busyAction ? 'Submitting...' : zeroPriceModal.targetLabel || 'Proceed Anyway ($0.00)'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <div className="cust-info-banner">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              Unless these items are free samples or promotional units, go back and enter the customer’s price so they are not billed at <strong>$0.00</strong>.
+            </div>
+          </div>
+          <div className="cust-modal-panel erp-modal-panel--flush">
+            <div className="cust-modal-section-label">Items Priced at $0.00</div>
+            <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              {zeroPriceModal.items.slice(0, 8).map((it, i) => (
+                <li
+                  key={i}
+                  className="flex items-center justify-between gap-3 py-1.5 px-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-700/40 text-xs"
+                >
+                  <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
+                    {it.description || 'Unnamed line item'}
+                  </span>
+                  <span className="cust-num shrink-0 font-semibold text-amber-800 dark:text-amber-300">
+                    Qty {it.qty} · $0.00
+                  </span>
+                </li>
+              ))}
+              {zeroPriceModal.items.length > 8 && (
+                <li className="text-xs text-slate-500 dark:text-slate-400 px-1">
+                  + {zeroPriceModal.items.length - 8} more item(s) at $0.00
+                </li>
+              )}
+            </ul>
           </div>
         </div>
       </Modal>
