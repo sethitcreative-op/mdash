@@ -698,7 +698,7 @@ class TrackerService
     }
 
     /**
-     * Stream filtered CSV exports for Main Tracker (all/open/processed),
+     * Stream filtered exports for Main Tracker (all/open/processed — xlsx/xls/csv),
      * Legacy Sales Orders, Process Tracker, or Transactions tabs.
      */
     public static function exportTabCsv(
@@ -708,7 +708,8 @@ class TrackerService
         string $q = '',
         string $startDate = '',
         string $endDate = '',
-        string $mode = ''
+        string $mode = '',
+        string $format = 'csv'
     ): void {
         $cleanTab = strtolower(trim($tab));
         $cleanMode = strtolower(trim($mode !== '' ? $mode : $cleanTab));
@@ -720,94 +721,7 @@ class TrackerService
         $cleanEnd = preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate) ? $endDate : '';
 
         if (in_array($cleanTab, ['main', 'orders', 'all', 'open', 'processed'], true)) {
-            try {
-                ErpService::syncMissingInvoicesToTracker($conn);
-            } catch (\Throwable $e) {
-                error_log('TrackerService::exportTabCsv main ERP sync skipped: ' . $e->getMessage());
-            }
-
-            $where = ['(m.is_deleted = 0 OR m.is_deleted IS NULL)'];
-            $types = '';
-            $params = [];
-
-            if ($cleanMode === 'open') {
-                $where[] = "UPPER(TRIM(COALESCE(m.payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'DECLINE', 'CANCELLED')";
-            } elseif ($cleanMode === 'processed') {
-                $where[] = "UPPER(TRIM(COALESCE(m.payment_status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID')";
-            }
-
-            if ($cleanQ !== '') {
-                $like = '%' . $cleanQ . '%';
-                $hasTracking = Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
-                if ($hasTracking) {
-                    $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.tracking_number LIKE ? OR m.notes LIKE ?)';
-                    array_push($params, $like, $like, $like, $like, $like, $like);
-                    $types .= 'ssssss';
-                } else {
-                    $where[] = '(m.account_name LIKE ? OR m.inv_no LIKE ? OR m.payment_status LIKE ? OR m.delivery_status LIKE ? OR m.notes LIKE ?)';
-                    array_push($params, $like, $like, $like, $like, $like);
-                    $types .= 'sssss';
-                }
-            }
-            if ($cleanStart !== '') {
-                $where[] = 'DATE(m.date) >= ?';
-                $params[] = $cleanStart;
-                $types .= 's';
-            }
-            if ($cleanEnd !== '') {
-                $where[] = 'DATE(m.date) <= ?';
-                $params[] = $cleanEnd;
-                $types .= 's';
-            }
-
-            $whereSql = 'WHERE ' . implode(' AND ', $where);
-            $hasTracking = Connection::columnExists($conn, 'mgp_maintracker', 'tracking_number');
-            $trackSel = $hasTracking ? 'm.tracking_number' : "'' AS tracking_number";
-            $rows = Connection::fetchAll(
-                $conn,
-                "SELECT m.mgptracker_id AS id, m.date, m.account_name, m.inv_no, m.total_amount,
-                        m.payment_status, m.delivery_status, {$trackSel}, m.notes,
-                        COALESCE(u.emp_name, m.uploaded_by, 'N/A') AS uploaded_by
-                 FROM mgp_maintracker m
-                 LEFT JOIN user u ON m.uploaded_by COLLATE utf8mb4_unicode_ci = u.emp_user COLLATE utf8mb4_unicode_ci
-                 {$whereSql}
-                 ORDER BY m.date DESC, m.mgptracker_id DESC",
-                $types,
-                $params
-            );
-
-            $prefix = $cleanMode === 'open'
-                ? 'open_invoices'
-                : ($cleanMode === 'processed' ? 'processed_invoices' : 'maintracker_data');
-            $filename = self::buildCsvFilename($prefix, $cleanStart, $cleanEnd, $cleanQ !== '');
-            $out = self::openCsvOutput($filename);
-            fputcsv($out, [
-                'ID',
-                'Date',
-                'Account Name',
-                'Invoice No',
-                'Total Amount',
-                'Payment Status',
-                'Delivery Status',
-                'Tracking Number',
-                'Notes',
-                'Uploaded By',
-            ]);
-            foreach ($rows as $r) {
-                fputcsv($out, mdash_sanitize_csv_row([
-                    $r['id'] ?? '',
-                    $r['date'] ?? '',
-                    $r['account_name'] ?? '',
-                    $r['inv_no'] ?? '',
-                    $r['total_amount'] ?? '',
-                    $r['payment_status'] ?? '',
-                    $r['delivery_status'] ?? '',
-                    $r['tracking_number'] ?? '',
-                    $r['notes'] ?? '',
-                    $r['uploaded_by'] ?? 'N/A',
-                ]));
-            }
-            fclose($out);
+            MainTrackerExportService::streamExport($conn, $cleanMode, $cleanQ, $cleanStart, $cleanEnd, $format);
             exit;
         }
 
