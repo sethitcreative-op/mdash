@@ -198,10 +198,23 @@ export const OneUpErpPage: React.FC = () => {
   const [applyCreditPlan, setApplyCreditPlan] = useState<SoCreditPlan>({ mode: 'use', allocation: 'auto', requested_amount: 0, items: [] });
   const [reverseAppModal, setReverseAppModal] = useState<{ open: boolean; appId: number; creditNo: string; amount: number }>({ open: false, appId: 0, creditNo: '', amount: 0 });
   const [reverseAppReason, setReverseAppReason] = useState('');
-  const [verifyPaidModal, setVerifyPaidModal] = useState<{ open: boolean; invoiceId: number; invoiceNo: string; totalAmount: number; balanceDue: number }>({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+  const [verifyPaidModal, setVerifyPaidModal] = useState<{
+    open: boolean;
+    invoiceId: number;
+    invoiceNo: string;
+    totalAmount: number;
+    balanceDue: number;
+    customerName?: string;
+    customerEmail?: string;
+  }>({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0, customerName: '', customerEmail: '' });
   const [verifyPaidMethod, setVerifyPaidMethod] = useState('Verified Paid');
   const [verifyPaidNotes, setVerifyPaidNotes] = useState('');
   const [verifyPaidRef, setVerifyPaidRef] = useState('');
+  const [verifyPaidSendEmail, setVerifyPaidSendEmail] = useState(false);
+  const [verifyPaidToEmail, setVerifyPaidToEmail] = useState('');
+  const [verifyPaidCcEmails, setVerifyPaidCcEmails] = useState('');
+  const [verifyPaidSubject, setVerifyPaidSubject] = useState('');
+  const [verifyPaidMessage, setVerifyPaidMessage] = useState('');
   const [invDetailMeta, setInvDetailMeta] = useState<{
     amountPaid: number;
     creditApplied: number;
@@ -324,6 +337,7 @@ export const OneUpErpPage: React.FC = () => {
   const [invVerifiedAt, setInvVerifiedAt] = useState('');
   const [invPaymentVerifiedByName, setInvPaymentVerifiedByName] = useState('');
   const [invPaymentVerifiedAt, setInvPaymentVerifiedAt] = useState('');
+  const [invCustomerEmail, setInvCustomerEmail] = useState('');
   const [invTrackerId, setInvTrackerId] = useState(0);
   const [invTrackerUrl, setInvTrackerUrl] = useState('');
   const [invViewUrl, setInvViewUrl] = useState('');
@@ -907,6 +921,7 @@ export const OneUpErpPage: React.FC = () => {
       setInvVerifiedAt(d.verified_at || '');
       setInvPaymentVerifiedByName(d.payment_verified_by_name || '');
       setInvPaymentVerifiedAt(d.payment_verified_at || '');
+      setInvCustomerEmail(d.customer_email || '');
       setInvTrackerId(Number(d.tracker_id || 0));
       setInvTrackerUrl(d.tracker_url || '');
       setInvViewUrl(d.view_url || '');
@@ -1371,16 +1386,52 @@ export const OneUpErpPage: React.FC = () => {
       notify('Only Accounting and Admin can verify an invoice as Paid.', 'warning');
       return;
     }
+    if (verifyPaidSendEmail && !verifyPaidToEmail.trim()) {
+      notify('Please enter a recipient email address to send the confirmation email (or uncheck Send Email).', 'warning');
+      return;
+    }
     setBusyAction(true);
     try {
       const targetId = verifyPaidModal.invoiceId;
-      const res = await erpService.verifyInvoicePaid(targetId, verifyPaidMethod, verifyPaidNotes, verifyPaidRef);
+      const res = await erpService.verifyInvoicePaid(
+        targetId,
+        verifyPaidMethod,
+        verifyPaidNotes,
+        verifyPaidRef,
+        verifyPaidSendEmail
+          ? {
+              send_email: true,
+              to_email: verifyPaidToEmail.trim(),
+              cc_emails: verifyPaidCcEmails.trim(),
+              email_subject: verifyPaidSubject.trim(),
+              email_message: verifyPaidMessage.trim(),
+            }
+          : { send_email: false }
+      );
       if (res?.success) {
-        notify(res.message || 'Invoice payment verified as Paid.', 'success');
-        setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+        const emailResult = res.data?.email_result;
+        const emailFailed = Boolean(emailResult?.requested && !emailResult?.sent);
+        notify(
+          res.message || 'Invoice payment verified as Paid and synced to Tracker.',
+          emailFailed ? 'warning' : 'success'
+        );
+        setVerifyPaidModal({
+          open: false,
+          invoiceId: 0,
+          invoiceNo: '',
+          totalAmount: 0,
+          balanceDue: 0,
+          customerName: '',
+          customerEmail: '',
+        });
         setVerifyPaidMethod('Verified Paid');
         setVerifyPaidNotes('');
         setVerifyPaidRef('');
+        setVerifyPaidSendEmail(false);
+        setVerifyPaidToEmail('');
+        setVerifyPaidCcEmails('');
+        setVerifyPaidSubject('');
+        setVerifyPaidMessage('');
         loadSummary();
         if (view === 'edit_invoice' && invId === targetId) {
           await openInvoiceDetail(targetId, false);
@@ -2117,14 +2168,24 @@ export const OneUpErpPage: React.FC = () => {
               setConvertModalOpen(true);
             }}
             onOpenVerifyPaid={(r, balDue) => {
+              const custEmail = String(r.customer_email || '').trim();
+              const invNum = String(r.invoice_no || '');
               setVerifyPaidMethod(r.payment_method || 'Verified Paid');
               setVerifyPaidNotes('');
+              setVerifyPaidRef('');
+              setVerifyPaidToEmail(custEmail);
+              setVerifyPaidCcEmails('');
+              setVerifyPaidSubject(`Payment Confirmation: Invoice ${invNum} Paid`);
+              setVerifyPaidMessage('');
+              setVerifyPaidSendEmail(Boolean(custEmail));
               setVerifyPaidModal({
                 open: true,
                 invoiceId: Number(r.invoice_id),
-                invoiceNo: String(r.invoice_no || ''),
+                invoiceNo: invNum,
                 totalAmount: Number(r.total_amount || 0),
                 balanceDue: Number(balDue || 0),
+                customerName: String(r.customer_name || ''),
+                customerEmail: custEmail,
               });
             }}
             onOpenInvoiceDetail={openInvoiceDetail}
@@ -2179,14 +2240,25 @@ export const OneUpErpPage: React.FC = () => {
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'inv', docId })}
             onBackToList={() => setView('invoices')}
             onOpenVerifyPaid={(balDue) => {
+              const matchedCust = customers.find((c) => Number(c.customer_id) === Number(invCustomerId));
+              const custEmail = String(invCustomerEmail || matchedCust?.customer_email || '').trim();
+              const custName = String(matchedCust?.customer_name || '');
               setVerifyPaidMethod(invDetailMeta.paymentMethod || 'Verified Paid');
               setVerifyPaidNotes('');
+              setVerifyPaidRef('');
+              setVerifyPaidToEmail(custEmail);
+              setVerifyPaidCcEmails('');
+              setVerifyPaidSubject(`Payment Confirmation: Invoice ${invNo} Paid`);
+              setVerifyPaidMessage('');
+              setVerifyPaidSendEmail(Boolean(custEmail));
               setVerifyPaidModal({
                 open: true,
                 invoiceId: invId,
                 invoiceNo: invNo,
                 totalAmount: Number(invTotals.total || 0),
                 balanceDue: balDue,
+                customerName: custName,
+                customerEmail: custEmail,
               });
             }}
             onOpenCancelInvoice={() => {
@@ -2561,10 +2633,30 @@ export const OneUpErpPage: React.FC = () => {
           verifyPaidMethod={verifyPaidMethod}
           verifyPaidNotes={verifyPaidNotes}
           verifyPaidRef={verifyPaidRef}
-          onCloseVerifyPaidModal={() => setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 })}
+          verifyPaidSendEmail={verifyPaidSendEmail}
+          verifyPaidToEmail={verifyPaidToEmail}
+          verifyPaidCcEmails={verifyPaidCcEmails}
+          verifyPaidSubject={verifyPaidSubject}
+          verifyPaidMessage={verifyPaidMessage}
+          onCloseVerifyPaidModal={() =>
+            setVerifyPaidModal({
+              open: false,
+              invoiceId: 0,
+              invoiceNo: '',
+              totalAmount: 0,
+              balanceDue: 0,
+              customerName: '',
+              customerEmail: '',
+            })
+          }
           onVerifyPaidMethodChange={setVerifyPaidMethod}
           onVerifyPaidNotesChange={setVerifyPaidNotes}
           onVerifyPaidRefChange={setVerifyPaidRef}
+          onVerifyPaidSendEmailChange={setVerifyPaidSendEmail}
+          onVerifyPaidToEmailChange={setVerifyPaidToEmail}
+          onVerifyPaidCcEmailsChange={setVerifyPaidCcEmails}
+          onVerifyPaidSubjectChange={setVerifyPaidSubject}
+          onVerifyPaidMessageChange={setVerifyPaidMessage}
           onVerifyInvoicePaid={handleVerifyInvoicePaid}
         />
       </div>

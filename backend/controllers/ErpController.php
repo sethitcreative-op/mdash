@@ -296,7 +296,11 @@ class ErpController extends BaseController
                     self::jsonSuccess($convRes, $msg);
                 case 'save_invoice':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
-                    self::jsonSuccess(ErpService::saveInvoice($conn, $input), 'Invoice saved.');
+                    $savedInv = ErpService::saveInvoice($conn, $input);
+                    $saveInvMsg = strcasecmp((string)($savedInv['status'] ?? ''), 'Draft') === 0
+                        ? 'Invoice draft saved.'
+                        : 'Invoice saved and synced to Tracker.';
+                    self::jsonSuccess($savedInv, $saveInvMsg);
                 case 'update_invoice_tracking':
                     RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
                     self::jsonSuccess(
@@ -310,16 +314,31 @@ class ErpController extends BaseController
                     );
                 case 'verify_invoice_paid':
                     RoleGuard::requireRole(RoleGuard::INVOICE_PAYMENT_VERIFIERS, true);
-                    self::jsonSuccess(
-                        ErpService::verifyInvoicePaid(
-                            $conn,
-                            (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0),
-                            (string)($input['payment_method'] ?? ''),
-                            (string)($input['notes'] ?? ''),
-                            (string)($input['payment_ref'] ?? $input['trans_number'] ?? '')
-                        ),
-                        'Invoice payment verified as Paid.'
+                    $emailOptions = [
+                        'send_email' => filter_var($input['send_email'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                        'to_email'   => (string)($input['to_email'] ?? ''),
+                        'cc_emails'  => (string)($input['cc_emails'] ?? ''),
+                        'subject'    => (string)($input['email_subject'] ?? ''),
+                        'message'    => (string)($input['email_message'] ?? ''),
+                    ];
+                    $verifiedInv = ErpService::verifyInvoicePaid(
+                        $conn,
+                        (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0),
+                        (string)($input['payment_method'] ?? ''),
+                        (string)($input['notes'] ?? ''),
+                        (string)($input['payment_ref'] ?? $input['trans_number'] ?? ''),
+                        $emailOptions
                     );
+                    $er = is_array($verifiedInv['email_result'] ?? null) ? $verifiedInv['email_result'] : [];
+                    $msg = 'Invoice payment verified as Paid and synced to Tracker.';
+                    if (!empty($er['requested'])) {
+                        if (!empty($er['sent'])) {
+                            $msg = 'Invoice verified Paid, synced to Tracker, and confirmation email sent to ' . (string)($er['sent_to'] ?? '') . '.';
+                        } else {
+                            $msg = 'Invoice verified Paid and synced to Tracker, but confirmation email failed: ' . ((string)($er['error'] ?? '') ?: 'Check SMTP settings.');
+                        }
+                    }
+                    self::jsonSuccess($verifiedInv, $msg);
                 case 'save_purchase_order':
                     RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                     self::jsonSuccess(ErpService::savePurchaseOrder($conn, $input), 'Purchase order saved.');

@@ -315,10 +315,44 @@ class InvoiceSyncService
         }
 
         if (strcasecmp($status, 'Draft') === 0) {
-            return ['erp_invoice_id' => $erpInvoiceId, 'main_tracker_id' => null, 'status' => $status];
+            // If this invoice was previously synced to Main Tracker and moved back to Draft, reflect that status without creating a new row
+            $existingDraftMtId = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
+                ? (int)($inv['main_tracker_id'] ?? 0)
+                : 0;
+            if ($existingDraftMtId > 0 && Connection::tableExists($conn, 'mgp_maintracker')) {
+                $currMtDraft = Connection::fetchOne(
+                    $conn,
+                    'SELECT payment_status FROM mgp_maintracker WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                    'i',
+                    [$existingDraftMtId]
+                );
+                if ($currMtDraft) {
+                    $oldMtStat = strtoupper(trim((string)($currMtDraft['payment_status'] ?? '')));
+                    if ($oldMtStat !== 'DRAFT') {
+                        Connection::execute(
+                            $conn,
+                            "UPDATE mgp_maintracker SET payment_status = 'DRAFT' WHERE mgptracker_id = ?",
+                            'i',
+                            [$existingDraftMtId]
+                        );
+                        if (Connection::tableExists($conn, 'mgptracker_logs')) {
+                            $draftActor = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'ONEUP ERP'));
+                            $draftInvNo = strtoupper(trim((string)($inv['invoice_no'] ?? '')));
+                            Connection::execute(
+                                $conn,
+                                'INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)',
+                                'is',
+                                [$existingDraftMtId, "{$draftActor} UPDATED INVOICE {$draftInvNo}: Payment Status from " . ($oldMtStat ?: 'N/A') . ' to DRAFT (synced from OneUp ERP)']
+                            );
+                        }
+                    }
+                }
+            }
+            return ['erp_invoice_id' => $erpInvoiceId, 'main_tracker_id' => $existingDraftMtId > 0 ? $existingDraftMtId : null, 'status' => $status];
         }
 
         $invNo = trim((string)($inv['invoice_no'] ?? ''));
+        $normInvNoKey = ErpInvoiceService::normalizeInvoiceNoKey($invNo);
         $custId = (int)($inv['customer_id'] ?? 0);
         $custName = strtoupper(trim((string)($inv['customer_name'] ?? 'UNKNOWN')));
         $invDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($inv['invoice_date'] ?? ''))
@@ -335,13 +369,14 @@ class InvoiceSyncService
         $mtStatus = 'PENDING';
         if (strcasecmp($status, 'Cancelled') === 0) {
             $mtStatus = 'CANCELLED';
-        } elseif ($balanceDue <= 0.004 && $totalAmount > 0 && strcasecmp($status, 'Paid') === 0) {
+        } elseif (strcasecmp($status, 'Paid') === 0 && $balanceDue <= 0.004) {
             $mtStatus = 'PAID IN ONE UP';
         } elseif ($amountPaid > 0.004 || $creditApplied > 0.004) {
             $mtStatus = 'PARTIAL';
         }
 
         $actor = (string)($_SESSION['username'] ?? $_SESSION['full_name'] ?? 'OneUp ERP');
+        $actorUpper = strtoupper((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'ONEUP ERP'));
         $mainTrackerId = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
             ? (int)($inv['main_tracker_id'] ?? 0)
             : 0;
@@ -350,7 +385,7 @@ class InvoiceSyncService
         if ($mainTrackerId <= 0 && $hasMtErpId) {
             $existing = Connection::fetchOne(
                 $conn,
-                'SELECT mgptracker_id, payment_status FROM mgp_maintracker WHERE erp_invoice_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                'SELECT mgptracker_id, payment_status FROM mgp_maintracker WHERE erp_invoice_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY mgptracker_id DESC LIMIT 1',
                 'i',
                 [$erpInvoiceId]
             );
@@ -363,11 +398,11 @@ class InvoiceSyncService
                 $conn,
                 "SELECT mgptracker_id, payment_status FROM mgp_maintracker
                  WHERE (customerID = ? OR UPPER(TRIM(account_name)) = ?)
-                   AND UPPER(TRIM(inv_no)) = ?
+                   AND (UPPER(TRIM(inv_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(inv_no))), ' ', '') = ?)
                    AND (is_deleted = 0 OR is_deleted IS NULL)
                  ORDER BY mgptracker_id DESC LIMIT 1",
-                'iss',
-                [$custId, $custName, strtoupper($invNo)]
+                'isss',
+                [$custId, $custName, strtoupper($invNo), $normInvNoKey]
             );
             if ($existing) {
                 $mainTrackerId = (int)$existing['mgptracker_id'];
@@ -376,11 +411,12 @@ class InvoiceSyncService
 
         $hasMtBalCols = Connection::columnExists($conn, 'mgp_maintracker', 'balance_due');
         $hasMtTermsCols = Connection::columnExists($conn, 'mgp_maintracker', 'terms_days_applied');
+        $hasMtLogs = Connection::tableExists($conn, 'mgptracker_logs');
 
         if ($mainTrackerId > 0) {
             $currMt = Connection::fetchOne($conn, 'SELECT payment_status FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1', 'i', [$mainTrackerId]);
             $currPayStat = strtoupper(trim((string)($currMt['payment_status'] ?? '')));
-            if ($mtStatus === 'PAID IN ONE UP' && in_array($currPayStat, self::COLLECTED_STATUSES, true)) {
+            if ($mtStatus === 'PAID IN ONE UP' && in_array($currPayStat, self::PAID_TRIGGER_STATUSES, true)) {
                 $mtStatus = $currPayStat;
             }
 
@@ -419,6 +455,61 @@ class InvoiceSyncService
                     'isssdsi',
                     [$custId, $invDate, $custName, $invNo, $totalAmount, $mtStatus, $mainTrackerId]
                 );
+            }
+
+            if ($hasMtLogs && $currPayStat !== strtoupper($mtStatus)) {
+                Connection::execute(
+                    $conn,
+                    'INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)',
+                    'is',
+                    [
+                        $mainTrackerId,
+                        "{$actorUpper} UPDATED INVOICE " . strtoupper($invNo) . ': Payment Status from ' . ($currPayStat ?: 'N/A') . " to {$mtStatus} (synced from OneUp ERP)",
+                    ]
+                );
+            }
+
+            // Keep any duplicate active tracker rows linked to this same ERP invoice in sync
+            if ($hasMtErpId) {
+                $dupTrackers = Connection::fetchAll(
+                    $conn,
+                    'SELECT mgptracker_id, payment_status FROM mgp_maintracker WHERE erp_invoice_id = ? AND mgptracker_id <> ? AND (is_deleted = 0 OR is_deleted IS NULL)',
+                    'ii',
+                    [$erpInvoiceId, $mainTrackerId]
+                );
+                foreach ($dupTrackers as $dt) {
+                    $dupMtId = (int)$dt['mgptracker_id'];
+                    $dupOldStat = strtoupper(trim((string)($dt['payment_status'] ?? '')));
+                    $dupNextStat = ($mtStatus === 'PAID IN ONE UP' && in_array($dupOldStat, self::PAID_TRIGGER_STATUSES, true))
+                        ? $dupOldStat
+                        : $mtStatus;
+                    if ($hasMtBalCols) {
+                        Connection::execute(
+                            $conn,
+                            'UPDATE mgp_maintracker SET amount_paid = ?, credit_applied = ?, balance_due = ?, payment_status = ? WHERE mgptracker_id = ?',
+                            'dddsi',
+                            [$amountPaid, $creditApplied, $balanceDue, $dupNextStat, $dupMtId]
+                        );
+                    } else {
+                        Connection::execute(
+                            $conn,
+                            'UPDATE mgp_maintracker SET payment_status = ? WHERE mgptracker_id = ?',
+                            'si',
+                            [$dupNextStat, $dupMtId]
+                        );
+                    }
+                    if ($hasMtLogs && $dupOldStat !== strtoupper($dupNextStat)) {
+                        Connection::execute(
+                            $conn,
+                            'INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)',
+                            'is',
+                            [
+                                $dupMtId,
+                                "{$actorUpper} UPDATED INVOICE " . strtoupper($invNo) . ': Payment Status from ' . ($dupOldStat ?: 'N/A') . " to {$dupNextStat} (synced from OneUp ERP)",
+                            ]
+                        );
+                    }
+                }
             }
         } else {
             if ($hasMtErpId && $hasMtBalCols && $hasMtTermsCols) {
@@ -518,6 +609,79 @@ class InvoiceSyncService
                         [$ptId, strtoupper($actor) . " queued {$invNo} for {$custName} from OneUp ERP ($" . number_format($balanceDue, 2) . ').']
                     );
                 }
+            } else {
+                // Keep existing open queue row amount aligned with current balance due
+                $ptOpenStatus = strtoupper(trim((string)($ptExists['status'] ?? '')));
+                if (in_array($ptOpenStatus, ['', 'PENDING', 'UNPAID', 'TO PROCESS'], true)) {
+                    Connection::execute(
+                        $conn,
+                        'UPDATE process_tracker SET processed_amount = ? WHERE proc_trackerid = ?',
+                        'si',
+                        [number_format($balanceDue, 2, '.', ''), (int)$ptExists['proc_trackerid']]
+                    );
+                }
+            }
+        } elseif (strcasecmp($status, 'Paid') === 0 && Connection::tableExists($conn, 'process_tracker')) {
+            // Settle any open Pending/Unpaid Process Tracker queue row so Tracker never shows stale Pending
+            $hasPtErpId = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+            $ptWhere = $hasPtErpId
+                ? "(erp_invoice_id = ? OR ((customer_id = ? OR UPPER(TRIM(pharmacy_name)) = ?) AND UPPER(TRIM(inv_number)) = ?))"
+                : "((customer_id = ? OR UPPER(TRIM(pharmacy_name)) = ?) AND UPPER(TRIM(inv_number)) = ?)";
+            $ptTypes = $hasPtErpId ? 'iiss' : 'iss';
+            $ptParams = $hasPtErpId
+                ? [$erpInvoiceId, $custId, $custName, strtoupper($invNo)]
+                : [$custId, $custName, strtoupper($invNo)];
+            $openPtRows = Connection::fetchAll(
+                $conn,
+                "SELECT proc_trackerid, status FROM process_tracker
+                 WHERE {$ptWhere}
+                   AND UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'UNPAID', 'TO PROCESS')",
+                $ptTypes,
+                $ptParams
+            );
+            foreach ($openPtRows as $opr) {
+                $oprId = (int)$opr['proc_trackerid'];
+                Connection::execute(
+                    $conn,
+                    "UPDATE process_tracker SET status = 'PAID IN ONE UP', processed_amount = ? WHERE proc_trackerid = ?",
+                    'si',
+                    [number_format($amountPaid > 0.004 ? $amountPaid : $totalAmount, 2, '.', ''), $oprId]
+                );
+                if (Connection::tableExists($conn, 'process_tracker_logs')) {
+                    Connection::execute(
+                        $conn,
+                        'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                        'is',
+                        [$oprId, "{$actorUpper} synced {$invNo} status to PAID IN ONE UP from OneUp ERP Invoice."]
+                    );
+                }
+            }
+        }
+
+        // Keep legacy `invoice` table status aligned with OneUp ERP
+        if ($normInvNoKey !== '' && Connection::tableExists($conn, 'invoice')) {
+            $legacyNextStatus = strcasecmp($status, 'Cancelled') === 0
+                ? 'CANCELLED'
+                : (strcasecmp($status, 'Paid') === 0 ? $mtStatus : 'UNPAID');
+            if ($custId > 0) {
+                Connection::execute(
+                    $conn,
+                    "UPDATE invoice SET status = ?
+                     WHERE (customerID = ? OR customerID = 0)
+                       AND (UPPER(TRIM(invoice_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?)
+                       AND (is_deleted = 0 OR is_deleted IS NULL)",
+                    'siss',
+                    [$legacyNextStatus, $custId, strtoupper($invNo), $normInvNoKey]
+                );
+            } else {
+                Connection::execute(
+                    $conn,
+                    "UPDATE invoice SET status = ?
+                     WHERE (UPPER(TRIM(invoice_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?)
+                       AND (is_deleted = 0 OR is_deleted IS NULL)",
+                    'sss',
+                    [$legacyNextStatus, strtoupper($invNo), $normInvNoKey]
+                );
             }
         }
 
@@ -526,6 +690,7 @@ class InvoiceSyncService
             'main_tracker_id' => $mainTrackerId,
             'balance_due'     => $balanceDue,
             'status'          => $status,
+            'tracker_status'  => $mtStatus,
         ];
     }
 

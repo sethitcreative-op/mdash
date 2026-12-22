@@ -120,6 +120,7 @@ class ErpInvoiceService
             $conn,
             "SELECT i.erp_invoice_id AS invoice_id, i.invoice_no, i.customer_id,
                     {$custNameExpr} AS customer_name,
+                    COALESCE(c.customer_email, '') AS customer_email,
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
                     {$mtPayStatExpr}, {$mtDelivExpr}, {$mtTrackExpr},
@@ -237,6 +238,7 @@ class ErpInvoiceService
         $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
         $hasPayVerified = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
         $hasCancelCols = Connection::columnExists($conn, 'erp_invoices', 'cancellation_reason');
+        $hasCustAddr = Connection::columnExists($conn, 'customer', 'address');
         $hasCustBilling = Connection::columnExists($conn, 'customer', 'billing_address');
         $hasCustShipping = Connection::columnExists($conn, 'customer', 'shipping_address');
         $hasMainTrackerJoin = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')
@@ -268,7 +270,9 @@ class ErpInvoiceService
         $inv = Connection::fetchOne(
             $conn,
             "SELECT i.erp_invoice_id AS invoice_id, i.erp_invoice_id, i.invoice_no, i.customer_id,
-                    {$custNameExpr} AS customer_name, {$billingCol}, {$shippingCol},
+                    {$custNameExpr} AS customer_name,
+                    COALESCE(c.customer_email, '') AS customer_email,
+                    {$billingCol}, {$shippingCol},
                     i.source_so_id, i.source_so_code, i.invoice_date, i.due_date,
                     i.subtotal, i.discount_amount, i.total_amount, i.status, {$extraSelect},
                     {$mtPayStatExpr}, {$mtDelivExpr}, {$mtTrackExpr},
@@ -748,7 +752,8 @@ class ErpInvoiceService
         int $invoiceId,
         string $paymentMethod = '',
         string $notes = '',
-        string $paymentRef = ''
+        string $paymentRef = '',
+        array $emailOptions = []
     ): array {
         if (!RoleGuard::canVerifyInvoicePayment()) {
             throw new \RuntimeException('Only Accounting and Admin can verify an invoice as Paid.', 403);
@@ -758,6 +763,28 @@ class ErpInvoiceService
         if ($invoiceId <= 0 || !Connection::tableExists($conn, 'erp_invoices')) {
             throw new \InvalidArgumentException('Invalid Invoice ID.');
         }
+
+        $hasInvExt = Connection::columnExists($conn, 'erp_invoices', 'is_verified');
+        $hasDocNote = Connection::columnExists($conn, 'erp_invoices', 'document_note');
+        $hasAmountPaidCol = Connection::columnExists($conn, 'erp_invoices', 'amount_paid');
+        $hasCredCol = Connection::columnExists($conn, 'erp_invoices', 'credit_applied');
+        $hasBalCol = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $hasPayVerifiedCols = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
+        $hasPtErpId = Connection::tableExists($conn, 'process_tracker')
+            && Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+
+        $custId = 0;
+        $custName = '';
+        $custEmail = '';
+        $invNo = '';
+        $total = 0.0;
+        $nextPaid = 0.0;
+        $methodClean = '';
+        $noteClean = '';
+        $cleanRef = '';
+        $actorName = '';
+        $payDate = date('Y-m-d');
+        $linkedPtId = null;
 
         $conn->begin_transaction();
         try {
@@ -955,14 +982,308 @@ class ErpInvoiceService
             throw $e;
         }
 
-        InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invoiceId);
+        $syncRes = InvoiceSyncService::syncErpInvoiceToTrackers($conn, $invoiceId);
+        $trackerId = (int)($syncRes['main_tracker_id'] ?? 0);
         AuditLogService::writeActivity(
             $conn,
             "{$actorName} verified Invoice {$invNo} payment as Paid" . ($methodClean !== '' ? " ({$methodClean})" : '') . ', Total: $' . number_format($total, 2) . '.',
             'Invoice'
         );
 
-        return self::getInvoiceDetail($conn, $invoiceId, false) ?: [];
+        $sendEmail = filter_var($emailOptions['send_email'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $emailResult = [
+            'requested'   => $sendEmail,
+            'sent'        => false,
+            'sent_to'     => '',
+            'cc'          => '',
+            'attachments' => [],
+            'error'       => '',
+        ];
+
+        if ($sendEmail) {
+            try {
+                // If no new process_tracker row was inserted (e.g., partial/credit already covered), locate latest linked one for receipt PDF
+                $receiptPtId = ($linkedPtId !== null && $linkedPtId > 0) ? $linkedPtId : 0;
+                if ($receiptPtId <= 0 && Connection::tableExists($conn, 'process_tracker')) {
+                    $ptLookup = null;
+                    if ($hasPtErpId) {
+                        $ptLookup = Connection::fetchOne(
+                            $conn,
+                            'SELECT proc_trackerid FROM process_tracker WHERE erp_invoice_id = ? ORDER BY proc_trackerid DESC LIMIT 1',
+                            'i',
+                            [$invoiceId]
+                        );
+                    }
+                    if (!$ptLookup && $invNo !== '') {
+                        $ptLookup = Connection::fetchOne(
+                            $conn,
+                            'SELECT proc_trackerid FROM process_tracker WHERE customer_id = ? AND UPPER(TRIM(inv_number)) = ? ORDER BY proc_trackerid DESC LIMIT 1',
+                            'is',
+                            [$custId, strtoupper($invNo)]
+                        );
+                    }
+                    if ($ptLookup) {
+                        $receiptPtId = (int)$ptLookup['proc_trackerid'];
+                    }
+                }
+
+                $mailRes = self::sendVerifyPaidConfirmationEmail($conn, [
+                    'invoice_id'      => $invoiceId,
+                    'invoice_no'      => $invNo,
+                    'customer_id'     => $custId,
+                    'customer_name'   => $custName,
+                    'customer_email'  => $custEmail,
+                    'total_amount'    => $total,
+                    'amount_paid'     => $nextPaid,
+                    'payment_method'  => $methodClean,
+                    'payment_ref'     => $cleanRef,
+                    'payment_date'    => $payDate,
+                    'notes'           => $noteClean,
+                    'actor_name'      => $actorName,
+                    'proc_trackerid'  => $receiptPtId > 0 ? $receiptPtId : null,
+                    'main_tracker_id' => $trackerId > 0 ? $trackerId : null,
+                    'to_email'        => (string)($emailOptions['to_email'] ?? ''),
+                    'cc_emails'       => (string)($emailOptions['cc_emails'] ?? ''),
+                    'subject'         => (string)($emailOptions['subject'] ?? ''),
+                    'message'         => (string)($emailOptions['message'] ?? ''),
+                ]);
+
+                $emailResult['sent'] = true;
+                $emailResult['sent_to'] = $mailRes['sent_to'];
+                $emailResult['cc'] = $mailRes['cc'];
+                $emailResult['attachments'] = $mailRes['attachments'];
+            } catch (\Throwable $mailEx) {
+                $emailResult['error'] = $mailEx->getMessage();
+                error_log('ErpInvoiceService::verifyInvoicePaid confirmation email failed: ' . $emailResult['error']);
+            }
+        }
+
+        $detail = self::getInvoiceDetail($conn, $invoiceId, false) ?: [];
+        $detail['tracker_synced'] = $trackerId > 0;
+        $detail['email_result'] = $emailResult;
+        return $detail;
+    }
+
+    /**
+     * Sends a Paid Invoice confirmation email (with Paid Invoice PDF and optional Receipt PDF)
+     * after payment verification has committed & synced to Main Tracker.
+     */
+    private static function sendVerifyPaidConfirmationEmail(mysqli $conn, array $ctx): array
+    {
+        $invoiceId = (int)$ctx['invoice_id'];
+        $invNo = trim((string)$ctx['invoice_no']);
+        $custId = (int)$ctx['customer_id'];
+        $custName = trim((string)$ctx['customer_name']) ?: 'Customer';
+        $custEmail = normalize_email((string)($ctx['customer_email'] ?? ''));
+        $rawTo = trim((string)($ctx['to_email'] ?? ''));
+        $toSource = $rawTo !== '' ? $rawTo : $custEmail;
+
+        $toList = self::parseEmailList($toSource, 'recipient email');
+        if (empty($toList)) {
+            throw new \InvalidArgumentException('Please enter a valid customer email address.');
+        }
+        $ccList = self::parseEmailList((string)($ctx['cc_emails'] ?? ''), 'CC email');
+        if ((count($toList) + count($ccList)) > 25) {
+            throw new \InvalidArgumentException('Too many email recipients (maximum 25 total).');
+        }
+
+        $emailCfg = function_exists('mdash_email_config')
+            ? mdash_email_config()
+            : ['host' => '', 'port' => 587, 'username' => '', 'password' => ''];
+        if (empty($emailCfg['username']) || empty($emailCfg['password'])) {
+            throw new \RuntimeException('SMTP email credentials are not configured on the server.');
+        }
+        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+            throw new \RuntimeException('PHPMailer library is not available.');
+        }
+
+        $company = CompanySettingsService::getSettings($conn);
+        $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
+        $totalStr = '$' . number_format((float)$ctx['total_amount'], 2);
+        $payMethod = trim((string)$ctx['payment_method']) ?: 'Verified Paid';
+        $payRef = trim((string)$ctx['payment_ref']);
+        $payDate = trim((string)$ctx['payment_date']) ?: date('Y-m-d');
+        $noteClean = trim((string)$ctx['notes']);
+        $actorName = trim((string)$ctx['actor_name']) ?: 'Accounting';
+        $procTrackerId = !empty($ctx['proc_trackerid']) ? (int)$ctx['proc_trackerid'] : null;
+        $trackerId = !empty($ctx['main_tracker_id']) ? (int)$ctx['main_tracker_id'] : null;
+
+        $attachments = [];
+        try {
+            $invPdf = ErpDocumentService::generateDocumentPdf($conn, 'inv', $invoiceId, false);
+            if (!empty($invPdf['binary'])) {
+                $attachments[] = [
+                    'filename' => (string)$invPdf['filename'],
+                    'binary'   => (string)$invPdf['binary'],
+                ];
+            }
+        } catch (\Throwable $e) {
+            error_log('verifyInvoicePaid attach invoice PDF skipped: ' . $e->getMessage());
+        }
+
+        if ($procTrackerId !== null && $procTrackerId > 0) {
+            try {
+                $receiptPdf = PaymentChargeService::buildReceiptPdfForProcessTracker($conn, $procTrackerId);
+                if (!empty($receiptPdf['binary'])) {
+                    $attachments[] = [
+                        'filename' => (string)$receiptPdf['filename'],
+                        'binary'   => (string)$receiptPdf['binary'],
+                    ];
+                }
+            } catch (\Throwable $e) {
+                error_log('verifyInvoicePaid attach receipt PDF skipped: ' . $e->getMessage());
+            }
+        }
+
+        $defaultSubject = "Payment Confirmation: Invoice {$invNo} Paid — {$companyName}";
+        $rawSubject = trim((string)($ctx['subject'] ?? ''));
+        $cleanSubject = str_replace(["\r", "\n"], ' ', mb_substr($rawSubject !== '' ? $rawSubject : $defaultSubject, 0, 200));
+
+        $defaultBody = "Hello {$custName},\n\n"
+            . "Thank you! We have verified and recorded your payment for Invoice {$invNo}.\n\n"
+            . "Payment Details:\n"
+            . "• Invoice #: {$invNo}\n"
+            . "• Amount Paid: {$totalStr}\n"
+            . "• Payment Method: {$payMethod}\n"
+            . "• Payment Date: {$payDate}\n"
+            . ($payRef !== '' ? "• Reference #: {$payRef}\n" : '')
+            . ($noteClean !== '' ? "• Notes: {$noteClean}\n" : '')
+            . "• Status: PAID (Balance Due: $0.00)\n\n"
+            . (!empty($attachments) ? "Please find your paid invoice confirmation document(s) attached.\n\n" : '')
+            . "If you have any questions regarding this payment, please reply to this email.\n\n"
+            . "Best regards,\n{$companyName}";
+        $rawMessage = trim((string)($ctx['message'] ?? ''));
+        $bodyText = $rawMessage !== '' ? $rawMessage : $defaultBody;
+
+        $toSummary = implode(', ', $toList);
+        $ccSummary = implode(', ', $ccList);
+        $attachedNames = array_map(static fn(array $a): string => $a['filename'], $attachments);
+
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = (string)$emailCfg['host'];
+            $mail->SMTPAuth   = true;
+            $mail->Username   = (string)$emailCfg['username'];
+            $mail->Password   = (string)$emailCfg['password'];
+            $mail->SMTPSecure = ((int)($emailCfg['port'] ?? 587) === 465)
+                ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+                : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port       = (int)($emailCfg['port'] ?? 587);
+            $mail->Timeout    = 25;
+            $mail->CharSet    = 'UTF-8';
+            $mail->setFrom((string)$emailCfg['username'], $companyName);
+
+            foreach ($toList as $addr) {
+                $mail->addAddress($addr);
+            }
+            foreach ($ccList as $addr) {
+                $mail->addCC($addr);
+            }
+
+            $mail->isHTML(true);
+            $mail->Subject = $cleanSubject;
+            $mail->Body    = nl2br(htmlspecialchars($bodyText, ENT_QUOTES, 'UTF-8'));
+            $mail->AltBody = $bodyText;
+            foreach ($attachments as $att) {
+                $mail->addStringAttachment($att['binary'], $att['filename'], 'base64', 'application/pdf');
+            }
+            $mail->send();
+        } catch (\Throwable $e) {
+            PaymentVaultGateService::logChargeActivity($conn, [
+                'pay_id'          => null,
+                'customer_id'     => $custId,
+                'proc_trackerid'  => $procTrackerId,
+                'erp_invoice_id'  => $invoiceId,
+                'invoice_no'      => strtoupper($invNo),
+                'card_last4'      => null,
+                'action_type'     => 'EMAIL_FAILED',
+                'amount'          => (float)$ctx['amount_paid'],
+                'trans_number'    => $payRef !== '' ? $payRef : null,
+                'status'          => 'FAILED',
+                'recipient_email' => $toSummary,
+                'details'         => 'Failed sending payment confirmation email: ' . $e->getMessage(),
+            ]);
+            throw new \RuntimeException('Failed to send confirmation email: ' . $e->getMessage());
+        }
+
+        if ($procTrackerId !== null && $procTrackerId > 0 && Connection::columnExists($conn, 'process_tracker', 'receipt_emailed_to')) {
+            Connection::execute(
+                $conn,
+                'UPDATE process_tracker SET receipt_emailed_to = ?, receipt_emailed_at = NOW() WHERE proc_trackerid = ?',
+                'si',
+                [mb_substr($toSummary, 0, 255), $procTrackerId]
+            );
+        }
+
+        $attachLog = !empty($attachedNames) ? (' [Attachments: ' . implode(', ', $attachedNames) . ']') : '';
+        $logDesc = "{$actorName} sent payment confirmation email for Invoice {$invNo} to {$toSummary}" . ($ccSummary !== '' ? " (CC: {$ccSummary})" : '') . $attachLog . '.';
+
+        if ($procTrackerId !== null && $procTrackerId > 0 && Connection::tableExists($conn, 'process_tracker_logs')) {
+            Connection::execute(
+                $conn,
+                'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                'is',
+                [$procTrackerId, $logDesc]
+            );
+        }
+        if ($trackerId !== null && $trackerId > 0 && Connection::tableExists($conn, 'mgptracker_logs')) {
+            Connection::execute(
+                $conn,
+                'INSERT INTO mgptracker_logs (mgptracker_id, description) VALUES (?, ?)',
+                'is',
+                [$trackerId, strtoupper($logDesc)]
+            );
+        }
+        PaymentVaultGateService::logChargeActivity($conn, [
+            'pay_id'          => null,
+            'customer_id'     => $custId,
+            'proc_trackerid'  => $procTrackerId,
+            'erp_invoice_id'  => $invoiceId,
+            'invoice_no'      => strtoupper($invNo),
+            'card_last4'      => null,
+            'action_type'     => 'RECEIPT_EMAILED',
+            'amount'          => (float)$ctx['amount_paid'],
+            'trans_number'    => $payRef !== '' ? $payRef : null,
+            'status'          => 'SENT',
+            'recipient_email' => $toSummary,
+            'details'         => $logDesc,
+        ]);
+        AuditLogService::writeActivity($conn, $logDesc, 'Invoice');
+
+        return [
+            'sent_to'     => $toSummary,
+            'cc'          => $ccSummary,
+            'attachments' => $attachedNames,
+        ];
+    }
+
+    /**
+     * @return string[]
+     */
+    private static function parseEmailList(string $raw, string $fieldLabel): array
+    {
+        $clean = trim($raw);
+        if ($clean === '') {
+            return [];
+        }
+        $parts = preg_split('/[,;\s]+/', $clean) ?: [];
+        $valid = [];
+        $seen = [];
+        foreach ($parts as $part) {
+            $addr = normalize_email($part);
+            if ($addr === '') {
+                continue;
+            }
+            if (!filter_var($addr, FILTER_VALIDATE_EMAIL)) {
+                throw new \InvalidArgumentException("Invalid {$fieldLabel} address: {$part}");
+            }
+            if (!isset($seen[$addr])) {
+                $seen[$addr] = true;
+                $valid[] = $addr;
+            }
+        }
+        return $valid;
     }
 
     public static function cancelInvoice(mysqli $conn, int $invoiceId, string $reason): array

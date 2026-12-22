@@ -221,9 +221,10 @@ class ErpService
         int $invoiceId,
         string $paymentMethod = '',
         string $notes = '',
-        string $paymentRef = ''
+        string $paymentRef = '',
+        array $emailOptions = []
     ): array {
-        return ErpInvoiceService::verifyInvoicePaid($conn, $invoiceId, $paymentMethod, $notes, $paymentRef);
+        return ErpInvoiceService::verifyInvoicePaid($conn, $invoiceId, $paymentMethod, $notes, $paymentRef, $emailOptions);
     }
 
     public static function cancelInvoice(mysqli $conn, int $invoiceId, string $reason): array

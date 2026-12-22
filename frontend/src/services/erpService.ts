@@ -269,13 +269,26 @@ export const erpService = {
       tracking_number: trackingNumber,
     }),
 
-  verifyInvoicePaid: (erpInvoiceId: number, paymentMethod = '', notes = '', paymentRef = '') =>
+  verifyInvoicePaid: (
+    erpInvoiceId: number,
+    paymentMethod = '',
+    notes = '',
+    paymentRef = '',
+    emailOptions?: {
+      send_email?: boolean;
+      to_email?: string;
+      cc_emails?: string;
+      email_subject?: string;
+      email_message?: string;
+    }
+  ) =>
     apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=verify_invoice_paid`, {
       action: 'verify_invoice_paid',
       erp_invoice_id: erpInvoiceId,
       payment_method: paymentMethod,
       notes,
       payment_ref: paymentRef,
+      ...(emailOptions || {}),
     }),
 
   listPurchaseOrders: (q = '', status = 'All') =>
