@@ -108,6 +108,17 @@ export const OneUpErpPage: React.FC = () => {
 
   const loadedUrlInvIdRef = useRef(0);
   const loadedUrlCustActionRef = useRef('');
+  const urlViewParam = searchParams.get('view') as ErpView | null;
+  const prevUrlViewParamRef = useRef<ErpView | null>(urlViewParam);
+
+  useEffect(() => {
+    if (prevUrlViewParamRef.current === urlViewParam) return;
+    prevUrlViewParamRef.current = urlViewParam;
+    if (!urlViewParam || urlViewParam === 'hub' || urlViewParam === 'sales_orders' || urlViewParam === 'invoices') {
+      loadedUrlInvIdRef.current = 0;
+      setViewState(urlViewParam || 'hub');
+    }
+  }, [urlViewParam]);
 
   const setView = useCallback(
     (next: ErpView) => {
