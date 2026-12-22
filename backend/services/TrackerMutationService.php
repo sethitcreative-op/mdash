@@ -174,6 +174,60 @@ class TrackerMutationService
             }
         }
 
+        $isCancelling = in_array($newPayStatUpper, ['CANCELLED', 'CANCELED'], true);
+        $isLeavingPaid = ($oldIsPaid || $linkedErpPaid) && !$newIsPaid && !$isCancelling && $oldPayStatUpper !== $newPayStatUpper;
+        if ($isLeavingPaid && $canVerifyPaid) {
+            $linkedErpCheckId = (int)($old['erp_invoice_id'] ?? 0);
+            $oldInvNoUpper = strtoupper(trim((string)($old['inv_no'] ?? $invNo)));
+            $oldCustId = (int)($old['customerID'] ?? 0);
+            if (Connection::tableExists($conn, 'process_tracker')) {
+                $hasPtErpId = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+                $ptWhere = [];
+                $ptTypes = '';
+                $ptParams = [];
+                if ($hasPtErpId && $linkedErpCheckId > 0) {
+                    $ptWhere[] = 'erp_invoice_id = ?';
+                    $ptTypes .= 'i';
+                    $ptParams[] = $linkedErpCheckId;
+                }
+                if ($oldInvNoUpper !== '') {
+                    if ($oldCustId > 0) {
+                        $ptWhere[] = '(customer_id = ? AND UPPER(TRIM(inv_number)) = ?)';
+                        $ptTypes .= 'is';
+                        array_push($ptParams, $oldCustId, $oldInvNoUpper);
+                    } else {
+                        $ptWhere[] = 'UPPER(TRIM(inv_number)) = ?';
+                        $ptTypes .= 's';
+                        $ptParams[] = $oldInvNoUpper;
+                    }
+                }
+                if (!empty($ptWhere)) {
+                    $ptRows = Connection::fetchAll(
+                        $conn,
+                        'SELECT status, processed_amount FROM process_tracker WHERE (' . implode(' OR ', $ptWhere) . ')',
+                        $ptTypes,
+                        $ptParams
+                    );
+                    foreach ($ptRows as $ptRow) {
+                        if (InvoiceSyncService::isPaidOrCollectedStatus((string)($ptRow['status'] ?? '')) && (float)($ptRow['processed_amount'] ?? 0) > 0) {
+                            throw new \RuntimeException('This invoice has collected payment entries in Process Tracker. Revert the payment in Process Tracker first.', 409);
+                        }
+                    }
+                }
+            }
+            if ($linkedErpCheckId > 0 && Connection::tableExists($conn, 'erp_invoices') && Connection::columnExists($conn, 'erp_invoices', 'credit_applied')) {
+                $credRow = Connection::fetchOne(
+                    $conn,
+                    'SELECT total_amount, credit_applied FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
+                    'i',
+                    [$linkedErpCheckId]
+                );
+                if ($credRow && (float)($credRow['total_amount'] ?? 0) > 0.004 && (float)($credRow['credit_applied'] ?? 0) >= ((float)$credRow['total_amount'] - 0.004)) {
+                    throw new \RuntimeException('This invoice is covered by applied Credit Memo(s). Reverse the Credit Memo first.', 409);
+                }
+            }
+        }
+
         $trackingNumber = array_key_exists('tracking_number', $input)
             ? trim((string)$input['tracking_number'])
             : trim((string)($old['tracking_number'] ?? ''));
@@ -207,15 +261,30 @@ class TrackerMutationService
             }
         }
 
-        Connection::execute(
-            $conn,
-            "UPDATE mgp_maintracker
-             SET date = ?, account_name = ?, inv_no = ?, total_amount = ?,
-                 payment_status = ?, delivery_status = ?, tracking_number = ?, notes = ?
-             WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)",
-            'sssdssssi',
-            [$date, $accountName, $invNo, $totalAmount, $paymentStatus, $deliveryStatus, $trackingNumber, $notes, $id]
-        );
+        if ($isLeavingPaid && $canVerifyPaid && Connection::columnExists($conn, 'mgp_maintracker', 'amount_paid')) {
+            $oldCred = round((float)($old['credit_applied'] ?? 0), 2);
+            $nextBal = max(0.0, round($totalAmount - $oldCred, 2));
+            Connection::execute(
+                $conn,
+                "UPDATE mgp_maintracker
+                 SET date = ?, account_name = ?, inv_no = ?, total_amount = ?,
+                     amount_paid = 0.00, balance_due = ?,
+                     payment_status = ?, delivery_status = ?, tracking_number = ?, notes = ?
+                 WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)",
+                'sssddssssi',
+                [$date, $accountName, $invNo, $totalAmount, $nextBal, $paymentStatus, $deliveryStatus, $trackingNumber, $notes, $id]
+            );
+        } else {
+            Connection::execute(
+                $conn,
+                "UPDATE mgp_maintracker
+                 SET date = ?, account_name = ?, inv_no = ?, total_amount = ?,
+                     payment_status = ?, delivery_status = ?, tracking_number = ?, notes = ?
+                 WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)",
+                'sssdssssi',
+                [$date, $accountName, $invNo, $totalAmount, $paymentStatus, $deliveryStatus, $trackingNumber, $notes, $id]
+            );
+        }
 
         $erpSync = null;
         try {
@@ -224,7 +293,7 @@ class TrackerMutationService
                 $erpSync = ['changed' => true];
             }
             if ($oldPayStatUpper !== $newPayStatUpper) {
-                if (in_array($newPayStatUpper, ['CANCELLED', 'CANCELED'], true)) {
+                if ($isCancelling) {
                     $erpSync = ErpService::syncInvoiceStatusFromTracker(
                         $conn,
                         $invNo,
@@ -233,26 +302,86 @@ class TrackerMutationService
                         $syncedErpId > 0 ? $syncedErpId : (int)($old['erp_invoice_id'] ?? 0),
                         $id
                     );
-                } elseif ($syncedErpId > 0) {
+                } elseif ($syncedErpId > 0 && $canVerifyPaid) {
                     $erpRowCheck = Connection::fetchOne(
                         $conn,
-                        'SELECT source_so_id, credit_applied FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
+                        'SELECT source_so_id, total_amount, amount_paid, credit_applied, status FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
                         'i',
                         [$syncedErpId]
                     );
-                    if ($erpRowCheck && (!empty($erpRowCheck['source_so_id']) || (float)($erpRowCheck['credit_applied'] ?? 0) > 0.004)) {
-                        $erpSync = ErpService::syncInvoiceStatusFromTracker(
+                    $hasBalCols = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+                    $hasPayVerified = Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by');
+                    if ($erpRowCheck && $isLeavingPaid && strcasecmp((string)($erpRowCheck['status'] ?? ''), 'Paid') === 0) {
+                        $erpTotal = round((float)($erpRowCheck['total_amount'] ?? $totalAmount), 2);
+                        $erpCred = round((float)($erpRowCheck['credit_applied'] ?? 0), 2);
+                        $erpNextBal = max(0.0, round($erpTotal - $erpCred, 2));
+                        if ($hasBalCols && $hasPayVerified) {
+                            Connection::execute(
+                                $conn,
+                                "UPDATE erp_invoices SET status = 'Unpaid', amount_paid = 0.00, balance_due = ?, payment_method = NULL, paid_at = NULL, payment_verified_by = NULL, payment_verified_by_name = NULL, payment_verified_at = NULL WHERE erp_invoice_id = ?",
+                                'di',
+                                [$erpNextBal, $syncedErpId]
+                            );
+                        } elseif ($hasBalCols) {
+                            Connection::execute(
+                                $conn,
+                                "UPDATE erp_invoices SET status = 'Unpaid', amount_paid = 0.00, balance_due = ?, payment_method = NULL, paid_at = NULL WHERE erp_invoice_id = ?",
+                                'di',
+                                [$erpNextBal, $syncedErpId]
+                            );
+                        } else {
+                            Connection::execute(
+                                $conn,
+                                "UPDATE erp_invoices SET status = 'Unpaid' WHERE erp_invoice_id = ?",
+                                'i',
+                                [$syncedErpId]
+                            );
+                        }
+                        $erpSync = ['changed' => true];
+                    } elseif ($erpRowCheck && $isLeavingPaid && $hasPayVerified) {
+                        Connection::execute(
                             $conn,
-                            $invNo,
-                            $paymentStatus,
-                            (int)($old['customerID'] ?? 0),
-                            $syncedErpId,
-                            $id
+                            'UPDATE erp_invoices SET payment_method = NULL, paid_at = NULL, payment_verified_by = NULL, payment_verified_by_name = NULL, payment_verified_at = NULL WHERE erp_invoice_id = ?',
+                            'i',
+                            [$syncedErpId]
                         );
+                    } elseif ($erpRowCheck && $newIsPaid) {
+                        if (!empty($erpRowCheck['source_so_id'])) {
+                            $erpTotal = round((float)($erpRowCheck['total_amount'] ?? $totalAmount), 2);
+                            $erpCred = round((float)($erpRowCheck['credit_applied'] ?? 0), 2);
+                            $erpPaid = round((float)($erpRowCheck['amount_paid'] ?? 0), 2);
+                            if ($erpTotal > 0.004 && ($erpPaid + $erpCred) < ($erpTotal - 0.004)) {
+                                $erpPaid = max(0.0, round($erpTotal - $erpCred, 2));
+                            }
+                            if ($hasBalCols) {
+                                Connection::execute(
+                                    $conn,
+                                    "UPDATE erp_invoices SET status = 'Paid', amount_paid = ?, balance_due = 0.00, paid_at = COALESCE(paid_at, NOW()) WHERE erp_invoice_id = ?",
+                                    'di',
+                                    [$erpPaid, $syncedErpId]
+                                );
+                            } else {
+                                Connection::execute(
+                                    $conn,
+                                    "UPDATE erp_invoices SET status = 'Paid' WHERE erp_invoice_id = ?",
+                                    'i',
+                                    [$syncedErpId]
+                                );
+                            }
+                            if (Connection::columnExists($conn, 'mgp_maintracker', 'amount_paid')) {
+                                Connection::execute(
+                                    $conn,
+                                    'UPDATE mgp_maintracker SET amount_paid = ?, balance_due = 0.00 WHERE mgptracker_id = ?',
+                                    'di',
+                                    [$erpPaid, $id]
+                                );
+                            }
+                            $erpSync = ['changed' => true];
+                        }
+                        if ($hasPayVerified) {
+                            self::stampVerifiedPayment($conn, $syncedErpId);
+                        }
                     }
-                }
-                if ($canVerifyPaid && $newIsPaid && $syncedErpId > 0 && Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by')) {
-                    self::stampVerifiedPayment($conn, $syncedErpId);
                 }
             }
         } catch (\Throwable $e) {

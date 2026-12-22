@@ -228,6 +228,23 @@ function isPaidOrCollectedStatusValue(status?: string | null): boolean {
   return /\bPAID\b/.test(upper);
 }
 
+const MT_PAYMENT_STATUS_OPTIONS = [
+  'PENDING',
+  'TO PROCESS',
+  'PAST DUE',
+  'PARTIAL',
+  'DECLINE',
+  'PAID',
+  'PAID IN ONE UP',
+  'WEBSITE',
+  'WEBSITE ORDER',
+  'WEBSITE PAID',
+  'PAYLINK',
+  'PAYLINK PAID',
+  'CANCELLED',
+  'OTHER',
+] as const;
+
 export const TrackersPage: React.FC = () => {
   const { user } = useAuth();
   const { settings: companySettings } = useCompanySettings();
@@ -589,7 +606,11 @@ export const TrackersPage: React.FC = () => {
     setMtAccount(r?.account_name || '');
     setMtInv(r?.inv_no || '');
     setMtAmt(String(r?.total_amount ?? '0.00'));
-    setMtPayStat(r?.payment_status || 'PENDING');
+    const rawPayStat = String(r?.payment_status ?? '').trim();
+    const matchedPayStat = MT_PAYMENT_STATUS_OPTIONS.find(
+      (opt) => opt.toUpperCase() === rawPayStat.toUpperCase()
+    );
+    setMtPayStat(matchedPayStat || rawPayStat || 'PENDING');
     setMtDelStat(r?.delivery_status || '');
     setMtTracking(r?.tracking_number || '');
     setMtNotes(r?.notes || '');
@@ -2379,29 +2400,30 @@ export const TrackersPage: React.FC = () => {
                     <CreditCard className="trk-label-icon" />
                     <span>Payment status</span>
                   </label>
-                  <input
+                  <select
                     id="mt-pay-stat"
-                    type="text"
-                    list="mtPayStatList"
                     disabled={!canVerifyPaid && mtRowIsPaid}
-                    placeholder={canVerifyPaid ? 'e.g. PAID, PENDING' : 'e.g. PENDING, TO PROCESS'}
                     value={mtPayStat}
                     onChange={(e) => setMtPayStat(e.target.value)}
-                    className="cust-input"
-                  />
-                  <datalist id="mtPayStatList">
-                    {canVerifyPaid && <option value="PAID" />}
-                    <option value="PENDING" />
-                    <option value="DECLINE" />
-                    <option value="TO PROCESS" />
-                    <option value="PAST DUE" />
-                    {canVerifyPaid && <option value="WEBSITE" />}
-                    <option value="WEBSITE ORDER" />
-                    {canVerifyPaid && <option value="WEBSITE PAID" />}
-                    {canVerifyPaid && <option value="PAYLINK" />}
-                    {canVerifyPaid && <option value="PAYLINK PAID" />}
-                    <option value="OTHER" />
-                  </datalist>
+                    className="cust-select trk-select-full"
+                  >
+                    {(() => {
+                      const baseOptions = MT_PAYMENT_STATUS_OPTIONS.filter(
+                        (opt) => canVerifyPaid || !isPaidOrCollectedStatusValue(opt)
+                      );
+                      const hasCurrent =
+                        mtPayStat.trim() !== '' &&
+                        baseOptions.some((opt) => opt.toUpperCase() === mtPayStat.trim().toUpperCase());
+                      const options = hasCurrent || mtPayStat.trim() === ''
+                        ? baseOptions
+                        : [mtPayStat, ...baseOptions];
+                      return options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ));
+                    })()}
+                  </select>
                   {!canVerifyPaid && (
                     <div className="cust-sub mt-1">Only Accounting &amp; Admin can mark or verify Paid.</div>
                   )}
