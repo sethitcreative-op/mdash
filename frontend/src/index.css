@@ -2276,3 +2276,124 @@ textarea.cust-input {
     animation: none;
   }
 }
+
+/* ---------- Split Button & Export Dropdown ---------- */
+.cust-split-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.cust-split-btn__main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 11px;
+}
+
+.cust-split-btn__caret {
+  flex: 0 0 auto !important;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 0;
+  padding: 0 9px;
+}
+
+.cust-split-btn__caret svg {
+  width: 14px;
+  height: 14px;
+}
+
+.cust-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 244px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid #E3E8F4;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16);
+}
+
+.cust-dropdown-menu__label {
+  padding: 6px 10px 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #64748B;
+}
+
+.cust-dropdown-menu__divider {
+  height: 1px;
+  margin: 5px 4px;
+  background: #E2E8F0;
+}
+
+.cust-dropdown-menu__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #0F172A;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.cust-dropdown-menu__item:hover {
+  background: #ECFDF5;
+  color: #047857;
+}
+
+.cust-dropdown-menu__badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #DCFCE7;
+  color: #047857;
+}
+
+.cust-dropdown-menu__hint {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #64748B;
+}
+
+.dark .cust-dropdown-menu {
+  background: #111827;
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+}
+
+.dark .cust-dropdown-menu__label,
+.dark .cust-dropdown-menu__hint {
+  color: #94A3B8;
+}
+
+.dark .cust-dropdown-menu__divider {
+  background: rgba(148, 163, 184, 0.18);
+}
+
+.dark .cust-dropdown-menu__item {
+  color: #F1F5F9;
+}
+
+.dark .cust-dropdown-menu__item:hover {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6EE7B7;
+}
+
+.dark .cust-dropdown-menu__badge {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6EE7B7;
+}

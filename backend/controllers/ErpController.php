@@ -94,6 +94,15 @@ class ErpController extends BaseController
                         header('Content-Length: ' . strlen($csv));
                         echo $csv;
                         exit;
+                    case 'products_export':
+                        ErpService::exportProducts(
+                            $conn,
+                            (string)($_GET['q'] ?? ''),
+                            RoleGuard::hasRole(RoleGuard::PURCHASING_MANAGERS),
+                            (string)($_GET['category'] ?? $_GET['collection'] ?? ''),
+                            (string)($_GET['format'] ?? 'xlsx')
+                        );
+                        exit;
                     case 'inventory_items':
                         RoleGuard::requireRole(RoleGuard::INVENTORY_MANAGERS, true);
                         self::jsonSuccess(ErpService::listProducts($conn, (string)($_GET['q'] ?? '')));

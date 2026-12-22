@@ -81,6 +81,16 @@ class ErpService
         return ProductImportService::buildImportTemplateCsv();
     }
 
+    public static function exportProducts(
+        mysqli $conn,
+        string $q = '',
+        bool $includeCost = true,
+        string $category = '',
+        string $format = 'xlsx'
+    ): void {
+        ProductExportService::streamExport($conn, $q, $includeCost, $category, $format);
+    }
+
     public static function saveInventoryItem(mysqli $conn, array $input): array
     {
         return ErpDirectoryService::saveInventoryItem($conn, $input);

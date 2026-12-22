@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pencil, Plus, RotateCcw, Search, Tag, Upload } from 'lucide-react';
+import { ChevronDown, FileSpreadsheet, Loader2, Pencil, Plus, RotateCcw, Search, Tag, Upload } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { erpService } from '../../services';
 import { canManagePurchasing } from '../../types';
 import type { ErpProduct } from '../../types';
@@ -30,6 +31,7 @@ function avatarToneClass(seed: number | string): string {
 
 export const ProductsPage: React.FC = () => {
   const { user } = useAuth();
+  const { notify } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const canPurchasing = canManagePurchasing(user?.role || 'EMPLOYEE');
   const [products, setProducts] = useState<ErpProduct[]>([]);
@@ -40,6 +42,9 @@ export const ProductsPage: React.FC = () => {
   const [prodModalOpen, setProdModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ErpProduct | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const act = searchParams.get('action');
@@ -92,6 +97,44 @@ export const ProductsPage: React.FC = () => {
 
   const hasFilters = q.trim().length > 0 || categoryFilter !== 'All';
 
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  const handleExportProducts = async (format: 'xlsx' | 'xls' | 'csv', useCurrentFilters = false) => {
+    if (exporting) return;
+    setExportMenuOpen(false);
+    setExporting(true);
+    try {
+      const { filename } = await erpService.downloadProductsExport({
+        format,
+        q: useCurrentFilters ? q : '',
+        category: useCurrentFilters ? categoryFilter : 'All',
+      });
+      notify(`Exported ${filename}`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Unable to export products list.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), totalPages);
   const pageItems = products.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
@@ -105,12 +148,103 @@ export const ProductsPage: React.FC = () => {
             <p className="cust-subtitle">Catalog SKUs, collections, unit pricing, stock quantities &amp; warehouse locations</p>
           </div>
           <div className="cust-header__actions">
+            <div className="cust-split-btn" ref={exportMenuRef}>
+              <button
+                type="button"
+                onClick={() => handleExportProducts('xlsx', false)}
+                disabled={exporting}
+                className="cust-btn cust-btn--export cust-split-btn__main"
+                title="Export all products to a formatted Excel workbook (.xlsx)"
+              >
+                {exporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+                <span>{exporting ? 'Exporting...' : 'Export Excel'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportMenuOpen((prev) => !prev)}
+                disabled={exporting}
+                className="cust-btn cust-btn--export cust-split-btn__caret"
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                aria-label="Export options"
+                title="Choose Excel (.xlsx / .xls) or CSV format"
+              >
+                <ChevronDown />
+              </button>
+
+              {exportMenuOpen && (
+                <div className="cust-dropdown-menu" role="menu">
+                  <div className="cust-dropdown-menu__label">Export All Products</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cust-dropdown-menu__item"
+                    onClick={() => handleExportProducts('xlsx', false)}
+                  >
+                    <span>Excel Workbook (.xlsx)</span>
+                    <span className="cust-dropdown-menu__badge">Recommended</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cust-dropdown-menu__item"
+                    onClick={() => handleExportProducts('xls', false)}
+                  >
+                    <span>Legacy Excel (.xls)</span>
+                    <span className="cust-dropdown-menu__hint">Styled XML</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cust-dropdown-menu__item"
+                    onClick={() => handleExportProducts('csv', false)}
+                  >
+                    <span>CSV File (.csv)</span>
+                    <span className="cust-dropdown-menu__hint">Plain data</span>
+                  </button>
+
+                  {hasFilters && (
+                    <>
+                      <div className="cust-dropdown-menu__divider" />
+                      <div className="cust-dropdown-menu__label">
+                        Filtered Results ({products.length.toLocaleString()})
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cust-dropdown-menu__item"
+                        onClick={() => handleExportProducts('xlsx', true)}
+                      >
+                        <span>Filtered Excel (.xlsx)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cust-dropdown-menu__item"
+                        onClick={() => handleExportProducts('xls', true)}
+                      >
+                        <span>Filtered Legacy Excel (.xls)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cust-dropdown-menu__item"
+                        onClick={() => handleExportProducts('csv', true)}
+                      >
+                        <span>Filtered CSV (.csv)</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
             {canPurchasing && (
               <>
                 <button
                   type="button"
                   onClick={() => setImportModalOpen(true)}
-                  className="cust-btn cust-btn--export"
+                  className="cust-btn cust-btn--secondary"
                 >
                   <Upload /> Import XLS / PDF
                 </button>

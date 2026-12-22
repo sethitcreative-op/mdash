@@ -1348,6 +1348,9 @@ class ProductImportService
         if (preg_match('/^(?:subtotal|total|grand total)\s+\$?[\d,]+\.\d{2}$/i', $t)) {
             return true;
         }
+        if (preg_match('/^(?:sub[\s\-]?total|grand\s+total|total)(?:\s*\(\d|\s*[:\-]|\s+\d[\d,]*\s*(?:product|item|sku)?s?\b)/i', $t)) {
+            return true;
+        }
         return false;
     }
 

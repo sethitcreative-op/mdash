@@ -140,6 +140,61 @@ export const erpService = {
 
   productImportTemplateUrl: () => `${API_ENDPOINTS.erp.api}?action=product_import_template`,
 
+  productsExportUrl: (options?: { q?: string; category?: string; format?: 'xlsx' | 'xls' | 'csv' }) => {
+    const params = new URLSearchParams();
+    params.set('action', 'products_export');
+    params.set('format', options?.format || 'xlsx');
+    if (options?.q && options.q.trim() !== '') {
+      params.set('q', options.q.trim());
+    }
+    if (options?.category && options.category !== 'All' && options.category.trim() !== '') {
+      params.set('category', options.category.trim());
+    }
+    return `${API_ENDPOINTS.erp.api}?${params.toString()}`;
+  },
+
+  downloadProductsExport: async (options?: { q?: string; category?: string; format?: 'xlsx' | 'xls' | 'csv' }) => {
+    const fmt = options?.format || 'xlsx';
+    const url = erpService.productsExportUrl(options);
+    const res = await fetch(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    if (!res.ok) {
+      let msg = `Export failed (${res.status}).`;
+      try {
+        const text = await res.text();
+        const json = JSON.parse(text);
+        if (json && typeof json.message === 'string' && json.message.trim() !== '') {
+          msg = json.message;
+        }
+      } catch {
+        // Ignore parse failure and fall back to status message
+      }
+      throw new Error(msg);
+    }
+
+    const blob = await res.blob();
+    const disp = res.headers.get('content-disposition') || '';
+    const match = disp.match(/filename="?([^";\n]+)"?/i);
+    const fallbackDate = new Date().toISOString().slice(0, 10);
+    const filename = (match?.[1] || `MGP_Products_Catalog_${fallbackDate}.${fmt}`).trim();
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    }
+    return { filename };
+  },
+
   listInventoryItems: (q = '') =>
     apiGet<{ success: boolean; data: ErpProduct[] }>(API_ENDPOINTS.erp.api, { action: 'inventory_items', q }),
 
