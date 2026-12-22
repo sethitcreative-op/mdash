@@ -7,6 +7,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   CreditCard,
   DollarSign,
@@ -14,10 +15,12 @@ import {
   ExternalLink,
   Eye,
   FileDown,
+  FileSpreadsheet,
   FileText,
   Flag,
   Hash,
   History,
+  Loader2,
   Lock,
   Mail,
   PackageCheck,
@@ -1140,6 +1143,59 @@ export const TrackersPage: React.FC = () => {
     tab === 'orders' ? ORDER_VIEW_META[orderMode] : EXTRA_VIEW_META[tab];
   const hasActiveFilters = Boolean(q || startDate || endDate || (tab === 'process' && ptFilter !== 'all'));
 
+  const [exportingMain, setExportingMain] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  const currentMainMode: 'all' | 'open' | 'processed' =
+    orderMode === 'open' ? 'open' : orderMode === 'processed' ? 'processed' : 'all';
+  const hasMainScopeOrFilters = Boolean(
+    q.trim() || startDate.trim() || endDate.trim() || currentMainMode !== 'all',
+  );
+
+  const handleExportMainTracker = async (
+    format: 'xlsx' | 'xls' | 'csv',
+    exportAllUnfiltered = false,
+  ) => {
+    if (exportingMain) return;
+    setExportMenuOpen(false);
+    setExportingMain(true);
+    try {
+      const { filename } = await trackerService.downloadMainTrackerExport({
+        format,
+        mode: exportAllUnfiltered ? 'all' : currentMainMode,
+        q: exportAllUnfiltered ? '' : q,
+        startDate: exportAllUnfiltered ? '' : startDate,
+        endDate: exportAllUnfiltered ? '' : endDate,
+      });
+      notify(`Exported ${filename}`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Unable to export Main Tracker.', 'error');
+    } finally {
+      setExportingMain(false);
+    }
+  };
+
   const clearFilters = () => {
     setPage(1);
     setQ('');
@@ -1237,19 +1293,98 @@ export const TrackersPage: React.FC = () => {
           <div className="cust-actions">
             {isMainTab && (
               <>
-                <a
-                  href={trackerService.exportMainTrackerCsvUrl(
-                    q,
-                    startDate,
-                    endDate,
-                    orderMode === 'open' ? 'open' : orderMode === 'processed' ? 'processed' : 'all',
+                <div className="cust-split-btn" ref={exportMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => handleExportMainTracker('xlsx', false)}
+                    disabled={exportingMain}
+                    className="cust-btn cust-btn--export cust-split-btn__main"
+                    title={`Export ${activeMeta.cardTitle} to a formatted Excel workbook (.xlsx)`}
+                  >
+                    {exportingMain ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+                    <span>{exportingMain ? 'Exporting...' : 'Export Excel'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportMenuOpen((prev) => !prev)}
+                    disabled={exportingMain}
+                    className="cust-btn cust-btn--export cust-split-btn__caret"
+                    aria-haspopup="menu"
+                    aria-expanded={exportMenuOpen}
+                    aria-label="Main Tracker export options"
+                    title="Choose Excel (.xlsx / .xls) or CSV format"
+                  >
+                    <ChevronDown />
+                  </button>
+
+                  {exportMenuOpen && (
+                    <div className="cust-dropdown-menu" role="menu">
+                      <div className="cust-dropdown-menu__label">
+                        {hasMainScopeOrFilters
+                          ? `${activeMeta.cardTitle}${loading ? '' : ` (${total.toLocaleString()})`}`
+                          : 'Export All Orders'}
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cust-dropdown-menu__item"
+                        onClick={() => handleExportMainTracker('xlsx', false)}
+                      >
+                        <span>Excel Workbook (.xlsx)</span>
+                        <span className="cust-dropdown-menu__badge">Recommended</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cust-dropdown-menu__item"
+                        onClick={() => handleExportMainTracker('xls', false)}
+                      >
+                        <span>Legacy Excel (.xls)</span>
+                        <span className="cust-dropdown-menu__hint">Styled XML</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cust-dropdown-menu__item"
+                        onClick={() => handleExportMainTracker('csv', false)}
+                      >
+                        <span>CSV File (.csv)</span>
+                        <span className="cust-dropdown-menu__hint">Clean data</span>
+                      </button>
+
+                      {hasMainScopeOrFilters && (
+                        <>
+                          <div className="cust-dropdown-menu__divider" />
+                          <div className="cust-dropdown-menu__label">Export All Orders (Unfiltered)</div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cust-dropdown-menu__item"
+                            onClick={() => handleExportMainTracker('xlsx', true)}
+                          >
+                            <span>All Orders Excel (.xlsx)</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cust-dropdown-menu__item"
+                            onClick={() => handleExportMainTracker('xls', true)}
+                          >
+                            <span>All Orders Legacy Excel (.xls)</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cust-dropdown-menu__item"
+                            onClick={() => handleExportMainTracker('csv', true)}
+                          >
+                            <span>All Orders CSV (.csv)</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   )}
-                  className="cust-btn cust-btn--export"
-                  title={`Download ${activeMeta.cardTitle} CSV`}
-                >
-                  <Download />
-                  <span>CSV</span>
-                </a>
+                </div>
                 <button
                   type="button"
                   onClick={() => openMtModal(null)}

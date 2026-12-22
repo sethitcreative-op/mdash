@@ -5,6 +5,7 @@ namespace Mdash\Controllers;
 use Mdash\Access\AuthGuard;
 use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
+use Mdash\Services\MainTrackerExportService;
 use Mdash\Services\PaymentService;
 use Mdash\Services\TrackerService;
 
@@ -70,7 +71,14 @@ class TrackerController extends BaseController
                     $tab = strtolower(trim((string)($_GET['tab'] ?? 'process')));
                     $filterStatus = strtolower(trim((string)($_GET['filter_status'] ?? 'all')));
                     $mode = strtolower(trim((string)($_GET['mode'] ?? '')));
-                    self::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode);
+                    $format = strtolower(trim((string)($_GET['format'] ?? 'csv')));
+                    self::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode, $format);
+                    exit;
+
+                case 'main_export':
+                    $mode = strtolower(trim((string)($_GET['mode'] ?? 'all')));
+                    $format = strtolower(trim((string)($_GET['format'] ?? 'xlsx')));
+                    MainTrackerExportService::streamExport($conn, $mode, $q, $startDate, $endDate, $format);
                     exit;
 
                 default:
@@ -253,9 +261,10 @@ class TrackerController extends BaseController
         string $q = '',
         string $startDate = '',
         string $endDate = '',
-        string $mode = ''
+        string $mode = '',
+        string $format = 'csv'
     ): void {
-        TrackerService::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode);
+        TrackerService::exportTabCsv($conn, $tab, $filterStatus, $q, $startDate, $endDate, $mode, $format);
     }
 
     public static function handleSendPaidEmail(): void
