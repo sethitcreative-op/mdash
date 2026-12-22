@@ -1172,6 +1172,86 @@ textarea.cust-input {
   background: rgba(244, 63, 94, 0.14);
 }
 
+@keyframes custNotifPulse {
+  0% {
+    background-color: rgba(99, 102, 241, 0.34);
+    box-shadow: inset 4px 0 0 #4f46e5, 0 0 0 2px rgba(99, 102, 241, 0.4);
+  }
+  50% {
+    background-color: rgba(99, 102, 241, 0.16);
+    box-shadow: inset 4px 0 0 #6366f1, 0 0 0 4px rgba(99, 102, 241, 0.18);
+  }
+  100% {
+    background-color: rgba(99, 102, 241, 0.18);
+    box-shadow: inset 4px 0 0 #4f46e5;
+  }
+}
+
+.cust-table tbody tr.cust-row--notif-highlight,
+.cust-table tbody tr.cust-row--notif-highlight:hover {
+  background: rgba(99, 102, 241, 0.16) !important;
+  animation: custNotifPulse 1.1s ease-in-out 2;
+}
+
+.cust-table tbody tr.cust-row--notif-highlight td:first-child {
+  box-shadow: inset 4px 0 0 #4f46e5;
+}
+
+.cust-table tbody tr.cust-row--notif-highlight td {
+  border-top-color: rgba(99, 102, 241, 0.35);
+  border-bottom: 1px solid rgba(99, 102, 241, 0.35);
+}
+
+.dark .cust-table tbody tr.cust-row--notif-highlight,
+.dark .cust-table tbody tr.cust-row--notif-highlight:hover {
+  background: rgba(99, 102, 241, 0.25) !important;
+}
+
+.dark .cust-table tbody tr.cust-row--notif-highlight td:first-child {
+  box-shadow: inset 4px 0 0 #818cf8;
+}
+
+.dark .cust-table tbody tr.cust-row--notif-highlight td {
+  border-top-color: rgba(129, 140, 248, 0.42);
+  border-bottom: 1px solid rgba(129, 140, 248, 0.42);
+}
+
+.cust-notif-focus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%);
+  border: 1px solid rgba(99, 102, 241, 0.38);
+  color: #3730A3;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.cust-notif-focus-pill button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 1px;
+  color: #4f46e5;
+}
+
+.cust-notif-focus-pill button:hover {
+  background: rgba(79, 70, 229, 0.14);
+}
+
+.dark .cust-notif-focus-pill {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #E0E7FF;
+}
+
+.dark .cust-notif-focus-pill button {
+  color: #C7D2FE;
+}
+
 /* table cell components */
 .cust-empty-dash {
   color: #94a3b8;

@@ -650,25 +650,35 @@ class ErpQuoteSalesService
         AuditLogService::writeActivity($conn, "{$actorName} saved Sales Order {$soCode} ({$status}).", 'Sales Order');
 
         if ($becameSubmitted) {
+            $soLink = NotificationService::buildSafeLink('/erp', [
+                'view'         => 'sales_orders',
+                'highlight_so' => $id,
+                'so_code'      => $soCode,
+            ]);
             AuditLogService::notifyRoles(
                 $conn,
                 RoleGuard::SALES_VERIFIERS,
                 'sales_order_submit',
                 'Sales Order Submitted for Verification',
                 "{$actorName} submitted Sales Order {$soCode} ($" . number_format($calc['total'], 2) . ') for verification.',
-                '/erp?view=sales_orders',
+                $soLink,
                 $actorName
             );
         } elseif ($becameVerified && $existing) {
+            $soLink = NotificationService::buildSafeLink('/erp', [
+                'view'         => 'sales_orders',
+                'highlight_so' => $id,
+                'so_code'      => $soCode,
+            ]);
             $targetUid = (int)($existing['submitted_by'] ?? $existing['created_by'] ?? 0);
-            ErpDirectoryService::notifyUser($conn, $targetUid, 'sales_order_verified', 'Sales Order Verified', "{$actorName} verified Sales Order {$soCode}.", '/erp?view=sales_orders', $actorName);
+            ErpDirectoryService::notifyUser($conn, $targetUid, 'sales_order_verified', 'Sales Order Verified', "{$actorName} verified Sales Order {$soCode}.", $soLink, $actorName);
             AuditLogService::notifyRoles(
                 $conn,
                 ['ACCOUNTING'],
                 'sales_order_verified',
                 'Verified Sales Order Ready for Invoice',
                 "Sales Order {$soCode} was verified by {$actorName}.",
-                '/erp?view=sales_orders',
+                $soLink,
                 $actorName
             );
         }
@@ -712,13 +722,18 @@ class ErpQuoteSalesService
         }
 
         AuditLogService::writeActivity($conn, "{$actorName} submitted Sales Order {$so['so_code']} for verification.", 'Sales Order');
+        $soLink = NotificationService::buildSafeLink('/erp', [
+            'view'         => 'sales_orders',
+            'highlight_so' => $soId,
+            'so_code'      => (string)$so['so_code'],
+        ]);
         AuditLogService::notifyRoles(
             $conn,
             RoleGuard::SALES_VERIFIERS,
             'sales_order_submit',
             'Sales Order Pending Verification',
             "{$actorName} submitted Sales Order {$so['so_code']} for {$so['customer_name']} ($" . number_format((float)$so['total_amount'], 2) . ').',
-            '/erp?view=sales_orders',
+            $soLink,
             $actorName
         );
 
@@ -764,13 +779,18 @@ class ErpQuoteSalesService
 
             AuditLogService::writeActivity($conn, "{$actorName} verified Sales Order {$so['so_code']}.", 'Sales Order');
             $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
+            $soLink = NotificationService::buildSafeLink('/erp', [
+                'view'         => 'sales_orders',
+                'highlight_so' => $soId,
+                'so_code'      => (string)$so['so_code'],
+            ]);
             ErpDirectoryService::notifyUser(
                 $conn,
                 $targetUid,
                 'sales_order_verified',
                 'Sales Order Verified',
                 "{$actorName} verified Sales Order {$so['so_code']}. Ready to proceed to Invoice.",
-                '/erp?view=sales_orders',
+                $soLink,
                 $actorName
             );
             AuditLogService::notifyRoles(
@@ -779,7 +799,7 @@ class ErpQuoteSalesService
                 'sales_order_verified',
                 'Sales Order Verified for Invoicing',
                 "Sales Order {$so['so_code']} was verified by {$actorName}.",
-                '/erp?view=sales_orders',
+                $soLink,
                 $actorName
             );
         } else {
@@ -798,13 +818,18 @@ class ErpQuoteSalesService
 
             AuditLogService::writeActivity($conn, "{$actorName} requested changes on Sales Order {$so['so_code']}.", 'Sales Order');
             $targetUid = (int)($so['submitted_by'] ?? $so['created_by'] ?? 0);
+            $soLink = NotificationService::buildSafeLink('/erp', [
+                'view'         => 'sales_orders',
+                'highlight_so' => $soId,
+                'so_code'      => (string)$so['so_code'],
+            ]);
             ErpDirectoryService::notifyUser(
                 $conn,
                 $targetUid,
                 'sales_order_changes',
                 'Sales Order Changes Requested',
                 "{$actorName} requested changes on Sales Order {$so['so_code']}" . ($cleanNotes !== '' ? ": {$cleanNotes}" : '.'),
-                '/erp?view=sales_orders',
+                $soLink,
                 $actorName
             );
         }
@@ -879,7 +904,11 @@ class ErpQuoteSalesService
             'so_cancel_request',
             "Cancellation Requested: {$so['so_code']}",
             "{$actorName} requested to cancel {$so['so_code']} / Invoice {$so['converted_invoice_no']} ({$so['customer_name']}). Reason: {$cleanReason}",
-            '/erp?view=sales_orders',
+            NotificationService::buildSafeLink('/erp', [
+                'view'         => 'sales_orders',
+                'highlight_so' => $soId,
+                'so_code'      => (string)$so['so_code'],
+            ]),
             $actorName
         );
 
@@ -940,7 +969,11 @@ class ErpQuoteSalesService
                 'so_cancel_rejected',
                 "Cancel Request Declined: {$so['so_code']}",
                 "{$actorName} declined the cancellation request for {$so['so_code']}: {$reasonText}",
-                '/erp?view=sales_orders',
+                NotificationService::buildSafeLink('/erp', [
+                    'view'         => 'sales_orders',
+                    'highlight_so' => $soId,
+                    'so_code'      => (string)$so['so_code'],
+                ]),
                 $actorName
             );
         }
@@ -1215,7 +1248,11 @@ class ErpQuoteSalesService
                         'invoice_ready',
                         'Invoice Ready to View',
                         "Invoice {$nq['inv_no']} from verified Sales Order {$nq['so_code']} is now available.",
-                        '/erp?view=invoices',
+                        NotificationService::buildSafeLink('/erp', [
+                            'view'              => 'invoices',
+                            'highlight_invoice' => (int)$nq['inv_id'],
+                            'invoice_no'        => (string)$nq['inv_no'],
+                        ]),
                         $actorName
                     );
                 }

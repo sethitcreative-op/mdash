@@ -2,8 +2,19 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { apiGet, apiPostFormData, apiPostFormUrlEncoded } from '../lib/api';
 
 export const creditMemoService = {
-  list: (params: { q: string; status?: string; customer_id?: number; page: number; limit: number }) =>
-    apiGet<{ success: boolean; data: { rows: any[]; total: number; summary?: any } }>(
+  list: (params: {
+    q: string;
+    status?: string;
+    customer_id?: number;
+    page: number;
+    limit: number;
+    locate_id?: number;
+    locate_code?: string;
+  }) =>
+    apiGet<{
+      success: boolean;
+      data: { rows: any[]; total: number; resolved_page?: number; located_id?: number; summary?: any };
+    }>(
       API_ENDPOINTS.creditMemos.adminOps,
       {
         action: 'credit_memos',

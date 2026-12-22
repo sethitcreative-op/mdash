@@ -10,6 +10,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { erpService } from '../../services';
@@ -37,6 +38,9 @@ interface ErpSalesOrdersListViewProps {
   canVerifySo: boolean;
   canConvert: boolean;
   busyAction: boolean;
+  highlightSoId?: number;
+  highlightSoCode?: string;
+  onClearHighlight?: () => void;
   onSoQChange: (val: string) => void;
   onSoStatusFilterChange: (val: string) => void;
   onSoPageChange: (page: number) => void;
@@ -58,6 +62,9 @@ export const ErpSalesOrdersListView: React.FC<ErpSalesOrdersListViewProps> = ({
   canVerifySo,
   canConvert,
   busyAction,
+  highlightSoId = 0,
+  highlightSoCode = '',
+  onClearHighlight,
   onSoQChange,
   onSoStatusFilterChange,
   onSoPageChange,
@@ -70,6 +77,9 @@ export const ErpSalesOrdersListView: React.FC<ErpSalesOrdersListViewProps> = ({
   onViewPdf,
 }) => {
   const soPaged = paginateItems(soList, soPage);
+  const normCode = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+  const targetSoCode = normCode(highlightSoCode);
+  const hasHighlight = highlightSoId > 0 || targetSoCode !== '';
 
   return (
     <section className="cust-card">
@@ -85,6 +95,16 @@ export const ErpSalesOrdersListView: React.FC<ErpSalesOrdersListViewProps> = ({
             </p>
           </div>
           <span className="cust-count-pill cust-count-pill--teal">{soList.length} orders</span>
+          {hasHighlight && (
+            <span className="cust-notif-focus-pill">
+              <span>Highlighted: {highlightSoCode || `SO #${highlightSoId}`}</span>
+              {onClearHighlight && (
+                <button type="button" onClick={onClearHighlight} aria-label="Clear highlight" title="Clear highlight">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          )}
         </div>
         <div className="cust-card-head__right">
           {canConvert && (
@@ -160,8 +180,15 @@ export const ErpSalesOrdersListView: React.FC<ErpSalesOrdersListViewProps> = ({
                   r.status === 'Converted' || (isAgent && r.status !== 'Open' && r.status !== 'Changes Requested');
                 const canSubmitRow = r.status === 'Open' || r.status === 'Changes Requested';
                 const canVerifyRow = canVerifySo && r.status !== 'Converted' && r.status !== 'Cancelled';
+                const isHighlighted =
+                  (highlightSoId > 0 && Number(r.so_header_id) === highlightSoId) ||
+                  (targetSoCode !== '' && normCode(r.so_code) === targetSoCode);
                 return (
-                  <tr key={r.so_header_id}>
+                  <tr
+                    key={r.so_header_id}
+                    data-notif-row-id={`so-${r.so_header_id}`}
+                    className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                  >
                     <td>
                       <span className="cust-no-chip">{r.so_code}</span>
                     </td>

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -24,6 +25,7 @@ import {
   ShieldCheck,
   SquarePen,
   User,
+  X,
   XCircle,
 } from 'lucide-react';
 import { logsService } from '../../services';
@@ -200,14 +202,27 @@ function splitDateCell(row: any): { day: string; time: string } {
 export const LogsPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const canViewSensitive = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
-  const [source, setSource] = useState('activity');
-  const [category, setCategory] = useState('');
-  const [q, setQ] = useState('');
+  const [source, setSource] = useState(() => {
+    const sp = (searchParams.get('source') || '').toLowerCase();
+    const valid = ['activity', 'sensitive', 'payment_charges', 'aging', 'main_tracker', 'process_tracker'];
+    return valid.includes(sp) ? sp : 'activity';
+  });
+  const [category, setCategory] = useState(() => searchParams.get('category') || '');
+  const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [page, setPage] = useState(1);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [highlightQ, setHighlightQ] = useState(() => (searchParams.get('highlight_q') || '').trim());
+  const [highlightTrigger, setHighlightTrigger] = useState(() =>
+    (searchParams.get('highlight_q') || '').trim() ? Date.now() : 0
+  );
+  const lastNotifNavKeyRef = useRef('');
+  const scrolledTriggerRef = useRef(0);
   const limit = 25;
 
   const [rows, setRows] = useState<any[]>([]);
@@ -249,12 +264,51 @@ export const LogsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [source, category, q, startDate, endDate, page, notify]);
+  }, [source, category, q, startDate, endDate, page, reloadNonce, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadLogs, 160);
     return () => window.clearTimeout(t);
   }, [loadLogs]);
+
+  useEffect(() => {
+    const spSource = (searchParams.get('source') || '').toLowerCase();
+    const spCategory = searchParams.get('category');
+    const spQ = searchParams.get('q');
+    const spHighlightQ = (searchParams.get('highlight_q') || '').trim();
+    const notifState = location.state as { notifTrigger?: number } | null;
+    const notifTrigger = Number(notifState?.notifTrigger || 0);
+    const navKey = `${location.key}|${notifTrigger}|${location.search}`;
+
+    if ((notifTrigger > 0 || spHighlightQ !== '' || spSource !== '' || spCategory !== null) && lastNotifNavKeyRef.current !== navKey) {
+      lastNotifNavKeyRef.current = navKey;
+      setDetailRow(null);
+      const validSources = ['activity', 'sensitive', 'payment_charges', 'aging', 'main_tracker', 'process_tracker'];
+      const nextSource = validSources.includes(spSource) ? spSource : 'activity';
+      setSource(nextSource);
+      setCategory(spCategory ?? '');
+      setQ(spQ ?? '');
+      setStartDate('');
+      setEndDate('');
+      setPage(1);
+      setHighlightQ(spHighlightQ);
+      setHighlightTrigger(spHighlightQ !== '' || notifTrigger > 0 ? (notifTrigger || Date.now()) : 0);
+      setReloadNonce((n) => n + 1);
+    }
+  }, [searchParams, location.key, location.search, location.state]);
+
+  useEffect(() => {
+    if (!highlightQ || !highlightTrigger || loading || !rows.length) return;
+    if (scrolledTriggerRef.current === highlightTrigger) return;
+    const t = window.setTimeout(() => {
+      const el = document.querySelector('[data-notif-log-match="1"]');
+      if (el) {
+        scrolledTriggerRef.current = highlightTrigger;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [highlightQ, highlightTrigger, loading, rows]);
 
   const sources = [
     { key: 'activity', label: 'Activity Trail', icon: Activity, show: true },
@@ -503,6 +557,19 @@ export const LogsPage: React.FC = () => {
                 <p className="cust-card-sub">{meta.subtitle}</p>
               </div>
               <span className="cust-count-pill">{countPillText}</span>
+              {highlightQ && (
+                <span className="cust-notif-focus-pill">
+                  <span>Highlighted: {highlightQ}</span>
+                  <button
+                    type="button"
+                    onClick={() => setHighlightQ('')}
+                    aria-label="Clear highlight"
+                    title="Clear highlight"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
 
             <div className="cust-card-head__right">
@@ -615,9 +682,18 @@ export const LogsPage: React.FC = () => {
                     const isExpanded = Boolean(expandedRows[rowKey]);
                     const rowMeta = r.meta || {};
                     const pharm = rowMeta.pharmacy || rowMeta.customer;
+                    const hqLower = highlightQ.trim().toLowerCase();
+                    const isHighlighted = Boolean(
+                      hqLower &&
+                        `${fullDesc} ${r.actor || ''} ${catLabel}`.toLowerCase().includes(hqLower)
+                    );
 
                     return (
-                      <tr key={rowKey}>
+                      <tr
+                        key={rowKey}
+                        data-notif-log-match={isHighlighted ? '1' : undefined}
+                        className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                      >
                         <td>
                           <div className="log-date">
                             <span className="log-date__day">{day}</span>

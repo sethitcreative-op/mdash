@@ -23,9 +23,11 @@ class AdminOpsService
         int $page = 1,
         int $limit = 25,
         string $status = 'All',
-        int $customerId = 0
+        int $customerId = 0,
+        int $locateId = 0,
+        string $locateCode = ''
     ): array {
-        return CreditMemoService::listCreditMemos($conn, $q, $status, $customerId, $page, $limit);
+        return CreditMemoService::listCreditMemos($conn, $q, $status, $customerId, $page, $limit, $locateId, $locateCode);
     }
 
     public static function listUsers(mysqli $conn): array

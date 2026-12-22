@@ -41,6 +41,8 @@ class TrackerController extends BaseController
         $endDate = (string)($_GET['end_date'] ?? '');
         $page = (int)($_GET['page'] ?? 1);
         $limit = (int)($_GET['limit'] ?? 25);
+        $locateId = (int)($_GET['locate_id'] ?? 0);
+        $locateInv = (string)($_GET['locate_inv'] ?? '');
 
         try {
             $conn = Connection::getConnection();
@@ -48,12 +50,12 @@ class TrackerController extends BaseController
             switch ($action) {
                 case 'main_tracker':
                     $mode = strtolower(trim((string)($_GET['mode'] ?? 'all')));
-                    $data = TrackerService::fetchMainTracker($conn, $mode, $q, $startDate, $endDate, $page, $limit);
+                    $data = TrackerService::fetchMainTracker($conn, $mode, $q, $startDate, $endDate, $page, $limit, $locateId, $locateInv);
                     self::jsonSuccess($data);
 
                 case 'process_tracker':
                     $filterStatus = strtolower(trim((string)($_GET['filter_status'] ?? 'all')));
-                    $data = TrackerService::fetchProcessTracker($conn, $filterStatus, $q, $startDate, $endDate, $page, $limit);
+                    $data = TrackerService::fetchProcessTracker($conn, $filterStatus, $q, $startDate, $endDate, $page, $limit, $locateId, $locateInv);
                     self::jsonSuccess($data);
 
                 case 'sales_orders':

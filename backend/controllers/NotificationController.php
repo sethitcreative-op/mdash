@@ -22,9 +22,10 @@ class NotificationController extends BaseController
         try {
             $conn = Connection::getConnection();
             $userId = (int)($_SESSION['user_id'] ?? 0);
-            $limit = (int)($_GET['limit'] ?? 10);
+            $limit = (int)($_GET['limit'] ?? 50);
+            $offset = (int)($_GET['offset'] ?? 0);
             $badgeOnly = isset($_GET['badge_only']) && $_GET['badge_only'] == '1';
-            self::jsonRaw(NotificationService::getNotifications($conn, $userId, $limit, $badgeOnly));
+            self::jsonRaw(NotificationService::getNotifications($conn, $userId, $limit, $badgeOnly, $offset));
         } catch (\Throwable $e) {
             error_log('NotificationController::list error: ' . $e->getMessage());
             self::jsonError('Failed to load notifications.', 500);

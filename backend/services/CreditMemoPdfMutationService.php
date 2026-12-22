@@ -105,7 +105,7 @@ class CreditMemoPdfMutationService
             $notesVal = trim((string)($input['notes'] ?? ''));
 
             if (Connection::columnExists($conn, 'credit_memo', 'remaining_credit')) {
-                Connection::execute(
+                $cmId = Connection::insert(
                     $conn,
                     "INSERT INTO credit_memo (customer_id, date, pharmacy_name, credit_no, balance_credit, applied_amount, remaining_credit, status, reason, notes, creditfile, uploaded_by, uploaded_at, IRfile)
                      VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Available', ?, ?, ?, ?, NOW(), ?)",
@@ -113,7 +113,7 @@ class CreditMemoPdfMutationService
                     [$customerIdVal, $dateFormatted, $pharmacyName, $creditNo, $balanceNumeric, $balanceNumeric, $reasonVal, $notesVal, $uniqueFilename, $uploadedBy, $irFileEmpty]
                 );
             } else {
-                Connection::execute(
+                $cmId = Connection::insert(
                     $conn,
                     'INSERT INTO credit_memo (customer_id, date, pharmacy_name, credit_no, balance_credit, creditfile, uploaded_by, uploaded_at, IRfile)
                      VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)',
@@ -126,6 +126,10 @@ class CreditMemoPdfMutationService
                 $currentUserId = (int)($_SESSION['user_id'] ?? 0);
                 $notifTitle = 'New Credit Memo Uploaded';
                 $notifMessage = "{$uploadedBy} uploaded credit memo #{$creditNo} for {$pharmacyName}. Amount: $" . number_format($balanceNumeric, 2);
+                $notifLink = NotificationService::buildSafeLink('/credit-memos', [
+                    'highlight_cm' => $cmId,
+                    'credit_no'    => $creditNo,
+                ]);
                 $userRows = Connection::fetchAll(
                     $conn,
                     "SELECT emp_id FROM user WHERE emp_type IN ('ACCOUNTING', 'ADMIN_SALES') AND emp_id != ?",
@@ -135,9 +139,9 @@ class CreditMemoPdfMutationService
                 foreach ($userRows as $uRow) {
                     Connection::execute(
                         $conn,
-                        "INSERT INTO notifications (user_id, type, title, message, link, created_by, date) VALUES (?, 'credit_memo', ?, ?, '/credit-memos', ?, NOW())",
+                        "INSERT INTO notifications (user_id, type, title, message, link, created_by, date) VALUES (?, 'credit_memo', ?, ?, ?, ?, NOW())",
                         'issss',
-                        [(int)$uRow['emp_id'], $notifTitle, $notifMessage, $uploadedBy]
+                        [(int)$uRow['emp_id'], $notifTitle, $notifMessage, $notifLink, $uploadedBy]
                     );
                 }
             } catch (\Throwable $notifyErr) {

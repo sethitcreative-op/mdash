@@ -14,6 +14,8 @@ interface AgingDetailModalProps {
   asOfDate: string;
   timezone: string;
   canOverrideDueDate: boolean;
+  highlightTrackerId?: number;
+  highlightInvNo?: string;
   onOpenOverride: (trackerId: number, invNo: string, due: string) => void;
   onClose: () => void;
 }
@@ -27,6 +29,8 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
   asOfDate,
   timezone,
   canOverrideDueDate,
+  highlightTrackerId = 0,
+  highlightInvNo = '',
   onOpenOverride,
   onClose,
 }) => {
@@ -229,9 +233,16 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                       const invStatus =
                         inv.paid_status ||
                         (Number(invBal) <= 0.004 && Number(invAmt) > 0 ? 'PAID' : 'UNPAID');
+                      const normInv = (v: unknown) => String(v ?? '').trim().replace(/^#/, '').toUpperCase();
+                      const isHighlighted =
+                        (highlightTrackerId > 0 && Number(inv.mgptracker_id) === highlightTrackerId) ||
+                        (highlightInvNo !== '' && normInv(inv.inv_no) === normInv(highlightInvNo));
 
                       return (
-                        <tr key={inv.mgptracker_id || inv.inv_no}>
+                        <tr
+                          key={inv.mgptracker_id || inv.inv_no}
+                          className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                        >
                           <td>
                             <span className="cust-no-chip cust-mono">{inv.inv_no || '—'}</span>
                           </td>

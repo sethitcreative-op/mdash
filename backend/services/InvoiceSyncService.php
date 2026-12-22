@@ -1030,7 +1030,11 @@ class InvoiceSyncService
             'invoice_cancelled',
             "Invoice {$invNo} Cancelled",
             "{$actorName} cancelled {$invNo} ({$inv['customer_name']}). Reason: {$cleanReason}",
-            '/erp?view=invoices',
+            NotificationService::buildSafeLink('/erp', [
+                'view'              => 'invoices',
+                'highlight_invoice' => $erpInvoiceId,
+                'invoice_no'        => $invNo,
+            ]),
             $actorName
         );
 
@@ -1038,13 +1042,17 @@ class InvoiceSyncService
             $soOwner = Connection::fetchOne($conn, 'SELECT submitted_by, created_by FROM erp_sales_orders WHERE so_header_id = ? LIMIT 1', 'i', [$soId]);
             $targetUid = (int)($soOwner['submitted_by'] ?? $soOwner['created_by'] ?? 0);
             if ($targetUid > 0) {
-                AuditLogService::createNotification(
+                ErpDirectoryService::notifyUser(
                     $conn,
                     $targetUid,
                     'so_cancelled',
                     "Sales Order {$inv['source_so_code']} Cancelled",
                     "{$actorName} cancelled Invoice {$invNo} and linked Sales Order {$inv['source_so_code']}. Reason: {$cleanReason}",
-                    '/erp?view=sales_orders',
+                    NotificationService::buildSafeLink('/erp', [
+                        'view'         => 'sales_orders',
+                        'highlight_so' => $soId,
+                        'so_code'      => (string)$inv['source_so_code'],
+                    ]),
                     $actorName
                 );
             }

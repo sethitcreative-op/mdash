@@ -6,6 +6,7 @@ export interface NotificationItem {
   link: string;
   is_read: number;
   date: string;
+  created_by?: string;
   formatted_us_time?: string;
 }
 

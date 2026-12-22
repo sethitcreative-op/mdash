@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   Search,
+  X,
 } from 'lucide-react';
 import { erpService } from '../../services';
 import { fmtMoney } from '../../lib/format';
@@ -26,6 +27,9 @@ interface ErpQuotesListViewProps {
   quotePage: number;
   canEditQuotes: boolean;
   busyAction: boolean;
+  highlightQuoteId?: number;
+  highlightQuoteCode?: string;
+  onClearHighlight?: () => void;
   onQuoteQChange: (val: string) => void;
   onQuoteStatusFilterChange: (val: string) => void;
   onQuotePageChange: (page: number) => void;
@@ -42,6 +46,9 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
   quotePage,
   canEditQuotes,
   busyAction,
+  highlightQuoteId = 0,
+  highlightQuoteCode = '',
+  onClearHighlight,
   onQuoteQChange,
   onQuoteStatusFilterChange,
   onQuotePageChange,
@@ -51,6 +58,9 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
   onViewPdf,
 }) => {
   const quotePaged = paginateItems(quoteList, quotePage);
+  const normCode = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+  const targetQuoteCode = normCode(highlightQuoteCode);
+  const hasHighlight = highlightQuoteId > 0 || targetQuoteCode !== '';
 
   return (
     <section className="cust-card">
@@ -68,6 +78,16 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
             </p>
           </div>
           <span className="cust-count-pill cust-count-pill--teal">{quoteList.length} quotes</span>
+          {hasHighlight && (
+            <span className="cust-notif-focus-pill">
+              <span>Highlighted: {highlightQuoteCode || `Quote #${highlightQuoteId}`}</span>
+              {onClearHighlight && (
+                <button type="button" onClick={onClearHighlight} aria-label="Clear highlight" title="Clear highlight">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          )}
         </div>
         <div className="cust-card-head__right">
           {canEditQuotes && (
@@ -138,8 +158,15 @@ export const ErpQuotesListView: React.FC<ErpQuotesListViewProps> = ({
                 const canConvertThisQuote =
                   canEditQuotes && r.status !== 'Converted' && r.status !== 'Rejected' && r.status !== 'Declined';
                 const uploadedBy = String(r.created_by_name || '').trim();
+                const isHighlighted =
+                  (highlightQuoteId > 0 && Number(r.quote_id) === highlightQuoteId) ||
+                  (targetQuoteCode !== '' && normCode(r.quote_code) === targetQuoteCode);
                 return (
-                  <tr key={r.quote_id}>
+                  <tr
+                    key={r.quote_id}
+                    data-notif-row-id={`quote-${r.quote_id}`}
+                    className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                  >
                     <td>
                       <span className="cust-no-chip">{r.quote_code}</span>
                     </td>

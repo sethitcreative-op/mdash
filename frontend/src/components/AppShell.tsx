@@ -21,6 +21,7 @@ import {
   X,
   Settings,
   ChevronDown,
+  ChevronRight,
   FileSpreadsheet,
   PieChart,
 } from 'lucide-react';
@@ -34,23 +35,84 @@ import { ThemeSwitcher } from './ThemeSwitcher';
 
 const AppHeaderSlotContext = createContext<HTMLElement | null>(null);
 
-const resolveNotificationTarget = (rawLink?: string | null): string | null => {
-  const link = (rawLink || '').trim();
-  if (!link || !link.startsWith('/') || link.startsWith('//')) {
-    return null;
-  }
-  const qIdx = link.indexOf('?');
-  const pathPart = (qIdx >= 0 ? link.slice(0, qIdx) : link).toLowerCase();
-  const queryPart = qIdx >= 0 ? link.slice(qIdx) : '';
+const NOTIF_PAGE_SIZE = 50;
 
-  if (pathPart.startsWith('/access/')) {
-    if (pathPart.includes('aging_report')) return `/aging${queryPart}`;
-    if (pathPart.includes('credit_memo')) return '/credit-memos';
-    if (pathPart.includes('mgp_maintracker') || pathPart.includes('tracker')) return '/trackers';
-    if (pathPart.includes('customer')) return '/customers';
-    return '/dashboard';
+const inferDestinationLabel = (target: string): string => {
+  const qIdx = target.indexOf('?');
+  const path = (qIdx >= 0 ? target.slice(0, qIdx) : target).toLowerCase();
+  const params = qIdx >= 0 ? new URLSearchParams(target.slice(qIdx + 1)) : new URLSearchParams();
+  if (path === '/erp') {
+    const view = (params.get('view') || '').toLowerCase();
+    if (view === 'sales_orders' || view === 'new_sales_order') return 'Sales Orders';
+    if (view === 'invoices' || view === 'edit_invoice') return 'Invoices';
+    if (view === 'quotes' || view === 'new_quote') return 'Quotes';
+    if (view === 'purchase_orders' || view === 'new_purchase_order') return 'Purchase Orders';
+    return 'OneUp ERP';
   }
-  return link;
+  if (path === '/credit-memos') return 'Credit Memos';
+  if (path === '/trackers') {
+    const tab = (params.get('tab') || '').toLowerCase();
+    if (tab === 'process') return 'Payments Tracker';
+    if (tab === 'transactions') return 'Transactions';
+    return 'Orders Tracker';
+  }
+  if (path === '/aging') return 'Aging Report';
+  if (path === '/customers') return 'Customers';
+  if (path === '/logs') return 'System Logs';
+  if (path === '/payments') return 'Credit Cards';
+  return 'Open';
+};
+
+const resolveNotificationTarget = (n: NotificationItem): { to: string; label: string } => {
+  const rawLink = (n.link || '').trim();
+  const type = (n.type || '').toLowerCase();
+  const haystack = `${n.title || ''} ${n.message || ''}`;
+  let resolved = '';
+
+  if (rawLink && rawLink.startsWith('/') && !rawLink.startsWith('//')) {
+    const qIdx = rawLink.indexOf('?');
+    const pathPart = (qIdx >= 0 ? rawLink.slice(0, qIdx) : rawLink).toLowerCase();
+    const queryPart = qIdx >= 0 ? rawLink.slice(qIdx) : '';
+
+    if (pathPart.startsWith('/access/')) {
+      if (pathPart.includes('aging_report')) resolved = `/aging${queryPart}`;
+      else if (pathPart.includes('credit_memo')) resolved = `/credit-memos${queryPart}`;
+      else if (pathPart.includes('mgp_maintracker') || pathPart.includes('tracker')) resolved = `/trackers${queryPart}`;
+      else if (pathPart.includes('customer')) resolved = `/customers${queryPart}`;
+      else resolved = '/dashboard';
+    } else {
+      resolved = rawLink;
+    }
+  } else {
+    if (
+      type === 'security_alert' ||
+      /security|otp|password reset/i.test(haystack)
+    ) {
+      const cat = /\b(failed|lockout|locked out|error|incorrect|unauthorized)\b/i.test(haystack)
+        ? 'failed'
+        : 'security';
+      resolved = `/logs?source=activity&category=${cat}`;
+    } else if (type.includes('sales_order') || type.startsWith('so_')) {
+      resolved = '/erp?view=sales_orders';
+    } else if (type.includes('invoice')) {
+      resolved = '/erp?view=invoices';
+    } else if (type.includes('credit_memo')) {
+      resolved = '/credit-memos';
+    } else if (type.includes('aging')) {
+      resolved = '/aging';
+    } else if (type.includes('payment') || type.includes('tracker')) {
+      resolved = '/trackers?tab=process';
+    } else if (type.includes('customer')) {
+      resolved = '/customers';
+    } else {
+      resolved = '/dashboard';
+    }
+  }
+
+  return {
+    to: resolved,
+    label: inferDestinationLabel(resolved),
+  };
 };
 
 /** Portals page-specific controls (such as sub-navigation tabs) into the AppShell top bar. */
@@ -71,6 +133,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [pwdOpen, setPwdOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotif, setUnreadNotif] = useState(0);
+  const [totalNotif, setTotalNotif] = useState(0);
+  const [hasMoreNotif, setHasMoreNotif] = useState(false);
+  const [loadingMoreNotif, setLoadingMoreNotif] = useState(false);
+  const notifLimitRef = useRef(NOTIF_PAGE_SIZE);
   const [headerSlotEl, setHeaderSlotEl] = useState<HTMLDivElement | null>(null);
   const headerMenuRef = useRef<HTMLDivElement>(null);
 
@@ -90,15 +156,49 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const loadBadges = useCallback(async () => {
     try {
-      const nRes = await notificationService.list(12);
+      const nRes = await notificationService.list(notifLimitRef.current, 0);
       if (nRes?.success) {
         setUnreadNotif(nRes.unread_count || 0);
+        if (typeof nRes.total_count === 'number') setTotalNotif(nRes.total_count);
+        setHasMoreNotif(Boolean(nRes.has_more));
         if (nRes.notifications) setNotifications(nRes.notifications);
       }
     } catch {
       // ignore transient poll failures
     }
   }, []);
+
+  const loadMoreNotifications = useCallback(async () => {
+    if (loadingMoreNotif) return;
+    setLoadingMoreNotif(true);
+    try {
+      const offset = notifications.length;
+      const nRes = await notificationService.list(NOTIF_PAGE_SIZE, offset);
+      if (nRes?.success) {
+        setUnreadNotif(nRes.unread_count || 0);
+        if (typeof nRes.total_count === 'number') setTotalNotif(nRes.total_count);
+        setHasMoreNotif(Boolean(nRes.has_more));
+        if (nRes.notifications && nRes.notifications.length > 0) {
+          setNotifications((prev) => {
+            const seen = new Set(prev.map((x) => x.notif_id));
+            const merged = [...prev];
+            for (const item of nRes.notifications!) {
+              if (!seen.has(item.notif_id)) {
+                seen.add(item.notif_id);
+                merged.push(item);
+              }
+            }
+            notifLimitRef.current = Math.min(200, Math.max(NOTIF_PAGE_SIZE, merged.length));
+            return merged;
+          });
+        }
+      }
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingMoreNotif(false);
+    }
+  }, [loadingMoreNotif, notifications.length]);
 
   useEffect(() => {
     loadBadges();
@@ -131,19 +231,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const markNotifRead = async (notifId?: number) => {
     try {
       await notificationService.markRead(notifId);
-      loadBadges();
+      void loadBadges();
     } catch {
       // ignore
     }
   };
 
   const handleNotificationClick = (n: NotificationItem) => {
-    void markNotifRead(n.notif_id);
-    const target = resolveNotificationTarget(n.link);
-    if (target) {
-      setNotifOpen(false);
-      navigate(target);
+    const target = resolveNotificationTarget(n);
+    if (!n.is_read) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.notif_id === n.notif_id ? { ...item, is_read: 1 } : item))
+      );
+      setUnreadNotif((prev) => Math.max(0, prev - 1));
+      void markNotifRead(n.notif_id);
     }
+    setNotifOpen(false);
+    navigate(target.to, {
+      state: {
+        notifTrigger: Date.now(),
+        notifId: n.notif_id,
+      },
+    });
   };
 
   const handleLogout = async () => {
@@ -360,7 +469,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <button
                 type="button"
                 onClick={() => {
-                  setNotifOpen((v) => !v);
+                  setNotifOpen((v) => {
+                    const next = !v;
+                    if (next) void loadBadges();
+                    return next;
+                  });
                   setProfileOpen(false);
                 }}
                 className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
@@ -374,31 +487,85 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-40 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100">Notifications</span>
+                <div className="absolute right-0 mt-2 w-[26rem] sm:w-[28rem] max-w-[94vw] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-40 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100">Notifications</span>
+                      {totalNotif > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {notifications.length < totalNotif
+                            ? `${notifications.length} of ${totalNotif}`
+                            : totalNotif}
+                        </span>
+                      )}
+                    </div>
                     {unreadNotif > 0 && (
-                      <button type="button" onClick={() => markNotifRead()} className="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifications((prev) => prev.map((item) => ({ ...item, is_read: 1 })));
+                          setUnreadNotif(0);
+                          void markNotifRead();
+                        }}
+                        className="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline shrink-0"
+                      >
                         Mark all read
                       </button>
                     )}
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  <div className="max-h-[min(34rem,72vh)] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 erp-scroll-thin">
                     {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">No recent notifications.</div>
+                      <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">No recent notifications.</div>
                     ) : (
-                      notifications.map((n) => (
-                        <div
-                          key={n.notif_id}
-                          onClick={() => handleNotificationClick(n)}
-                          className={`p-3 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/70 ${n.is_read ? 'opacity-70' : 'bg-blue-50/40 dark:bg-brand-950/40'
-                            }`}
+                      notifications.map((n) => {
+                        const target = resolveNotificationTarget(n);
+                        return (
+                          <button
+                            key={n.notif_id}
+                            type="button"
+                            onClick={() => handleNotificationClick(n)}
+                            className={`w-full text-left p-3 text-xs cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/70 flex items-start justify-between gap-2.5 ${n.is_read ? 'opacity-75' : 'bg-blue-50/50 dark:bg-brand-950/40'
+                              }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                {!n.is_read && (
+                                  <span className="w-2 h-2 rounded-full bg-brand-600 dark:bg-brand-400 shrink-0" aria-hidden="true" />
+                                )}
+                                <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                  {n.title}
+                                </span>
+                              </div>
+                              <div className="text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                {n.message}
+                              </div>
+                              <div className="flex items-center justify-between gap-2 mt-1.5">
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                                  {n.formatted_us_time || n.date}
+                                </span>
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-200/70 dark:border-brand-800/50">
+                                  <span>{target.label}</span>
+                                  <ChevronRight className="w-3 h-3" aria-hidden="true" />
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                    {hasMoreNotif && (
+                      <div className="p-2.5 bg-slate-50/70 dark:bg-slate-900/70 text-center">
+                        <button
+                          type="button"
+                          disabled={loadingMoreNotif}
+                          onClick={() => void loadMoreNotifications()}
+                          className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-950/50 transition-colors disabled:opacity-50"
                         >
-                          <div className="font-semibold text-slate-800 dark:text-slate-100">{n.title}</div>
-                          <div className="text-slate-600 dark:text-slate-300 mt-0.5">{n.message}</div>
-                          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">{n.formatted_us_time || n.date}</div>
-                        </div>
-                      ))
+                          {loadingMoreNotif
+                            ? 'Loading older notifications...'
+                            : `Show more history (${Math.max(0, totalNotif - notifications.length)} more)`}
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>

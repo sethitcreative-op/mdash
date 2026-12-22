@@ -614,7 +614,12 @@ class AgingEndpointService
                     0,
                     255
                 );
-                $querySuffix = $entryMonth ? ('?month=' . rawurlencode($entryMonth)) : '';
+                $recLink = NotificationService::buildSafeLink('/aging', [
+                    'month'             => $entryMonth ?: null,
+                    'highlight_tracker' => $trackerId > 0 ? $trackerId : null,
+                    'inv_no'            => $cleanInvNo !== '' ? $cleanInvNo : null,
+                    'pharmacy'          => $normPharm !== '' ? mb_substr($normPharm, 0, 80) : null,
+                ]);
                 $userStmt = $actorId > 0
                     ? $conn->prepare("SELECT emp_id, emp_type FROM user WHERE UPPER(TRIM(emp_type)) IN ('ADMIN', 'ACCOUNTING') AND emp_id != ?")
                     : $conn->prepare("SELECT emp_id, emp_type FROM user WHERE UPPER(TRIM(emp_type)) IN ('ADMIN', 'ACCOUNTING')");
@@ -631,7 +636,6 @@ class AgingEndpointService
                                 if ($recId <= 0) {
                                     continue;
                                 }
-                                $recLink = '/aging' . $querySuffix;
                                 $insNotif->bind_param('isssss', $recId, $notifType, $notifTitle, $notifMsg, $recLink, $actorName);
                                 if (@$insNotif->execute()) {
                                     $notificationsSent++;

@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   FileSpreadsheet,
@@ -62,7 +62,7 @@ import {
   ErpProfitAndLossView,
 } from './ErpAccountingViews';
 import { ErpPayableReportView } from './ErpPayableReportView';
-import { computeTotals } from './erpHelpers';
+import { ERP_PAGE_SIZE, computeTotals } from './erpHelpers';
 import { ErpHubView } from './ErpHubView';
 import { ErpVendorsView } from './ErpDirectoryViews';
 import { ErpQuoteEditorView, ErpQuotesListView } from './ErpQuotesViews';
@@ -79,6 +79,7 @@ export const OneUpErpPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const role = user?.role || 'EMPLOYEE';
@@ -110,15 +111,16 @@ export const OneUpErpPage: React.FC = () => {
   const loadedUrlCustActionRef = useRef('');
   const urlViewParam = searchParams.get('view') as ErpView | null;
   const prevUrlViewParamRef = useRef<ErpView | null>(urlViewParam);
-
-  useEffect(() => {
-    if (prevUrlViewParamRef.current === urlViewParam) return;
-    prevUrlViewParamRef.current = urlViewParam;
-    if (!urlViewParam || urlViewParam === 'hub' || urlViewParam === 'sales_orders' || urlViewParam === 'invoices') {
-      loadedUrlInvIdRef.current = 0;
-      setViewState(urlViewParam || 'hub');
-    }
-  }, [urlViewParam]);
+  const [notifHighlight, setNotifHighlight] = useState<{
+    kind: 'so' | 'inv' | 'quote' | 'po';
+    id: number;
+    code: string;
+    trigger: number;
+  } | null>(null);
+  const [notifFetchPending, setNotifFetchPending] = useState(false);
+  const lastNotifNavKeyRef = useRef('');
+  const fallbackSearchTriggerRef = useRef(0);
+  const scrolledTriggerRef = useRef(0);
 
   const setView = useCallback(
     (next: ErpView) => {
@@ -389,6 +391,214 @@ export const OneUpErpPage: React.FC = () => {
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
+
+  useEffect(() => {
+    const notifState = location.state as { notifTrigger?: number; notifId?: number } | null;
+    const notifTrigger = Number(notifState?.notifTrigger || 0);
+    const rawView = (searchParams.get('view') as ErpView | null) || 'hub';
+    const allowedView: ErpView =
+      (!canPurchasing && isPurchasingView(rawView)) || (!canAccounting && isAccountingView(rawView))
+        ? 'hub'
+        : rawView;
+
+    const hSoId = Number(searchParams.get('highlight_so') || 0);
+    const hSoCode = (searchParams.get('so_code') || '').trim();
+    const hInvId = Number(searchParams.get('highlight_invoice') || 0);
+    const hInvNo = (searchParams.get('invoice_no') || '').trim();
+    const hQuoteId = Number(searchParams.get('highlight_quote') || 0);
+    const hQuoteCode = (searchParams.get('quote_code') || '').trim();
+    const hPoId = Number(searchParams.get('highlight_po') || 0);
+    const hPoCode = (searchParams.get('po_code') || '').trim();
+    const hasHighlight =
+      hSoId > 0 || hSoCode !== '' || hInvId > 0 || hInvNo !== '' || hQuoteId > 0 || hQuoteCode !== '' || hPoId > 0 || hPoCode !== '';
+
+    const viewChanged = prevUrlViewParamRef.current !== urlViewParam;
+    if (viewChanged) {
+      prevUrlViewParamRef.current = urlViewParam;
+      if (allowedView !== 'edit_invoice') {
+        loadedUrlInvIdRef.current = 0;
+      }
+      setViewState(allowedView);
+    }
+
+    const navKey = `${location.key}|${notifTrigger}|${location.search}`;
+    if ((notifTrigger > 0 || hasHighlight) && lastNotifNavKeyRef.current !== navKey) {
+      lastNotifNavKeyRef.current = navKey;
+      const triggerTs = notifTrigger || Date.now();
+      if (allowedView !== 'edit_invoice') {
+        loadedUrlInvIdRef.current = 0;
+      }
+      setViewState(allowedView);
+      setDocViewer({ open: false, docType: 'inv', docId: 0 });
+      setVerifyModal({ open: false, so: null });
+      setCancelInvModal({ open: false, invoiceId: 0, invoiceNo: '' });
+      setSoCancelReqModal({ open: false, soId: 0, soCode: '', mode: 'request' });
+      setConvertModalOpen(false);
+      setVerifyPaidModal({ open: false, invoiceId: 0, invoiceNo: '', totalAmount: 0, balanceDue: 0 });
+      setApplyCreditModal({ open: false, notes: '' });
+      setReverseAppModal({ open: false, appId: 0, creditNo: '', amount: 0 });
+      setPreviewDoc(null);
+      setNewDropdownOpen(false);
+      setOpenNavGroup(null);
+
+      if (allowedView === 'sales_orders') {
+        setSoQ('');
+        setSoStatusFilter('All');
+        setSoPage(1);
+        setNotifHighlight(hSoId > 0 || hSoCode ? { kind: 'so', id: hSoId, code: hSoCode, trigger: triggerTs } : null);
+        setNotifFetchPending(true);
+        erpService
+          .listSalesOrders('', 'All')
+          .then((res) => setSoList(res?.data || []))
+          .catch(() => { })
+          .finally(() => setNotifFetchPending(false));
+      } else if (allowedView === 'invoices') {
+        setInvQ('');
+        setInvBucket('all');
+        setInvPage(1);
+        setNotifHighlight(hInvId > 0 || hInvNo ? { kind: 'inv', id: hInvId, code: hInvNo, trigger: triggerTs } : null);
+        setNotifFetchPending(true);
+        erpService
+          .listInvoices('all', '')
+          .then((res) => setInvData(res?.data || { buckets: {}, rows: [] }))
+          .catch(() => { })
+          .finally(() => setNotifFetchPending(false));
+      } else if (allowedView === 'quotes') {
+        setQuoteQ('');
+        setQuoteStatusFilter('All');
+        setQuotePage(1);
+        setNotifHighlight(hQuoteId > 0 || hQuoteCode ? { kind: 'quote', id: hQuoteId, code: hQuoteCode, trigger: triggerTs } : null);
+        setNotifFetchPending(true);
+        erpService
+          .listQuotes('', 'All')
+          .then((res) => setQuoteList(res?.data || []))
+          .catch(() => { })
+          .finally(() => setNotifFetchPending(false));
+      } else if (allowedView === 'purchase_orders' && canPurchasing) {
+        setPoQ('');
+        setPoStatusFilter('All');
+        setPoPage(1);
+        setNotifHighlight(hPoId > 0 || hPoCode ? { kind: 'po', id: hPoId, code: hPoCode, trigger: triggerTs } : null);
+        setNotifFetchPending(true);
+        erpService
+          .listPurchaseOrders('', 'All')
+          .then((res) => setPoList(res?.data || []))
+          .catch(() => { })
+          .finally(() => setNotifFetchPending(false));
+      } else {
+        setNotifHighlight(null);
+      }
+    }
+  }, [searchParams, urlViewParam, location.key, location.search, location.state, canPurchasing, canAccounting]);
+
+  useEffect(() => {
+    if (!notifHighlight || notifFetchPending) return;
+    const normCode = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+    const targetCode = normCode(notifHighlight.code);
+
+    let list: any[] = [];
+    let currentPage = 1;
+    let setPageFn: (p: number) => void = () => {};
+    let rowDomId = '';
+
+    if (notifHighlight.kind === 'so' && view === 'sales_orders') {
+      list = soList;
+      currentPage = soPage;
+      setPageFn = setSoPage;
+      const idx = list.findIndex(
+        (r) =>
+          (notifHighlight.id > 0 && Number(r.so_header_id) === notifHighlight.id) ||
+          (targetCode !== '' && normCode(r.so_code) === targetCode)
+      );
+      if (idx >= 0) {
+        const targetPage = Math.floor(idx / ERP_PAGE_SIZE) + 1;
+        if (currentPage !== targetPage) {
+          setPageFn(targetPage);
+          return;
+        }
+        rowDomId = `so-${list[idx].so_header_id}`;
+      } else if (targetCode !== '' && soQ === '' && fallbackSearchTriggerRef.current !== notifHighlight.trigger) {
+        fallbackSearchTriggerRef.current = notifHighlight.trigger;
+        setSoQ(notifHighlight.code);
+        return;
+      }
+    } else if (notifHighlight.kind === 'inv' && view === 'invoices') {
+      list = invData.rows || [];
+      currentPage = invPage;
+      setPageFn = setInvPage;
+      const idx = list.findIndex(
+        (r) =>
+          (notifHighlight.id > 0 && Number(r.invoice_id) === notifHighlight.id) ||
+          (targetCode !== '' && normCode(r.invoice_no) === targetCode)
+      );
+      if (idx >= 0) {
+        const targetPage = Math.floor(idx / ERP_PAGE_SIZE) + 1;
+        if (currentPage !== targetPage) {
+          setPageFn(targetPage);
+          return;
+        }
+        rowDomId = `inv-${list[idx].invoice_id}`;
+      } else if (targetCode !== '' && invQ === '' && fallbackSearchTriggerRef.current !== notifHighlight.trigger) {
+        fallbackSearchTriggerRef.current = notifHighlight.trigger;
+        setInvQ(notifHighlight.code);
+        return;
+      }
+    } else if (notifHighlight.kind === 'quote' && view === 'quotes') {
+      list = quoteList;
+      currentPage = quotePage;
+      setPageFn = setQuotePage;
+      const idx = list.findIndex(
+        (r) =>
+          (notifHighlight.id > 0 && Number(r.quote_id) === notifHighlight.id) ||
+          (targetCode !== '' && normCode(r.quote_code) === targetCode)
+      );
+      if (idx >= 0) {
+        const targetPage = Math.floor(idx / ERP_PAGE_SIZE) + 1;
+        if (currentPage !== targetPage) {
+          setPageFn(targetPage);
+          return;
+        }
+        rowDomId = `quote-${list[idx].quote_id}`;
+      } else if (targetCode !== '' && quoteQ === '' && fallbackSearchTriggerRef.current !== notifHighlight.trigger) {
+        fallbackSearchTriggerRef.current = notifHighlight.trigger;
+        setQuoteQ(notifHighlight.code);
+        return;
+      }
+    } else if (notifHighlight.kind === 'po' && view === 'purchase_orders') {
+      list = poList;
+      currentPage = poPage;
+      setPageFn = setPoPage;
+      const idx = list.findIndex(
+        (r) =>
+          (notifHighlight.id > 0 && Number(r.po_id) === notifHighlight.id) ||
+          (targetCode !== '' && normCode(r.po_code) === targetCode)
+      );
+      if (idx >= 0) {
+        const targetPage = Math.floor(idx / ERP_PAGE_SIZE) + 1;
+        if (currentPage !== targetPage) {
+          setPageFn(targetPage);
+          return;
+        }
+        rowDomId = `po-${list[idx].po_id}`;
+      } else if (targetCode !== '' && poQ === '' && fallbackSearchTriggerRef.current !== notifHighlight.trigger) {
+        fallbackSearchTriggerRef.current = notifHighlight.trigger;
+        setPoQ(notifHighlight.code);
+        return;
+      }
+    }
+
+    if (rowDomId && scrolledTriggerRef.current !== notifHighlight.trigger) {
+      const triggerVal = notifHighlight.trigger;
+      const t = window.setTimeout(() => {
+        const el = document.querySelector(`[data-notif-row-id="${rowDomId}"]`);
+        if (el) {
+          scrolledTriggerRef.current = triggerVal;
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 60);
+      return () => window.clearTimeout(t);
+    }
+  }, [notifHighlight, notifFetchPending, view, soList, soPage, soQ, invData.rows, invPage, invQ, quoteList, quotePage, quoteQ, poList, poPage, poQ]);
 
   useEffect(() => {
     if (view === 'quotes') {
@@ -1720,6 +1930,9 @@ export const OneUpErpPage: React.FC = () => {
             quotePage={quotePage}
             canEditQuotes={canEditQuotes}
             busyAction={busyAction}
+            highlightQuoteId={notifHighlight?.kind === 'quote' ? notifHighlight.id : 0}
+            highlightQuoteCode={notifHighlight?.kind === 'quote' ? notifHighlight.code : ''}
+            onClearHighlight={() => setNotifHighlight(null)}
             onQuoteQChange={setQuoteQ}
             onQuoteStatusFilterChange={setQuoteStatusFilter}
             onQuotePageChange={setQuotePage}
@@ -1854,6 +2067,9 @@ export const OneUpErpPage: React.FC = () => {
             canVerifySo={canVerifySo}
             canConvert={canConvert}
             busyAction={busyAction}
+            highlightSoId={notifHighlight?.kind === 'so' ? notifHighlight.id : 0}
+            highlightSoCode={notifHighlight?.kind === 'so' ? notifHighlight.code : ''}
+            onClearHighlight={() => setNotifHighlight(null)}
             onSoQChange={setSoQ}
             onSoStatusFilterChange={setSoStatusFilter}
             onSoPageChange={setSoPage}
@@ -1890,6 +2106,9 @@ export const OneUpErpPage: React.FC = () => {
             isAgent={isAgent}
             canConvert={canConvert}
             canVerifyPaid={canVerifyPaid}
+            highlightInvoiceId={notifHighlight?.kind === 'inv' ? notifHighlight.id : 0}
+            highlightInvoiceNo={notifHighlight?.kind === 'inv' ? notifHighlight.code : ''}
+            onClearHighlight={() => setNotifHighlight(null)}
             onInvBucketChange={setInvBucket}
             onInvQChange={setInvQ}
             onInvPageChange={setInvPage}
@@ -2036,6 +2255,9 @@ export const OneUpErpPage: React.FC = () => {
             poQ={poQ}
             poStatusFilter={poStatusFilter}
             poPage={poPage}
+            highlightPoId={notifHighlight?.kind === 'po' ? notifHighlight.id : 0}
+            highlightPoCode={notifHighlight?.kind === 'po' ? notifHighlight.code : ''}
+            onClearHighlight={() => setNotifHighlight(null)}
             onPoQChange={setPoQ}
             onPoStatusFilterChange={setPoStatusFilter}
             onPoPageChange={setPoPage}

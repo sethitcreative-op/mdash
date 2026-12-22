@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -85,6 +85,7 @@ function parseBalance(val: unknown): number {
 export const CreditMemosPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const canManage = canManageCreditMemos(user?.role);
   const canSubmit = canSubmitCreditMemo(user?.role);
@@ -125,6 +126,23 @@ export const CreditMemosPage: React.FC = () => {
   const [deleting, setDeleting] = useState(false);
   const [cmViewerId, setCmViewerId] = useState<number>(0);
 
+  const [notifHighlight, setNotifHighlight] = useState<{ id: number; code: string; trigger: number } | null>(() => {
+    const id = Number(searchParams.get('highlight_cm') || 0);
+    const code = (searchParams.get('credit_no') || '').trim();
+    return id > 0 || code !== '' ? { id, code, trigger: Date.now() } : null;
+  });
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const pendingLocateRef = useRef<{ id: number; code: string } | null>(
+    (() => {
+      const id = Number(searchParams.get('highlight_cm') || 0);
+      const code = (searchParams.get('credit_no') || '').trim();
+      return id > 0 || code !== '' ? { id, code } : null;
+    })()
+  );
+  const suppressPageFetchRef = useRef(0);
+  const lastNotifNavKeyRef = useRef('');
+  const scrolledTriggerRef = useRef(0);
+
   const ensureCustomersLoaded = useCallback(() => {
     if (customers.length > 0) return;
     erpService
@@ -134,6 +152,12 @@ export const CreditMemosPage: React.FC = () => {
   }, [customers.length]);
 
   const loadRows = useCallback(async () => {
+    if (suppressPageFetchRef.current > 0 && suppressPageFetchRef.current === page) {
+      suppressPageFetchRef.current = 0;
+      return;
+    }
+    suppressPageFetchRef.current = 0;
+    const locate = pendingLocateRef.current;
     setLoading(true);
     try {
       const res = await creditMemoService.list({
@@ -142,8 +166,27 @@ export const CreditMemosPage: React.FC = () => {
         customer_id: customerFilter > 0 ? customerFilter : undefined,
         page,
         limit,
+        ...(locate?.id ? { locate_id: locate.id } : {}),
+        ...(locate?.code ? { locate_code: locate.code } : {}),
       });
       if (res?.success && res.data) {
+        if (locate) {
+          const locatedId = Number(res.data.located_id || 0);
+          if (locatedId > 0) {
+            pendingLocateRef.current = null;
+            const resolvedPage = Number(res.data.resolved_page || page);
+            if (resolvedPage > 0 && resolvedPage !== page) {
+              suppressPageFetchRef.current = resolvedPage;
+              setPage(resolvedPage);
+            }
+          } else if (statusFilter !== 'All') {
+            setStatusFilter('All');
+            setPage(1);
+            return;
+          } else {
+            pendingLocateRef.current = null;
+          }
+        }
         setRows(res.data.rows || []);
         setTotal(res.data.total || 0);
         setSummary(res.data.summary || {});
@@ -153,7 +196,7 @@ export const CreditMemosPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [q, statusFilter, customerFilter, page, notify]);
+  }, [q, statusFilter, customerFilter, page, reloadNonce, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadRows, 150);
@@ -179,19 +222,45 @@ export const CreditMemosPage: React.FC = () => {
     const sp = searchParams.get('status');
     const cp = Number(searchParams.get('customer_id') || 0);
     const actionParam = searchParams.get('action');
+    const hCmId = Number(searchParams.get('highlight_cm') || 0);
+    const hCreditNo = (searchParams.get('credit_no') || '').trim();
+    const notifState = location.state as { notifTrigger?: number } | null;
+    const notifTrigger = Number(notifState?.notifTrigger || 0);
+    const hasHighlight = hCmId > 0 || hCreditNo !== '';
+    const navKey = `${location.key}|${notifTrigger}|${location.search}`;
 
-    if (qp !== null) {
+    if ((notifTrigger > 0 || hasHighlight) && lastNotifNavKeyRef.current !== navKey) {
+      lastNotifNavKeyRef.current = navKey;
+      setCreateOpen(false);
+      setUploadOpen(false);
+      setApplyTargetCm(null);
+      setReviewTargetCm(null);
+      setHistoryCm(null);
+      setEditTarget(null);
+      setDeleteTarget(null);
+      setCmViewerId(0);
       setPage(1);
-      setQ(qp);
-    }
-    if (sp !== null) {
-      setPage(1);
+      setQ(qp ?? '');
       setStatusFilter(sp || 'All');
-    }
-    if (cp > 0) {
-      setPage(1);
-      setCustomerFilter(cp);
-      ensureCustomersLoaded();
+      setCustomerFilter(cp > 0 ? cp : 0);
+      if (cp > 0) ensureCustomersLoaded();
+      pendingLocateRef.current = hasHighlight ? { id: hCmId, code: hCreditNo } : null;
+      setNotifHighlight(hasHighlight ? { id: hCmId, code: hCreditNo, trigger: notifTrigger || Date.now() } : null);
+      setReloadNonce((n) => n + 1);
+    } else {
+      if (qp !== null) {
+        setPage(1);
+        setQ(qp);
+      }
+      if (sp !== null) {
+        setPage(1);
+        setStatusFilter(sp || 'All');
+      }
+      if (cp > 0) {
+        setPage(1);
+        setCustomerFilter(cp);
+        ensureCustomersLoaded();
+      }
     }
     if (actionParam === 'upload' || actionParam === 'new') {
       if (actionParam === 'upload' && canManage) openUploadModal();
@@ -201,7 +270,30 @@ export const CreditMemosPage: React.FC = () => {
       setSearchParams(next, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [searchParams, location.key, location.search, location.state]);
+
+  const normCreditCode = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+
+  useEffect(() => {
+    if (!notifHighlight || loading || !rows.length) return;
+    if (scrolledTriggerRef.current === notifHighlight.trigger) return;
+    const targetCode = normCreditCode(notifHighlight.code);
+    const matched = rows.find(
+      (r) =>
+        (notifHighlight.id > 0 && Number(r.creditmemo_id) === notifHighlight.id) ||
+        (targetCode !== '' && normCreditCode(r.credit_no) === targetCode)
+    );
+    if (!matched) return;
+    const triggerVal = notifHighlight.trigger;
+    const t = window.setTimeout(() => {
+      const el = document.querySelector(`[data-notif-row-id="cm-${matched.creditmemo_id}"]`);
+      if (el) {
+        scrolledTriggerRef.current = triggerVal;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [notifHighlight, loading, rows]);
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -508,6 +600,21 @@ export const CreditMemosPage: React.FC = () => {
                   <X className="w-3 h-3" />
                 </button>
               )}
+              {notifHighlight && (
+                <span className="cust-notif-focus-pill">
+                  <span>
+                    Highlighted: {notifHighlight.code ? `#${notifHighlight.code}` : `CM #${notifHighlight.id}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNotifHighlight(null)}
+                    aria-label="Clear highlight"
+                    title="Clear highlight"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
 
             <div className="cust-card-head__right">
@@ -650,9 +757,19 @@ export const CreditMemosPage: React.FC = () => {
                       canManage &&
                       (r.status === 'Available' || r.status === 'Partially Applied') &&
                       remaining > 0.004;
+                    const targetCode = normCreditCode(notifHighlight?.code);
+                    const isHighlighted = Boolean(
+                      notifHighlight &&
+                        ((notifHighlight.id > 0 && Number(r.creditmemo_id) === notifHighlight.id) ||
+                          (targetCode !== '' && normCreditCode(r.credit_no) === targetCode))
+                    );
 
                     return (
-                      <tr key={r.creditmemo_id}>
+                      <tr
+                        key={r.creditmemo_id}
+                        data-notif-row-id={`cm-${r.creditmemo_id}`}
+                        className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                      >
                         <td>
                           <span className="cust-plain cust-mono">{fmtDate(r.date)}</span>
                         </td>

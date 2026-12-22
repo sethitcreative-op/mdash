@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -59,6 +59,7 @@ function getInitials(name?: string | null): string {
 export const CustomersPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const canDelete = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
   const canEditQuotes = canManageQuotes(user?.role);
@@ -70,22 +71,52 @@ export const CustomersPage: React.FC = () => {
     const s = String(searchParams.get('stage') || '').toUpperCase();
     return s === 'CUSTOMER' || s === 'LEAD' ? s : 'All';
   });
+  const [rep, setRep] = useState('All');
+  const [page, setPage] = useState(1);
+  const [colFilters, setColFilters] = useState(EMPTY_COL_FILTERS);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [notifHighlight, setNotifHighlight] = useState<{ id: number; q: string; trigger: number } | null>(() => {
+    const cid = Number(searchParams.get('highlight_customer') || 0);
+    const qp = (searchParams.get('q') || '').trim();
+    return cid > 0 ? { id: cid, q: qp, trigger: Date.now() } : null;
+  });
+  const lastNotifNavKeyRef = useRef('');
+  const scrolledTriggerRef = useRef(0);
 
   useEffect(() => {
     const qp = searchParams.get('q') || '';
+    const sp = String(searchParams.get('stage') || '').toUpperCase();
+    const hCustId = Number(searchParams.get('highlight_customer') || 0);
+    const notifState = location.state as { notifTrigger?: number } | null;
+    const notifTrigger = Number(notifState?.notifTrigger || 0);
+    const navKey = `${location.key}|${notifTrigger}|${location.search}`;
+
+    if ((notifTrigger > 0 || hCustId > 0) && lastNotifNavKeyRef.current !== navKey) {
+      lastNotifNavKeyRef.current = navKey;
+      setEditModal({ open: false, id: 0 });
+      setDetailId(0);
+      setPage(1);
+      setQ(qp);
+      setStatus('All');
+      setStage(sp === 'CUSTOMER' || sp === 'LEAD' ? sp : 'All');
+      setRep('All');
+      setColFilters(EMPTY_COL_FILTERS);
+      setNotifHighlight(
+        hCustId > 0 || qp ? { id: hCustId, q: qp, trigger: notifTrigger || Date.now() } : null
+      );
+      setReloadNonce((n) => n + 1);
+      return;
+    }
+
     if (qp) {
       setPage(1);
       setQ(qp);
     }
-    const sp = String(searchParams.get('stage') || '').toUpperCase();
     if (sp === 'CUSTOMER' || sp === 'LEAD') {
       setPage(1);
       setStage(sp);
     }
-  }, [searchParams]);
-  const [rep, setRep] = useState('All');
-  const [page, setPage] = useState(1);
-  const [colFilters, setColFilters] = useState(EMPTY_COL_FILTERS);
+  }, [searchParams, location.key, location.search, location.state]);
   const limit = 25;
 
   const [rows, setRows] = useState<CustomerRow[]>([]);
@@ -114,7 +145,7 @@ export const CustomersPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [q, status, rep, stage, page, notify]);
+  }, [q, status, rep, stage, page, reloadNonce, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadList, 180);
@@ -241,6 +272,27 @@ export const CustomersPage: React.FC = () => {
     });
   }, [rows, colFilters]);
 
+  useEffect(() => {
+    if (!notifHighlight || loading || !displayedRows.length) return;
+    if (scrolledTriggerRef.current === notifHighlight.trigger) return;
+    const hq = notifHighlight.q.trim().toLowerCase();
+    const matched = displayedRows.find(
+      (c) =>
+        (notifHighlight.id > 0 && Number(c.customer_id) === notifHighlight.id) ||
+        (hq && `${c.customer_name || ''} ${c.customer_no || ''}`.toLowerCase().includes(hq))
+    );
+    if (!matched) return;
+    const triggerVal = notifHighlight.trigger;
+    const t = window.setTimeout(() => {
+      const el = document.querySelector(`[data-notif-row-id="cust-${matched.customer_id}"]`);
+      if (el) {
+        scrolledTriggerRef.current = triggerVal;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [notifHighlight, loading, displayedRows]);
+
   return (
     <div className="cust-page">
       <div className="cust-inner">
@@ -269,6 +321,19 @@ export const CustomersPage: React.FC = () => {
               </span>
               <h2 id="customerDirectoryTitle" className="cust-card-title">Customer Directory</h2>
               <span className="cust-count-pill">{total} customers</span>
+              {notifHighlight && (
+                <span className="cust-notif-focus-pill">
+                  <span>Highlighted: {notifHighlight.q || `Customer #${notifHighlight.id}`}</span>
+                  <button
+                    type="button"
+                    onClick={() => setNotifHighlight(null)}
+                    aria-label="Clear highlight"
+                    title="Clear highlight"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
 
             <div className="cust-card-head__right cu-head-filters">
@@ -468,8 +533,21 @@ export const CustomersPage: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  displayedRows.map((c, idx) => (
-                    <tr key={c.customer_id}>
+                  displayedRows.map((c, idx) => {
+                    const isHighlighted = Boolean(
+                      notifHighlight &&
+                        ((notifHighlight.id > 0 && Number(c.customer_id) === notifHighlight.id) ||
+                          (notifHighlight.q &&
+                            `${c.customer_name || ''} ${c.customer_no || ''}`
+                              .toLowerCase()
+                              .includes(notifHighlight.q.trim().toLowerCase())))
+                    );
+                    return (
+                    <tr
+                      key={c.customer_id}
+                      data-notif-row-id={`cust-${c.customer_id}`}
+                      className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                    >
                       <td>
                         {c.customer_no ? (
                           <span className="cust-no-chip" title={c.customer_no}>{c.customer_no}</span>
@@ -625,7 +703,8 @@ export const CustomersPage: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>

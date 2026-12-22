@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -22,6 +22,7 @@ import {
   Table2,
   Unlock,
   Wallet,
+  X,
 } from 'lucide-react';
 import { agingService } from '../../services';
 import { currentMonthYm, fmtMoney } from '../../lib/format';
@@ -53,17 +54,62 @@ export const AgingReportPage: React.FC = () => {
   const companyNameDisplay = (siteCompany.company_name || 'Medical General Products, LLC').trim();
   const agingTitlePrefix = /medical general/i.test(companyNameDisplay) ? 'MGP' : companyNameDisplay;
   const agingSummaryHeader = companyNameDisplay.toUpperCase();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlMonthParam = searchParams.get('month');
   const [month, setMonth] = useState(() =>
     urlMonthParam && MONTH_PARAM_RE.test(urlMonthParam) ? urlMonthParam : currentMonthYm()
   );
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [notifHighlight, setNotifHighlight] = useState<{
+    trackerId: number;
+    pharmacy: string;
+    invNo: string;
+    trigger: number;
+  } | null>(() => {
+    const tid = Number(searchParams.get('highlight_tracker') || 0);
+    const pharm = (searchParams.get('pharmacy') || '').trim();
+    const inv = (searchParams.get('inv_no') || '').trim();
+    return tid > 0 || pharm !== '' || inv !== '' ? { trackerId: tid, pharmacy: pharm, invNo: inv, trigger: Date.now() } : null;
+  });
+  const lastNotifNavKeyRef = useRef('');
+  const scrolledTriggerRef = useRef(0);
 
   useEffect(() => {
+    const hTracker = Number(searchParams.get('highlight_tracker') || 0);
+    const hPharm = (searchParams.get('pharmacy') || '').trim();
+    const hInv = (searchParams.get('inv_no') || '').trim();
+    const notifState = location.state as { notifTrigger?: number } | null;
+    const notifTrigger = Number(notifState?.notifTrigger || 0);
+    const hasHighlight = hTracker > 0 || hPharm !== '' || hInv !== '';
+    const navKey = `${location.key}|${notifTrigger}|${location.search}`;
+
+    if ((notifTrigger > 0 || hasHighlight) && lastNotifNavKeyRef.current !== navKey) {
+      lastNotifNavKeyRef.current = navKey;
+      setDetailPharmacy(null);
+      setDetailLoading(false);
+      setReviewModalOpen(false);
+      setCloseOpen(false);
+      setReopenOpen(false);
+      setOverrideModal({ open: false, trackerId: 0, invNo: '', due: '' });
+      setSearch('');
+      setOnlyNeedsReview(false);
+      if (urlMonthParam && MONTH_PARAM_RE.test(urlMonthParam)) {
+        setMonth(urlMonthParam);
+      }
+      setNotifHighlight(
+        hasHighlight
+          ? { trackerId: hTracker, pharmacy: hPharm, invNo: hInv, trigger: notifTrigger || Date.now() }
+          : null
+      );
+      setReloadNonce((n) => n + 1);
+      return;
+    }
+
     if (urlMonthParam && MONTH_PARAM_RE.test(urlMonthParam)) {
       setMonth((prev) => (prev === urlMonthParam ? prev : urlMonthParam));
     }
-  }, [urlMonthParam]);
+  }, [urlMonthParam, searchParams, location.key, location.search, location.state]);
 
   const updateMonth = useCallback(
     (nextOrUpdater: string | ((prev: string) => string)) => {
@@ -118,7 +164,7 @@ export const AgingReportPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [month, notify]);
+  }, [month, reloadNonce, notify]);
 
   useEffect(() => {
     loadReport();
@@ -380,6 +426,39 @@ export const AgingReportPage: React.FC = () => {
   const sumCollections = visibleTotals.collected;
   const sumCollectionPct = sumTotalAr > 0.004 ? (sumCollections / sumTotalAr) * 100 : 0;
   const sumArBalance = sumTotalAr - sumCollections;
+
+  const highlightedPharmacyKey = useMemo(() => {
+    if (!notifHighlight || !allRows.length) return '';
+    const targetPharm = notifHighlight.pharmacy.trim().toUpperCase();
+    if (!targetPharm) return '';
+    const exact = allRows.find(
+      (r) => String(r.pharmacy_name || '').trim().toUpperCase() === targetPharm
+    );
+    if (exact) return String(exact.pharmacy_key || '');
+    const partial = allRows.find(
+      (r) => String(r.pharmacy_name || '').trim().toUpperCase().includes(targetPharm)
+    );
+    return partial ? String(partial.pharmacy_key || '') : '';
+  }, [notifHighlight, allRows]);
+
+  useEffect(() => {
+    if (!notifHighlight || loading || !highlightedPharmacyKey) return;
+    const isVisible = rows.some((r) => String(r.pharmacy_key || '') === highlightedPharmacyKey);
+    if (!isVisible && quickFilter !== 'all') {
+      setQuickFilter('all');
+      return;
+    }
+    if (!isVisible || scrolledTriggerRef.current === notifHighlight.trigger) return;
+    const triggerVal = notifHighlight.trigger;
+    const t = window.setTimeout(() => {
+      const el = document.querySelector(`[data-notif-row-id="ar-${CSS.escape(highlightedPharmacyKey)}"]`);
+      if (el) {
+        scrolledTriggerRef.current = triggerVal;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [notifHighlight, loading, highlightedPharmacyKey, rows, quickFilter]);
 
   const countPillText =
     rows.length < allRows.length
@@ -739,6 +818,21 @@ export const AgingReportPage: React.FC = () => {
                 </h2>
               </div>
               <span className="cust-count-pill">{loading ? 'Loading...' : countPillText}</span>
+              {notifHighlight && (notifHighlight.pharmacy || notifHighlight.invNo || notifHighlight.trackerId > 0) && (
+                <span className="cust-notif-focus-pill">
+                  <span>
+                    Highlighted: {notifHighlight.pharmacy || notifHighlight.invNo || `Tracker #${notifHighlight.trackerId}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNotifHighlight(null)}
+                    aria-label="Clear highlight"
+                    title="Clear highlight"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
 
             <div className="cust-card-head__right">
@@ -910,6 +1004,9 @@ export const AgingReportPage: React.FC = () => {
                     const rowClasses = ['ar-row-clickable'];
                     if (hasPositiveBal) rowClasses.push('cust-row--green');
                     if (multiBucket) rowClasses.push('cust-row--yellow');
+                    if (highlightedPharmacyKey && String(r.pharmacy_key || '') === highlightedPharmacyKey) {
+                      rowClasses.push('cust-row--notif-highlight');
+                    }
 
                     const balClass =
                       bal > 0.004
@@ -921,6 +1018,7 @@ export const AgingReportPage: React.FC = () => {
                     return (
                       <tr
                         key={r.pharmacy_key}
+                        data-notif-row-id={`ar-${r.pharmacy_key}`}
                         className={rowClasses.join(' ')}
                         onClick={() => openPharmacy(r.pharmacy_key)}
                         title={`Click to view monthly invoice drilldown for ${r.pharmacy_name}`}
@@ -1035,6 +1133,8 @@ export const AgingReportPage: React.FC = () => {
         asOfDate={report?.as_of_date || '--'}
         timezone={report?.timezone || 'America/New_York'}
         canOverrideDueDate={Boolean(perms.can_override_due_date)}
+        highlightTrackerId={notifHighlight?.trackerId || 0}
+        highlightInvNo={notifHighlight?.invNo || ''}
         onOpenOverride={(trackerId, invNo, due) => {
           setOverrideReason('');
           setOverrideModal({ open: true, trackerId, invNo, due });

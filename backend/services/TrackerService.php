@@ -20,7 +20,9 @@ class TrackerService
         string $startDate = '',
         string $endDate = '',
         int $page = 1,
-        int $limit = 25
+        int $limit = 25,
+        int $locateId = 0,
+        string $locateInv = ''
     ): array {
         $page = max(1, $page);
         $limit = max(1, min(200, $limit));
@@ -69,6 +71,30 @@ class TrackerService
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $countRow = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM mgp_maintracker m {$whereSql}", $types, $params);
 
+        $locatedId = 0;
+        $normLocateInv = ErpService::normalizeInvoiceNoKey($locateInv);
+        if ($locateId > 0 || $normLocateInv !== '') {
+            $idRows = Connection::fetchAll(
+                $conn,
+                "SELECT m.mgptracker_id, m.inv_no
+                 FROM mgp_maintracker m
+                 {$whereSql}
+                 ORDER BY m.date DESC, m.mgptracker_id DESC",
+                $types,
+                $params
+            );
+            foreach ($idRows as $idx => $ir) {
+                $rid = (int)($ir['mgptracker_id'] ?? 0);
+                $rinv = ErpService::normalizeInvoiceNoKey((string)($ir['inv_no'] ?? ''));
+                if (($locateId > 0 && $rid === $locateId) || ($normLocateInv !== '' && $rinv === $normLocateInv)) {
+                    $locatedId = $rid;
+                    $page = intdiv((int)$idx, $limit) + 1;
+                    $offset = ($page - 1) * $limit;
+                    break;
+                }
+            }
+        }
+
         $rows = Connection::fetchAll(
             $conn,
             "SELECT m.*, COALESCE(u.emp_name, m.uploaded_by) AS uploaded_by_name
@@ -85,8 +111,10 @@ class TrackerService
         self::attachTrackerCustomerEmails($conn, $rows);
 
         return [
-            'rows'  => $rows,
-            'total' => (int)($countRow['total'] ?? 0),
+            'rows'          => $rows,
+            'total'         => (int)($countRow['total'] ?? 0),
+            'resolved_page' => $page,
+            'located_id'    => $locatedId,
         ];
     }
 
@@ -377,7 +405,9 @@ class TrackerService
         string $startDate = '',
         string $endDate = '',
         int $page = 1,
-        int $limit = 25
+        int $limit = 25,
+        int $locateId = 0,
+        string $locateInv = ''
     ): array {
         $page = max(1, $page);
         $limit = max(1, min(200, $limit));
@@ -443,6 +473,31 @@ class TrackerService
         $kpiWhereSql = 'WHERE ' . implode(' AND ', $kpiWhere);
 
         $countRow = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM process_tracker {$whereSql}", $types, $params);
+
+        $locatedId = 0;
+        $normLocateInv = ErpService::normalizeInvoiceNoKey($locateInv);
+        if ($locateId > 0 || $normLocateInv !== '') {
+            $idRows = Connection::fetchAll(
+                $conn,
+                "SELECT proc_trackerid, inv_number
+                 FROM process_tracker
+                 {$whereSql}
+                 ORDER BY date DESC, proc_trackerid DESC",
+                $types,
+                $params
+            );
+            foreach ($idRows as $idx => $ir) {
+                $rid = (int)($ir['proc_trackerid'] ?? 0);
+                $rinv = ErpService::normalizeInvoiceNoKey((string)($ir['inv_number'] ?? ''));
+                if (($locateId > 0 && $rid === $locateId) || ($normLocateInv !== '' && $rinv === $normLocateInv)) {
+                    $locatedId = $rid;
+                    $page = intdiv((int)$idx, $limit) + 1;
+                    $offset = ($page - 1) * $limit;
+                    break;
+                }
+            }
+        }
+
         $rows = Connection::fetchAll(
             $conn,
             "SELECT * FROM process_tracker {$whereSql} ORDER BY date DESC, proc_trackerid DESC LIMIT ?, ?",
@@ -482,9 +537,11 @@ class TrackerService
         );
 
         return [
-            'rows'    => $rows,
-            'total'   => (int)($countRow['total'] ?? 0),
-            'summary' => [
+            'rows'          => $rows,
+            'total'         => (int)($countRow['total'] ?? 0),
+            'resolved_page' => $page,
+            'located_id'    => $locatedId,
+            'summary'       => [
                 'pending_count'        => (int)($kpiRow['pending_count'] ?? 0),
                 'paid_count'           => (int)($kpiRow['paid_count'] ?? 0),
                 'declined_count'       => (int)($kpiRow['declined_count'] ?? 0),
@@ -566,8 +623,10 @@ class TrackerService
         unset($r);
 
         return [
-            'rows'  => $rows,
-            'total' => (int)($countRow['total'] ?? 0),
+            'rows'          => $rows,
+            'total'         => (int)($countRow['total'] ?? 0),
+            'resolved_page' => $page,
+            'located_id'    => $locatedId,
         ];
     }
 
@@ -631,8 +690,10 @@ class TrackerService
         );
 
         return [
-            'rows'  => $rows,
-            'total' => (int)($countRow['total'] ?? 0),
+            'rows'          => $rows,
+            'total'         => (int)($countRow['total'] ?? 0),
+            'resolved_page' => $page,
+            'located_id'    => $locatedId,
         ];
     }
 

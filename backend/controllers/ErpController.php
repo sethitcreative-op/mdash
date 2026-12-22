@@ -151,7 +151,9 @@ class ErpController extends BaseController
                             (string)($_GET['status'] ?? 'All'),
                             (int)($_GET['customer_id'] ?? 0),
                             (int)($_GET['page'] ?? 1),
-                            (int)($_GET['limit'] ?? 100)
+                            (int)($_GET['limit'] ?? 100),
+                            (int)($_GET['locate_id'] ?? 0),
+                            (string)($_GET['locate_code'] ?? '')
                         ));
                     case 'credit_memo_open_invoices':
                         RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);

@@ -107,6 +107,18 @@ class AuditLogService
         }
     }
 
+    public static function createNotification(
+        mysqli $conn,
+        int $userId,
+        string $type,
+        string $title,
+        string $message,
+        string $link = '',
+        string $createdBy = 'System'
+    ): void {
+        ErpDirectoryService::notifyUser($conn, $userId, $type, $title, $message, $link, $createdBy);
+    }
+
     public static function logSensitiveAccess(
         mysqli $conn,
         string $action,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Archive,
@@ -231,6 +231,7 @@ export const TrackersPage: React.FC = () => {
   const companyDisplay = (companySettings.company_name || 'Medical General Products, LLC').trim();
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const { notify } = useToast();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialRoute = parseTrackerUrl(searchParams);
   const [tab, setTabState] = useState<TopTabKey>(initialRoute.topTab);
@@ -262,18 +263,88 @@ export const TrackersPage: React.FC = () => {
   const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [startDate, setStartDate] = useState(() => searchParams.get('start_date') || '');
   const [endDate, setEndDate] = useState(() => searchParams.get('end_date') || '');
+  const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'paid' | 'declined' | 'unpaid' | 'processed'>('all');
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [notifHighlight, setNotifHighlight] = useState<{
+    tab: TopTabKey;
+    ptId: number;
+    mtId: number;
+    invNo: string;
+    trigger: number;
+  } | null>(() => {
+    const ptId = Number(searchParams.get('highlight_pt') || 0);
+    const mtId = Number(searchParams.get('highlight_mt') || 0);
+    const invNo = (searchParams.get('highlight_inv') || searchParams.get('inv_no') || '').trim();
+    if (ptId > 0 || mtId > 0 || invNo !== '') {
+      return { tab: initialRoute.topTab, ptId, mtId, invNo, trigger: Date.now() };
+    }
+    return null;
+  });
+  const pendingLocateRef = useRef<{ id: number; invNo: string } | null>(
+    (() => {
+      const ptId = Number(searchParams.get('highlight_pt') || 0);
+      const mtId = Number(searchParams.get('highlight_mt') || 0);
+      const invNo = (searchParams.get('highlight_inv') || searchParams.get('inv_no') || '').trim();
+      if (ptId > 0 || mtId > 0 || invNo !== '') {
+        return { id: initialRoute.topTab === 'process' ? ptId : mtId, invNo };
+      }
+      return null;
+    })()
+  );
+  const suppressPageFetchRef = useRef(0);
+  const lastNotifNavKeyRef = useRef('');
+  const scrolledTriggerRef = useRef(0);
 
   useEffect(() => {
     const parsed = parseTrackerUrl(searchParams);
+    const qp = searchParams.get('q');
+    const sd = searchParams.get('start_date');
+    const ed = searchParams.get('end_date');
+    const hPtId = Number(searchParams.get('highlight_pt') || 0);
+    const hMtId = Number(searchParams.get('highlight_mt') || 0);
+    const hInvNo = (searchParams.get('highlight_inv') || searchParams.get('inv_no') || '').trim();
+    const notifState = location.state as { notifTrigger?: number } | null;
+    const notifTrigger = Number(notifState?.notifTrigger || 0);
+    const hasHighlight = hPtId > 0 || hMtId > 0 || hInvNo !== '';
+    const navKey = `${location.key}|${notifTrigger}|${location.search}`;
+
+    if ((notifTrigger > 0 || hasHighlight) && lastNotifNavKeyRef.current !== navKey) {
+      lastNotifNavKeyRef.current = navKey;
+      setMtModal({ open: false, row: null });
+      setPtModal({ open: false, row: null });
+      setHistModal({ open: false, inv: '', logs: [] });
+      setMailModal({ open: false, row: null });
+      setTrModalOpen(false);
+      setImportOpen(false);
+      setGateUnlockOpen(false);
+
+      setTabState(parsed.topTab);
+      if (parsed.topTab === 'orders') {
+        setOrderModeState(parsed.orderMode);
+      }
+      setPage(1);
+      setQ(qp ?? '');
+      setStartDate(sd ?? '');
+      setEndDate(ed ?? '');
+      setPtFilter('all');
+
+      const locId = parsed.topTab === 'process' ? hPtId : hMtId;
+      pendingLocateRef.current = hasHighlight ? { id: locId, invNo: hInvNo } : null;
+      setNotifHighlight(
+        hasHighlight
+          ? { tab: parsed.topTab, ptId: hPtId, mtId: hMtId, invNo: hInvNo, trigger: notifTrigger || Date.now() }
+          : null
+      );
+      setReloadNonce((n) => n + 1);
+      return;
+    }
+
     if (searchParams.has('tab')) {
       if (parsed.topTab !== tab) setTabState(parsed.topTab);
       if (parsed.topTab === 'orders' && parsed.orderMode !== orderMode) {
         setOrderModeState(parsed.orderMode);
       }
     }
-    const qp = searchParams.get('q');
-    const sd = searchParams.get('start_date');
-    const ed = searchParams.get('end_date');
     if (qp !== null) {
       setPage(1);
       setQ(qp);
@@ -287,8 +358,7 @@ export const TrackersPage: React.FC = () => {
       setEndDate(ed);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
-  const [ptFilter, setPtFilter] = useState<'all' | 'pending' | 'paid' | 'declined' | 'unpaid' | 'processed'>('all');
+  }, [searchParams, location.key, location.search, location.state]);
   const [ptSummary, setPtSummary] = useState<ProcessTrackerSummary>({
     pending_count: 0,
     paid_count: 0,
@@ -400,6 +470,12 @@ export const TrackersPage: React.FC = () => {
   const mailFileInputRef = useRef<HTMLInputElement>(null);
 
   const loadRows = useCallback(async () => {
+    if (suppressPageFetchRef.current > 0 && suppressPageFetchRef.current === page) {
+      suppressPageFetchRef.current = 0;
+      return;
+    }
+    suppressPageFetchRef.current = 0;
+    const locate = pendingLocateRef.current;
     setLoading(true);
     try {
       let action = 'main_tracker';
@@ -410,16 +486,41 @@ export const TrackersPage: React.FC = () => {
         } else {
           action = 'main_tracker';
           params.mode = orderMode;
+          if (locate?.id) params.locate_id = locate.id;
+          if (locate?.invNo) params.locate_inv = locate.invNo;
         }
       } else if (tab === 'process') {
         action = 'process_tracker';
         params.filter_status = ptFilter;
+        if (locate?.id) params.locate_id = locate.id;
+        if (locate?.invNo) params.locate_inv = locate.invNo;
       } else if (tab === 'transactions') {
         action = 'transactions';
       }
 
       const res = await trackerService.list(action, params);
       if (res?.success && res.data) {
+        if (locate && (action === 'main_tracker' || action === 'process_tracker')) {
+          const locatedId = Number(res.data.located_id || 0);
+          if (locatedId > 0) {
+            pendingLocateRef.current = null;
+            const resolvedPage = Number(res.data.resolved_page || page);
+            if (resolvedPage > 0 && resolvedPage !== page) {
+              suppressPageFetchRef.current = resolvedPage;
+              setPage(resolvedPage);
+            }
+          } else if (action === 'process_tracker' && ptFilter !== 'all') {
+            setPtFilter('all');
+            setPage(1);
+            return;
+          } else if (action === 'main_tracker' && orderMode !== 'all') {
+            setOrderModeState('all');
+            setPage(1);
+            return;
+          } else {
+            pendingLocateRef.current = null;
+          }
+        }
         setRows(res.data.rows || []);
         setTotal(res.data.total || 0);
         if (tab === 'process' && res.data.summary) {
@@ -431,12 +532,46 @@ export const TrackersPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [tab, orderMode, q, startDate, endDate, ptFilter, page, notify]);
+  }, [tab, orderMode, q, startDate, endDate, ptFilter, page, reloadNonce, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(loadRows, 160);
     return () => window.clearTimeout(t);
   }, [loadRows]);
+
+  const normTrkInv = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+
+  useEffect(() => {
+    if (!notifHighlight || loading || !rows.length) return;
+    if (scrolledTriggerRef.current === notifHighlight.trigger) return;
+    const targetInv = normTrkInv(notifHighlight.invNo);
+    let domId = '';
+    if (tab === 'process' && notifHighlight.tab === 'process') {
+      const m = rows.find(
+        (r) =>
+          (notifHighlight.ptId > 0 && Number(r.proc_trackerid) === notifHighlight.ptId) ||
+          (targetInv !== '' && normTrkInv(r.inv_number) === targetInv)
+      );
+      if (m) domId = `pt-${m.proc_trackerid}`;
+    } else if (tab === 'orders' && orderMode !== 'sales_orders') {
+      const m = rows.find(
+        (r) =>
+          (notifHighlight.mtId > 0 && Number(r.mgptracker_id) === notifHighlight.mtId) ||
+          (targetInv !== '' && normTrkInv(r.inv_no) === targetInv)
+      );
+      if (m) domId = `mt-${m.mgptracker_id}`;
+    }
+    if (!domId) return;
+    const triggerVal = notifHighlight.trigger;
+    const t = window.setTimeout(() => {
+      const el = document.querySelector(`[data-notif-row-id="${domId}"]`);
+      if (el) {
+        scrolledTriggerRef.current = triggerVal;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [notifHighlight, loading, rows, tab, orderMode]);
 
   const ensureCustomers = async () => {
     if (customers.length) return;
@@ -1369,6 +1504,21 @@ export const TrackersPage: React.FC = () => {
               <span className={`cust-count-pill ${activeMeta.countPillMod}`}>
                 {loading ? 'Loading...' : `${total.toLocaleString()} ${total === 1 ? 'entry' : 'entries'}`}
               </span>
+              {notifHighlight && (
+                <span className="cust-notif-focus-pill">
+                  <span>
+                    Highlighted: {notifHighlight.invNo || `#${notifHighlight.ptId || notifHighlight.mtId}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNotifHighlight(null)}
+                    aria-label="Clear highlight"
+                    title="Clear highlight"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
 
             <div className="cust-card-head__right">
@@ -1491,8 +1641,20 @@ export const TrackersPage: React.FC = () => {
                     ? renderSkeletonRows(9)
                     : !rows.length
                       ? renderEmptyRow(9)
-                      : rows.map((r, idx) => (
-                        <tr key={r.mgptracker_id}>
+                      : rows.map((r, idx) => {
+                        const targetInv = normTrkInv(notifHighlight?.invNo);
+                        const isHighlighted = Boolean(
+                          notifHighlight &&
+                            tab === 'orders' &&
+                            ((notifHighlight.mtId > 0 && Number(r.mgptracker_id) === notifHighlight.mtId) ||
+                              (targetInv !== '' && normTrkInv(r.inv_no) === targetInv))
+                        );
+                        return (
+                        <tr
+                          key={r.mgptracker_id}
+                          data-notif-row-id={`mt-${r.mgptracker_id}`}
+                          className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                        >
                           <td className="trk-cell-date">{fmtDate(r.date)}</td>
                           <td>
                             <div className="cust-pharm-cell">
@@ -1629,7 +1791,8 @@ export const TrackersPage: React.FC = () => {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                 </tbody>
               </table>
             )}
@@ -1655,8 +1818,20 @@ export const TrackersPage: React.FC = () => {
                     ? renderSkeletonRows(10)
                     : !rows.length
                       ? renderEmptyRow(10)
-                      : rows.map((r, idx) => (
-                        <tr key={r.proc_trackerid}>
+                      : rows.map((r, idx) => {
+                        const targetInv = normTrkInv(notifHighlight?.invNo);
+                        const isHighlighted = Boolean(
+                          notifHighlight &&
+                            tab === 'process' &&
+                            ((notifHighlight.ptId > 0 && Number(r.proc_trackerid) === notifHighlight.ptId) ||
+                              (targetInv !== '' && normTrkInv(r.inv_number) === targetInv))
+                        );
+                        return (
+                        <tr
+                          key={r.proc_trackerid}
+                          data-notif-row-id={`pt-${r.proc_trackerid}`}
+                          className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                        >
                           <td className="trk-cell-date">{fmtDate(r.date)}</td>
                           <td>
                             <div className="cust-pharm-cell">
@@ -1757,7 +1932,8 @@ export const TrackersPage: React.FC = () => {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                 </tbody>
               </table>
             )}

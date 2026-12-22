@@ -11,6 +11,7 @@ import {
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { erpService } from '../../services';
 import { fmtMoney } from '../../lib/format';
@@ -512,6 +513,9 @@ interface ErpPurchaseOrdersListViewProps {
   poQ: string;
   poStatusFilter: string;
   poPage: number;
+  highlightPoId?: number;
+  highlightPoCode?: string;
+  onClearHighlight?: () => void;
   onPoQChange: (val: string) => void;
   onPoStatusFilterChange: (val: string) => void;
   onPoPageChange: (page: number) => void;
@@ -526,6 +530,9 @@ export const ErpPurchaseOrdersListView: React.FC<ErpPurchaseOrdersListViewProps>
   poQ,
   poStatusFilter,
   poPage,
+  highlightPoId = 0,
+  highlightPoCode = '',
+  onClearHighlight,
   onPoQChange,
   onPoStatusFilterChange,
   onPoPageChange,
@@ -535,6 +542,9 @@ export const ErpPurchaseOrdersListView: React.FC<ErpPurchaseOrdersListViewProps>
   onViewPdf,
 }) => {
   const poPaged = paginateItems(poList, poPage);
+  const normCode = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+  const targetPoCode = normCode(highlightPoCode);
+  const hasHighlight = highlightPoId > 0 || targetPoCode !== '';
 
   return (
     <section className="cust-card">
@@ -550,6 +560,16 @@ export const ErpPurchaseOrdersListView: React.FC<ErpPurchaseOrdersListViewProps>
             </p>
           </div>
           <span className="cust-count-pill">{poList.length} orders</span>
+          {hasHighlight && (
+            <span className="cust-notif-focus-pill">
+              <span>Highlighted: {highlightPoCode || `PO #${highlightPoId}`}</span>
+              {onClearHighlight && (
+                <button type="button" onClick={onClearHighlight} aria-label="Clear highlight" title="Clear highlight">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          )}
         </div>
         <div className="cust-card-head__right">
           <button type="button" onClick={onOpenNewPurchaseOrder} className="cust-btn cust-btn--primary">
@@ -612,8 +632,15 @@ export const ErpPurchaseOrdersListView: React.FC<ErpPurchaseOrdersListViewProps>
             ) : (
               poPaged.pageItems.map((r, idx) => {
                 const canReceive = r.status === 'Not Received' || r.status === 'Partially Received';
+                const isHighlighted =
+                  (highlightPoId > 0 && Number(r.po_id) === highlightPoId) ||
+                  (targetPoCode !== '' && normCode(r.po_code) === targetPoCode);
                 return (
-                  <tr key={r.po_id}>
+                  <tr
+                    key={r.po_id}
+                    data-notif-row-id={`po-${r.po_id}`}
+                    className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                  >
                     <td>
                       <span className="cust-no-chip">{r.po_code}</span>
                     </td>

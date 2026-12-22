@@ -42,7 +42,16 @@ export interface PharmacyInvoiceOption {
 
 export const trackerService = {
   list: (action: string, params: Record<string, string | number | boolean | null | undefined>) =>
-    apiGet<{ success: boolean; data: { rows: any[]; total: number; summary?: ProcessTrackerSummary } }>(API_ENDPOINTS.trackers.list, {
+    apiGet<{
+      success: boolean;
+      data: {
+        rows: any[];
+        total: number;
+        resolved_page?: number;
+        located_id?: number;
+        summary?: ProcessTrackerSummary;
+      };
+    }>(API_ENDPOINTS.trackers.list, {
       action,
       ...params,
     }),

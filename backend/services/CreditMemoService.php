@@ -25,12 +25,14 @@ class CreditMemoService
     ];
 
     public static function listCreditMemos(
-        mysqli $conn,   
+        mysqli $conn,
         string $q = '',
         string $statusFilter = 'All',
         int $customerId = 0,
         int $page = 1,
-        int $limit = 100
+        int $limit = 100,
+        int $locateId = 0,
+        string $locateCode = ''
     ): array {
         InvoiceSyncService::ensureAccountingSchema($conn);
         self::ensureApprovalSchema($conn);
@@ -77,6 +79,33 @@ class CreditMemoService
 
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $cnt = Connection::fetchOne($conn, "SELECT COUNT(*) AS total FROM credit_memo cm {$whereSql}", $types, $params);
+
+        $locatedId = 0;
+        $cleanLocateCode = strtoupper(ltrim(trim($locateCode), "# \t"));
+        if ($locateId > 0 || $cleanLocateCode !== '') {
+            $idRows = Connection::fetchAll(
+                $conn,
+                "SELECT cm.creditmemo_id, cm.credit_no
+                 FROM credit_memo cm
+                 {$whereSql}
+                 ORDER BY
+                   CASE WHEN cm.status = 'Pending Approval' THEN 0 ELSE 1 END ASC,
+                   cm.date DESC,
+                   cm.creditmemo_id DESC",
+                $types,
+                $params
+            );
+            foreach ($idRows as $idx => $ir) {
+                $rid = (int)($ir['creditmemo_id'] ?? 0);
+                $rco = strtoupper(ltrim(trim((string)($ir['credit_no'] ?? '')), "# \t"));
+                if (($locateId > 0 && $rid === $locateId) || ($cleanLocateCode !== '' && $rco === $cleanLocateCode)) {
+                    $locatedId = $rid;
+                    $page = intdiv((int)$idx, $limit) + 1;
+                    $offset = ($page - 1) * $limit;
+                    break;
+                }
+            }
+        }
 
         $approvalCols = $hasApproval
             ? ', cm.submitted_by_id, cm.submitted_by_name, cm.approved_by_id, cm.approved_by_name, cm.approved_at, cm.approval_notes'
@@ -151,9 +180,11 @@ class CreditMemoService
         $summaryRow = Connection::fetchOne($conn, $sumSql) ?: [];
 
         return [
-            'rows'    => $rows,
-            'total'   => (int)($cnt['total'] ?? 0),
-            'summary' => [
+            'rows'          => $rows,
+            'total'         => (int)($cnt['total'] ?? 0),
+            'resolved_page' => $page,
+            'located_id'    => $locatedId,
+            'summary'       => [
                 'total_issued'           => round((float)($summaryRow['total_issued'] ?? 0), 2),
                 'available_store_credit' => round((float)($summaryRow['available_store_credit'] ?? 0), 2),
                 'applied_total'          => round((float)($summaryRow['applied_total'] ?? 0), 2),
@@ -775,7 +806,11 @@ class CreditMemoService
                 'credit_memo_pending',
                 "Credit Memo Pending Approval #{$creditNo}",
                 "{$actorName} submitted Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}) awaiting Admin approval.",
-                '/credit-memos?status=Pending+Approval',
+                NotificationService::buildSafeLink('/credit-memos', [
+                    'status'       => 'Pending Approval',
+                    'highlight_cm' => $cmId,
+                    'credit_no'    => $creditNo,
+                ]),
                 $actorName
             );
         } else {
@@ -791,7 +826,10 @@ class CreditMemoService
                 'credit_memo',
                 "New Credit Memo #{$creditNo}",
                 "{$actorName} recorded Credit Memo #{$creditNo} for {$pharmacyName} ($" . number_format($amount, 2) . " - {$reason}).",
-                '/credit-memos',
+                NotificationService::buildSafeLink('/credit-memos', [
+                    'highlight_cm' => $cmId,
+                    'credit_no'    => $creditNo,
+                ]),
                 $actorName
             );
         }
@@ -909,6 +947,10 @@ class CreditMemoService
         $submitterId = (int)($cm['submitted_by_id'] ?? 0);
 
         if ($decisionNorm === 'approve') {
+            $cmLink = NotificationService::buildSafeLink('/credit-memos', [
+                'highlight_cm' => $creditMemoId,
+                'credit_no'    => $creditNo,
+            ]);
             AuditLogService::writeActivity(
                 $conn,
                 "{$actorName} approved Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})" . ($autoApplied ? ' and applied to linked invoice.' : ' as Available Store Credit.'),
@@ -920,7 +962,7 @@ class CreditMemoService
                 'credit_memo_approved',
                 "Credit Memo Approved #{$creditNo}",
                 "{$actorName} approved your Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})." . ($cleanNotes !== '' ? " Note: {$cleanNotes}" : ''),
-                '/credit-memos',
+                $cmLink,
                 $actorName
             );
             AuditLogService::notifyRoles(
@@ -929,7 +971,7 @@ class CreditMemoService
                 'credit_memo',
                 "Credit Memo Approved #{$creditNo}",
                 "{$actorName} approved Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr}).",
-                '/credit-memos',
+                $cmLink,
                 $actorName
             );
         } else {
@@ -944,7 +986,11 @@ class CreditMemoService
                 'credit_memo_rejected',
                 "Credit Memo Rejected #{$creditNo}",
                 "{$actorName} rejected your Credit Memo #{$creditNo} for {$pharmacy} ({$amtStr})." . ($cleanNotes !== '' ? " Reason: {$cleanNotes}" : ''),
-                '/credit-memos?status=Rejected',
+                NotificationService::buildSafeLink('/credit-memos', [
+                    'status'       => 'Rejected',
+                    'highlight_cm' => $creditMemoId,
+                    'credit_no'    => $creditNo,
+                ]),
                 $actorName
             );
         }

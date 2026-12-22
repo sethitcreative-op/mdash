@@ -640,7 +640,7 @@ class PaymentMethodMutationService
         if ($currentUserId <= 0 || !in_array($currentUserType, ['ADMIN', 'ACCOUNTING'], true)) {
             $msg = "Unauthorized Access Attempt: {$actor} tried to access bulk payment password reset.";
             AuditLogService::writeActivity($conn, $msg, 'Security');
-            AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert', $msg, '', '0');
+            AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert', $msg, NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'failed', 'highlight_q' => 'bulk payment password reset']), '0');
             return ['success' => false, 'code' => 403, 'message' => 'Unauthorized.'];
         }
 
@@ -718,7 +718,7 @@ class PaymentMethodMutationService
                         mdash_rate_limit_set_lock($conn, 'bulk_reset_otp_req', (string)$currentUserId, 900);
                     }
                     AuditLogService::writeActivity($conn, "{$actor} requested an OTP for bulk payment password reset.", 'Security');
-                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'OTP Requested', "{$actor} requested an authorization code for a payment password reset.", '', (string)$currentUserId);
+                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'OTP Requested', "{$actor} requested an authorization code for a payment password reset.", NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'security', 'highlight_q' => 'requested an OTP']), (string)$currentUserId);
                     return ['success' => true, 'code' => 200, 'message' => 'OTP sent.'];
                 } catch (\Throwable $e) {
                     error_log('set_all_passwords Mailer Error: ' . ($mail->ErrorInfo ?: $e->getMessage()));
@@ -754,11 +754,11 @@ class PaymentMethodMutationService
                     mdash_rate_limit_set_lock($conn, 'bulk_reset_otp', (string)$currentUserId, 900);
                     unset($_SESSION['reset_otp_hash'], $_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry']);
                     AuditLogService::writeActivity($conn, "{$actor} LOCKED OUT after 5 failed bulk-reset OTP attempts.", 'Security');
-                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert: Bulk Reset OTP Lockout', "{$actor} failed bulk-reset OTP 5 times and was locked out.", '', (string)$currentUserId);
+                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert: Bulk Reset OTP Lockout', "{$actor} failed bulk-reset OTP 5 times and was locked out.", NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'failed', 'highlight_q' => 'LOCKED OUT']), (string)$currentUserId);
                     return ['success' => false, 'code' => 429, 'message' => 'Too many failed attempts. OTP invalidated; please try again in 15 minutes.'];
                 }
                 AuditLogService::writeActivity($conn, "{$actor} failed bulk-reset OTP verification (Attempt #{$attempts}).", 'Security');
-                AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Failed OTP Attempt', "{$actor} entered an incorrect OTP during password reset authorization.", '', (string)$currentUserId);
+                AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Failed OTP Attempt', "{$actor} entered an incorrect OTP during password reset authorization.", NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'failed', 'highlight_q' => 'failed bulk-reset OTP']), (string)$currentUserId);
                 return ['success' => false, 'code' => 200, 'message' => 'Incorrect verification code.'];
 
             case 'verify_login':
@@ -786,7 +786,7 @@ class PaymentMethodMutationService
                     unset($_SESSION['otp_verified']);
                 }
                 AuditLogService::writeActivity($conn, "{$actor} failed login verification during bulk payment password reset (Attempt #{$attempts}).", 'Security');
-                AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert: Verification Failed', "{$actor} passed OTP but failed login password confirmation.", '', (string)$currentUserId);
+                AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Security Alert: Verification Failed', "{$actor} passed OTP but failed login password confirmation.", NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'failed', 'highlight_q' => 'failed login verification']), (string)$currentUserId);
                 return ['success' => false, 'code' => 200, 'message' => 'Incorrect MDASH login password.'];
 
             case 'reset_password':
@@ -839,7 +839,7 @@ class PaymentMethodMutationService
                     AuditLogService::writeActivity($conn, "{$actor} performed a bulk password reset of payment passwords. Rows updated: {$affectedRows}.", 'Security');
                     $conn->commit();
 
-                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Password Reset Success', "Payment passwords have been updated by {$actor} ({$affectedRows} records).", '', (string)$currentUserId);
+                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Password Reset Success', "Payment passwords have been updated by {$actor} ({$affectedRows} records).", NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'security', 'highlight_q' => 'bulk password reset']), (string)$currentUserId);
                     unset($_SESSION['reset_otp_hash'], $_SESSION['reset_otp_code'], $_SESSION['reset_otp_expiry'], $_SESSION['reset_otp_attempts'], $_SESSION['otp_verified'], $_SESSION['login_verified']);
 
                     return ['success' => true, 'code' => 200, 'message' => 'All customer payment passwords updated successfully.'];
@@ -847,7 +847,7 @@ class PaymentMethodMutationService
                     $conn->rollback();
                     error_log('set_all_passwords reset error: ' . $e->getMessage());
                     AuditLogService::writeActivity($conn, "{$actor} failed final bulk payment password reset update.", 'Security');
-                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Password Reset ERROR', "System failed to update payment passwords during {$actor}'s request.", '', (string)$currentUserId);
+                    AuditLogService::notifyRoles($conn, ['ADMIN', 'ACCOUNTING'], 'SECURITY_ALERT', 'Password Reset ERROR', "System failed to update payment passwords during {$actor}'s request.", NotificationService::buildSafeLink('/logs', ['source' => 'activity', 'category' => 'failed', 'highlight_q' => 'failed final bulk payment']), (string)$currentUserId);
                     return ['success' => false, 'code' => 500, 'message' => 'Database error while updating passwords.'];
                 }
 

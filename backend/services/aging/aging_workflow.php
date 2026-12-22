@@ -824,7 +824,20 @@ function agingBuildReviewResolvedNotificationPayload(array $resolved, array $act
     $movedSuffix = $entryMonthLabel !== '' ? " -> {$entryMonthLabel} Aging Report" : ' -> Aging Report';
 
     $message = "{$actorName} fixed unreadable upload{$idPrefix}: {$pharmacyName} (" . implode(', ', $detailsParts) . "){$movedSuffix}.";
-    $querySuffix = $entryMonth !== null ? ('?month=' . rawurlencode($entryMonth)) : '';
+    $linkParams = [];
+    if ($entryMonth !== null) {
+        $linkParams['month'] = $entryMonth;
+    }
+    if ($trackerId > 0) {
+        $linkParams['highlight_tracker'] = (string)$trackerId;
+    }
+    if ($invNo !== '') {
+        $linkParams['inv_no'] = $invNo;
+    }
+    if ($pharmacyName !== '') {
+        $linkParams['pharmacy'] = mb_substr($pharmacyName, 0, 80);
+    }
+    $agingLink = \Mdash\Services\NotificationService::buildSafeLink('/aging', $linkParams);
 
     return [
         'type'       => 'aging_review_resolved',
@@ -832,8 +845,8 @@ function agingBuildReviewResolvedNotificationPayload(array $resolved, array $act
         'message'    => mb_substr($message, 0, 255),
         'created_by' => mb_substr($actorName, 0, 255),
         'links'      => [
-            'ADMIN'      => '/aging' . $querySuffix,
-            'ACCOUNTING' => '/aging' . $querySuffix,
+            'ADMIN'      => $agingLink,
+            'ACCOUNTING' => $agingLink,
         ],
     ];
 }

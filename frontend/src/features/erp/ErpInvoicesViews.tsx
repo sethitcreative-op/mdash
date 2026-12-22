@@ -55,6 +55,9 @@ interface ErpInvoicesListViewProps {
   isAgent: boolean;
   canConvert: boolean;
   canVerifyPaid: boolean;
+  highlightInvoiceId?: number;
+  highlightInvoiceNo?: string;
+  onClearHighlight?: () => void;
   onInvBucketChange: (b: 'all' | 'draft' | 'unpaid' | 'paid' | 'cancelled') => void;
   onInvQChange: (val: string) => void;
   onInvPageChange: (page: number) => void;
@@ -72,6 +75,9 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
   isAgent,
   canConvert,
   canVerifyPaid,
+  highlightInvoiceId = 0,
+  highlightInvoiceNo = '',
+  onClearHighlight,
   onInvBucketChange,
   onInvQChange,
   onInvPageChange,
@@ -82,6 +88,9 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
 }) => {
   const invRows = invData.rows || [];
   const invPaged = paginateItems(invRows, invPage);
+  const normInv = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
+  const targetInvNo = normInv(highlightInvoiceNo);
+  const hasHighlight = highlightInvoiceId > 0 || targetInvNo !== '';
 
   const bucketTiles: {
     key: 'all' | 'draft' | 'unpaid' | 'paid' | 'cancelled';
@@ -142,6 +151,16 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
               </p>
             </div>
             <span className="cust-count-pill">{invRows.length} invoices</span>
+            {hasHighlight && (
+              <span className="cust-notif-focus-pill">
+                <span>Highlighted: {highlightInvoiceNo || `Invoice #${highlightInvoiceId}`}</span>
+                {onClearHighlight && (
+                  <button type="button" onClick={onClearHighlight} aria-label="Clear highlight" title="Clear highlight">
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </span>
+            )}
           </div>
           <div className="cust-card-head__right">
             {canConvert && (
@@ -206,8 +225,15 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
                         ? 0
                         : Number(r.total_amount || 0);
                   const canEditRow = canConvert && (canVerifyPaid || r.status !== 'Paid');
+                  const isHighlighted =
+                    (highlightInvoiceId > 0 && Number(r.invoice_id) === highlightInvoiceId) ||
+                    (targetInvNo !== '' && normInv(r.invoice_no) === targetInvNo);
                   return (
-                    <tr key={r.invoice_id}>
+                    <tr
+                      key={r.invoice_id}
+                      data-notif-row-id={`inv-${r.invoice_id}`}
+                      className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
+                    >
                       <td>
                         <span className="cust-no-chip">{r.invoice_no}</span>
                       </td>

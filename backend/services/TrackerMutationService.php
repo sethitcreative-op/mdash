@@ -960,7 +960,11 @@ class TrackerMutationService
                 'payment_reverted',
                 "Payment Reverted to {$new['status']}: {$new['inv_number']}",
                 "{$userName} reverted {$new['pharmacy_name']} invoice {$new['inv_number']} from {$oldStatusUpper} to {$new['status']}. Reason: {$revertReason}",
-                '/trackers?tab=process',
+                NotificationService::buildSafeLink('/trackers', [
+                    'tab'          => 'process',
+                    'highlight_pt' => $finalId,
+                    'inv_no'       => (string)$new['inv_number'],
+                ]),
                 $userName
             );
         } elseif ($newStatusIsPaid && !$oldStatusWasPaid) {
