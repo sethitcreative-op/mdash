@@ -731,7 +731,7 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
         subtitle="Confirm payment verification, auto-sync Main Tracker, and send email confirmation"
         icon={<CheckCircle2 />}
         tone="teal"
-        size="md"
+        size="lg"
         footer={
           <>
             <button
@@ -762,23 +762,28 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
           </>
         }
       >
-        <div className="space-y-3">
+        <div className="space-y-4">
           <div className="cust-info-banner">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <div className="text-sm flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              {verifyPaidModal.customerName && (
-                <span>
-                  <strong>{verifyPaidModal.customerName}</strong> •
-                </span>
+            <div className="text-sm flex flex-wrap items-center justify-between gap-x-3 gap-y-1 w-full">
+              {verifyPaidModal.customerName ? (
+                <strong>{verifyPaidModal.customerName}</strong>
+              ) : (
+                <span>Invoice Payment Verification</span>
               )}
-              <span>
-                Total: <strong>{fmtMoney(verifyPaidModal.totalAmount)}</strong> • Balance Due:{' '}
-                <strong>{fmtMoney(verifyPaidModal.balanceDue)}</strong>
+              <span className="flex flex-wrap items-center gap-x-2">
+                <span>
+                  Total: <strong>{fmtMoney(verifyPaidModal.totalAmount)}</strong>
+                </span>
+                <span aria-hidden="true">•</span>
+                <span>
+                  Balance Due: <strong>{fmtMoney(verifyPaidModal.balanceDue)}</strong>
+                </span>
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="cust-label" htmlFor="erp-verify-paid-method">
                 Payment Method
@@ -812,28 +817,24 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
                 className="cust-input"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="cust-label" htmlFor="erp-verify-paid-notes">
+                Verification Notes (Optional)
+              </label>
+              <textarea
+                id="erp-verify-paid-notes"
+                rows={2}
+                value={verifyPaidNotes}
+                onChange={(e) => onVerifyPaidNotesChange(e.target.value)}
+                placeholder="e.g., Cleared bank deposit / check # verified"
+                className="cust-input"
+              />
+            </div>
           </div>
 
-          <div>
-            <label className="cust-label" htmlFor="erp-verify-paid-notes">
-              Verification Notes (Optional)
-            </label>
-            <textarea
-              id="erp-verify-paid-notes"
-              rows={2}
-              value={verifyPaidNotes}
-              onChange={(e) => onVerifyPaidNotesChange(e.target.value)}
-              placeholder="e.g., Cleared bank deposit / check # verified"
-              className="cust-input"
-            />
-          </div>
-
-          <div className="cust-modal-panel erp-modal-panel--flush space-y-2.5">
+          <div className="cust-modal-panel erp-modal-panel--flush space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="cust-modal-section-label !mb-0 flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5" />
-                <span>Payment Confirmation Email</span>
-              </div>
+              <p className="cust-modal-section-label !mb-0">Payment Confirmation Email</p>
               {verifyPaidModal.customerEmail ? (
                 <span className="cust-status-pill cust-status-pill--active">Email on file</span>
               ) : (
@@ -841,26 +842,29 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
               )}
             </div>
 
-            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={verifyPaidSendEmail}
-                disabled={busyAction}
-                onChange={(e) => onVerifyPaidSendEmailChange(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-              />
-              <span>Send payment confirmation email to customer</span>
-            </label>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={verifyPaidSendEmail}
+                  disabled={busyAction}
+                  onChange={(e) => onVerifyPaidSendEmailChange(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                />
+                <span>Send payment confirmation email to customer</span>
+              </label>
+              {verifyPaidSendEmail && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/50 bg-indigo-50/70 dark:bg-indigo-950/30 px-2.5 py-1 text-[11px] text-indigo-700 dark:text-indigo-200">
+                  <Mail className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Auto-attaches <strong>{verifyPaidModal.invoiceNo}.pdf</strong> &amp; receipt PDF
+                  </span>
+                </span>
+              )}
+            </div>
 
             {verifyPaidSendEmail && (
-              <div className="space-y-2.5 pt-1">
-                <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-800/50 bg-indigo-50/60 dark:bg-indigo-950/30 px-3 py-2 text-[11px] text-indigo-700 dark:text-indigo-200 flex items-start gap-2">
-                  <Mail className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>
-                    Auto-attaches the paid Invoice PDF (<strong>{verifyPaidModal.invoiceNo}.pdf</strong>) and Payment Receipt PDF when available.
-                  </span>
-                </div>
-
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
                 <div>
                   <label className="cust-label" htmlFor="erp-verify-paid-to">
                     Recipient Email(s) <span className="cust-req">*</span>
@@ -872,7 +876,7 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
                     disabled={busyAction}
                     value={verifyPaidToEmail}
                     onChange={(e) => onVerifyPaidToEmailChange(e.target.value)}
-                    placeholder="billing@pharmacy.com (comma-separated for multiple)"
+                    placeholder="billing@pharmacy.com (comma-separated)"
                     className="cust-input"
                   />
                 </div>
@@ -892,7 +896,7 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
                   />
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="cust-label" htmlFor="erp-verify-paid-subject">
                     Subject (Optional)
                   </label>
@@ -907,13 +911,13 @@ export const ErpWorkflowModals: React.FC<ErpWorkflowModalsProps> = ({
                   />
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="cust-label" htmlFor="erp-verify-paid-message">
                     Custom Message (Optional)
                   </label>
                   <textarea
                     id="erp-verify-paid-message"
-                    rows={3}
+                    rows={2}
                     disabled={busyAction}
                     value={verifyPaidMessage}
                     onChange={(e) => onVerifyPaidMessageChange(e.target.value)}
