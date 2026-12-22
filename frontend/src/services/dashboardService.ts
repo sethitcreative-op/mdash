@@ -2,25 +2,35 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { apiGet, apiPostJson } from '../lib/api';
 import type { DashboardData } from '../types';
 
+export type DashboardFilterType = 'today' | 'week' | 'month' | 'year' | 'date';
+
 export const dashboardService = {
-  getDashboard: (filterType: 'today' | 'week' | 'month' | 'year', monthValue: string, yearValue = '') =>
+  getDashboard: (
+    filterType: DashboardFilterType,
+    monthValue: string,
+    yearValue = '',
+    dateValue = '',
+  ) =>
     apiGet<{ success: boolean; data: DashboardData }>(API_ENDPOINTS.dashboard.base, {
       filter_type: filterType,
       month_value: monthValue,
       ...(yearValue ? { year_value: yearValue } : {}),
+      ...(dateValue ? { date_value: dateValue } : {}),
     }),
 
   updateGoal: (
-    filterType: 'today' | 'week' | 'month' | 'year',
+    filterType: DashboardFilterType,
     monthValue: string,
     goalAmount: string,
     yearValue = '',
+    dateValue = '',
   ) =>
     apiPostJson<{ success: boolean; message?: string }>(API_ENDPOINTS.dashboard.updateGoal, {
       action: 'update_goal',
       filter_type: filterType,
       month_value: monthValue,
       ...(yearValue ? { year_value: yearValue } : {}),
+      ...(dateValue ? { date_value: dateValue } : {}),
       goal_amount: goalAmount,
     }),
 

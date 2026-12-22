@@ -12,10 +12,10 @@ use mysqli;
  */
 class DashboardService
 {
-    public static function getUnifiedDashboard(mysqli $conn, string $filterType = 'month', string $monthValue = '', string $yearValue = ''): array
+    public static function getUnifiedDashboard(mysqli $conn, string $filterType = 'month', string $monthValue = '', string $yearValue = '', string $dateValue = ''): array
     {
         $rawFilter = strtolower(trim($filterType));
-        $filter = in_array($rawFilter, ['today', 'week', 'month', 'year'], true) ? $rawFilter : 'month';
+        $filter = in_array($rawFilter, ['today', 'week', 'month', 'year', 'date'], true) ? $rawFilter : 'month';
         $monthYm = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', trim($monthValue)) ? trim($monthValue) : date('Y-m');
         $currentYearInt = (int)date('Y');
         $yearInt = preg_match('/^\d{4}$/', trim($yearValue)) ? (int)trim($yearValue) : $currentYearInt;
@@ -25,6 +25,7 @@ class DashboardService
         $yearStr = sprintf('%04d', $yearInt);
 
         $today = date('Y-m-d');
+        $dateYmd = self::sanitizeYmd($dateValue, $today);
         $startDate = $today;
         $endDate = $today;
         $defaultGoal = 1350000.0;
@@ -33,6 +34,11 @@ class DashboardService
         if ($filter === 'today') {
             $defaultGoal = 50000.0;
             $periodKey = $today;
+        } elseif ($filter === 'date') {
+            $startDate = $dateYmd;
+            $endDate = $dateYmd;
+            $defaultGoal = 50000.0;
+            $periodKey = $dateYmd;
         } elseif ($filter === 'week') {
             $startDate = date('Y-m-d', strtotime('monday this week'));
             $defaultGoal = 350000.0;
@@ -164,12 +170,21 @@ class DashboardService
                     'ss',
                     [$filter, $periodKey]
                 );
+                if (!$gRow && $filter === 'date' && $dateYmd === $today) {
+                    $gRow = Connection::fetchOne(
+                        $conn,
+                        "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'today' AND period_value = ? LIMIT 1",
+                        's',
+                        [$today]
+                    );
+                }
                 if (!$gRow && !in_array($filter, ['month', 'year'], true)) {
+                    $fallbackYm = ($filter === 'date') ? substr($dateYmd, 0, 7) : $monthYm;
                     $gRow = Connection::fetchOne(
                         $conn,
                         "SELECT goal_amount FROM dashboard_goals WHERE period_type = 'month' AND period_value = ? LIMIT 1",
                         's',
-                        [$monthYm]
+                        [$fallbackYm]
                     );
                 }
                 if ($gRow && isset($gRow['goal_amount'])) {
@@ -281,6 +296,7 @@ class DashboardService
             'filter_type'           => $filter,
             'selected_month'        => $monthYm,
             'selected_year'         => $yearStr,
+            'selected_date'         => $dateYmd,
             'available_years'       => $availableYears,
             'start_date'            => $startDate,
             'end_date'              => $endDate,
@@ -309,22 +325,26 @@ class DashboardService
         ];
     }
 
-    public static function updateGoal(mysqli $conn, string $filterType, string $monthValue, $goalAmount, string $yearValue = ''): bool
+    public static function updateGoal(mysqli $conn, string $filterType, string $monthValue, $goalAmount, string $yearValue = '', string $dateValue = ''): bool
     {
         $clean = str_replace([',', '$', '₱', ' '], '', (string)$goalAmount);
         if ($clean === '' || !is_numeric($clean) || (float)$clean < 0) {
             throw new \InvalidArgumentException('Invalid goal amount.');
         }
 
-        $filter = in_array(strtolower(trim($filterType)), ['today', 'week', 'month', 'year'], true)
+        $filter = in_array(strtolower(trim($filterType)), ['today', 'week', 'month', 'year', 'date'], true)
             ? strtolower(trim($filterType))
             : 'month';
         $ym = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', trim($monthValue)) ? trim($monthValue) : date('Y-m');
         $yr = preg_match('/^\d{4}$/', trim($yearValue)) ? trim($yearValue) : date('Y');
+        $ymd = self::sanitizeYmd($dateValue, date('Y-m-d'));
 
         switch ($filter) {
             case 'today':
                 $periodValue = date('Y-m-d');
+                break;
+            case 'date':
+                $periodValue = $ymd;
                 break;
             case 'week':
                 $periodValue = date('oW');
@@ -349,5 +369,16 @@ class DashboardService
             [$filter, $periodValue, (float)$clean]
         );
         return true;
+    }
+
+    private static function sanitizeYmd(string $raw, string $fallback): string
+    {
+        $trimmed = trim($raw);
+        if (preg_match('/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/', $trimmed, $m)) {
+            if (checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+                return $trimmed;
+            }
+        }
+        return $fallback;
     }
 }

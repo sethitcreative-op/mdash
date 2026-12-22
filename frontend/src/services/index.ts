@@ -1,5 +1,5 @@
 export { authService } from './authService';
-export { dashboardService } from './dashboardService';
+export { dashboardService, type DashboardFilterType } from './dashboardService';
 export { customerService } from './customerService';
 export { paymentService } from './paymentService';
 export { trackerService } from './trackerService';

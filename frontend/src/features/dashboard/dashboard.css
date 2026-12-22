@@ -8,6 +8,8 @@
 #erp-topbar-slot .rec-filter-bar {
   display: flex;
   align-items: center;
+  gap: 10px;
+  padding: 3px 2px;
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
@@ -147,6 +149,91 @@
 .dark #erp-topbar-slot .rec-month-input:focus {
   border-color: #818cf8;
   box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.2);
+}
+
+#erp-topbar-slot .dash-date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.dark #erp-topbar-slot .dash-date-pill {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(148, 163, 184, 0.26);
+}
+
+#erp-topbar-slot .dash-date-pill:hover {
+  border-color: #94a3b8;
+}
+
+.dark #erp-topbar-slot .dash-date-pill:hover {
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+#erp-topbar-slot .dash-date-pill--active,
+#erp-topbar-slot .dash-date-pill--active:hover {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+}
+
+.dark #erp-topbar-slot .dash-date-pill--active,
+.dark #erp-topbar-slot .dash-date-pill--active:hover {
+  border-color: #818cf8;
+  background: rgba(99, 102, 241, 0.18);
+  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.22);
+}
+
+#erp-topbar-slot .dash-date-pill__btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.dark #erp-topbar-slot .dash-date-pill__btn {
+  color: #94a3b8;
+}
+
+#erp-topbar-slot .dash-date-pill--active .dash-date-pill__btn {
+  color: #4f46e5;
+  font-weight: 600;
+}
+
+.dark #erp-topbar-slot .dash-date-pill--active .dash-date-pill__btn {
+  color: #c7d2fe;
+  font-weight: 600;
+}
+
+#erp-topbar-slot .dash-date-pill__input {
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.dark #erp-topbar-slot .dash-date-pill__input {
+  color: #f1f5f9;
+  color-scheme: dark;
+}
+
+#erp-topbar-slot .dash-date-pill__input:focus {
+  outline: none;
 }
 
 .rec-page {

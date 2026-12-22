@@ -20,8 +20,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { dashboardService } from '../../services';
-import { currentMonthYm, fmtMoney } from '../../lib/format';
+import { dashboardService, type DashboardFilterType } from '../../services';
+import { currentMonthYm, fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
@@ -100,7 +100,7 @@ function getInitials(name: string): string {
 
 function getSlotDateRange(
   startDateStr: string | undefined,
-  filterType: 'today' | 'week' | 'month' | 'year',
+  filterType: DashboardFilterType,
   slotIdx: number,
 ): { start: string; end: string } | null {
   if (!startDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(startDateStr)) return null;
@@ -127,9 +127,10 @@ export const DashboardPage: React.FC = () => {
   const canAccounting = canManageAccounting(role);
   const canPayments = role === 'ADMIN' || role === 'ACCOUNTING';
 
-  const [filterType, setFilterType] = useState<'today' | 'week' | 'month' | 'year'>('month');
+  const [filterType, setFilterType] = useState<DashboardFilterType>('month');
   const [monthValue, setMonthValue] = useState(currentMonthYm());
   const [yearValue, setYearValue] = useState(() => String(new Date().getFullYear()));
+  const [dateValue, setDateValue] = useState(todayYmd);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -145,7 +146,7 @@ export const DashboardPage: React.FC = () => {
     setPinnedSlot(null);
     setHoveredSlot(null);
     setHoveredOrderSlot(null);
-  }, [filterType, monthValue, yearValue]);
+  }, [filterType, monthValue, yearValue, dateValue]);
 
   useEffect(() => {
     if (pinnedSlot === null) return;
@@ -160,7 +161,7 @@ export const DashboardPage: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const res = await dashboardService.getDashboard(filterType, monthValue, yearValue);
+      const res = await dashboardService.getDashboard(filterType, monthValue, yearValue, dateValue);
       if (res?.success && res.data) {
         setData(res.data);
       }
@@ -169,7 +170,7 @@ export const DashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [filterType, monthValue, yearValue]);
+  }, [filterType, monthValue, yearValue, dateValue]);
 
   useEffect(() => {
     loadData();
@@ -179,7 +180,7 @@ export const DashboardPage: React.FC = () => {
     e.preventDefault();
     setSavingGoal(true);
     try {
-      const res = await dashboardService.updateGoal(filterType, monthValue, goalInput, yearValue);
+      const res = await dashboardService.updateGoal(filterType, monthValue, goalInput, yearValue, dateValue);
       if (res?.success) {
         notify(res.message || 'Goal updated.', 'success');
         setGoalOpen(false);
@@ -389,6 +390,39 @@ export const DashboardPage: React.FC = () => {
                 ))}
               </select>
             )}
+          </div>
+
+          <div
+            className={`dash-date-pill ${filterType === 'date' ? 'dash-date-pill--active' : ''}`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (!dateValue) setDateValue(todayYmd());
+                setFilterType('date');
+              }}
+              className="dash-date-pill__btn"
+              aria-pressed={filterType === 'date'}
+              title="Filter dashboard by this date"
+            >
+              Date
+            </button>
+            <input
+              type="date"
+              value={dateValue}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (next) {
+                  setDateValue(next);
+                  setFilterType('date');
+                } else {
+                  setDateValue(todayYmd());
+                  setFilterType('month');
+                }
+              }}
+              className="dash-date-pill__input"
+              aria-label="Filter dashboard by date"
+            />
           </div>
         </div>
       </AppHeaderSlot>
@@ -1315,7 +1349,15 @@ export const DashboardPage: React.FC = () => {
           open={goalOpen}
           onClose={() => setGoalOpen(false)}
           title="Set Period Sales Goal"
-          subtitle={`Target benchmark for ${filterType === 'month' ? monthValue : filterType === 'year' ? yearValue : filterType}`}
+          subtitle={`Target benchmark for ${
+            filterType === 'month'
+              ? monthValue
+              : filterType === 'year'
+                ? yearValue
+                : filterType === 'date'
+                  ? dateValue
+                  : filterType
+          }`}
           size="sm"
           icon={<Target />}
           tone="teal"

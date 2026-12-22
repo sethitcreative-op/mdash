@@ -13,6 +13,7 @@ export interface DashboardData {
   filter_type: string;
   selected_month: string;
   selected_year?: string;
+  selected_date?: string;
   available_years?: number[];
   start_date: string;
   end_date: string;
