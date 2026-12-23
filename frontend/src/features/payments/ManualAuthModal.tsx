@@ -19,7 +19,7 @@ import { CustomerSelect } from '../../components/CustomerSelect';
 import { Modal } from '../../components/Modal';
 import { triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { CardValidationCard } from './components/CardValidationBadge';
-import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
+import { PaymentMethodFormContent, type PaymentMethodFormHandle } from './components/PaymentMethodFormModal';
 import { paymentRowToValidationPreview } from './paymentHelpers';
 import type { CardValidationResult, CustomerRow, OpenInvoiceOption, PaymentRow } from '../../types';
 
@@ -274,11 +274,11 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
             notify(`Card charged, but email failed: ${res.data.email_error || 'Check SMTP configuration'}`, 'warning');
           }
         } else {
-          notify(`Manual authorization recorded (${fmtMoney(res.data.amount)}).`, 'success');
+          notify(`Payment process recorded (${fmtMoney(res.data.amount)}).`, 'success');
         }
         onSuccess?.();
       } else {
-        const msg = res?.message || 'Unable to process manual authorization.';
+        const msg = res?.message || 'Unable to process payment.';
         setErrorMsg(msg);
         notify(msg, 'error');
       }
@@ -286,7 +286,7 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
       if (err?.status === 423) {
         triggerPaymentGateLockEvent();
       }
-      const msg = err?.message || 'Manual authorization failed.';
+      const msg = err?.message || 'Payment process failed.';
       setErrorMsg(msg);
       notify(msg, 'error');
     } finally {
@@ -339,7 +339,7 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
             <div className="space-y-1">
               <div className="flex items-center gap-2 font-bold text-sm text-emerald-800 dark:text-emerald-200">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Manual Authorization Recorded — {fmtMoney(result.amount)}</span>
+                <span>Payment Process Recorded — {fmtMoney(result.amount)}</span>
               </div>
               <div className="text-xs text-emerald-700 dark:text-emerald-300 flex flex-wrap gap-3">
                 <span>Auth Code: <strong className="cust-mono">{result.auth_code}</strong></span>
@@ -672,6 +672,8 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
   );
 };
 
+export type PaymentProcessModalMode = 'process' | 'method';
+
 export const ManualAuthModal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -681,6 +683,7 @@ export const ManualAuthModal: React.FC<{
   initialPayId?: number;
   initialInvoiceNo?: string;
   initialAmount?: string | number;
+  initialMode?: PaymentProcessModalMode;
   onSuccess?: () => void;
 }> = ({
   open,
@@ -691,14 +694,19 @@ export const ManualAuthModal: React.FC<{
   initialPayId = 0,
   initialInvoiceNo = '',
   initialAmount = '',
+  initialMode = 'process',
   onSuccess,
 }) => {
   const { notify } = useToast();
+  const methodFormRef = useRef<PaymentMethodFormHandle | null>(null);
+  const [mode, setMode] = useState<PaymentProcessModalMode>(initialMode);
   const [customersList, setCustomersList] = useState<CustomerRow[]>(passedCustomers || []);
   const [selectedCustId, setSelectedCustId] = useState<number>(customerId > 0 ? customerId : 0);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [addMethodOpen, setAddMethodOpen] = useState(false);
+  const [methodBusy, setMethodBusy] = useState(false);
+  const [methodExportBusy, setMethodExportBusy] = useState(false);
+  const [methodMop, setMethodMop] = useState('CREDIT CARD');
   const [profileNonce, setProfileNonce] = useState(0);
   const [preferredPayId, setPreferredPayId] = useState<number>(initialPayId);
   const [profile, setProfile] = useState<{
@@ -722,6 +730,7 @@ export const ManualAuthModal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
+    setMode(initialMode);
     setPreferredPayId(initialPayId);
     if (customerId > 0) {
       setSelectedCustId(customerId);
@@ -739,7 +748,7 @@ export const ManualAuthModal: React.FC<{
         })
         .catch(() => {});
     }
-  }, [open, customerId, initialPayId, passedCustomers]);
+  }, [open, customerId, initialPayId, initialMode, passedCustomers]);
 
   useEffect(() => {
     if (!open || selectedCustId > 0 || !initialCustomerName.trim() || customersList.length === 0) return;
@@ -796,22 +805,44 @@ export const ManualAuthModal: React.FC<{
     profile?.customer_name ||
     customersList.find((c) => Number(c.customer_id) === selectedCustId)?.customer_name ||
     initialCustomerName ||
-    'Select Customer';
+    '';
+  const isAnyBusy = busy || methodBusy || methodExportBusy;
+  const isMethodCardMode = methodMop === 'CREDIT CARD';
+  const modalTitle = activeCustomerTitle
+    ? `Add Payment Process — ${activeCustomerTitle}`
+    : 'Add Payment Process';
+  const modalSubtitle =
+    mode === 'process'
+      ? 'Charge card, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs'
+      : 'Register an encrypted card, ACH, or cheque profile';
+
+  const fixedCustomerForMethod =
+    !canSwitchCustomer && profile
+      ? {
+          customer_id: profile.customer_id,
+          customer_name: profile.customer_name,
+          customer_no: profile.customer_no,
+          customer_email: profile.customer_email,
+          customer_phone: profile.customer_phone,
+          defaultTerms: profile.defaultTerms,
+          defaultBillingAddress: profile.defaultBillingAddress,
+          defaultShippingAddress: profile.defaultShippingAddress,
+        }
+      : null;
 
   return (
-    <>
-      <Modal
-        open={open}
-        onClose={() => !busy && !addMethodOpen && onClose()}
-        disableEscape={addMethodOpen}
-        title={`Manual Authorization — ${activeCustomerTitle}`}
-        subtitle="Charge card, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
-        icon={<CreditCard />}
-        tone="indigo"
-        size="2xl"
-        footer={
+    <Modal
+      open={open}
+      onClose={() => !isAnyBusy && onClose()}
+      title={modalTitle}
+      subtitle={modalSubtitle}
+      icon={mode === 'process' ? <CreditCard /> : <Plus />}
+      tone="indigo"
+      size="2xl"
+      footer={
+        mode === 'process' ? (
           <>
-            <button type="button" onClick={onClose} disabled={busy} className="cust-btn cust-btn--secondary">
+            <button type="button" onClick={onClose} disabled={isAnyBusy} className="cust-btn cust-btn--secondary">
               Close
             </button>
             {!loading && profile && (
@@ -820,103 +851,178 @@ export const ManualAuthModal: React.FC<{
               </button>
             )}
           </>
-        }
-      >
-        <div className="space-y-4">
-          {canSwitchCustomer && (
-            <div className="cust-modal-panel !mt-0">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                <div className="md:col-span-7">
-                  <label className="cust-label" htmlFor="ma-customer-picker">
-                    <Building2 className="trk-label-icon" />
-                    <span>Customer / Pharmacy <span className="cust-req">*</span></span>
-                  </label>
-                  <CustomerSelect
-                    id="ma-customer-picker"
-                    customers={customersList}
-                    value={selectedCustId > 0 ? String(selectedCustId) : ''}
-                    onChange={(nextCid) => {
-                      setPreferredPayId(0);
-                      setSelectedCustId(Number(nextCid || 0));
-                    }}
-                    placeholder="Filter customer by name or #..."
-                  />
-                </div>
-                {profile && (
-                  <div className="md:col-span-5 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-3 md:justify-end">
-                    <span>
-                      Saved Methods: <strong>{profile.payments.length}</strong>
-                    </span>
-                    <span>
-                      Open Invoices: <strong>{profile.open_invoices.length}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setAddMethodOpen(true)}
-                      className="cust-btn cust-btn--secondary cust-btn--sm"
-                    >
-                      <Plus />
-                      <span>Add Payment Method</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+        ) : (
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => void methodFormRef.current?.exportFormPdf()}
+              disabled={methodExportBusy}
+              className="cust-btn cust-btn--secondary"
+            >
+              <FileDown className="w-4 h-4" />
+              {methodExportBusy
+                ? 'Generating PDF…'
+                : `Export ${isMethodCardMode ? 'CC' : methodMop === 'ACH' ? 'ACH' : methodMop} Form PDF`}
+            </button>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={onClose} disabled={isAnyBusy} className="cust-btn cust-btn--secondary">
+                Cancel
+              </button>
+              <button type="submit" form="modal-pay-method-form" disabled={methodBusy} className="cust-btn cust-btn--primary">
+                <CheckCircle2 /> {methodBusy ? 'Saving...' : 'Save Payment Method'}
+              </button>
             </div>
-          )}
-
-          {selectedCustId <= 0 ? (
-            <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              Select a customer above to load their saved cards, open invoices, and registered email.
-            </div>
-          ) : loading || !profile ? (
-            <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              Loading customer cards and unpaid invoices...
-            </div>
-          ) : (
-            <ManualAuthPanel
-              customerId={selectedCustId}
-              customerName={profile.customer_name}
-              customerEmail={profile.customer_email}
-              payments={profile.payments}
-              openInvoices={profile.open_invoices}
-              initialPayId={preferredPayId}
-              initialInvoiceNo={initialInvoiceNo}
-              initialAmount={initialAmount}
-              formId="modal-manual-auth-form"
-              onBusyChange={setBusy}
-              onAddPaymentMethod={() => setAddMethodOpen(true)}
-              onSuccess={() => {
-                setProfileNonce((n) => n + 1);
-                onSuccess?.();
-              }}
+          </div>
+        )
+      }
+    >
+      <div className="space-y-4">
+        {/* Sliding mode switcher: Add Payment Process vs Add Payment Method */}
+        <div className="flex items-center justify-center">
+          <div
+            role="tablist"
+            aria-label="Payment modal mode"
+            className="relative grid grid-cols-2 w-full max-w-md p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 shadow-inner"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-xl bg-gradient-to-r from-[#7C5CFF] to-[#2F6BFF] shadow-md transition-transform duration-200 ease-out"
+              style={{ transform: mode === 'method' ? 'translateX(100%)' : 'translateX(0)' }}
             />
-          )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'process'}
+              disabled={isAnyBusy}
+              onClick={() => setMode('process')}
+              className={`relative z-10 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                mode === 'process'
+                  ? 'text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-200'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Add Payment Process</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'method'}
+              disabled={isAnyBusy}
+              onClick={() => setMode('method')}
+              className={`relative z-10 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                mode === 'method'
+                  ? 'text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-200'
+              }`}
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Add Payment Method</span>
+            </button>
+          </div>
         </div>
-      </Modal>
 
-      {profile && (
-        <PaymentMethodFormModal
-          open={addMethodOpen}
-          editingPay={null}
-          customers={customersList}
-          fixedCustomer={{
-            customer_id: profile.customer_id,
-            customer_name: profile.customer_name,
-            customer_no: profile.customer_no,
-            customer_email: profile.customer_email,
-            customer_phone: profile.customer_phone,
-            defaultTerms: profile.defaultTerms,
-            defaultBillingAddress: profile.defaultBillingAddress,
-            defaultShippingAddress: profile.defaultShippingAddress,
-          }}
-          onClose={() => setAddMethodOpen(false)}
-          onSaved={() => {
-            setPreferredPayId(0);
-            setProfileNonce((n) => n + 1);
-            onSuccess?.();
-          }}
-        />
-      )}
-    </>
+        {mode === 'process' ? (
+          <>
+            {canSwitchCustomer && (
+              <div className="cust-modal-panel !mt-0">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="md:col-span-7">
+                    <label className="cust-label" htmlFor="ma-customer-picker">
+                      <Building2 className="trk-label-icon" />
+                      <span>Customer / Pharmacy <span className="cust-req">*</span></span>
+                    </label>
+                    <CustomerSelect
+                      id="ma-customer-picker"
+                      customers={customersList}
+                      value={selectedCustId > 0 ? String(selectedCustId) : ''}
+                      onChange={(nextCid) => {
+                        setPreferredPayId(0);
+                        setSelectedCustId(Number(nextCid || 0));
+                      }}
+                      placeholder="Filter customer by name or #..."
+                    />
+                  </div>
+                  {profile && (
+                    <div className="md:col-span-5 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-3 md:justify-end">
+                      <span>
+                        Saved Methods: <strong>{profile.payments.length}</strong>
+                      </span>
+                      <span>
+                        Open Invoices: <strong>{profile.open_invoices.length}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMode('method')}
+                        className="cust-btn cust-btn--secondary cust-btn--sm"
+                      >
+                        <Plus />
+                        <span>Add Payment Method</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {selectedCustId <= 0 ? (
+              <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                Select a customer above to load their saved cards, open invoices, and registered email.
+              </div>
+            ) : loading || !profile ? (
+              <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading customer cards and unpaid invoices...
+              </div>
+            ) : (
+              <ManualAuthPanel
+                customerId={selectedCustId}
+                customerName={profile.customer_name}
+                customerEmail={profile.customer_email}
+                payments={profile.payments}
+                openInvoices={profile.open_invoices}
+                initialPayId={preferredPayId}
+                initialInvoiceNo={initialInvoiceNo}
+                initialAmount={initialAmount}
+                formId="modal-manual-auth-form"
+                onBusyChange={setBusy}
+                onAddPaymentMethod={() => setMode('method')}
+                onSuccess={() => {
+                  setProfileNonce((n) => n + 1);
+                  onSuccess?.();
+                }}
+              />
+            )}
+          </>
+        ) : (
+          <PaymentMethodFormContent
+            ref={methodFormRef}
+            active={open && mode === 'method'}
+            editingPay={null}
+            customers={customersList}
+            fixedCustomer={fixedCustomerForMethod}
+            defaultCustomerId={canSwitchCustomer && selectedCustId > 0 ? selectedCustId : undefined}
+            formId="modal-pay-method-form"
+            onBusyChange={setMethodBusy}
+            onExportBusyChange={setMethodExportBusy}
+            onMopChange={setMethodMop}
+            onCustomerChange={(cid) => {
+              if (canSwitchCustomer && cid > 0) {
+                setPreferredPayId(0);
+                setSelectedCustId(cid);
+              }
+            }}
+            onSaved={(savedCustId) => {
+              if (savedCustId && savedCustId > 0) {
+                setSelectedCustId(savedCustId);
+              }
+              setPreferredPayId(0);
+              setProfileNonce((n) => n + 1);
+              setMode('process');
+              onSuccess?.();
+            }}
+          />
+        )}
+      </div>
+    </Modal>
   );
 };

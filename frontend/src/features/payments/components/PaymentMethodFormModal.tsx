@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileDown, Pencil, Plus, ShieldCheck } from 'lucide-react';
+import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { CheckCircle2, CreditCard, FileDown, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import { paymentService } from '../../../services';
 import { todayYmd } from '../../../lib/format';
 import { useToast } from '../../../context/ToastContext';
@@ -35,24 +35,42 @@ export interface FixedCustomerContext {
   defaultShippingAddress?: string;
 }
 
-interface PaymentMethodFormModalProps {
-  open: boolean;
-  editingPay: PaymentRow | null;
-  customers?: CustomerRow[];
-  fixedCustomer?: FixedCustomerContext | null;
-  onClose: () => void;
-  onSaved: () => Promise<void> | void;
+export interface PaymentMethodFormHandle {
+  exportFormPdf: () => Promise<void>;
 }
 
-/** Shared Add / Edit Payment Method modal used across Payment Vault and Customer Payment Detail pages. */
-export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
-  open,
-  editingPay,
-  customers = [],
-  fixedCustomer = null,
-  onClose,
-  onSaved,
-}) => {
+export interface PaymentMethodFormContentProps {
+  active?: boolean;
+  editingPay?: PaymentRow | null;
+  customers?: CustomerRow[];
+  fixedCustomer?: FixedCustomerContext | null;
+  defaultCustomerId?: number;
+  formId?: string;
+  onSaved: (savedCustomerId?: number) => Promise<void> | void;
+  onBusyChange?: (busy: boolean) => void;
+  onExportBusyChange?: (busy: boolean) => void;
+  onMopChange?: (mop: string) => void;
+  onCustomerChange?: (customerId: number) => void;
+}
+
+/** Shared Add / Edit Payment Method form content (used standalone in modal and embedded inside Add Payment Process modal). */
+export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, PaymentMethodFormContentProps>(
+  (
+    {
+      active = true,
+      editingPay = null,
+      customers = [],
+      fixedCustomer = null,
+      defaultCustomerId,
+      formId = 'pay-method-form',
+      onSaved,
+      onBusyChange,
+      onExportBusyChange,
+      onMopChange,
+      onCustomerChange,
+    },
+    ref
+  ) => {
   const { notify } = useToast();
   const isEdit = Boolean(editingPay);
 
@@ -85,7 +103,30 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
   ).trim();
 
   useEffect(() => {
-    if (!open) return;
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+
+  useEffect(() => {
+    onExportBusyChange?.(exportBusy);
+  }, [exportBusy, onExportBusyChange]);
+
+  useEffect(() => {
+    onMopChange?.(mop);
+  }, [mop, onMopChange]);
+
+  const prevInitKeyRef = React.useRef<string>('');
+
+  useEffect(() => {
+    if (!active) {
+      prevInitKeyRef.current = '';
+      return;
+    }
+    const initKey = `${editingPay?.pay_id ?? 'new'}|${fixedCustomer?.customer_id ?? 'free'}`;
+    if (prevInitKeyRef.current === initKey) {
+      return;
+    }
+    prevInitKeyRef.current = initKey;
+
     if (editingPay) {
       const existingBill = (editingPay.cc_billing_address || editingPay.bank_billing_address || '').trim();
       const shipForCust = (
@@ -129,6 +170,24 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
       setBillAddr(ship || fixedCustomer.defaultBillingAddress || '');
       setSameAsShipping(Boolean(ship));
       setValidationResult(null);
+    } else if (defaultCustomerId && defaultCustomerId > 0) {
+      const matchedCust = customers.find((c) => Number(c.customer_id) === Number(defaultCustomerId));
+      const ship = (matchedCust?.shipping_address || '').trim();
+      setCustId(String(defaultCustomerId));
+      setMop('CREDIT CARD');
+      setTerms(matchedCust?.payment_terms_label || 'NET 30');
+      setStatus('AVAILABLE');
+      setCardNum('');
+      setAccNum('');
+      setExp('');
+      setCardName(matchedCust?.customer_name || '');
+      setBankName('');
+      setBankAutoMatched(false);
+      setRouting('');
+      setNameOnBank(matchedCust?.customer_name || '');
+      setBillAddr(ship || matchedCust?.billing_address || '');
+      setSameAsShipping(Boolean(ship));
+      setValidationResult(null);
     } else {
       setCustId('');
       setMop('CREDIT CARD');
@@ -148,7 +207,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
     }
     setValidating(false);
     setBusy(false);
-  }, [open, editingPay, fixedCustomer, customers]);
+  }, [active, editingPay, fixedCustomer, defaultCustomerId, customers]);
 
   const handleToggleSameAsShipping = (checked: boolean) => {
     setSameAsShipping(checked);
@@ -308,8 +367,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
         });
         if (res?.success || res?.status === 'success') {
           notify(res?.message || 'Payment record updated.', 'success');
-          onClose();
-          await onSaved();
+          await onSaved(resolvedCustId);
         } else {
           notify(res?.message || 'Failed to update payment.', 'error');
         }
@@ -337,8 +395,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
         const res = await paymentService.addPayment(fields);
         if (res?.success || res?.status === 'success') {
           notify(res?.message || 'Payment method saved.', 'success');
-          onClose();
-          await onSaved();
+          await onSaved(resolvedCustId);
         } else {
           notify(res?.message || 'Failed to save payment method.', 'error');
         }
@@ -396,6 +453,10 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
     }
   };
 
+  useImperativeHandle(ref, () => ({
+    exportFormPdf: handleExportFormFromInput,
+  }));
+
   const isCardMode = mop === 'CREDIT CARD';
   const showCustomerPicker = !isEdit && !fixedCustomer;
   const parsedExpPreview = exp.trim() ? parseExpirationMmYy(exp) : null;
@@ -406,6 +467,9 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
   const typedCardDigits = cardNum.replace(/\D+/g, '');
   const typedBrandHint = isCardMode ? detectCardBrandHint(typedCardDigits) : '';
   const typedLuhnValid = isCardMode && typedCardDigits.length >= 12 ? passesLuhnCheck(typedCardDigits) : null;
+  const identifiedCardType = isCardMode
+    ? validationResult?.brand || typedBrandHint || (isEdit && typedCardDigits === '' ? editingPay?.card_brand || '' : '')
+    : '';
 
   const isSectionOneComplete =
     (!showCustomerPicker || Boolean(custId.trim())) &&
@@ -466,54 +530,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
     : [status, ...PAYMENT_STATUS_OPTIONS];
 
   return (
-    <Modal
-      open={open}
-      onClose={() => {
-        if (!busy && !exportBusy) onClose();
-      }}
-      title={
-        isEdit
-          ? `Edit Payment${editingPay?.customer_name ? ` — ${editingPay.customer_name}` : ''}`
-          : 'Add Payment Method'
-      }
-      subtitle={
-        isEdit
-          ? 'Update payment terms, encrypted credentials, or status'
-          : 'Register an encrypted card, ACH, or cheque profile'
-      }
-      icon={isEdit ? <Pencil /> : <Plus />}
-      tone={isEdit ? 'amber' : 'indigo'}
-      size="xl"
-      footer={
-        <div className="w-full flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={handleExportFormFromInput}
-            disabled={exportBusy}
-            className="cust-btn cust-btn--secondary"
-          >
-            <FileDown className="w-4 h-4" />
-            {exportBusy
-              ? 'Generating PDF…'
-              : `Export ${isCardMode ? 'CC' : mop === 'ACH' ? 'ACH' : mop} Form PDF`}
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={busy || exportBusy}
-              className="cust-btn cust-btn--secondary"
-            >
-              Cancel
-            </button>
-            <button type="submit" form="pay-method-form" disabled={busy} className="cust-btn cust-btn--primary">
-              <CheckCircle2 /> {busy ? 'Saving...' : isEdit ? 'Save' : 'Save Payment Method'}
-            </button>
-          </div>
-        </div>
-      }
-    >
-      <form id="pay-method-form" onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+      <form id={formId} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
         <div className="cust-modal-panel !mt-0 md:col-span-5 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="cust-modal-section-label !mb-0">
@@ -534,6 +551,7 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   value={custId}
                   onChange={(nextCid) => {
                     setCustId(nextCid);
+                    onCustomerChange?.(Number(nextCid || 0));
                     const nextCust = customers.find((c) => String(c.customer_id) === nextCid);
                     if (sameAsShipping) {
                       const nextShip = (nextCust?.shipping_address || '').trim();
@@ -698,6 +716,27 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   </span>
                 )}
               </div>
+              {identifiedCardType && (
+                <div>
+                  <label className="cust-label" htmlFor={`${formId}-cardtype`}>
+                    Card Type
+                  </label>
+                  <div className="flex items-center gap-2 h-[35px] px-3 rounded-[11px] border border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/75 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-[13px] font-semibold">
+                    <CreditCard className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                    <input
+                      id={`${formId}-cardtype`}
+                      type="text"
+                      readOnly
+                      value={identifiedCardType}
+                      aria-label="Card Type"
+                      className="w-full bg-transparent border-0 p-0 text-[13px] font-semibold text-indigo-800 dark:text-indigo-200 focus:outline-none cursor-default"
+                    />
+                  </div>
+                  <span className="text-[11px] text-indigo-600/80 dark:text-indigo-300/80 mt-0.5 block">
+                    Auto-identified from card number
+                  </span>
+                </div>
+              )}
               {(validationResult || validating) && (
                 <div className="sm:col-span-2">
                   <CardValidationCard
@@ -876,6 +915,27 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
                   )}
                 </div>
               </div>
+              {isCardMode && identifiedCardType && (
+                <div className="mt-3">
+                  <label className="cust-label" htmlFor={`${formId}-edit-cardtype`}>
+                    Card Type
+                  </label>
+                  <div className="flex items-center gap-2 h-[35px] px-3 rounded-[11px] border border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/75 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-[13px] font-semibold">
+                    <CreditCard className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                    <input
+                      id={`${formId}-edit-cardtype`}
+                      type="text"
+                      readOnly
+                      value={identifiedCardType}
+                      aria-label="Card Type"
+                      className="w-full bg-transparent border-0 p-0 text-[13px] font-semibold text-indigo-800 dark:text-indigo-200 focus:outline-none cursor-default"
+                    />
+                  </div>
+                  <span className="text-[11px] text-indigo-600/80 dark:text-indigo-300/80 mt-0.5 block">
+                    Auto-identified from card number
+                  </span>
+                </div>
+              )}
               {isCardMode && (validationResult || validating) && (
                 <div className="mt-2.5">
                   <CardValidationCard
@@ -977,6 +1037,100 @@ export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
           </div>
         </div>
       </form>
+  );
+  }
+);
+
+PaymentMethodFormContent.displayName = 'PaymentMethodFormContent';
+
+interface PaymentMethodFormModalProps {
+  open: boolean;
+  editingPay: PaymentRow | null;
+  customers?: CustomerRow[];
+  fixedCustomer?: FixedCustomerContext | null;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+}
+
+/** Shared Add / Edit Payment Method modal used across Payment Vault and Customer Payment Detail pages. */
+export const PaymentMethodFormModal: React.FC<PaymentMethodFormModalProps> = ({
+  open,
+  editingPay,
+  customers = [],
+  fixedCustomer = null,
+  onClose,
+  onSaved,
+}) => {
+  const isEdit = Boolean(editingPay);
+  const contentRef = React.useRef<PaymentMethodFormHandle | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [mop, setMop] = useState('CREDIT CARD');
+  const isCardMode = mop === 'CREDIT CARD';
+
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!busy && !exportBusy) onClose();
+      }}
+      title={
+        isEdit
+          ? `Edit Payment${editingPay?.customer_name ? ` — ${editingPay.customer_name}` : ''}`
+          : 'Add Payment Method'
+      }
+      subtitle={
+        isEdit
+          ? 'Update payment terms, encrypted credentials, or status'
+          : 'Register an encrypted card, ACH, or cheque profile'
+      }
+      icon={isEdit ? <Pencil /> : <Plus />}
+      tone={isEdit ? 'amber' : 'indigo'}
+      size="xl"
+      footer={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => void contentRef.current?.exportFormPdf()}
+            disabled={exportBusy}
+            className="cust-btn cust-btn--secondary"
+          >
+            <FileDown className="w-4 h-4" />
+            {exportBusy
+              ? 'Generating PDF…'
+              : `Export ${isCardMode ? 'CC' : mop === 'ACH' ? 'ACH' : mop} Form PDF`}
+          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy || exportBusy}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            <button type="submit" form="pay-method-form" disabled={busy} className="cust-btn cust-btn--primary">
+              <CheckCircle2 /> {busy ? 'Saving...' : isEdit ? 'Save' : 'Save Payment Method'}
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <PaymentMethodFormContent
+        ref={contentRef}
+        active={open}
+        editingPay={editingPay}
+        customers={customers}
+        fixedCustomer={fixedCustomer}
+        formId="pay-method-form"
+        onBusyChange={setBusy}
+        onExportBusyChange={setExportBusy}
+        onMopChange={setMop}
+        onSaved={async () => {
+          onClose();
+          await onSaved();
+        }}
+      />
     </Modal>
   );
 };

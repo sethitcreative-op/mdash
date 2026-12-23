@@ -61,9 +61,8 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { CreditCardsVaultWorkspace } from '../payments/CreditCardsVaultWorkspace';
 import { ImportPaymentModal } from '../payments/ImportPaymentModal';
-import { ManualAuthModal } from '../payments/ManualAuthModal';
+import { ManualAuthModal, type PaymentProcessModalMode } from '../payments/ManualAuthModal';
 import { PaymentSecurityGate } from '../payments/PaymentSecurityGate';
-import { PaymentMethodFormModal } from '../payments/components/PaymentMethodFormModal';
 import { canManageAccounting, canManageInvoices, canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
@@ -483,13 +482,13 @@ export const TrackersPage: React.FC = () => {
         amount?: string | number;
       };
   const [importOpen, setImportOpen] = useState(false);
-  const [addMethodOpen, setAddMethodOpen] = useState(false);
   const [manualAuthTarget, setManualAuthTarget] = useState<{
     customerId?: number;
     customerName?: string;
     payId?: number;
     invoiceNo?: string;
     amount?: string | number;
+    initialMode?: PaymentProcessModalMode;
   } | null>(null);
   const [pendingVaultAction, setPendingVaultAction] = useState<PendingVaultAction | null>(null);
   const [gateUnlockOpen, setGateUnlockOpen] = useState(false);
@@ -790,7 +789,7 @@ export const TrackersPage: React.FC = () => {
     if (action.type === 'import') {
       setImportOpen(true);
     } else if (action.type === 'add_method') {
-      setAddMethodOpen(true);
+      setManualAuthTarget({ initialMode: 'method' });
     } else if (action.type === 'manual_auth') {
       setManualAuthTarget({
         customerId: action.customerId,
@@ -798,18 +797,23 @@ export const TrackersPage: React.FC = () => {
         payId: action.payId,
         invoiceNo: action.invoiceNo,
         amount: action.amount,
+        initialMode: 'process',
       });
     }
   }, []);
 
   useEffect(() => {
     const onGateLocked = () => {
-      if (importOpen || addMethodOpen || manualAuthTarget) {
+      if (importOpen || manualAuthTarget) {
         if (importOpen) setPendingVaultAction({ type: 'import' });
-        else if (addMethodOpen) setPendingVaultAction({ type: 'add_method' });
-        else if (manualAuthTarget) setPendingVaultAction({ type: 'manual_auth', ...manualAuthTarget });
+        else if (manualAuthTarget) {
+          setPendingVaultAction(
+            manualAuthTarget.initialMode === 'method'
+              ? { type: 'add_method' }
+              : { type: 'manual_auth', ...manualAuthTarget }
+          );
+        }
         setImportOpen(false);
-        setAddMethodOpen(false);
         setManualAuthTarget(null);
         setGateCodeInput('');
         setGateUnlockOpen(true);
@@ -817,7 +821,7 @@ export const TrackersPage: React.FC = () => {
     };
     window.addEventListener('mdash:payment-gate-locked', onGateLocked);
     return () => window.removeEventListener('mdash:payment-gate-locked', onGateLocked);
-  }, [importOpen, addMethodOpen, manualAuthTarget]);
+  }, [importOpen, manualAuthTarget]);
 
   const runVaultProtectedAction = useCallback(async (action: PendingVaultAction) => {
     await ensureCustomers();
@@ -825,7 +829,7 @@ export const TrackersPage: React.FC = () => {
       const st = await paymentService.securityStatus();
       if (st?.success && st.data) {
         if (!st.data.allowed) {
-          notify('Only Admin and Accounting can access Credit Cards and Manual Authorization.', 'warning');
+          notify('Only Admin and Accounting can access Credit Cards and Add Payment Process.', 'warning');
           return;
         }
         if (!st.data.has_code) {
@@ -1506,35 +1510,15 @@ export const TrackersPage: React.FC = () => {
                   <span>CSV</span>
                 </a>
                 {canAccessCreditCards && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openPtModal(null)}
-                      className="cust-btn cust-btn--secondary"
-                      title="Log non-card payment (Cheque, Website, Paylink, COD) or pending queue entry"
-                    >
-                      <Plus />
-                      <span>Queue / Non-Card</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void runVaultProtectedAction({ type: 'add_method' })}
-                      className="cust-btn cust-btn--secondary"
-                      title="Register an encrypted card, ACH, or cheque profile"
-                    >
-                      <CreditCard />
-                      <span>Add Payment Method</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void runVaultProtectedAction({ type: 'manual_auth' })}
-                      className="cust-btn cust-btn--primary"
-                      title="Charge card/ACH, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
-                    >
-                      <ShieldCheck />
-                      <span>Manual Authorization</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => void runVaultProtectedAction({ type: 'manual_auth' })}
+                    className="cust-btn cust-btn--primary"
+                    title="Add payment process or payment method, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
+                  >
+                    <ShieldCheck />
+                    <span>Add Payment Process</span>
+                  </button>
                 )}
               </>
             )}
@@ -2025,7 +2009,7 @@ export const TrackersPage: React.FC = () => {
                                             })
                                           }
                                           className="pay-charge-btn trk-action-pill"
-                                          title="Charge card / Manual Authorization for this invoice"
+                                          title="Charge card / Add Payment Process for this invoice"
                                           aria-label={`Charge invoice ${r.inv_no || ''}`}
                                         >
                                           <Send aria-hidden="true" />
@@ -2247,7 +2231,7 @@ export const TrackersPage: React.FC = () => {
                                           })
                                         }
                                         className="pay-charge-btn"
-                                        title="Manual Authorization & Charge Card"
+                                        title="Add Payment Process & Charge Card"
                                         aria-label={`Charge payment for ${r.pharmacy_name || ''}`}
                                       >
                                         <Send aria-hidden="true" />
@@ -3719,21 +3703,7 @@ export const TrackersPage: React.FC = () => {
           />
         )}
 
-        {/* Add Payment Method Modal (launched from Payments tab) */}
-        {canAccessCreditCards && (
-          <PaymentMethodFormModal
-            open={addMethodOpen}
-            editingPay={null}
-            customers={customers}
-            onClose={() => setAddMethodOpen(false)}
-            onSaved={() => {
-              loadRows();
-              setCardsRefreshNonce((n) => n + 1);
-            }}
-          />
-        )}
-
-        {/* Manual Authorization Modal (launched from Payments / Open Invoices tabs) */}
+        {/* Add Payment Process Modal (includes slider for Add Payment Process / Add Payment Method) */}
         {canAccessCreditCards && manualAuthTarget && (
           <ManualAuthModal
             open={Boolean(manualAuthTarget)}
@@ -3744,6 +3714,7 @@ export const TrackersPage: React.FC = () => {
             initialPayId={manualAuthTarget.payId}
             initialInvoiceNo={manualAuthTarget.invoiceNo}
             initialAmount={manualAuthTarget.amount}
+            initialMode={manualAuthTarget.initialMode || 'process'}
             onSuccess={() => {
               loadRows();
               setCardsRefreshNonce((n) => n + 1);
@@ -3819,7 +3790,7 @@ export const TrackersPage: React.FC = () => {
               className="cust-input cust-mono"
             />
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Credit cards, ACH records, and manual authorizations are encrypted and logged in the Credit Cards vault.
+              Credit cards, ACH records, and payment processes are encrypted and logged in the Credit Cards vault.
             </p>
           </form>
         </Modal>
