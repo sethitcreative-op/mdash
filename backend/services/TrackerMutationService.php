@@ -634,6 +634,9 @@ class TrackerMutationService
                 return $row ?: [];
 
             case 'delete':
+                if (!RoleGuard::hasRole(RoleGuard::ACCOUNTING_MANAGERS)) {
+                    throw new \RuntimeException('Only Accounting and Admin can delete payment records.', 403);
+                }
                 $id = (int)($input['id'] ?? 0);
                 $oldDel = Connection::fetchOne($conn, "SELECT status, pharmacy_name, inv_number FROM {$table} WHERE {$primaryKey} = ? LIMIT 1", 'i', [$id]);
                 if ($oldDel && InvoiceSyncService::isPaidOrCollectedStatus((string)($oldDel['status'] ?? '')) && !RoleGuard::canVerifyInvoicePayment()) {
@@ -866,6 +869,9 @@ class TrackerMutationService
 
     private static function saveProcessTracker(mysqli $conn, array $input): array
     {
+        if (!RoleGuard::hasRole(RoleGuard::ACCOUNTING_MANAGERS)) {
+            throw new \RuntimeException('Only Accounting and Admin can add or modify payment records.', 403);
+        }
         InvoiceSyncService::ensureAccountingSchema($conn);
         $table = 'process_tracker';
         $primaryKey = 'proc_trackerid';

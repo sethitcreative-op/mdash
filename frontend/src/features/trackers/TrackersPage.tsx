@@ -255,6 +255,7 @@ export const TrackersPage: React.FC = () => {
   const companyDisplay = (companySettings.company_name || 'Medical General Products, LLC').trim();
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const canManagePaymentStatus = canManageAccounting(user?.role);
+  const canManagePayments = canManagePaymentStatus;
   const canManageTrackers = canManageInvoices(user?.role);
   const canAccessCreditCards = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
   const { notify } = useToast();
@@ -873,6 +874,7 @@ export const TrackersPage: React.FC = () => {
   };
 
   const openPtModal = (r: any | null) => {
+    if (!canManagePayments) return;
     ensureCustomers();
     setPtModal({ open: true, row: r });
     setPtDate(r?.date || todayYmd());
@@ -947,6 +949,10 @@ export const TrackersPage: React.FC = () => {
 
   const saveProcessTracker = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManagePayments) {
+      notify('Only Accounting and Admin can add or modify payment records.', 'warning');
+      return;
+    }
     if (!canVerifyPaid && (ptOldWasCollected || isPaidOrCollectedStatusValue(ptStatus))) {
       notify('Only Accounting and Admin can verify, mark, or modify Paid invoice payments.', 'warning');
       return;
@@ -1007,6 +1013,10 @@ export const TrackersPage: React.FC = () => {
   };
 
   const deleteProcessTracker = async (id: number) => {
+    if (!canManagePayments) {
+      notify('Only Accounting and Admin can delete payment records.', 'warning');
+      return;
+    }
     const key = `proc-${id}`;
     if (deletingKey === key) return;
     if (!window.confirm('Delete this process tracker record?')) return;
@@ -1495,7 +1505,7 @@ export const TrackersPage: React.FC = () => {
                   <Download />
                   <span>CSV</span>
                 </a>
-                {canAccessCreditCards ? (
+                {canAccessCreditCards && (
                   <>
                     <button
                       type="button"
@@ -1525,15 +1535,6 @@ export const TrackersPage: React.FC = () => {
                       <span>Manual Authorization</span>
                     </button>
                   </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => openPtModal(null)}
-                    className="cust-btn cust-btn--primary"
-                  >
-                    <Plus />
-                    <span>Add Entry</span>
-                  </button>
                 )}
               </>
             )}
@@ -2101,14 +2102,14 @@ export const TrackersPage: React.FC = () => {
                     <th scope="col" className="cust-right">Amount</th>
                     <th scope="col">Status</th>
                     <th scope="col">Notes</th>
-                    <th scope="col" className="cust-center">Actions</th>
+                    {canManagePayments && <th scope="col" className="cust-center">Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {loading
-                    ? renderSkeletonRows(10)
+                    ? renderSkeletonRows(canManagePayments ? 10 : 9)
                     : !rows.length
-                      ? renderEmptyRow(10)
+                      ? renderEmptyRow(canManagePayments ? 10 : 9)
                       : rows.map((r, idx) => {
                         const targetInv = normTrkInv(notifHighlight?.invNo);
                         const isHighlighted = Boolean(
@@ -2195,56 +2196,58 @@ export const TrackersPage: React.FC = () => {
                               <span className="cust-empty-dash">—</span>
                             )}
                           </td>
-                          <td className="cust-center">
-                            {(canVerifyPaid || !isPaidOrCollectedStatusValue(r.status)) ? (
-                              <div className="cust-row-actions">
-                                {canAccessCreditCards &&
-                                  !isPaidOrCollectedStatusValue(r.status) &&
-                                  String(r.status || '').trim().toUpperCase() !== 'CANCELLED' && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void runVaultProtectedAction({
-                                          type: 'manual_auth',
-                                          customerId: Number(r.customer_id || 0) || undefined,
-                                          customerName: String(r.pharmacy_name || ''),
-                                          payId: Number(r.pay_id || 0) || undefined,
-                                          invoiceNo: String(r.inv_number || ''),
-                                          amount: r.processed_amount,
-                                        })
-                                      }
-                                      className="pay-charge-btn"
-                                      title="Manual Authorization & Charge Card"
-                                      aria-label={`Charge payment for ${r.pharmacy_name || ''}`}
-                                    >
-                                      <Send aria-hidden="true" />
-                                      <span>Charge</span>
-                                    </button>
-                                  )}
-                                <button
-                                  type="button"
-                                  onClick={() => openPtModal(r)}
-                                  className="cust-icon-btn cust-icon-btn--warning"
-                                  title="Edit Payment"
-                                  aria-label={`Edit Payment for ${r.pharmacy_name || ''}`}
-                                >
-                                  <Pencil />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={deletingKey === `proc-${r.proc_trackerid}`}
-                                  onClick={() => deleteProcessTracker(r.proc_trackerid)}
-                                  className="cust-icon-btn cust-icon-btn--danger"
-                                  title="Delete process record"
-                                  aria-label={`Delete process record for ${r.pharmacy_name || ''}`}
-                                >
-                                  <Trash2 />
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="cust-sub" title="Verified Paid records are managed by Accounting & Admin">Locked</span>
-                            )}
-                          </td>
+                          {canManagePayments && (
+                            <td className="cust-center">
+                              {(canVerifyPaid || !isPaidOrCollectedStatusValue(r.status)) ? (
+                                <div className="cust-row-actions">
+                                  {canAccessCreditCards &&
+                                    !isPaidOrCollectedStatusValue(r.status) &&
+                                    String(r.status || '').trim().toUpperCase() !== 'CANCELLED' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void runVaultProtectedAction({
+                                            type: 'manual_auth',
+                                            customerId: Number(r.customer_id || 0) || undefined,
+                                            customerName: String(r.pharmacy_name || ''),
+                                            payId: Number(r.pay_id || 0) || undefined,
+                                            invoiceNo: String(r.inv_number || ''),
+                                            amount: r.processed_amount,
+                                          })
+                                        }
+                                        className="pay-charge-btn"
+                                        title="Manual Authorization & Charge Card"
+                                        aria-label={`Charge payment for ${r.pharmacy_name || ''}`}
+                                      >
+                                        <Send aria-hidden="true" />
+                                        <span>Charge</span>
+                                      </button>
+                                    )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openPtModal(r)}
+                                    className="cust-icon-btn cust-icon-btn--warning"
+                                    title="Edit Payment"
+                                    aria-label={`Edit Payment for ${r.pharmacy_name || ''}`}
+                                  >
+                                    <Pencil />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={deletingKey === `proc-${r.proc_trackerid}`}
+                                    onClick={() => deleteProcessTracker(r.proc_trackerid)}
+                                    className="cust-icon-btn cust-icon-btn--danger"
+                                    title="Delete process record"
+                                    aria-label={`Delete process record for ${r.pharmacy_name || ''}`}
+                                  >
+                                    <Trash2 />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="cust-sub" title="Verified Paid records are managed by Accounting & Admin">Locked</span>
+                              )}
+                            </td>
+                          )}
                         </tr>
                         );
                       })}
@@ -2670,6 +2673,8 @@ export const TrackersPage: React.FC = () => {
         </Modal>
 
         {/* New / Edit Payment Process Modal */}
+        {canManagePayments && (
+        <>
         <Modal
           open={ptModal.open}
           onClose={() => {
@@ -3243,6 +3248,8 @@ export const TrackersPage: React.FC = () => {
             />
           </div>
         </Modal>
+        </>
+        )}
 
         {/* Add Transaction Modal */}
         <Modal
@@ -3669,15 +3676,17 @@ export const TrackersPage: React.FC = () => {
         </Modal>
 
         {/* Import ACH / Credit Card Forms Modal */}
-        <ImportPaymentModal
-          open={importOpen}
-          onClose={() => setImportOpen(false)}
-          customers={customers}
-          onImported={() => {
-            loadRows();
-            setCardsRefreshNonce((n) => n + 1);
-          }}
-        />
+        {canAccessCreditCards && (
+          <ImportPaymentModal
+            open={importOpen}
+            onClose={() => setImportOpen(false)}
+            customers={customers}
+            onImported={() => {
+              loadRows();
+              setCardsRefreshNonce((n) => n + 1);
+            }}
+          />
+        )}
 
         {/* Add Payment Method Modal (launched from Payments tab) */}
         {canAccessCreditCards && (
