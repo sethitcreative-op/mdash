@@ -72,6 +72,117 @@
     min-width: 920px;
 }
 
+/* Orders & Delivery aligned row actions */
+.mt-page .trk-actions-col {
+    white-space: nowrap;
+}
+
+.mt-page .trk-actions-cell {
+    white-space: nowrap;
+    text-align: right;
+}
+
+.mt-page .trk-row-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+.mt-page .trk-row-actions__primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 82px;
+    flex-shrink: 0;
+}
+
+.mt-page .trk-row-actions__icons {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+.mt-page .trk-row-actions__primary + .trk-row-actions__icons {
+    position: relative;
+    margin-left: 4px;
+    padding-left: 10px;
+}
+
+.mt-page .trk-row-actions__primary + .trk-row-actions__icons::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 20px;
+    background: rgba(148, 163, 184, 0.30);
+}
+
+.dark .mt-page .trk-row-actions__primary + .trk-row-actions__icons::before {
+    background: rgba(148, 163, 184, 0.22);
+}
+
+.mt-page .trk-action-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 82px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: transform 0.14s ease, background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.mt-page .trk-action-pill svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+.mt-page .trk-action-pill--email {
+    border: 1px solid rgba(16, 185, 129, 0.30);
+    background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%);
+    color: #047857;
+}
+
+.mt-page .trk-action-pill--email:hover {
+    transform: translateY(-1px);
+    background: linear-gradient(135deg, #10B981 0%, #0EA5A4 100%);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+.dark .mt-page .trk-action-pill--email {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(52, 211, 153, 0.34);
+    color: #6EE7B7;
+}
+
+.dark .mt-page .trk-action-pill--email:hover {
+    background: linear-gradient(135deg, #10B981 0%, #0EA5A4 100%);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+.mt-page .trk-action-spacer {
+    display: inline-block;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+}
+
 .mt-page .trk-table--process {
     min-width: 1080px;
 }

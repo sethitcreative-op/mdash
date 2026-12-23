@@ -1903,7 +1903,7 @@ export const TrackersPage: React.FC = () => {
                     <th scope="col">Delivery</th>
                     <th scope="col">Notes</th>
                     <th scope="col">Uploaded by</th>
-                    <th scope="col" className="cust-center">Actions</th>
+                    <th scope="col" className="cust-center trk-actions-col">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1992,95 +1992,126 @@ export const TrackersPage: React.FC = () => {
                               <span className="cust-empty-dash">—</span>
                             )}
                           </td>
-                          <td className="cust-center">
-                            <div className="cust-row-actions">
-                              {canAccessCreditCards &&
+                          <td className="trk-actions-cell">
+                            {(() => {
+                              const showCharge =
+                                canAccessCreditCards &&
                                 !isPaidOrCollectedStatusValue(r.payment_status) &&
-                                String(r.payment_status || '').trim().toUpperCase() !== 'CANCELLED' && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void runVaultProtectedAction({
-                                        type: 'manual_auth',
-                                        customerId: Number(r.customerID || 0) || undefined,
-                                        customerName: String(r.account_name || ''),
-                                        invoiceNo: String(r.inv_no || ''),
-                                        amount: r.balance_due ?? r.total_amount,
-                                      })
-                                    }
-                                    className="pay-charge-btn"
-                                    title="Charge card / Manual Authorization for this invoice"
-                                    aria-label={`Charge invoice ${r.inv_no || ''}`}
-                                  >
-                                    <Send aria-hidden="true" />
-                                    <span>Charge</span>
-                                  </button>
-                                )}
-                              <button
-                                type="button"
-                                onClick={() => openMtModal(r)}
-                                className="cust-icon-btn"
-                                title="Edit entry"
-                                aria-label={`Edit invoice ${r.inv_no || ''}`}
-                              >
-                                <Pencil />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openHistory(r.mgptracker_id, r.inv_no)}
-                                className="cust-icon-btn cust-icon-btn--teal"
-                                title="Modification history"
-                                aria-label={`View history for invoice ${r.inv_no || ''}`}
-                              >
-                                <History />
-                              </button>
-                              {(r.invoice_view_url || r.invoice_download_url) && (
-                                <>
-                                  <a
-                                    href={r.invoice_view_url || r.invoice_download_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="cust-icon-btn"
-                                    title={r.erp_invoice_id > 0 ? 'View Operations Hub invoice PDF' : 'View invoice PDF'}
-                                    aria-label={`View PDF for invoice ${r.inv_no || ''}`}
-                                  >
-                                    <Eye />
-                                  </a>
-                                  <a
-                                    href={r.invoice_download_url || r.invoice_view_url}
-                                    download
-                                    className="cust-icon-btn cust-icon-btn--teal"
-                                    title={r.erp_invoice_id > 0 ? 'Download Operations Hub invoice PDF' : 'Download invoice PDF'}
-                                    aria-label={`Download PDF for invoice ${r.inv_no || ''}`}
-                                  >
-                                    <FileDown />
-                                  </a>
-                                </>
-                              )}
-                                {canManageTrackers && (orderMode === 'processed' || isPaidOrCollectedStatusValue(r.payment_status)) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openPaidMailer(r)}
-                                  className="cust-icon-btn cust-icon-btn--primary"
-                                  title="Send paid invoice email to customer"
-                                  aria-label={`Send paid invoice email for ${r.inv_no || r.account_name || ''}`}
-                                >
-                                  <Mail />
-                                </button>
-                              )}
-                              {canManageTrackers && (canVerifyPaid || (!isPaidOrCollectedStatusValue(r.payment_status) && String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID')) && (
-                                <button
-                                  type="button"
-                                  disabled={deletingKey === `main-${r.mgptracker_id}`}
-                                  onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
-                                  className="cust-icon-btn cust-icon-btn--danger"
-                                  title="Delete entry"
-                                  aria-label={`Delete invoice ${r.inv_no || ''}`}
-                                >
-                                  <Trash2 />
-                                </button>
-                              )}
-                            </div>
+                                String(r.payment_status || '').trim().toUpperCase() !== 'CANCELLED';
+                              const showEmail =
+                                canManageTrackers &&
+                                (orderMode === 'processed' || isPaidOrCollectedStatusValue(r.payment_status));
+                              const showPrimarySlot = canAccessCreditCards || canManageTrackers;
+                              const hasPdf = Boolean(r.invoice_view_url || r.invoice_download_url);
+                              const showDelete =
+                                canManageTrackers &&
+                                (canVerifyPaid ||
+                                  (!isPaidOrCollectedStatusValue(r.payment_status) &&
+                                    String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID'));
+                              return (
+                                <div className="trk-row-actions">
+                                  {showPrimarySlot && (
+                                    <div className="trk-row-actions__primary">
+                                      {showCharge && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void runVaultProtectedAction({
+                                              type: 'manual_auth',
+                                              customerId: Number(r.customerID || 0) || undefined,
+                                              customerName: String(r.account_name || ''),
+                                              invoiceNo: String(r.inv_no || ''),
+                                              amount: r.balance_due ?? r.total_amount,
+                                            })
+                                          }
+                                          className="pay-charge-btn trk-action-pill"
+                                          title="Charge card / Manual Authorization for this invoice"
+                                          aria-label={`Charge invoice ${r.inv_no || ''}`}
+                                        >
+                                          <Send aria-hidden="true" />
+                                          <span>Charge</span>
+                                        </button>
+                                      )}
+                                      {showEmail && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openPaidMailer(r)}
+                                          className="trk-action-pill trk-action-pill--email"
+                                          title="Send paid invoice email to customer"
+                                          aria-label={`Send paid invoice email for ${r.inv_no || r.account_name || ''}`}
+                                        >
+                                          <Mail aria-hidden="true" />
+                                          <span>Email</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                  <div className="trk-row-actions__icons">
+                                    <button
+                                      type="button"
+                                      onClick={() => openMtModal(r)}
+                                      className="cust-icon-btn"
+                                      title="Edit entry"
+                                      aria-label={`Edit invoice ${r.inv_no || ''}`}
+                                    >
+                                      <Pencil />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openHistory(r.mgptracker_id, r.inv_no)}
+                                      className="cust-icon-btn cust-icon-btn--teal"
+                                      title="Modification history"
+                                      aria-label={`View history for invoice ${r.inv_no || ''}`}
+                                    >
+                                      <History />
+                                    </button>
+                                    {hasPdf ? (
+                                      <>
+                                        <a
+                                          href={r.invoice_view_url || r.invoice_download_url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="cust-icon-btn"
+                                          title={r.erp_invoice_id > 0 ? 'View Operations Hub invoice PDF' : 'View invoice PDF'}
+                                          aria-label={`View PDF for invoice ${r.inv_no || ''}`}
+                                        >
+                                          <Eye />
+                                        </a>
+                                        <a
+                                          href={r.invoice_download_url || r.invoice_view_url}
+                                          download
+                                          className="cust-icon-btn cust-icon-btn--teal"
+                                          title={r.erp_invoice_id > 0 ? 'Download Operations Hub invoice PDF' : 'Download invoice PDF'}
+                                          aria-label={`Download PDF for invoice ${r.inv_no || ''}`}
+                                        >
+                                          <FileDown />
+                                        </a>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span className="trk-action-spacer" aria-hidden="true" />
+                                        <span className="trk-action-spacer" aria-hidden="true" />
+                                      </>
+                                    )}
+                                    {canManageTrackers &&
+                                      (showDelete ? (
+                                        <button
+                                          type="button"
+                                          disabled={deletingKey === `main-${r.mgptracker_id}`}
+                                          onClick={() => deleteMainTracker(r.mgptracker_id, r.inv_no)}
+                                          className="cust-icon-btn cust-icon-btn--danger"
+                                          title="Delete entry"
+                                          aria-label={`Delete invoice ${r.inv_no || ''}`}
+                                        >
+                                          <Trash2 />
+                                        </button>
+                                      ) : (
+                                        <span className="trk-action-spacer" aria-hidden="true" />
+                                      ))}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                         );
