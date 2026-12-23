@@ -442,6 +442,18 @@ function agingNormalizeInvoiceNo(?string $invNo): string
 }
 
 /**
+ * Normalize legacy equivalent paid aliases (e.g. PAID IN ONE UP) to canonical PAID.
+ */
+function agingNormalizePaidAlias(?string $status): string
+{
+    $clean = trim((string)$status);
+    if (strtoupper($clean) === 'PAID IN ONE UP') {
+        return 'PAID';
+    }
+    return $clean;
+}
+
+/**
  * Determine if a process_tracker status counts toward Collected.
  * Confirmed Collected: PAID, COMPLETED, WEBSITE PAID, PAYLINK PAID, PAID IN ONE UP, SENT, WEBSITE, PAYLINK.
  * Never counted: Pending, DECLINED, DECLINE, Cancelled, TO PROCESS, PAST DUE, EMAILED, card errors, etc.

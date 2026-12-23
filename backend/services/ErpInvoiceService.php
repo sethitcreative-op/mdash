@@ -209,7 +209,8 @@ class ErpInvoiceService
                 ? ('/trackers?tab=all&q=' . urlencode((string)$r['invoice_no']))
                 : '';
             $r['is_tracker_origin'] = ($trackerId > 0 && !$hasOwnItems) ? 1 : 0;
-            $r['tracker_status'] = (string)($r['tracker_payment_status'] ?? '');
+            $r['tracker_payment_status'] = InvoiceSyncService::canonicalizePaidAlias((string)($r['tracker_payment_status'] ?? ''));
+            $r['tracker_status'] = $r['tracker_payment_status'];
 
             if (!$hasOwnItems && $legacyId > 0) {
                 $base = '/table_settings/download_invoice.php?invoice_id=' . $legacyId;
@@ -382,6 +383,7 @@ class ErpInvoiceService
         }
         $inv['delivery_status'] = (string)($inv['delivery_status'] ?? '');
         $inv['tracking_number'] = (string)($inv['tracking_number'] ?? '');
+        $inv['tracker_payment_status'] = InvoiceSyncService::canonicalizePaidAlias((string)($inv['tracker_payment_status'] ?? ''));
         $inv['tracker_id'] = $trackerId;
         $inv['tracker_url'] = $trackerId > 0
             ? ('/trackers?tab=all&q=' . urlencode((string)$inv['invoice_no']))

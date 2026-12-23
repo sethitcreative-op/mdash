@@ -6,6 +6,7 @@ use Mdash\Access\AuthGuard;
 use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
 use Mdash\Services\AuditLogService;
+use Mdash\Services\InvoiceSyncService;
 use mysqli;
 
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
@@ -191,6 +192,12 @@ class AdminAccess
             'sssssii',
             [$accountLike, $otherLike, $otherLike, $otherLike, $otherLike, $start, $length]
         );
+        foreach ($rows as &$r) {
+            if (isset($r['payment_status'])) {
+                $r['payment_status'] = InvoiceSyncService::canonicalizePaidAlias((string)$r['payment_status']);
+            }
+        }
+        unset($r);
 
         return [
             'recordsTotal'    => (int)($totalRow['total'] ?? 0),

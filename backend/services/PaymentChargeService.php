@@ -265,7 +265,7 @@ class PaymentChargeService
                 'charged_by_name'    => (string)($r['charged_by_name'] ?? ''),
                 'receipt_emailed_to' => (string)($r['receipt_emailed_to'] ?? ''),
                 'receipt_emailed_at' => !empty($r['receipt_emailed_at']) ? self::formatEtTimestamp((string)$r['receipt_emailed_at']) : '',
-                'status'             => (string)($r['status'] ?? 'PENDING'),
+                'status'             => InvoiceSyncService::canonicalizePaidAlias((string)($r['status'] ?? 'PENDING')) ?: 'PENDING',
                 'is_voided'          => $isVoided,
                 'email'              => (string)($r['email'] ?? ''),
                 'notes'              => $notesStr,
@@ -320,7 +320,7 @@ class PaymentChargeService
                     'source'          => 'charge_log',
                     'id'              => 'pcl-' . $lr['charge_log_id'],
                     'action_type'     => (string)$lr['action_type'],
-                    'status'          => (string)($lr['status'] ?? ''),
+                    'status'          => InvoiceSyncService::canonicalizePaidAlias((string)($lr['status'] ?? '')),
                     'amount'          => (float)($lr['amount'] ?? 0),
                     'invoice_no'      => (string)($lr['invoice_no'] ?? ''),
                     'card_last4'      => (string)($lr['card_last4'] ?? ''),
@@ -459,7 +459,7 @@ class PaymentChargeService
                         'due_date'       => (string)($mr['due_date'] ?? ''),
                         'total_amount'   => round((float)preg_replace('/[^0-9.]/', '', (string)($mr['total_amount'] ?? '0')), 2),
                         'balance_due'    => $bal,
-                        'status'         => (string)($mr['payment_status'] ?: 'PENDING'),
+                        'status'         => InvoiceSyncService::canonicalizePaidAlias((string)($mr['payment_status'] ?? '')) ?: 'PENDING',
                     ];
                 }
             }
@@ -628,7 +628,7 @@ class PaymentChargeService
                     'due_date'       => (string)($mr['due_date'] ?? ''),
                     'total_amount'   => round((float)($mr['total_amount'] ?? 0), 2),
                     'balance_due'    => round((float)($mr['balance_due'] ?? 0), 2),
-                    'status'         => (string)($mr['payment_status'] ?: 'PENDING'),
+                    'status'         => InvoiceSyncService::canonicalizePaidAlias((string)($mr['payment_status'] ?? '')) ?: 'PENDING',
                 ];
             }
         }

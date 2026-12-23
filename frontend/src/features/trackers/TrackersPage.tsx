@@ -47,6 +47,7 @@ import {
   DELIVERY_STATUS_OPTIONS,
   MAIN_TRACKER_PAYMENT_STATUS_OPTIONS,
   PROCESS_TRACKER_STATUS_OPTIONS,
+  formatPaymentStatusLabel,
   normalizeSelectOption,
   withLegacySelectOption,
 } from '../../lib/trackerOptions';
@@ -1037,7 +1038,7 @@ export const TrackersPage: React.FC = () => {
     const invNo = String(r?.inv_no || '').trim();
     const accountName = String(r?.account_name || '').trim() || 'Customer';
     const amtFmt = fmtMoney(String(r?.total_amount || '0').replace(/,/g, ''));
-    const payStatus = String(r?.payment_status || 'PAID').trim();
+    const payStatus = formatPaymentStatusLabel(r?.payment_status, 'PAID');
     const dateFmt = fmtDate(r?.date) || todayYmd();
     const initialEmail = resolveCustomerEmailForRow(r, customers);
 
@@ -3335,7 +3336,7 @@ export const TrackersPage: React.FC = () => {
                     <strong>{fmtMoney(String(mailModal.row.total_amount || '0').replace(/,/g, ''))}</strong>
                   </span>
                   <span>
-                    Status: <strong>{mailModal.row.payment_status || 'PAID'}</strong>
+                    Status: <strong>{formatPaymentStatusLabel(mailModal.row.payment_status, 'PAID')}</strong>
                   </span>
                 </div>
               </div>

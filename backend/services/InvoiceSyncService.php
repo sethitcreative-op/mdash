@@ -229,6 +229,29 @@ class InvoiceSyncService
                 }
             }
         });
+
+        Connection::runSchemaOnce($conn, 'data_v_normalize_paid_in_one_up', '1', static function (mysqli $db): void {
+            $targets = [
+                ['mgp_maintracker', 'payment_status'],
+                ['process_tracker', 'status'],
+                ['invoice', 'status'],
+                ['sales_order', 'payment_status'],
+                ['transaction', 'trans_status'],
+                ['payment_charge_logs', 'status'],
+            ];
+            foreach ($targets as [$tbl, $col]) {
+                if (!Connection::tableExists($db, $tbl) || !Connection::columnExists($db, $tbl, $col)) {
+                    continue;
+                }
+                try {
+                    @$db->query(
+                        "UPDATE `{$tbl}` SET `{$col}` = 'PAID' WHERE UPPER(TRIM(COALESCE(`{$col}`, ''))) = 'PAID IN ONE UP'"
+                    );
+                } catch (\Throwable $e) {
+                    // Skip gracefully if DB role lacks UPDATE privilege
+                }
+            }
+        });
     }
 
     /**
@@ -429,7 +452,7 @@ class InvoiceSyncService
             $currMt = Connection::fetchOne($conn, 'SELECT payment_status FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1', 'i', [$mainTrackerId]);
             $currPayStat = strtoupper(trim((string)($currMt['payment_status'] ?? '')));
             if ($mtStatus === 'PAID' && in_array($currPayStat, self::PAID_TRIGGER_STATUSES, true)) {
-                $mtStatus = $currPayStat;
+                $mtStatus = strtoupper(self::canonicalizePaidAlias($currPayStat));
             }
 
             if ($hasMtErpId && $hasMtBalCols && $hasMtTermsCols) {
@@ -493,7 +516,7 @@ class InvoiceSyncService
                     $dupMtId = (int)$dt['mgptracker_id'];
                     $dupOldStat = strtoupper(trim((string)($dt['payment_status'] ?? '')));
                     $dupNextStat = ($mtStatus === 'PAID' && in_array($dupOldStat, self::PAID_TRIGGER_STATUSES, true))
-                        ? $dupOldStat
+                        ? strtoupper(self::canonicalizePaidAlias($dupOldStat))
                         : $mtStatus;
                     if ($hasMtBalCols) {
                         Connection::execute(
@@ -983,9 +1006,7 @@ class InvoiceSyncService
                     ? strtoupper(self::canonicalizePaidAlias($latestCollectedStatus))
                     : 'PAID';
                 if ($isFullySettled) {
-                    $nextMtStatus = ($currMtStatus === 'PAID IN ONE UP' && $resolvedPaidMtStatus === 'PAID')
-                        ? $currMtStatus
-                        : $resolvedPaidMtStatus;
+                    $nextMtStatus = $resolvedPaidMtStatus;
                 } elseif ($paidTotal > 0.004 || $creditApplied > 0.004) {
                     $nextMtStatus = 'PARTIAL';
                 } else {

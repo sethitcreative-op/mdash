@@ -216,7 +216,7 @@ class MainTrackerExportService
                 'account_name'    => SpreadsheetExportHelper::cleanInlineText((string)($r['account_name'] ?? '')),
                 'inv_no'          => SpreadsheetExportHelper::cleanInlineText((string)($r['inv_no'] ?? '')),
                 'total_amount'    => $amtVal,
-                'payment_status'  => SpreadsheetExportHelper::cleanInlineText((string)($r['payment_status'] ?? '')),
+                'payment_status'  => SpreadsheetExportHelper::cleanInlineText(InvoiceSyncService::canonicalizePaidAlias((string)($r['payment_status'] ?? ''))),
                 'delivery_status' => SpreadsheetExportHelper::cleanInlineText((string)($r['delivery_status'] ?? '')),
                 'tracking_number' => SpreadsheetExportHelper::cleanInlineText((string)($r['tracking_number'] ?? '')),
                 'notes'           => SpreadsheetExportHelper::cleanInlineText((string)($r['notes'] ?? '')),

@@ -43,17 +43,22 @@ export const DELIVERY_STATUS_OPTIONS = [
 ] as const;
 
 /**
+ * Normalizes legacy equivalent paid aliases (e.g. PAID IN ONE UP -> PAID) for UI display.
+ */
+export function formatPaymentStatusLabel(value: unknown, fallback = ''): string {
+  const clean = String(value ?? '').trim();
+  if (!clean) return fallback;
+  return clean.toUpperCase() === 'PAID IN ONE UP' ? 'PAID' : clean;
+}
+
+/**
  * Matches an incoming status string case-insensitively against canonical dropdown
  * options so legacy or mixed-case values stay preselected cleanly.
  */
 export function normalizeSelectOption(value: unknown, options: readonly string[]): string {
-  const clean = String(value ?? '').trim();
+  const clean = formatPaymentStatusLabel(value);
   if (!clean) return '';
   const upper = clean.toUpperCase();
-  if (upper === 'PAID IN ONE UP') {
-    const paidOpt = options.find((opt) => opt.toUpperCase() === 'PAID');
-    if (paidOpt) return paidOpt;
-  }
   const matched = options.find((opt) => opt.toUpperCase() === upper);
   return matched || clean;
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatPaymentStatusLabel } from '../lib/trackerOptions';
 
 const GREEN = ['PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'CONVERTED', 'BILLED', 'SUCCESS', 'AVAILABLE', 'ACTIVE', 'COMPLETED', 'CLOSED', 'VERIFIED', 'ACCEPTED', 'FULLY APPLIED', 'APPLIED'];
 const BLUE = ['OPEN', 'CONFIRMED', 'SENT', 'WEBSITE', 'WEBSITE ORDER', 'CUSTOMER'];
@@ -7,7 +8,7 @@ const ROSE = ['DECLINE', 'DECLINED', 'CANCELLED', 'VOID', 'PAST DUE', 'CARD INVA
 
 /** Semantic status pill (backup `cust-status-pill` family). */
 export const StatusBadge: React.FC<{ status?: string | null }> = ({ status }) => {
-  const raw = String(status || 'N/A').trim();
+  const raw = formatPaymentStatusLabel(status, 'N/A');
   const s = raw.toUpperCase();
 
   let tone = 'unset';

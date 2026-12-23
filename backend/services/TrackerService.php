@@ -1,4 +1,4 @@
-    <?php
+<?php
 
     namespace Mdash\Services;
 
@@ -109,6 +109,12 @@
 
             self::attachTrackerInvoiceUrls($conn, $rows);
             self::attachTrackerCustomerEmails($conn, $rows);
+            foreach ($rows as &$r) {
+                if (isset($r['payment_status'])) {
+                    $r['payment_status'] = InvoiceSyncService::canonicalizePaidAlias((string)$r['payment_status']);
+                }
+            }
+            unset($r);
 
             return [
                 'rows'          => $rows,
@@ -504,6 +510,12 @@
                 $types . 'ii',
                 array_merge($params, [$offset, $limit])
             );
+            foreach ($rows as &$r) {
+                if (isset($r['status'])) {
+                    $r['status'] = InvoiceSyncService::canonicalizePaidAlias((string)$r['status']);
+                }
+            }
+            unset($r);
 
             $paidSetSql = "('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'COMPLETED', 'WEBSITE', 'PAYLINK', 'SENT')";
             $pendingSetSql = "('', 'PENDING', 'UNPAID', 'TO PROCESS')";
@@ -619,6 +631,9 @@
                 $soId = (int)$r['sales_order'];
                 $r['view_url'] = $hasFile ? '/table_settings/download_sales_order.php?id=' . $soId . '&inline=1' : '';
                 $r['download_url'] = $hasFile ? '/table_settings/download_sales_order.php?id=' . $soId : '';
+                if (isset($r['payment_status'])) {
+                    $r['payment_status'] = InvoiceSyncService::canonicalizePaidAlias((string)$r['payment_status']);
+                }
             }
             unset($r);
 
@@ -688,6 +703,12 @@
                 $types . 'ii',
                 array_merge($params, [$offset, $limit])
             );
+            foreach ($rows as &$r) {
+                if (isset($r['trans_status'])) {
+                    $r['trans_status'] = InvoiceSyncService::canonicalizePaidAlias((string)$r['trans_status']);
+                }
+            }
+            unset($r);
 
             return [
                 'rows'          => $rows,
@@ -790,7 +811,7 @@
                         $r['notes'] ?? '',
                         $r['assigned_to'] ?? 'N/A',
                         $r['tracking_number'] ?? 'N/A',
-                        $r['payment_status'] ?? 'N/A',
+                        InvoiceSyncService::canonicalizePaidAlias((string)($r['payment_status'] ?? '')) ?: 'N/A',
                         $r['delivery_status'] ?? 'Pending',
                         $uploadedAt,
                     ]));
@@ -855,7 +876,7 @@
                         $r['processed_amount'] ?? '',
                         $r['authorization_form'] ?? '',
                         $r['trans_number'] ?? '',
-                        $r['status'] ?? '',
+                        InvoiceSyncService::canonicalizePaidAlias((string)($r['status'] ?? '')),
                         $r['email'] ?? '',
                         $r['notes'] ?? '',
                     ]));
@@ -913,7 +934,7 @@
                         $r['trans_sales'] ?? '',
                         $r['card_used'] ?? '',
                         $r['trans_cc'] ?? '',
-                        $r['trans_status'] ?? '',
+                        InvoiceSyncService::canonicalizePaidAlias((string)($r['trans_status'] ?? '')),
                         $r['ar_comment'] ?? '',
                     ]));
                 }

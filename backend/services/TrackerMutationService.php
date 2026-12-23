@@ -1336,7 +1336,7 @@ class TrackerMutationService
                 $seen[$key] = true;
                 $totalAmt = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['total_amount'] ?? '0')), 2);
                 $balAmt = round((float)preg_replace('/[^0-9.]/', '', (string)($mr['balance_due'] ?? $totalAmt)), 2);
-                $statusStr = trim((string)($mr['payment_status'] ?? 'PENDING')) ?: 'PENDING';
+                $statusStr = InvoiceSyncService::canonicalizePaidAlias(trim((string)($mr['payment_status'] ?? 'PENDING'))) ?: 'PENDING';
                 $containsPaid = preg_match('/\bPAID\b/i', $statusStr) === 1;
                 $isPaid = $containsPaid || InvoiceSyncService::isTrackerPaidStatus($statusStr) || in_array(strtoupper($statusStr), ['CANCELLED', 'CANCELED'], true);
                 $mtErpId = !empty($mr['erp_invoice_id']) ? (int)$mr['erp_invoice_id'] : null;
@@ -1597,7 +1597,7 @@ class TrackerMutationService
             throw new \RuntimeException('Processed invoice record not found.', 404);
         }
 
-        $payStatus = trim((string)($row['payment_status'] ?? ''));
+        $payStatus = InvoiceSyncService::canonicalizePaidAlias(trim((string)($row['payment_status'] ?? '')));
         $invNo = trim((string)($row['inv_no'] ?? ''));
         $isPaid = InvoiceSyncService::isTrackerPaidStatus($payStatus)
             || self::isLinkedErpInvoicePaid($conn, (int)($row['erp_invoice_id'] ?? 0), $invNo, false);

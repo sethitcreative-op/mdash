@@ -1414,7 +1414,7 @@ class CreditMemoService
                 'main_tracker_id' => (int)$row['mgptracker_id'],
                 'customer_id'     => (int)$row['customerID'],
                 'invoice_no'      => (string)$row['inv_no'],
-                'status'          => (string)($row['payment_status'] ?? 'PENDING'),
+                'status'          => InvoiceSyncService::canonicalizePaidAlias((string)($row['payment_status'] ?? 'PENDING')) ?: 'PENDING',
                 'balance_due'     => $bal,
             ];
         }
