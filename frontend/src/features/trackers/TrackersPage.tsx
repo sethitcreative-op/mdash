@@ -1940,7 +1940,7 @@ export const TrackersPage: React.FC = () => {
                                 <Link
                                   to={r.erp_invoice_url || `/erp?view=edit_invoice&invoice_id=${r.erp_invoice_id}`}
                                   className="cust-no-chip cust-mono trk-erp-link"
-                                  title={`Open ${r.inv_no} in OneUp ERP${r.erp_source_so_code ? ` (Source SO: ${r.erp_source_so_code})` : ''}`}
+                                  title={`Open ${r.inv_no} in Operations Hub${r.erp_source_so_code ? ` (Source SO: ${r.erp_source_so_code})` : ''}`}
                                 >
                                   <span>{r.inv_no}</span>
                                   <ExternalLink className="trk-erp-link__icon" aria-hidden="true" />
@@ -2039,7 +2039,7 @@ export const TrackersPage: React.FC = () => {
                                     target="_blank"
                                     rel="noreferrer"
                                     className="cust-icon-btn"
-                                    title={r.erp_invoice_id > 0 ? 'View OneUp ERP invoice PDF' : 'View invoice PDF'}
+                                    title={r.erp_invoice_id > 0 ? 'View Operations Hub invoice PDF' : 'View invoice PDF'}
                                     aria-label={`View PDF for invoice ${r.inv_no || ''}`}
                                   >
                                     <Eye />
@@ -2048,7 +2048,7 @@ export const TrackersPage: React.FC = () => {
                                     href={r.invoice_download_url || r.invoice_view_url}
                                     download
                                     className="cust-icon-btn cust-icon-btn--teal"
-                                    title={r.erp_invoice_id > 0 ? 'Download OneUp ERP invoice PDF' : 'Download invoice PDF'}
+                                    title={r.erp_invoice_id > 0 ? 'Download Operations Hub invoice PDF' : 'Download invoice PDF'}
                                     aria-label={`Download PDF for invoice ${r.inv_no || ''}`}
                                   >
                                     <FileDown />
@@ -2450,8 +2450,8 @@ export const TrackersPage: React.FC = () => {
                 <Receipt className="w-4 h-4 shrink-0" />
                 <div className="flex flex-wrap items-center justify-between gap-2 w-full text-sm">
                   <span>
-                    Linked to OneUp ERP Invoice <strong>{mtModal.row.erp_invoice_no || mtModal.row.inv_no}</strong>
-                    {mtModal.row.erp_invoice_status ? ` (${mtModal.row.erp_invoice_status})` : ''}. Updating Payment Status here syncs back to OneUp ERP.
+                    Linked to Operations Hub Invoice <strong>{mtModal.row.erp_invoice_no || mtModal.row.inv_no}</strong>
+                    {mtModal.row.erp_invoice_status ? ` (${mtModal.row.erp_invoice_status})` : ''}. Updating Payment Status here syncs back to Operations Hub.
                   </span>
                   <Link
                     to={mtModal.row.erp_invoice_url || `/erp?view=edit_invoice&invoice_id=${mtModal.row.erp_invoice_id}`}
@@ -2459,7 +2459,7 @@ export const TrackersPage: React.FC = () => {
                     className="cust-btn cust-btn--secondary cust-btn--sm"
                   >
                     <ExternalLink />
-                    <span>Open in OneUp ERP</span>
+                    <span>Open in Operations Hub</span>
                   </Link>
                 </div>
               </div>

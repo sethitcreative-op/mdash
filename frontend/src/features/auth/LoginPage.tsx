@@ -16,7 +16,7 @@ export const LoginPage: React.FC = () => {
   const { notify } = useToast();
   const navigate = useNavigate();
 
-  const siteTitle = (settings.website_name || '').trim() || 'MDash & OneUp ERP';
+  const siteTitle = (settings.website_name || '').trim() || 'MDash & Operations Hub';
   const hasCustomLogo = Boolean(settings.has_custom_logo && settings.logo_url);
   const customLogoSrc = settings.logo_url || '/pics/mgp-clear.png';
 
@@ -140,7 +140,7 @@ export const LoginPage: React.FC = () => {
             className={hasCustomLogo ? 'lg-logo-mgp rounded-xl bg-white/95 p-2 shadow-md' : 'lg-logo-mgp'}
           />
           <h2>{siteTitle}</h2>
-          <p>Sign in with your assigned work email and password to access Accounting, OneUp ERP, and Operations.</p>
+          <p>Sign in with your assigned work email and password to access Accounting, Operations Hub, and Trackers.</p>
         </div>
 
         <div className="lg-unified-form-wrap">

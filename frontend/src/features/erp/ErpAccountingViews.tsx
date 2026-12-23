@@ -313,7 +313,7 @@ export const ErpIncomeBreakdownView: React.FC = () => {
             </div>
 
             <div className="cust-card">
-              <div className="cust-card-head"><h3 className="cust-card-title">Product Revenue &amp; Cost Breakdown (OneUp ERP Invoices)</h3></div>
+              <div className="cust-card-head"><h3 className="cust-card-title">Product Revenue &amp; Cost Breakdown (Operations Hub Invoices)</h3></div>
               <div className="cust-table-scroll">
                 <table className="cust-table">
                   <thead>

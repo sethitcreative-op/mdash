@@ -888,7 +888,7 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Syncs directly with Main Tracker so delivery and tracking updates stay in one place without leaving OneUp ERP.
+                  Syncs directly with Main Tracker so delivery and tracking updates stay in one place without leaving Operations Hub.
                 </p>
               </div>
             ) : (

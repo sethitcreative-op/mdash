@@ -161,8 +161,8 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
               <LayoutGrid />
             </span>
             <div>
-              <h2 className="cust-card-title">ERP Modules &amp; Quick Actions</h2>
-              <p className="cust-card-sub">Open a core ERP workspace or jump straight to creating a record</p>
+              <h2 className="cust-card-title">Operations Hub &amp; Quick Actions</h2>
+              <p className="cust-card-sub">Open a core Operations Hub workspace or jump straight to creating a record</p>
             </div>
           </div>
           <div className="cust-card-head__right">

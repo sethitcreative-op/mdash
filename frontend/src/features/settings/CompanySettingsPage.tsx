@@ -682,7 +682,7 @@ export const CompanySettingsPage: React.FC = () => {
                       maxLength={120}
                       value={form.website_name}
                       onChange={(e) => updateField('website_name', e.target.value)}
-                      placeholder="e.g., MDash & OneUp ERP"
+                      placeholder="e.g., MDash & Operations Hub"
                       className={`cust-input ${missingWebsiteName ? 'cs-input--invalid' : ''}`}
                     />
                     <span className="cs-hint">
@@ -1154,7 +1154,7 @@ export const CompanySettingsPage: React.FC = () => {
                         className="w-3.5 h-3.5 rounded-sm object-contain shrink-0"
                       />
                       <span className="truncate">
-                        {form.website_name.trim() || 'MDash & OneUp ERP'}
+                        {form.website_name.trim() || 'MDash & Operations Hub'}
                       </span>
                     </div>
                   </div>
@@ -1170,7 +1170,7 @@ export const CompanySettingsPage: React.FC = () => {
                     />
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {form.website_name.trim() || 'MDash & OneUp ERP'}
+                        {form.website_name.trim() || 'MDash & Operations Hub'}
                       </div>
                       <div className="cust-allow-upper text-[10px] font-semibold tracking-wider text-blue-600 dark:text-blue-400">
                         ADMIN PORTAL

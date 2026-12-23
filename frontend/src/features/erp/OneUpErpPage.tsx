@@ -18,7 +18,6 @@ import {
   Landmark,
   Scale,
   TrendingUp,
-  Wallet,
   FileText,
   X,
   ChevronDown,
@@ -1587,7 +1586,6 @@ export const OneUpErpPage: React.FC = () => {
       items: [
         { key: 'invoices', label: 'Invoices', icon: <PieChart />, count: summary?.unpaid_inv_count, matches: ['invoices', 'edit_invoice'] },
         { key: 'customer_statement', label: 'Statement', icon: <BookOpen /> },
-        { key: 'credit_memos', label: 'Credit Memos', icon: <Wallet />, count: summary?.open_credit_memos_count },
       ],
     },
     {
@@ -1861,7 +1859,7 @@ export const OneUpErpPage: React.FC = () => {
         {topbarSlot && createPortal(
           <div className="erp-page erp-topbar">
             <div className="erp-topbar-tabs">
-              <nav className="cust-tabs erp-nav-tabs" aria-label="OneUp ERP Modules">
+              <nav className="cust-tabs erp-nav-tabs" aria-label="Operations Hub Modules">
                 {visibleNavGroups.map((g) => {
                   const activeItem = g.items.find((item) => isNavItemActive(item));
                   const isActive = Boolean(activeItem);

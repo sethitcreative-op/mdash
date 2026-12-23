@@ -33,7 +33,7 @@ import type { ChargeAuditLog, ChargeHistoryItem, ChargeHistoryResponse } from '.
 export type DatePeriodMode = 'all' | 'month' | 'week' | 'day' | 'custom';
 
 export const ONEUP_DOC_FILTER_OPTIONS: { value: string; label: string }[] = [
-  { value: 'All', label: 'All OneUp Modules' },
+  { value: 'All', label: 'All Operations Modules' },
   { value: 'INV', label: 'Invoices' },
   { value: 'CM', label: 'Credit Memos' },
   { value: 'QUOTE', label: 'Quotes' },
@@ -258,7 +258,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
     }
     const headers = [
       'Date',
-      'OneUp Module',
+      'Operations Module',
       'Document / Invoice #',
       'Card Last 4',
       'Payment Method',
@@ -567,7 +567,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
                 value={docType}
                 onChange={(e) => setDocType(e.target.value)}
                 className="cust-select"
-                aria-label="Filter by OneUp module"
+                aria-label="Filter by Operations module"
               >
                 {ONEUP_DOC_FILTER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -597,7 +597,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
                 <tr className="cust-col-row">
                   <th style={{ width: 34 }}></th>
                   <th>Date</th>
-                  <th>OneUp Doc #</th>
+                  <th>Doc #</th>
                   <th>Card</th>
                   <th>Auth / Trans #</th>
                   <th>Authorized / By</th>
@@ -623,7 +623,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
                         <div>No card charges found</div>
                         <div className="pay-empty-box__sub">
                           {hasFilters
-                            ? 'Try adjusting your audit period, OneUp module, or status filters.'
+                            ? 'Try adjusting your audit period, module, or status filters.'
                             : 'Charges authorized on this payment method will appear here.'}
                         </div>
                         {hasFilters && (
@@ -830,7 +830,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
                                     >
                                       <span className="pay-flow-step__dot" />
                                       <div>
-                                        <div className="pay-flow-step__title">5. OneUp ERP Sync</div>
+                                        <div className="pay-flow-step__title">5. Operations Hub Sync</div>
                                         <div className="pay-flow-step__meta">
                                           {h.transaction
                                             ? `Tx #${h.transaction.trans_no} (${h.transaction.trans_status})`
@@ -947,7 +947,7 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
                         </td>
                         <td className="whitespace-nowrap text-xs">{fmtDate(inv.due_date || '') || '—'}</td>
                         <td className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                          {inv.source === 'erp' ? 'OneUp ERP' : 'Main Tracker'}
+                          {inv.source === 'erp' ? 'Operations Hub' : 'Main Tracker'}
                         </td>
                         <td className="cust-right cust-num text-xs">{fmtMoney(inv.total_amount)}</td>
                         <td className="cust-right cust-num text-xs font-bold text-amber-700 dark:text-amber-300">

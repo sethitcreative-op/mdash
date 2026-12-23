@@ -46,7 +46,7 @@ const inferDestinationLabel = (target: string): string => {
     if (view === 'invoices' || view === 'edit_invoice') return 'Invoices';
     if (view === 'quotes' || view === 'new_quote') return 'Quotes';
     if (view === 'purchase_orders' || view === 'new_purchase_order') return 'Purchase Orders';
-    return 'OneUp ERP';
+    return 'Operations Hub';
   }
   if (path === '/credit-memos') return 'Credit Memos';
   if (path === '/trackers') {
@@ -262,7 +262,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, show: true },
-    { to: '/erp', label: 'OneUp ERP', icon: Grid, show: true },
+    { to: '/erp', label: 'Operations Hub', icon: Grid, show: true },
     { to: '/products', label: 'Products', icon: Tag, show: true },
     { to: '/customers', label: 'Customers', icon: Users, show: true },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
@@ -318,7 +318,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               onClick={() => setErpOpen((v) => !v)}
               aria-expanded={erpOpen}
               aria-controls={submenuId}
-              aria-label={erpOpen ? 'Collapse OneUp ERP menu' : 'Expand OneUp ERP menu'}
+              aria-label={erpOpen ? 'Collapse Operations Hub menu' : 'Expand Operations Hub menu'}
               className={`p-1 rounded-md transition-colors cursor-pointer ${isErpRoute
                 ? 'text-white/80 hover:text-white hover:bg-white/15'
                 : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
@@ -390,7 +390,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
           <div className="min-w-0">
             <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight" title={settings.website_name}>
-              {settings.website_name || 'MDash & OneUp ERP'}
+              {settings.website_name || 'MDash & Operations Hub'}
             </div>
             <div className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 uppercase tracking-widest mt-0.5">{formatRoleLabel(role)} Portal</div>
           </div>
@@ -420,7 +420,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </div>
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight">
-                    {settings.website_name || 'MDash & OneUp ERP'}
+                    {settings.website_name || 'MDash & Operations Hub'}
                   </div>
                   <div className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 uppercase tracking-widest mt-0.5">{formatRoleLabel(role)}</div>
                 </div>
