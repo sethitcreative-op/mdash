@@ -64,7 +64,7 @@ import { ImportPaymentModal } from '../payments/ImportPaymentModal';
 import { ManualAuthModal } from '../payments/ManualAuthModal';
 import { PaymentSecurityGate } from '../payments/PaymentSecurityGate';
 import { PaymentMethodFormModal } from '../payments/components/PaymentMethodFormModal';
-import { canManageAccounting, canVerifyInvoicePayment } from '../../types';
+import { canManageAccounting, canManageInvoices, canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
 
@@ -255,6 +255,7 @@ export const TrackersPage: React.FC = () => {
   const companyDisplay = (companySettings.company_name || 'Medical General Products, LLC').trim();
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const canManagePaymentStatus = canManageAccounting(user?.role);
+  const canManageTrackers = canManageInvoices(user?.role);
   const canAccessCreditCards = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
   const { notify } = useToast();
   const location = useLocation();
@@ -745,7 +746,7 @@ export const TrackersPage: React.FC = () => {
     setPtInvoicesLoading(true);
     try {
       const [cardsRes, invRes] = await Promise.all([
-        trackerService.getPharmacyCards(clean).catch(() => null),
+        canAccessCreditCards ? trackerService.getPharmacyCards(clean).catch(() => null) : Promise.resolve(null),
         trackerService.getPharmacyInvoices(clean).catch(() => null),
       ]);
       if (cardsRes?.success) {
@@ -767,7 +768,7 @@ export const TrackersPage: React.FC = () => {
       setPtCardsLoading(false);
       setPtInvoicesLoading(false);
     }
-  }, []);
+  }, [canAccessCreditCards]);
 
   useEffect(() => {
     if (!ptModal.open) return;
@@ -2055,7 +2056,7 @@ export const TrackersPage: React.FC = () => {
                                   </a>
                                 </>
                               )}
-                                {(orderMode === 'processed' || isPaidOrCollectedStatusValue(r.payment_status)) && (
+                                {canManageTrackers && (orderMode === 'processed' || isPaidOrCollectedStatusValue(r.payment_status)) && (
                                 <button
                                   type="button"
                                   onClick={() => openPaidMailer(r)}
@@ -2066,7 +2067,7 @@ export const TrackersPage: React.FC = () => {
                                   <Mail />
                                 </button>
                               )}
-                              {(canVerifyPaid || (!isPaidOrCollectedStatusValue(r.payment_status) && String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID')) && (
+                              {canManageTrackers && (canVerifyPaid || (!isPaidOrCollectedStatusValue(r.payment_status) && String(r.erp_invoice_status || '').trim().toUpperCase() !== 'PAID')) && (
                                 <button
                                   type="button"
                                   disabled={deletingKey === `main-${r.mgptracker_id}`}

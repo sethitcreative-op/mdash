@@ -146,7 +146,7 @@ export const ChangePasswordModal: React.FC<Props> = ({ open, onClose }) => {
             />
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setStep('verify')} className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+            <button type="button" disabled={busy} onClick={() => setStep('verify')} className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50">
               Back
             </button>
             <button type="submit" disabled={busy} className="px-4 py-2 rounded-lg text-sm font-semibold bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-50">

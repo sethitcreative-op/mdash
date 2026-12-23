@@ -144,7 +144,7 @@ class ErpController extends BaseController
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         self::jsonSuccess(ErpService::listReceivingNotes($conn, (string)($_GET['q'] ?? ''), (string)($_GET['status'] ?? 'All')));
                     case 'credit_memos':
-                        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         self::jsonSuccess(CreditMemoService::listCreditMemos(
                             $conn,
                             (string)($_GET['q'] ?? ''),
@@ -156,7 +156,7 @@ class ErpController extends BaseController
                             (string)($_GET['locate_code'] ?? '')
                         ));
                     case 'credit_memo_open_invoices':
-                        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         self::jsonSuccess(CreditMemoService::listCustomerOpenInvoicesForCredit($conn, (int)($_GET['customer_id'] ?? 0)));
                     case 'customer_available_credits':
                         self::jsonSuccess(CreditMemoService::listCustomerAvailableCredits($conn, (int)($_GET['customer_id'] ?? 0)));
@@ -209,7 +209,7 @@ class ErpController extends BaseController
                         if ($cType === 'po') {
                             RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         } elseif ($cType === 'cm') {
-                            RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+                            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                         }
                         self::jsonSuccess(ErpService::getDocumentCustomization($conn, $cType, (int)($_GET['id'] ?? 0), true, $isAgent));
                     default:
@@ -231,6 +231,7 @@ class ErpController extends BaseController
                         'Address autocomplete configuration saved.'
                     );
                 case 'save_customer':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     self::jsonSuccess(CustomerService::saveCustomer($conn, $input), 'Customer saved.');
                 case 'save_quote':
                     RoleGuard::requireRole(RoleGuard::QUOTE_MANAGERS, true);
@@ -357,7 +358,7 @@ class ErpController extends BaseController
                     ErpService::markReceivingNoteBilled($conn, (int)($input['rn_id'] ?? 0));
                     self::jsonSuccess(null, 'Receiving Note marked Billed.');
                 case 'mark_rn_payment':
-                    RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
+                    RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
                     self::jsonSuccess(ErpService::markReceivingNotePayment($conn, $input), 'Vendor payment status updated.');
                 case 'request_so_cancel':
                     self::jsonSuccess(
@@ -487,7 +488,9 @@ class ErpController extends BaseController
                         RoleGuard::requireRole(['ADMIN'], true);
                     } elseif ($cType === 'po') {
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
-                    } elseif (in_array($cType, ['cm', 'inv'], true)) {
+                    } elseif (in_array($cType, ['cm', 'inv', 'quote', 'so'], true)) {
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    } else {
                         RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     }
                     self::jsonSuccess(
@@ -507,7 +510,7 @@ class ErpController extends BaseController
                         RoleGuard::requireRole(['ADMIN'], true);
                     } elseif ($cType === 'po') {
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
-                    } elseif (in_array($cType, ['cm', 'inv'], true)) {
+                    } else {
                         RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     }
                     self::jsonSuccess(
@@ -591,7 +594,7 @@ class ErpController extends BaseController
         } elseif ($type === 'statement') {
             RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, false);
         } elseif ($type === 'cm') {
-            RoleGuard::requireRole(RoleGuard::ALL_ROLES, false);
+            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, false);
         }
 
         $isAgent = (RoleGuard::currentRole() === 'EMPLOYEE');

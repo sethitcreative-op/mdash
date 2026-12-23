@@ -177,22 +177,6 @@ CREATE TABLE IF NOT EXISTS `customer_notes` (
   PRIMARY KEY (`notes_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `customer_payment` (
-  `customer_id` int(50) NOT NULL AUTO_INCREMENT,
-  `customer_name` varchar(250) NOT NULL,
-  `customer_mop` varchar(50) NOT NULL,
-  `customer_cc` varchar(50) DEFAULT NULL,
-  `customer_exp` varchar(50) DEFAULT NULL,
-  `customer_phone` varchar(50) DEFAULT NULL,
-  `customer_email` varchar(50) DEFAULT NULL,
-  `customer_fax` varchar(50) DEFAULT NULL,
-  `customer_street` varchar(60) DEFAULT NULL,
-  `customer_city` varchar(50) DEFAULT NULL,
-  `customer_state` varchar(50) DEFAULT NULL,
-  `customer_zip` varchar(50) DEFAULT NULL,
-  PRIMARY KEY (`customer_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
 CREATE TABLE IF NOT EXISTS `dashboard_goals` (
   `goal_id` int(11) NOT NULL AUTO_INCREMENT,
   `period_type` varchar(20) NOT NULL,
@@ -349,7 +333,7 @@ CREATE TABLE IF NOT EXISTS `process_tracker` (
   `inv_number` varchar(255) NOT NULL,
   `processed_amount` decimal(14,2) NOT NULL DEFAULT 0.00,
   `authorization_form` varchar(255) NOT NULL,
-  `trans_number` bigint(20) NOT NULL DEFAULT 0,
+  `trans_number` varchar(100) DEFAULT NULL,
   `status` varchar(255) NOT NULL,
   `email` varchar(255) NOT NULL,
   `notes` text DEFAULT NULL,

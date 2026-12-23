@@ -31,7 +31,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
 import { ErpCustomerModal } from '../erp/ErpModals';
 import { CardValidationPill } from '../payments/components/CardValidationBadge';
-import { canManageQuotes } from '../../types';
+import { canManageInvoices, canManageQuotes } from '../../types';
 import type { CustomerRow } from '../../types';
 import './customer.css';
 
@@ -62,6 +62,7 @@ export const CustomersPage: React.FC = () => {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const canDelete = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
+  const canManageCustomers = canManageInvoices(user?.role);
   const canEditQuotes = canManageQuotes(user?.role);
 
   const [q, setQ] = useState(() => searchParams.get('q') || '');
@@ -301,16 +302,18 @@ export const CustomersPage: React.FC = () => {
             <h1 className="cust-title">Customers &amp; Pharmacies</h1>
             <p className="cust-subtitle">Unified directory with notes, payment profiles, invoices, and orders</p>
           </div>
-          <div className="cust-header__actions">
-            <button
-              type="button"
-              onClick={() => setEditModal({ open: true, id: 0 })}
-              className="cust-btn cust-btn--primary"
-            >
-              <Plus />
-              <span>Register customer</span>
-            </button>
-          </div>
+          {canManageCustomers && (
+            <div className="cust-header__actions">
+              <button
+                type="button"
+                onClick={() => setEditModal({ open: true, id: 0 })}
+                className="cust-btn cust-btn--primary"
+              >
+                <Plus />
+                <span>Register customer</span>
+              </button>
+            </div>
+          )}
         </header>
 
         <section className="cust-card" aria-labelledby="customerDirectoryTitle">
@@ -657,7 +660,7 @@ export const CustomersPage: React.FC = () => {
                               <FilePlus2 />
                             </Link>
                           )}
-                          {Number(c.is_deleted) !== 1 && (
+                          {canManageCustomers && Number(c.is_deleted) !== 1 && (
                             <Link
                               to={`/erp?view=customer_statement&customer_id=${c.customer_id}`}
                               className="cust-icon-btn"
@@ -667,7 +670,7 @@ export const CustomersPage: React.FC = () => {
                               <BookOpen />
                             </Link>
                           )}
-                          {Number(c.is_deleted) !== 1 && (
+                          {canManageCustomers && Number(c.is_deleted) !== 1 && (
                             <button
                               type="button"
                               onClick={() => setEditModal({ open: true, id: c.customer_id })}
@@ -746,16 +749,18 @@ export const CustomersPage: React.FC = () => {
                     <FilePlus2 />
                     <span>+ SO</span>
                   </Link>
-                  <Link
-                    to={`/erp?view=customer_statement&customer_id=${detailId}`}
-                    className="cust-btn cust-btn--secondary"
-                  >
-                    <BookOpen />
-                    <span>Statement</span>
-                  </Link>
+                  {canManageCustomers && (
+                    <Link
+                      to={`/erp?view=customer_statement&customer_id=${detailId}`}
+                      className="cust-btn cust-btn--secondary"
+                    >
+                      <BookOpen />
+                      <span>Statement</span>
+                    </Link>
+                  )}
                 </>
               )}
-              {detailData?.customer && (
+              {canManageCustomers && detailData?.customer && (
                 <button
                   type="button"
                   onClick={() => setEditModal({ open: true, id: detailId })}
@@ -964,24 +969,26 @@ export const CustomersPage: React.FC = () => {
                     )}
                   </div>
 
-                  <form onSubmit={handleAddNote} className="cu-note-form">
-                    <input
-                      type="text"
-                      value={noteInput}
-                      onChange={(e) => setNoteInput(e.target.value)}
-                      placeholder="Add internal customer note..."
-                      aria-label="Internal customer note"
-                      className="cust-input"
-                    />
-                    <button
-                      type="submit"
-                      disabled={savingNote || !noteInput.trim()}
-                      className="cust-btn cust-btn--primary"
-                    >
-                      <MessageSquarePlus />
-                      <span>{savingNote ? 'Saving...' : 'Add Note'}</span>
-                    </button>
-                  </form>
+                  {canManageCustomers && (
+                    <form onSubmit={handleAddNote} className="cu-note-form">
+                      <input
+                        type="text"
+                        value={noteInput}
+                        onChange={(e) => setNoteInput(e.target.value)}
+                        placeholder="Add internal customer note..."
+                        aria-label="Internal customer note"
+                        className="cust-input"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingNote || !noteInput.trim()}
+                        className="cust-btn cust-btn--primary"
+                      >
+                        <MessageSquarePlus />
+                        <span>{savingNote ? 'Saving...' : 'Add Note'}</span>
+                      </button>
+                    </form>
+                  )}
                 </div>
               )}
 

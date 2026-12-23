@@ -117,27 +117,17 @@ async function coreRequest<T = any>(
   }
 }
 
-export async function apiPostBlob(
+async function blobRequest(
   url: string,
-  body: unknown,
+  init: RequestInit,
   defaultFilename = 'download.pdf'
 ): Promise<{ blob: Blob; filename: string }> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 45000);
-  const headers = new Headers({
-    'Content-Type': 'application/json; charset=UTF-8',
-    'X-Requested-With': 'XMLHttpRequest',
-  });
-  if (_csrfToken) {
-    headers.set('X-CSRF-TOKEN', _csrfToken);
-  }
-
   try {
     const res = await fetch(url, {
-      method: 'POST',
-      headers,
+      ...init,
       credentials: 'same-origin',
-      body: JSON.stringify(body),
       signal: controller.signal,
     });
 
@@ -160,10 +150,10 @@ export async function apiPostBlob(
 
     const blob = await res.blob();
     const disp = res.headers.get('Content-Disposition') || '';
-    const match = disp.match(/filename="([^"]+)"/i);
+    const match = disp.match(/filename="?([^";\n]+)"?/i);
     return {
       blob,
-      filename: match ? match[1] : defaultFilename,
+      filename: (match ? match[1] : defaultFilename).trim(),
     };
   } catch (err: any) {
     if (err && err.name === 'AbortError') {
@@ -176,6 +166,43 @@ export async function apiPostBlob(
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+export function apiGetBlob(
+  url: string,
+  defaultFilename = 'download'
+): Promise<{ blob: Blob; filename: string }> {
+  return blobRequest(
+    url,
+    {
+      method: 'GET',
+      headers: new Headers({ 'X-Requested-With': 'XMLHttpRequest' }),
+    },
+    defaultFilename
+  );
+}
+
+export async function apiPostBlob(
+  url: string,
+  body: unknown,
+  defaultFilename = 'download.pdf'
+): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=UTF-8',
+    'X-Requested-With': 'XMLHttpRequest',
+  });
+  if (_csrfToken) {
+    headers.set('X-CSRF-TOKEN', _csrfToken);
+  }
+  return blobRequest(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    },
+    defaultFilename
+  );
 }
 
 export function apiGet<T = any>(url: string, params?: Record<string, string | number | boolean | null | undefined>): Promise<T> {

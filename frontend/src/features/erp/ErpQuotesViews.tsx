@@ -310,7 +310,7 @@ interface ErpQuoteEditorViewProps {
   onItemsChange: (items: ErpLineItem[]) => void;
   onUploadAttachment: (file: File) => void;
   onClearAttachment: () => void;
-  onOpenCreateCustomer: () => void;
+  onOpenCreateCustomer?: () => void;
   onOpenProductPicker: () => void;
   onViewPdf: (docId: number) => void;
   onConvertQuoteToSo: (quoteId: number) => void;
@@ -448,7 +448,7 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
                   <label className="cust-label">
                     Customer / Lead <span className="cust-req">*</span>
                   </label>
-                  {!quoteLocked && (
+                  {!quoteLocked && onOpenCreateCustomer && (
                     <div className="erp-inline-links">
                       <button
                         type="button"
@@ -466,7 +466,7 @@ export const ErpQuoteEditorView: React.FC<ErpQuoteEditorViewProps> = ({
                   disabled={quoteLocked}
                   onSelect={(c) => onSelectCustomer(c)}
                   onClear={() => onCustomerChange('')}
-                  onCreateNew={!quoteLocked ? onOpenCreateCustomer : undefined}
+                  onCreateNew={!quoteLocked && onOpenCreateCustomer ? onOpenCreateCustomer : undefined}
                 />
               </div>
               <div>

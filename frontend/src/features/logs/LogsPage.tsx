@@ -206,11 +206,15 @@ export const LogsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const canViewSensitive = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
 
-  const [source, setSource] = useState(() => {
-    const sp = (searchParams.get('source') || '').toLowerCase();
-    const valid = ['activity', 'sensitive', 'payment_charges', 'aging', 'main_tracker', 'process_tracker'];
-    return valid.includes(sp) ? sp : 'activity';
-  });
+  const resolveAllowedSource = (raw: string): string => {
+    const sp = raw.toLowerCase();
+    const valid = canViewSensitive
+      ? ['activity', 'sensitive', 'payment_charges', 'aging', 'main_tracker', 'process_tracker']
+      : ['aging', 'main_tracker', 'process_tracker'];
+    return valid.includes(sp) ? sp : (canViewSensitive ? 'activity' : 'main_tracker');
+  };
+
+  const [source, setSource] = useState(() => resolveAllowedSource(searchParams.get('source') || ''));
   const [category, setCategory] = useState(() => searchParams.get('category') || '');
   const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [startDate, setStartDate] = useState('');
@@ -283,8 +287,10 @@ export const LogsPage: React.FC = () => {
     if ((notifTrigger > 0 || spHighlightQ !== '' || spSource !== '' || spCategory !== null) && lastNotifNavKeyRef.current !== navKey) {
       lastNotifNavKeyRef.current = navKey;
       setDetailRow(null);
-      const validSources = ['activity', 'sensitive', 'payment_charges', 'aging', 'main_tracker', 'process_tracker'];
-      const nextSource = validSources.includes(spSource) ? spSource : 'activity';
+      const validSources = canViewSensitive
+        ? ['activity', 'sensitive', 'payment_charges', 'aging', 'main_tracker', 'process_tracker']
+        : ['aging', 'main_tracker', 'process_tracker'];
+      const nextSource = validSources.includes(spSource) ? spSource : (canViewSensitive ? 'activity' : 'main_tracker');
       setSource(nextSource);
       setCategory(spCategory ?? '');
       setQ(spQ ?? '');
@@ -311,7 +317,7 @@ export const LogsPage: React.FC = () => {
   }, [highlightQ, highlightTrigger, loading, rows]);
 
   const sources = [
-    { key: 'activity', label: 'Activity Trail', icon: Activity, show: true },
+    { key: 'activity', label: 'Activity Trail', icon: Activity, show: canViewSensitive },
     { key: 'sensitive', label: 'Card Access', icon: ShieldAlert, show: canViewSensitive },
     { key: 'payment_charges', label: 'Payment Charges', icon: CreditCard, show: canViewSensitive },
     { key: 'aging', label: 'Aging Audits', icon: CalendarCheck, show: true },

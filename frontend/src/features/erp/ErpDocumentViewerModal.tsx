@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
 import { erpService } from '../../services';
+import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
 import type { ErpDocCustomization, ErpDocKind, ErpDocumentPayload } from '../../types';
@@ -81,6 +82,8 @@ export const ErpDocumentViewerModal: React.FC<{
   docId: number;
   onClose: () => void;
 }> = ({ open, docType, docId, onClose }) => {
+  const { user } = useAuth();
+  const canCustomize = user?.role !== 'EMPLOYEE';
   const { notify } = useToast();
   const { settings: siteCompany } = useCompanySettings();
   const companyDisplay = (siteCompany.company_name || 'Medical General Products, LLC').trim();
@@ -386,19 +389,23 @@ export const ErpDocumentViewerModal: React.FC<{
               </a>
             )}
 
-            <hr className="border-slate-200 dark:border-slate-800 my-1" />
+            {canCustomize && (
+              <>
+                <hr className="border-slate-200 dark:border-slate-800 my-1" />
 
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(savedSettings);
-                setMode('customize');
-              }}
-              className="w-full py-2.5 px-4 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
-            >
-              <Pencil className="w-4 h-4" />
-              <span>Customize this document</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(savedSettings);
+                    setMode('customize');
+                  }}
+                  className="w-full py-2.5 px-4 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Pencil className="w-4 h-4" />
+                  <span>Customize this document</span>
+                </button>
+              </>
+            )}
 
             <a
               href={pdfInlineUrl}

@@ -89,11 +89,13 @@ export const PaymentSecurityGate: React.FC<{
     }
   };
 
+const STRONG_SEC_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,32}$/;
+
   const handleSaveCode = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newCode.trim();
-    if (trimmed.length < 4 || trimmed.length > 32) {
-      notify('Security code must be 4 to 32 characters.', 'warning');
+    if (!STRONG_SEC_REGEX.test(trimmed)) {
+      notify('Security code must be 8–32 non-space chars with uppercase, lowercase, digit, and special character.', 'warning');
       return;
     }
     if (trimmed !== confirmCode.trim()) {
@@ -258,18 +260,18 @@ export const PaymentSecurityGate: React.FC<{
               </div>
               <div>
                 <label className="cust-label" htmlFor="pay-setup-new">
-                  New Personal Security Code (4–32 chars) <span className="cust-req">*</span>
+                  New Personal Security Code (8–32 chars, complex) <span className="cust-req">*</span>
                 </label>
                 <div className="usr-pw-wrap">
                   <input
                     id="pay-setup-new"
                     type={showNewCode ? 'text' : 'password'}
                     required
-                    minLength={4}
+                    minLength={8}
                     maxLength={32}
                     value={newCode}
                     onChange={(e) => setNewCode(e.target.value)}
-                    placeholder="Create your personal security code"
+                    placeholder="Upper, lower, number &amp; special char"
                     className="cust-input cust-mono"
                   />
                   <button
@@ -290,7 +292,7 @@ export const PaymentSecurityGate: React.FC<{
                   id="pay-setup-confirm"
                   type={showNewCode ? 'text' : 'password'}
                   required
-                  minLength={4}
+                  minLength={8}
                   maxLength={32}
                   value={confirmCode}
                   onChange={(e) => setConfirmCode(e.target.value)}
@@ -358,18 +360,18 @@ export const PaymentSecurityGate: React.FC<{
             </div>
             <div>
               <label className="cust-label" htmlFor="pay-chg-new">
-                New Personal Security Code (4–32 chars) <span className="cust-req">*</span>
+                New Personal Security Code (8–32 chars, complex) <span className="cust-req">*</span>
               </label>
               <div className="usr-pw-wrap">
                 <input
                   id="pay-chg-new"
                   type={showNewCode ? 'text' : 'password'}
                   required
-                  minLength={4}
+                  minLength={8}
                   maxLength={32}
                   value={newCode}
                   onChange={(e) => setNewCode(e.target.value)}
-                  placeholder="Enter new security code"
+                  placeholder="Upper, lower, number &amp; special char"
                   className="cust-input cust-mono"
                 />
                 <button
@@ -390,7 +392,7 @@ export const PaymentSecurityGate: React.FC<{
                 id="pay-chg-confirm"
                 type={showNewCode ? 'text' : 'password'}
                 required
-                minLength={4}
+                minLength={8}
                 maxLength={32}
                 value={confirmCode}
                 onChange={(e) => setConfirmCode(e.target.value)}

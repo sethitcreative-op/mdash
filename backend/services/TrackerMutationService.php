@@ -418,6 +418,9 @@ class TrackerMutationService
 
     public static function deleteMainTrackerEntry(mysqli $conn, int $trackerId): array
     {
+        if (!RoleGuard::hasRole(RoleGuard::INVOICE_MANAGERS)) {
+            throw new \RuntimeException('You do not have permission to delete tracker entries.', 403);
+        }
         if ($trackerId <= 0) {
             return ['success' => false, 'message' => 'Invalid tracker ID'];
         }
@@ -677,6 +680,7 @@ class TrackerMutationService
                 return self::fetchPharmacyAllInvoices($conn, $name);
 
             case 'get_pharmacy_cards':
+                RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, true);
                 $name = trim((string)($input['pharmacy_name'] ?? ''));
                 if ($name === '') {
                     return ['success' => true, 'cards' => [], 'unavailable_count' => 0];
@@ -1582,6 +1586,9 @@ class TrackerMutationService
 
     public static function sendPaidInvoiceEmail(mysqli $conn, array $input, array $files = []): array
     {
+        if (!RoleGuard::hasRole(RoleGuard::INVOICE_MANAGERS)) {
+            throw new \RuntimeException('You do not have permission to send paid invoice emails.', 403);
+        }
         $trackerId = (int)($input['tracker_id'] ?? $input['id'] ?? 0);
         if ($trackerId <= 0) {
             throw new \InvalidArgumentException('Tracker ID is required.');

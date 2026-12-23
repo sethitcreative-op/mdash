@@ -378,7 +378,7 @@ interface ErpSalesOrderEditorViewProps {
   onCreditPlanChange: (plan: SoCreditPlan) => void;
   onUploadAttachment: (file: File) => void;
   onClearAttachment: () => void;
-  onOpenCreateCustomer: () => void;
+  onOpenCreateCustomer?: () => void;
   onOpenProductPicker: () => void;
   onViewPdf: (docId: number) => void;
   onOpenVerifyModal: () => void;
@@ -573,13 +573,15 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
                   </label>
                   {!soLocked && (
                     <div className="erp-inline-links">
-                      <button
-                        type="button"
-                        onClick={onOpenCreateCustomer}
-                        className="erp-inline-link erp-inline-link--teal"
-                      >
-                        + Create Customer / Lead
-                      </button>
+                      {onOpenCreateCustomer && (
+                        <button
+                          type="button"
+                          onClick={onOpenCreateCustomer}
+                          className="erp-inline-link erp-inline-link--teal"
+                        >
+                          + Create Customer / Lead
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -589,7 +591,7 @@ export const ErpSalesOrderEditorView: React.FC<ErpSalesOrderEditorViewProps> = (
                   disabled={soLocked}
                   onSelect={(c) => onSelectCustomer(c)}
                   onClear={() => onCustomerChange(0)}
-                  onCreateNew={!soLocked ? onOpenCreateCustomer : undefined}
+                  onCreateNew={!soLocked && onOpenCreateCustomer ? onOpenCreateCustomer : undefined}
                 />
               </div>
               <div>

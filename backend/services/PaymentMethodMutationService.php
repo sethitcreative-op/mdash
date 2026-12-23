@@ -139,7 +139,7 @@ class PaymentMethodMutationService
             $acc = trim((string)($accNums[$i] ?? ''));
             $route = trim((string)($routingNums[$i] ?? ''));
             $bname = normalize_upper((string)($bankNames[$i] ?? ''));
-            if ($acc !== '' || $route !== '' || $bname !== '') {
+            if ($acc !== '' || $route !== '' || $bname !== '' || ($i === 0 && $bankMop === 'COD')) {
                 $paymentsToProcess[] = [
                     'type'                 => 'BANK',
                     'mop'                  => $bankMop,

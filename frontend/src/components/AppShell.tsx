@@ -267,7 +267,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/customers', label: 'Customers', icon: Users, show: true },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
-    { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },
+    { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: role !== 'EMPLOYEE' },
     { to: '/training', label: 'Training', icon: GraduationCap, show: true },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
@@ -486,7 +486,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-[26rem] sm:w-[28rem] max-w-[94vw] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-40 overflow-hidden">
+                <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-[28rem] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-40 overflow-hidden">
                   <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-sm font-bold text-slate-900 dark:text-slate-100">Notifications</span>

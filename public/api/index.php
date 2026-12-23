@@ -70,8 +70,5 @@ switch ($path) {
         }
         break;
     default:
-        \Mdash\Controllers\BaseController::jsonSuccess([
-            'service' => 'MDash Pure PHP API',
-            'routes'  => ['session', 'login', 'change_password', 'dashboard', 'customers', 'payments', 'trackers', 'admin_ops', 'role_access', 'erp', 'erp_command_search', 'erp_pdf', 'credit_memos', 'aging', 'files', 'logs', 'company_settings', 'notifications'],
-        ]);
+        \Mdash\Controllers\BaseController::jsonError('API endpoint not found.', 404);
 }

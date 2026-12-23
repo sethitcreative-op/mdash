@@ -35,6 +35,7 @@ export const ProductsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const canPurchasing = canManagePurchasing(user?.role || 'EMPLOYEE');
   const [products, setProducts] = useState<ErpProduct[]>([]);
+  const [errorMsg, setErrorMsg] = useState('');
   const [categories, setCategories] = useState<string[]>(() => mergeProductCategories([]));
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [q, setQ] = useState('');
@@ -74,6 +75,7 @@ export const ProductsPage: React.FC = () => {
   }, [loadCategories]);
 
   const loadProducts = useCallback((qVal = q, catVal = categoryFilter) => {
+    setErrorMsg('');
     erpService.listProducts(qVal, catVal, 5000)
       .then((res) => {
         const list = res?.data || [];
@@ -87,8 +89,12 @@ export const ProductsPage: React.FC = () => {
           }
         }
       })
-      .catch(() => { });
-  }, [q, categoryFilter]);
+      .catch((err: any) => {
+        const msg = err?.message || 'Unable to load products catalog. Please retry.';
+        setErrorMsg(msg);
+        notify(msg, 'error');
+      });
+  }, [q, categoryFilter, notify]);
 
   useEffect(() => {
     const t = window.setTimeout(() => loadProducts(q, categoryFilter), 250);
@@ -271,6 +277,15 @@ export const ProductsPage: React.FC = () => {
               <span className="cust-count-pill">{products.length} products</span>
             </div>
           </div>
+
+          {errorMsg && (
+            <div className="cust-error-banner mx-5 mt-3" role="alert">
+              <span>{errorMsg}</span>
+              <button type="button" onClick={() => loadProducts(q, categoryFilter)} className="cust-btn cust-btn--secondary cust-btn--sm ml-auto">
+                Retry
+              </button>
+            </div>
+          )}
 
           <div className="cust-toolbar">
             <div className="cust-search">

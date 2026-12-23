@@ -641,7 +641,7 @@
                 'rows'          => $rows,
                 'total'         => (int)($countRow['total'] ?? 0),
                 'resolved_page' => $page,
-                'located_id'    => $locatedId,
+                'located_id'    => null,
             ];
         }
 
@@ -714,7 +714,7 @@
                 'rows'          => $rows,
                 'total'         => (int)($countRow['total'] ?? 0),
                 'resolved_page' => $page,
-                'located_id'    => $locatedId,
+                'located_id'    => null,
             ];
         }
 

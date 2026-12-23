@@ -266,10 +266,10 @@ class ErpService
         string $invoiceNo,
         string $newStatus,
         int $customerId = 0,
-        int $erpInvoiceId = 0,
+        ?int $erpInvoiceId = 0,
         int $trackerId = 0
     ): array {
-        return ErpInvoiceService::syncInvoiceStatusFromTracker($conn, $invoiceNo, $newStatus, $customerId, $erpInvoiceId, $trackerId);
+        return ErpInvoiceService::syncInvoiceStatusFromTracker($conn, $invoiceNo, $newStatus, $customerId, (int)($erpInvoiceId ?? 0), $trackerId);
     }
 
     public static function listPurchaseOrders(mysqli $conn, string $q = '', string $status = 'All'): array

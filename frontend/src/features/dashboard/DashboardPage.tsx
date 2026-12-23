@@ -26,7 +26,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { AppHeaderSlot } from '../../components/AppShell';
-import { canManageAccounting } from '../../types';
+import { canManageAccounting, canManageCreditMemos } from '../../types';
 import type { DashboardData } from '../../types';
 import './dashboard.css';
 
@@ -652,10 +652,12 @@ export const DashboardPage: React.FC = () => {
                 <span>
                   Share: <strong className="dash-kpi-strong">{fmtPct(data?.credit_memo_percent)}</strong>
                 </span>
-                <Link to="/credit-memos" className="dash-kpi-action dash-kpi-action--amber">
-                  <span>Manage</span>
-                  <ArrowRight aria-hidden="true" />
-                </Link>
+                {canManageCreditMemos(role) && (
+                  <Link to="/credit-memos" className="dash-kpi-action dash-kpi-action--amber">
+                    <span>Manage</span>
+                    <ArrowRight aria-hidden="true" />
+                  </Link>
+                )}
               </div>
             </article>
           </div>
@@ -1174,15 +1176,17 @@ export const DashboardPage: React.FC = () => {
                   <p className="rec-card-sub">Top 5 accounts ranked by credit memo balance</p>
                 </div>
               </div>
-              <div className="rec-card-head__right">
-                {cmItems.length > 0 && (
-                  <span className="rec-badge rec-badge--amber">{cmItems.length} shown</span>
-                )}
-                <Link to="/credit-memos" className="cust-btn cust-btn--secondary cust-btn--sm">
-                  <span>View All</span>
-                  <ArrowRight aria-hidden="true" />
-                </Link>
-              </div>
+              {canManageCreditMemos(role) && (
+                <div className="rec-card-head__right">
+                  {cmItems.length > 0 && (
+                    <span className="rec-badge rec-badge--amber">{cmItems.length} shown</span>
+                  )}
+                  <Link to="/credit-memos" className="cust-btn cust-btn--secondary cust-btn--sm">
+                    <span>View All</span>
+                    <ArrowRight aria-hidden="true" />
+                  </Link>
+                </div>
+              )}
             </div>
 
             <div className="dash-cm-body">
@@ -1204,10 +1208,12 @@ export const DashboardPage: React.FC = () => {
                   </div>
                   <p className="rec-pharm-empty__title">No credit memos recorded in this period.</p>
                   <p className="rec-pharm-empty__sub">Pharmacies with issued credit memos will rank here.</p>
-                  <Link to="/credit-memos?action=upload" className="cust-btn cust-btn--amber cust-btn--sm mt-3">
-                    <Upload aria-hidden="true" />
-                    <span>Upload Credit Memo</span>
-                  </Link>
+                  {canManageCreditMemos(role) && (
+                    <Link to="/credit-memos?action=upload" className="cust-btn cust-btn--amber cust-btn--sm mt-3">
+                      <Upload aria-hidden="true" />
+                      <span>Upload Credit Memo</span>
+                    </Link>
+                  )}
                 </div>
               ) : (
                 <ul className="dash-cm-list" aria-label="Credit memos ranked by pharmacy">

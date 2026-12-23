@@ -781,8 +781,39 @@ class PaymentChargeService
         $transNumDb = $transNumDigits !== '' ? $transNumDigits : (string)time();
 
         $hasIdempCol = Connection::columnExists($conn, 'process_tracker', 'idempotency_key');
+        $hasErpInvTable = Connection::tableExists($conn, 'erp_invoices');
         $conn->begin_transaction();
         try {
+            if ($erpInvoiceId > 0 && $hasErpInvTable) {
+                $lockedInv = Connection::fetchOne(
+                    $conn,
+                    'SELECT erp_invoice_id, invoice_no, status, total_amount, amount_paid, credit_applied FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1 FOR UPDATE',
+                    'i',
+                    [$erpInvoiceId]
+                );
+                if (!$lockedInv) {
+                    throw new \RuntimeException('Target invoice not found.', 404);
+                }
+                $invStatUpper = strtoupper(trim((string)($lockedInv['status'] ?? '')));
+                if ($invStatUpper === 'CANCELLED') {
+                    throw new \RuntimeException('Cannot authorize payment on a Cancelled invoice.', 409);
+                }
+                if ($status !== 'DECLINED') {
+                    $invTotal = round((float)($lockedInv['total_amount'] ?? 0), 2);
+                    $invPaid = round((float)($lockedInv['amount_paid'] ?? 0), 2);
+                    $invCredit = round((float)($lockedInv['credit_applied'] ?? 0), 2);
+                    $invBalDue = max(0.0, round($invTotal - $invPaid - $invCredit, 2));
+                    if ($invStatUpper === 'PAID' || ($invTotal > 0.004 && $invBalDue <= 0.004)) {
+                        throw new \RuntimeException('This invoice is already fully paid.', 409);
+                    }
+                    if ($status === 'PAID' && $invTotal > 0.004 && $amount > ($invBalDue + 0.004)) {
+                        throw new \RuntimeException(
+                            'Charge amount ($' . number_format($amount, 2) . ') exceeds remaining invoice balance ($' . number_format($invBalDue, 2) . ').',
+                            409
+                        );
+                    }
+                }
+            }
             if ($hasIdempCol) {
                 $existingCharge = Connection::fetchOne(
                     $conn,

@@ -148,7 +148,7 @@ class TrackerController extends BaseController
     public static function handleMainDelete(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
         self::requirePost();
         verify_csrf_token();
 
@@ -270,7 +270,7 @@ class TrackerController extends BaseController
     public static function handleSendPaidEmail(): void
     {
         AuthGuard::requireAuth(true);
-        RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);
+        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
         self::requirePost();
         verify_csrf_token();
 

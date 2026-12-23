@@ -156,30 +156,9 @@ export const erpService = {
   downloadProductsExport: async (options?: { q?: string; category?: string; format?: 'xlsx' | 'xls' | 'csv' }) => {
     const fmt = options?.format || 'xlsx';
     const url = erpService.productsExportUrl(options);
-    const res = await fetch(url, {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    });
-    if (!res.ok) {
-      let msg = `Export failed (${res.status}).`;
-      try {
-        const text = await res.text();
-        const json = JSON.parse(text);
-        if (json && typeof json.message === 'string' && json.message.trim() !== '') {
-          msg = json.message;
-        }
-      } catch {
-        // Ignore parse failure and fall back to status message
-      }
-      throw new Error(msg);
-    }
-
-    const blob = await res.blob();
-    const disp = res.headers.get('content-disposition') || '';
-    const match = disp.match(/filename="?([^";\n]+)"?/i);
+    const { apiGetBlob } = await import('../lib/api');
     const fallbackDate = new Date().toISOString().slice(0, 10);
-    const filename = (match?.[1] || `MGP_Products_Catalog_${fallbackDate}.${fmt}`).trim();
+    const { blob, filename } = await apiGetBlob(url, `MGP_Products_Catalog_${fallbackDate}.${fmt}`);
 
     const objectUrl = URL.createObjectURL(blob);
     try {

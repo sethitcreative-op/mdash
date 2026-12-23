@@ -38,6 +38,14 @@ class Connection
             ?? mdash_find_config_file();
         $db = mdash_db_config();
 
+        $cfg = function_exists('mdash_config') ? mdash_config() : [];
+        $appEnv = strtolower(trim((string)($cfg['app_env'] ?? (function_exists('mdash_app_config') ? mdash_app_config()['env'] : 'production'))));
+        $encKey = (string)($cfg['security']['encryption_key'] ?? '');
+        if ($appEnv === 'production' && $encKey === '') {
+            error_log('CRITICAL: Missing APP_KEY / encryption_key in production environment.');
+            throw new RuntimeException('Server configuration error. Please contact the administrator.');
+        }
+
         if ($db['username'] === '' || $db['name'] === '') {
             if ($configFile === null) {
                 error_log('CRITICAL: Neither config.php nor config.ini was found, and DB environment variables are not configured.');
@@ -112,7 +120,7 @@ class Connection
             return [null, 0, 'mysqli_init failed'];
         }
 
-        @mysqli_options($conn, MYSQLI_OPT_CONNECT_TIMEOUT, 10);
+        @mysqli_options($conn, MYSQLI_OPT_CONNECT_TIMEOUT, 3);
 
         $resolvedPort = ($port !== null && $port > 0)
             ? $port

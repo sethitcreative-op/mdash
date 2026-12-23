@@ -2026,7 +2026,7 @@ export const OneUpErpPage: React.FC = () => {
             onItemsChange={setQuoteItems}
             onUploadAttachment={(file) => handleUploadAttachment('quote', file)}
             onClearAttachment={() => setQuoteAttachFile('')}
-            onOpenCreateCustomer={() => setCustModal({ open: true, id: 0, pickForQuote: true })}
+            onOpenCreateCustomer={canConvert ? () => setCustModal({ open: true, id: 0, pickForQuote: true }) : undefined}
             onOpenProductPicker={() => setPickerModal({ open: true, target: 'quote' })}
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'quote', docId })}
             onConvertQuoteToSo={handleConvertQuoteToSo}
@@ -2080,7 +2080,7 @@ export const OneUpErpPage: React.FC = () => {
             onCreditPlanChange={setSoCreditPlan}
             onUploadAttachment={(file) => handleUploadAttachment('so', file)}
             onClearAttachment={() => setSoAttachFile('')}
-            onOpenCreateCustomer={() => setCustModal({ open: true, id: 0, pickForSo: true })}
+            onOpenCreateCustomer={canConvert ? () => setCustModal({ open: true, id: 0, pickForSo: true }) : undefined}
             onOpenProductPicker={() => setPickerModal({ open: true, target: 'so' })}
             onViewPdf={(docId) => setDocViewer({ open: true, docType: 'so', docId })}
             onOpenVerifyModal={() => {

@@ -58,7 +58,7 @@ class RoleAccessController extends BaseController
             self::jsonError($e->getMessage(), 400);
         } catch (\Throwable $e) {
             error_log('RoleAccessController error: ' . $e->getMessage());
-            self::jsonError($e->getMessage() ?: 'Role backend request failed.', 500);
+            self::jsonError('Role backend request failed.', 500);
         }
     }
 

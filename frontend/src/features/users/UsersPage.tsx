@@ -225,8 +225,8 @@ export const UsersPage: React.FC = () => {
       notify('Please enter a valid 6-digit OTP code.', 'warning');
       return;
     }
-    if (cleanNew.length < 4 || cleanNew.length > 32) {
-      notify('Vault code must be 4 to 32 characters.', 'warning');
+    if (!STRONG_SEC_REGEX.test(cleanNew)) {
+      notify('Vault code must be 8–32 non-space chars with uppercase, lowercase, number, and special character.', 'warning');
       return;
     }
     if (cleanNew !== vaultConfirmCode.trim()) {
@@ -1367,12 +1367,12 @@ export const UsersPage: React.FC = () => {
                         id="usrVaultNewCodeInput"
                         type={showVaultCode ? 'text' : 'password'}
                         required
-                        minLength={4}
+                        minLength={8}
                         maxLength={32}
                         disabled={!vaultOtpSentTo}
                         value={vaultNewCode}
                         onChange={(e) => setVaultNewCode(e.target.value)}
-                        placeholder="4 to 32 characters"
+                        placeholder="8–32 chars (upper, lower, digit, symbol)"
                         className="cust-input"
                       />
                       <button
@@ -1393,7 +1393,7 @@ export const UsersPage: React.FC = () => {
                       id="usrVaultConfirmInput"
                       type={showVaultCode ? 'text' : 'password'}
                       required
-                      minLength={4}
+                      minLength={8}
                       maxLength={32}
                       disabled={!vaultOtpSentTo}
                       value={vaultConfirmCode}

@@ -219,9 +219,11 @@ export const ErpHubView: React.FC<ErpHubViewProps> = ({
               </button>
               <div className="erp-app-tile__footer">
                 <span className="erp-app-tile__open">Open /customers →</span>
-                <button type="button" onClick={onOpenNewCustomer} className="erp-app-tile__quick">
-                  <Plus /> New Customer
-                </button>
+                {!isAgent && (
+                  <button type="button" onClick={onOpenNewCustomer} className="erp-app-tile__quick">
+                    <Plus /> New Customer
+                  </button>
+                )}
               </div>
             </div>
 

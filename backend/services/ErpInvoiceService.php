@@ -1475,9 +1475,10 @@ class ErpInvoiceService
         string $invoiceNo,
         string $newStatus,
         int $customerId = 0,
-        int $erpInvoiceId = 0,
+        ?int $erpInvoiceId = 0,
         int $trackerId = 0
     ): array {
+        $erpInvoiceId = (int)($erpInvoiceId ?? 0);
         InvoiceSyncService::ensureAccountingSchema($conn);
         $cleanStatus = trim($newStatus);
         $upper = strtoupper($cleanStatus);

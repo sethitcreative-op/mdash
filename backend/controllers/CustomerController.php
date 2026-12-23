@@ -47,6 +47,7 @@ class CustomerController extends BaseController
             }
 
             verify_csrf_token();
+            RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
 
             if ($action === 'add_note') {
                 $cid = (int)($input['customer_id'] ?? 0);

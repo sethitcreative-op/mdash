@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import { erpService } from '../../services';
 import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { canManageAccounting } from '../../types';
 import { Modal } from '../../components/Modal';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -30,6 +32,8 @@ export const ErpPayableReportView: React.FC<{
   initialFilter?: PayableStatusFilter;
   onUpdated?: () => void;
 }> = ({ initialFilter = 'all', onUpdated }) => {
+  const { user } = useAuth();
+  const canPayBills = canManageAccounting(user?.role);
   const { notify } = useToast();
   const [statusFilter, setStatusFilter] = useState<PayableStatusFilter>(initialFilter);
   const [q, setQ] = useState('');
@@ -329,14 +333,16 @@ export const ErpPayableReportView: React.FC<{
                             <CheckCircle2 />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => openPayModal(r)}
-                          className="cust-btn cust-btn--secondary cust-btn--sm"
-                        >
-                          <DollarSign />
-                          <span>{r.payment_status === 'Paid' ? 'Update' : 'Pay Bill'}</span>
-                        </button>
+                        {canPayBills && (
+                          <button
+                            type="button"
+                            onClick={() => openPayModal(r)}
+                            className="cust-btn cust-btn--secondary cust-btn--sm"
+                          >
+                            <DollarSign />
+                            <span>{r.payment_status === 'Paid' ? 'Update' : 'Pay Bill'}</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
