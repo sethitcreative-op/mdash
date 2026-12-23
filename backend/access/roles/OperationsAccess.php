@@ -111,7 +111,7 @@ class OperationsAccess
             $conn,
             "SELECT
                 COUNT(*) AS totalOrders,
-                SUM(CASE WHEN UPPER(TRIM(COALESCE(m.payment_status, ''))) = 'PAID' THEN 1 ELSE 0 END) AS paidOrders,
+                SUM(CASE WHEN UPPER(TRIM(COALESCE(m.payment_status, ''))) IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID') THEN 1 ELSE 0 END) AS paidOrders,
                 SUM(CASE WHEN UPPER(TRIM(COALESCE(m.payment_status, ''))) = 'DECLINE' THEN 1 ELSE 0 END) AS declinedOrders
              FROM mgp_maintracker m
              WHERE (m.is_deleted = 0 OR m.is_deleted IS NULL)
@@ -151,12 +151,19 @@ class OperationsAccess
         $paymentData = [];
         foreach (Connection::fetchAll(
             $conn,
-            "SELECT COALESCE(NULLIF(TRIM(m.payment_status), ''), 'BLANK') AS label, COUNT(*) AS cnt
+            "SELECT CASE
+                        WHEN UPPER(TRIM(COALESCE(m.payment_status, ''))) IN ('PAID', 'PAID IN ONE UP') THEN 'PAID'
+                        ELSE COALESCE(NULLIF(TRIM(m.payment_status), ''), 'BLANK')
+                    END AS label,
+                    COUNT(*) AS cnt
              FROM mgp_maintracker m
              WHERE (m.is_deleted = 0 OR m.is_deleted IS NULL)
                AND m.date IS NOT NULL AND CAST(m.date AS CHAR(10)) != '0000-00-00'
                AND m.date >= ? AND m.date <= ?
-             GROUP BY COALESCE(NULLIF(TRIM(m.payment_status), ''), 'BLANK')
+             GROUP BY CASE
+                        WHEN UPPER(TRIM(COALESCE(m.payment_status, ''))) IN ('PAID', 'PAID IN ONE UP') THEN 'PAID'
+                        ELSE COALESCE(NULLIF(TRIM(m.payment_status), ''), 'BLANK')
+                    END
              ORDER BY cnt DESC",
             'ss',
             [$startDate, $endDate]

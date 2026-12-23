@@ -437,7 +437,6 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
                   className="cust-select pay-select-full"
                 >
                   <option value="PAID">PAID</option>
-                  <option value="PAID IN ONE UP">PAID IN ONE UP</option>
                   <option value="PENDING">PENDING</option>
                   <option value="TO PROCESS">TO PROCESS</option>
                   <option value="DECLINED">DECLINED</option>

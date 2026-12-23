@@ -312,7 +312,8 @@ class AccountingReportsService
 
             foreach ($rows as $r) {
                 $amt = round((float)($r['processed_amount'] ?? 0), 2);
-                $stUpper = strtoupper(trim((string)($r['status'] ?? 'PENDING'))) ?: 'PENDING';
+                $rawStUpper = strtoupper(trim((string)($r['status'] ?? 'PENDING'))) ?: 'PENDING';
+                $stUpper = strtoupper(InvoiceSyncService::canonicalizePaidAlias($rawStUpper));
                 $isCollected = in_array($stUpper, InvoiceSyncService::COLLECTED_STATUSES, true);
 
                 $method = strtoupper(trim((string)($r['payment_method'] ?? '')));

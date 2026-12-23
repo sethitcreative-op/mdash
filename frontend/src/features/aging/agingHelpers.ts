@@ -24,7 +24,6 @@ export const PAYMENT_STATUS_OPTIONS = [
   'COMPLETED',
   'WEBSITE PAID',
   'PAYLINK PAID',
-  'PAID IN ONE UP',
   'SENT',
   'WEBSITE',
   'PAYLINK',

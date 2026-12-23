@@ -113,6 +113,8 @@ class PaymentChargeService
                     $voidCond = '(' . $voidCond . ' OR COALESCE(TRIM(pt.revert_reason), \'\') <> \'\')';
                 }
                 $where[] = $voidCond;
+            } elseif (in_array($statusNorm, ['PAID', 'PAID IN ONE UP'], true)) {
+                $where[] = "UPPER(TRIM(COALESCE(pt.status, ''))) IN ('PAID', 'PAID IN ONE UP')";
             } else {
                 $where[] = 'UPPER(TRIM(COALESCE(pt.status, ""))) = ?';
                 $params[] = $statusNorm;
@@ -671,8 +673,8 @@ class PaymentChargeService
 
         $invNumber    = normalize_upper($input['inv_number'] ?? '');
         $erpInvoiceId = (int)($input['erp_invoice_id'] ?? 0);
-        $status       = normalize_upper($input['status'] ?? 'PAID');
-        $allowedStatuses = ['PAID', 'PAID IN ONE UP', 'PENDING', 'DECLINED', 'TO PROCESS'];
+        $status       = strtoupper(InvoiceSyncService::canonicalizePaidAlias(normalize_upper($input['status'] ?? 'PAID')));
+        $allowedStatuses = ['PAID', 'PENDING', 'DECLINED', 'TO PROCESS'];
         if (!in_array($status, $allowedStatuses, true)) {
             $status = 'PAID';
         }
@@ -993,7 +995,7 @@ class PaymentChargeService
     public static function normalizeTransactionStatusForProcessTracker(string $status): string
     {
         $upper = strtoupper(trim($status));
-        if ($upper === 'SUCCESS') {
+        if ($upper === 'SUCCESS' || $upper === 'PAID IN ONE UP') {
             return 'PAID';
         }
         return $upper !== '' ? $upper : 'PENDING';

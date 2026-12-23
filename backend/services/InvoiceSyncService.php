@@ -56,6 +56,18 @@ class InvoiceSyncService
         return self::isPaidOrCollectedStatus($status);
     }
 
+    /**
+     * Normalizes legacy equivalent aliases (such as PAID IN ONE UP) to canonical PAID.
+     */
+    public static function canonicalizePaidAlias(string $status): string
+    {
+        $clean = trim($status);
+        if (strtoupper($clean) === 'PAID IN ONE UP') {
+            return 'PAID';
+        }
+        return $clean;
+    }
+
     private static bool $schemaEnsured = false;
 
     /**
@@ -370,7 +382,7 @@ class InvoiceSyncService
         if (strcasecmp($status, 'Cancelled') === 0) {
             $mtStatus = 'CANCELLED';
         } elseif (strcasecmp($status, 'Paid') === 0 && $balanceDue <= 0.004) {
-            $mtStatus = 'PAID IN ONE UP';
+            $mtStatus = 'PAID';
         } elseif ($amountPaid > 0.004 || $creditApplied > 0.004) {
             $mtStatus = 'PARTIAL';
         }
@@ -416,7 +428,7 @@ class InvoiceSyncService
         if ($mainTrackerId > 0) {
             $currMt = Connection::fetchOne($conn, 'SELECT payment_status FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1', 'i', [$mainTrackerId]);
             $currPayStat = strtoupper(trim((string)($currMt['payment_status'] ?? '')));
-            if ($mtStatus === 'PAID IN ONE UP' && in_array($currPayStat, self::PAID_TRIGGER_STATUSES, true)) {
+            if ($mtStatus === 'PAID' && in_array($currPayStat, self::PAID_TRIGGER_STATUSES, true)) {
                 $mtStatus = $currPayStat;
             }
 
@@ -480,7 +492,7 @@ class InvoiceSyncService
                 foreach ($dupTrackers as $dt) {
                     $dupMtId = (int)$dt['mgptracker_id'];
                     $dupOldStat = strtoupper(trim((string)($dt['payment_status'] ?? '')));
-                    $dupNextStat = ($mtStatus === 'PAID IN ONE UP' && in_array($dupOldStat, self::PAID_TRIGGER_STATUSES, true))
+                    $dupNextStat = ($mtStatus === 'PAID' && in_array($dupOldStat, self::PAID_TRIGGER_STATUSES, true))
                         ? $dupOldStat
                         : $mtStatus;
                     if ($hasMtBalCols) {
@@ -643,7 +655,7 @@ class InvoiceSyncService
                 $oprId = (int)$opr['proc_trackerid'];
                 Connection::execute(
                     $conn,
-                    "UPDATE process_tracker SET status = 'PAID IN ONE UP', processed_amount = ? WHERE proc_trackerid = ?",
+                    "UPDATE process_tracker SET status = 'PAID', processed_amount = ? WHERE proc_trackerid = ?",
                     'si',
                     [number_format($amountPaid > 0.004 ? $amountPaid : $totalAmount, 2, '.', ''), $oprId]
                 );
@@ -652,7 +664,7 @@ class InvoiceSyncService
                         $conn,
                         'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
                         'is',
-                        [$oprId, "{$actorUpper} synced {$invNo} status to PAID IN ONE UP from OneUp ERP Invoice."]
+                        [$oprId, "{$actorUpper} synced {$invNo} status to PAID from OneUp ERP Invoice."]
                     );
                 }
             }
@@ -967,8 +979,13 @@ class InvoiceSyncService
         if ($mtRow) {
             $currMtStatus = strtoupper(trim((string)($mtRow['payment_status'] ?? '')));
             if ($currMtStatus !== 'CANCELLED') {
+                $resolvedPaidMtStatus = $latestCollectedStatus !== ''
+                    ? strtoupper(self::canonicalizePaidAlias($latestCollectedStatus))
+                    : 'PAID';
                 if ($isFullySettled) {
-                    $nextMtStatus = $latestCollectedStatus !== '' ? $latestCollectedStatus : 'PAID IN ONE UP';
+                    $nextMtStatus = ($currMtStatus === 'PAID IN ONE UP' && $resolvedPaidMtStatus === 'PAID')
+                        ? $currMtStatus
+                        : $resolvedPaidMtStatus;
                 } elseif ($paidTotal > 0.004 || $creditApplied > 0.004) {
                     $nextMtStatus = 'PARTIAL';
                 } else {
@@ -995,7 +1012,7 @@ class InvoiceSyncService
         // Update legacy invoice status safely scoped to customer when available
         if ($normInv !== '' && Connection::tableExists($conn, 'invoice')) {
             $legacyStatus = ($isFullySettled)
-                ? ($latestCollectedStatus !== '' ? $latestCollectedStatus : 'PAID IN ONE UP')
+                ? ($latestCollectedStatus !== '' ? strtoupper(self::canonicalizePaidAlias($latestCollectedStatus)) : 'PAID')
                 : 'UNPAID';
             if ($custId > 0) {
                 Connection::execute(

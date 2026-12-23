@@ -429,7 +429,9 @@ class AgingEndpointService
         $hasNotesArg = array_key_exists('notes', $post);
         $notesInput = $hasNotesArg ? mb_substr(trim((string)($post['notes'] ?? '')), 0, 255) : null;
         $hasStatusArg = array_key_exists('payment_status', $post);
-        $statusInput = $hasStatusArg ? mb_substr(strtoupper(trim((string)($post['payment_status'] ?? ''))), 0, 255) : null;
+        $statusInput = $hasStatusArg
+            ? mb_substr(strtoupper(InvoiceSyncService::canonicalizePaidAlias((string)($post['payment_status'] ?? ''))), 0, 255)
+            : null;
 
         if ($trackerId <= 0) {
             throw new \InvalidArgumentException('Invalid tracker record ID.');
@@ -790,7 +792,8 @@ class AgingEndpointService
         $cleanInvNumber = $normInvNo !== '' ? mb_substr($normInvNo, 0, 255) : mb_substr(strtoupper($invNumber), 0, 255);
         $cleanPharmacy = mb_substr(strtoupper($pharmacyName), 0, 255);
         $cleanDate = $parsedDate->format('Y-m-d');
-        $finalStatus = $statusInput !== '' ? mb_substr($statusInput, 0, 255) : (string)($origPay['status'] ?? '');
+        $cleanStatusInput = InvoiceSyncService::canonicalizePaidAlias($statusInput);
+        $finalStatus = $cleanStatusInput !== '' ? mb_substr($cleanStatusInput, 0, 255) : (string)($origPay['status'] ?? '');
         $finalNotes = $hasNotesArg ? (string)$notesInput : (string)($origPay['notes'] ?? '');
         $custIdParam = $customerId > 0 ? $customerId : null;
 

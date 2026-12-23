@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { agingService } from '../../../services';
 import { fmtMoney } from '../../../lib/format';
-import { withLegacySelectOption } from '../../../lib/trackerOptions';
+import { normalizeSelectOption, withLegacySelectOption } from '../../../lib/trackerOptions';
 import { useToast } from '../../../context/ToastContext';
 import { Modal } from '../../../components/Modal';
 import { Pagination } from '../../../components/Pagination';
@@ -467,7 +467,7 @@ export const AgingReviewModal: React.FC<AgingReviewModalProps> = ({
                                         invNo: String(item.inv_no || ''),
                                         date: sanitizeDateInput(item.date),
                                         amount: String(rowAmt ?? '0'),
-                                        paymentStatus: String(item.payment_status || '').trim(),
+                                        paymentStatus: normalizeSelectOption(item.payment_status, PAYMENT_STATUS_OPTIONS),
                                         notes: String(item.notes || ''),
                                         invoiceFile: String(item.invoice_file || ''),
                                         reasons: Array.isArray(item.reasons) ? item.reasons : [],
@@ -816,7 +816,7 @@ export const AgingReviewModal: React.FC<AgingReviewModalProps> = ({
                                       invNumber: String(p.inv_number || ''),
                                       date: sanitizeDateInput(p.date),
                                       amount: String(p.amount ?? '0'),
-                                      status: String(p.status || 'PAID'),
+                                      status: normalizeSelectOption(p.status || 'PAID', PAYMENT_STATUS_OPTIONS),
                                       notes: String(p.notes || ''),
                                       invoiceFile: String(p.invoice_file || ''),
                                       reason: String(p.reason || ''),
@@ -970,10 +970,7 @@ export const AgingReviewModal: React.FC<AgingReviewModalProps> = ({
                       onChange={(e) => setPayEdit({ ...payEdit, status: e.target.value })}
                       className="cust-select !w-full"
                     >
-                      {!PAYMENT_STATUS_OPTIONS.includes(payEdit.status) && payEdit.status && (
-                        <option value={payEdit.status}>{payEdit.status}</option>
-                      )}
-                      {PAYMENT_STATUS_OPTIONS.map((st) => (
+                      {withLegacySelectOption(payEdit.status, PAYMENT_STATUS_OPTIONS).map((st) => (
                         <option key={st} value={st}>
                           {st}
                         </option>

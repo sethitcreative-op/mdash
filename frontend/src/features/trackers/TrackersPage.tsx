@@ -46,6 +46,7 @@ import { fmtDate, fmtMoney, todayYmd } from '../../lib/format';
 import {
   DELIVERY_STATUS_OPTIONS,
   MAIN_TRACKER_PAYMENT_STATUS_OPTIONS,
+  PROCESS_TRACKER_STATUS_OPTIONS,
   normalizeSelectOption,
   withLegacySelectOption,
 } from '../../lib/trackerOptions';
@@ -820,7 +821,7 @@ export const TrackersPage: React.FC = () => {
     setPtAmt(String(r?.processed_amount ?? '0.00'));
     setPtAuthBy(r?.authorization_form || '');
     setPtTransNo(r?.trans_number || '');
-    setPtStatus(r?.status || 'Pending');
+    setPtStatus(normalizeSelectOption(r?.status || 'Pending', PROCESS_TRACKER_STATUS_OPTIONS));
     setPtMethod(r?.payment_method || '');
     setPtRevertReason('');
     setPtEmail(r?.email || '');
@@ -2841,19 +2842,16 @@ export const TrackersPage: React.FC = () => {
                     }}
                     className="cust-select trk-select-full"
                   >
-                    <option value="Pending">Pending</option>
-                    <option value="Unpaid">Unpaid</option>
-                    {canVerifyPaid && (
-                      <>
-                        <option value="PAID">PAID</option>
-                        <option value="PAID IN ONE UP">PAID IN ONE UP</option>
-                        <option value="WEBSITE PAID">WEBSITE PAID</option>
-                        <option value="PAYLINK PAID">PAYLINK PAID</option>
-                      </>
-                    )}
-                    <option value="DECLINED">DECLINED</option>
-                    <option value="PAST DUE">PAST DUE</option>
-                    <option value="Cancelled">Cancelled</option>
+                    {withLegacySelectOption(
+                      ptStatus,
+                      PROCESS_TRACKER_STATUS_OPTIONS.filter(
+                        (opt) => canVerifyPaid || !['PAID', 'WEBSITE PAID', 'PAYLINK PAID'].includes(opt)
+                      )
+                    ).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
                   </select>
                   {!canVerifyPaid && (
                     <div className="cust-sub mt-1">Only Accounting &amp; Admin can verify Paid payments.</div>

@@ -5,7 +5,6 @@ export const MAIN_TRACKER_PAYMENT_STATUS_OPTIONS = [
   'PARTIAL',
   'DECLINE',
   'PAID',
-  'PAID IN ONE UP',
   'WEBSITE',
   'WEBSITE ORDER',
   'WEBSITE PAID',
@@ -13,6 +12,17 @@ export const MAIN_TRACKER_PAYMENT_STATUS_OPTIONS = [
   'PAYLINK PAID',
   'CANCELLED',
   'OTHER',
+] as const;
+
+export const PROCESS_TRACKER_STATUS_OPTIONS = [
+  'Pending',
+  'Unpaid',
+  'PAID',
+  'WEBSITE PAID',
+  'PAYLINK PAID',
+  'DECLINED',
+  'PAST DUE',
+  'Cancelled',
 ] as const;
 
 export const DELIVERY_STATUS_OPTIONS = [
@@ -39,7 +49,12 @@ export const DELIVERY_STATUS_OPTIONS = [
 export function normalizeSelectOption(value: unknown, options: readonly string[]): string {
   const clean = String(value ?? '').trim();
   if (!clean) return '';
-  const matched = options.find((opt) => opt.toUpperCase() === clean.toUpperCase());
+  const upper = clean.toUpperCase();
+  if (upper === 'PAID IN ONE UP') {
+    const paidOpt = options.find((opt) => opt.toUpperCase() === 'PAID');
+    if (paidOpt) return paidOpt;
+  }
+  const matched = options.find((opt) => opt.toUpperCase() === upper);
   return matched || clean;
 }
 

@@ -68,6 +68,7 @@ class TrackerMutationService
 
         $canManagePaymentStatus = RoleGuard::hasRole(RoleGuard::ACCOUNTING_MANAGERS);
         $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
+        $paymentStatus = InvoiceSyncService::canonicalizePaidAlias($paymentStatus);
         $payStatUpper = strtoupper($paymentStatus);
         if (!$canManagePaymentStatus && $payStatUpper !== '' && $payStatUpper !== 'PENDING') {
             throw new \RuntimeException('Only Accounting and Admin can set or change Payment Status.', 403);
@@ -163,6 +164,10 @@ class TrackerMutationService
             $paymentStatus = (string)($old['payment_status'] ?? '');
         }
         $newPayStatUpper = strtoupper(trim($paymentStatus));
+        if ($newPayStatUpper === 'PAID IN ONE UP' && $oldPayStatUpper !== 'PAID IN ONE UP') {
+            $paymentStatus = 'PAID';
+            $newPayStatUpper = 'PAID';
+        }
         $oldIsPaid = InvoiceSyncService::isTrackerPaidStatus($oldPayStatUpper);
         $newIsPaid = InvoiceSyncService::isTrackerPaidStatus($newPayStatUpper);
         $linkedErpPaid = self::isLinkedErpInvoicePaid($conn, (int)($old['erp_invoice_id'] ?? 0), (string)($old['inv_no'] ?? ''), false);
@@ -598,7 +603,7 @@ class TrackerMutationService
                        AND (
                            payment_status IS NULL
                            OR TRIM(payment_status) = ''
-                           OR payment_status NOT IN ('PAID', 'WEBSITE', 'WEBSITE PAID', 'WEBSITE ORDER', 'PAYLINK', 'PAYLINK PAID')
+                           OR UPPER(TRIM(payment_status)) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE', 'WEBSITE PAID', 'WEBSITE ORDER', 'PAYLINK', 'PAYLINK PAID')
                        )
                      ORDER BY date DESC",
                     's',
@@ -896,6 +901,10 @@ class TrackerMutationService
 
         $oldStatusUpper = strtoupper(trim((string)($old['status'] ?? '')));
         $newStatusUpper = strtoupper(trim((string)$new['status']));
+        if ($newStatusUpper === 'PAID IN ONE UP' && $oldStatusUpper !== 'PAID IN ONE UP') {
+            $new['status'] = 'PAID';
+            $newStatusUpper = 'PAID';
+        }
         $oldStatusWasPaid = ($old !== null) && in_array($oldStatusUpper, InvoiceSyncService::PAID_TRIGGER_STATUSES, true);
         $newStatusIsPaid = in_array($newStatusUpper, InvoiceSyncService::PAID_TRIGGER_STATUSES, true);
         $isReversal = $oldStatusWasPaid && !$newStatusIsPaid;

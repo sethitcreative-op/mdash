@@ -583,7 +583,6 @@ export const ChargeHistoryPanel: React.FC<ChargeHistoryPanelProps> = ({
               >
                 <option value="All">All Statuses</option>
                 <option value="PAID">PAID</option>
-                <option value="PAID IN ONE UP">PAID IN ONE UP</option>
                 <option value="PENDING">PENDING</option>
                 <option value="DECLINED">DECLINED</option>
                 <option value="VOIDED">VOIDED (Cancelled w/ Reason)</option>
