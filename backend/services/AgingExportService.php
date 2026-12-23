@@ -472,7 +472,7 @@ class AgingExportService
         $balStr = ($bal < -0.004 ? '-$' : '$') . number_format(abs($bal), 2);
         $parts = [
             $meta['period_display'],
-            'As of: ' . $meta['as_of_date'] . ' (' . $meta['timezone'] . ')',
+            'As of: ' . $meta['as_of_date'],
             'Status: ' . $meta['status_label'],
             $meta['scope_label'],
             'AR Balance: ' . $balStr,
@@ -481,7 +481,7 @@ class AgingExportService
         if (!empty($meta['filter_line'])) {
             $parts[] = $meta['filter_line'];
         }
-        return implode('   |   ', $parts);
+        return implode('  |  ', $parts);
     }
 
     public static function buildXlsx(array $rows, array $totals, array $meta): string
@@ -509,8 +509,8 @@ class AgingExportService
         foreach ($cols as $col) {
             $totalTableChars += $col['width'];
         }
-        $subLines = SpreadsheetExportHelper::estimateWrappedLines($subtitleText, max(60, (int)floor($totalTableChars - 4)));
-        $subHeight = $subLines <= 1 ? 21.0 : round(min(72.0, max(24.0, $subLines * 14.0 + 7.0)), 1);
+        $subLines = SpreadsheetExportHelper::estimateWrappedLines($subtitleText, max(50, (int)floor($totalTableChars * 0.85) - 6));
+        $subHeight = $subLines <= 1 ? 21.0 : round(min(72.0, max(26.0, $subLines * 14.5 + 8.0)), 1);
 
         $sheet1RowsXml = [];
 
@@ -780,9 +780,9 @@ class AgingExportService
             . '</row>';
 
         // Row 2: Subtitle
-        $sumSubRaw = $meta['period_display'] . '   |   As of: ' . $meta['as_of_date'] . '   |   ' . $meta['status_label'];
-        $sumSubLines = SpreadsheetExportHelper::estimateWrappedLines($sumSubRaw, 64);
-        $sumSubHt = $sumSubLines <= 1 ? 22.0 : round(min(60.0, max(24.0, $sumSubLines * 14.0 + 7.0)), 1);
+        $sumSubRaw = $meta['period_display'] . '  |  As of: ' . $meta['as_of_date'] . '  |  ' . $meta['status_label'];
+        $sumSubLines = SpreadsheetExportHelper::estimateWrappedLines($sumSubRaw, 58);
+        $sumSubHt = $sumSubLines <= 1 ? 22.0 : round(min(60.0, max(26.0, $sumSubLines * 14.5 + 8.0)), 1);
         $sSubSs = $internStr($sumSubRaw);
         $rowsXml[] = "<row r=\"2\" ht=\"{$sumSubHt}\" customHeight=\"1\">"
             . "<c r=\"A2\" t=\"s\" s=\"2\"><v>{$sSubSs}</v></c><c r=\"B2\" s=\"2\"/><c r=\"C2\" s=\"2\"/>"
@@ -842,7 +842,7 @@ class AgingExportService
 
         $detailPairs = [
             ['Report Period', $meta['period_display']],
-            ['As of Date', $meta['as_of_date'] . ' (' . $meta['timezone'] . ')'],
+            ['As of Date', $meta['as_of_date']],
             ['Period Status', $meta['status_label']],
             ['Scope', $meta['scope_label']],
         ];
@@ -937,8 +937,8 @@ class AgingExportService
             $ptWidth = number_format(round($col['width'] * 6.1, 2), 2, '.', '');
             $colsXml .= "<Column ss:Width=\"{$ptWidth}\" ss:AutoFitWidth=\"0\"/>";
         }
-        $subLines = SpreadsheetExportHelper::estimateWrappedLines($subtitleRaw, max(60, (int)floor($totalTableChars - 4)));
-        $subHeight = $subLines <= 1 ? '21' : number_format(min(72.0, max(24.0, $subLines * 14.0 + 7.0)), 1, '.', '');
+        $subLines = SpreadsheetExportHelper::estimateWrappedLines($subtitleRaw, max(50, (int)floor($totalTableChars * 0.85) - 6));
+        $subHeight = $subLines <= 1 ? '21' : number_format(min(72.0, max(26.0, $subLines * 14.5 + 8.0)), 1, '.', '');
 
         $mergeAcrossAll = $colCount - 1;
         $rowsXml = "<Row ss:Height=\"32\">"
@@ -1145,9 +1145,9 @@ class AgingExportService
         $f30p = $hasTot ? "={$schedRef}R{$totalRowNum}C{$ci['31_60']}+{$schedRef}R{$totalRowNum}C{$ci['61_90']}+{$schedRef}R{$totalRowNum}C{$ci['90_plus']}" : '';
         $fColl = $hasTot ? "={$schedRef}R{$totalRowNum}C{$ci['collected']}" : '';
 
-        $sumSubRaw = $meta['period_display'] . '   |   As of: ' . $meta['as_of_date'] . '   |   ' . $meta['status_label'];
-        $sumSubLines = SpreadsheetExportHelper::estimateWrappedLines($sumSubRaw, 64);
-        $sumSubHt = $sumSubLines <= 1 ? '22' : number_format(min(60.0, max(24.0, $sumSubLines * 14.0 + 7.0)), 1, '.', '');
+        $sumSubRaw = $meta['period_display'] . '  |  As of: ' . $meta['as_of_date'] . '  |  ' . $meta['status_label'];
+        $sumSubLines = SpreadsheetExportHelper::estimateWrappedLines($sumSubRaw, 58);
+        $sumSubHt = $sumSubLines <= 1 ? '22' : number_format(min(60.0, max(26.0, $sumSubLines * 14.5 + 8.0)), 1, '.', '');
         $bannerText = SpreadsheetExportHelper::escapeXml(SpreadsheetExportHelper::sanitizeXmlString($meta['company_upper'] . ' — SUMMARY REPORT'));
         $subText = SpreadsheetExportHelper::escapeXml(SpreadsheetExportHelper::sanitizeXmlString($sumSubRaw));
 
@@ -1186,7 +1186,7 @@ class AgingExportService
 
         $detailPairs = [
             ['Report Period', $meta['period_display']],
-            ['As of Date', $meta['as_of_date'] . ' (' . $meta['timezone'] . ')'],
+            ['As of Date', $meta['as_of_date']],
             ['Period Status', $meta['status_label']],
             ['Scope', $meta['scope_label']],
         ];
