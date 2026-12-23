@@ -15,6 +15,7 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
+  Loader2,
   Lock,
   Pencil,
   Receipt,
@@ -472,6 +473,56 @@ export const AgingReportPage: React.FC = () => {
     .filter(Boolean)
     .join(', ');
 
+  const [exporting, setExporting] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  const handleExportAging = async (format: 'xlsx' | 'xls' | 'csv', exportAllUnfiltered = false) => {
+    if (exporting) return;
+    setExportMenuOpen(false);
+    setExporting(true);
+    try {
+      const { filename } = await agingService.downloadExport({
+        month,
+        format,
+        ...(exportAllUnfiltered
+          ? {}
+          : {
+              search,
+              quickFilter,
+              onlyNeedsReview,
+              sortCol,
+              sortDir,
+            }),
+      });
+      notify(`Exported ${filename}`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Unable to export Aging Report.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const renderHeaderActions = (compact: boolean) => {
     const smClass = compact ? 'cust-btn--sm' : '';
     return (
@@ -487,13 +538,100 @@ export const AgingReportPage: React.FC = () => {
           <span className="ar-pill-badge">{reviewCount.toLocaleString()}</span>
         </button>
 
-        <a
-          href={agingService.exportCsvUrl(month)}
-          className={`cust-btn cust-btn--export ${smClass}`}
-        >
-          <FileSpreadsheet />
-          <span>Export Excel / CSV</span>
-        </a>
+        <div className="cust-split-btn" ref={exportMenuRef}>
+          <button
+            type="button"
+            onClick={() => void handleExportAging('xlsx', false)}
+            disabled={exporting}
+            className={`cust-btn cust-btn--export cust-split-btn__main ${smClass}`}
+            title="Export Aging Report to a formatted Excel workbook (.xlsx)"
+          >
+            {exporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+            <span>{exporting ? 'Exporting...' : 'Export Excel'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExportMenuOpen((prev) => !prev)}
+            disabled={exporting}
+            className={`cust-btn cust-btn--export cust-split-btn__caret ${smClass}`}
+            aria-haspopup="menu"
+            aria-expanded={exportMenuOpen}
+            aria-label="Aging Report export options"
+            title="Choose Excel (.xlsx / .xls) or CSV format"
+          >
+            <ChevronDown />
+          </button>
+
+          {exportMenuOpen && (
+            <div className="cust-dropdown-menu" role="menu">
+              <div className="cust-dropdown-menu__label">
+                {hasActiveFilters
+                  ? `Current View (${loading ? '...' : `${rows.length.toLocaleString()} ${rows.length === 1 ? 'pharmacy' : 'pharmacies'}`})`
+                  : 'Export All Pharmacies'}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                className="cust-dropdown-menu__item"
+                onClick={() => void handleExportAging('xlsx', false)}
+              >
+                <span>Excel Workbook (.xlsx)</span>
+                <span className="cust-dropdown-menu__badge">Recommended</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cust-dropdown-menu__item"
+                onClick={() => void handleExportAging('xls', false)}
+              >
+                <span>Legacy Excel (.xls)</span>
+                <span className="cust-dropdown-menu__hint">Styled XML</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cust-dropdown-menu__item"
+                onClick={() => void handleExportAging('csv', false)}
+              >
+                <span>CSV File (.csv)</span>
+                <span className="cust-dropdown-menu__hint">Clean data</span>
+              </button>
+
+              {hasActiveFilters && (
+                <>
+                  <div className="cust-dropdown-menu__divider" />
+                  <div className="cust-dropdown-menu__label">
+                    All Pharmacies ({loading ? '...' : allRows.length.toLocaleString()})
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cust-dropdown-menu__item"
+                    onClick={() => void handleExportAging('xlsx', true)}
+                  >
+                    <span>All Pharmacies Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cust-dropdown-menu__item"
+                    onClick={() => void handleExportAging('xls', true)}
+                  >
+                    <span>All Pharmacies Legacy Excel (.xls)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cust-dropdown-menu__item"
+                    onClick={() => void handleExportAging('csv', true)}
+                  >
+                    <span>All Pharmacies CSV (.csv)</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </>
     );
   };

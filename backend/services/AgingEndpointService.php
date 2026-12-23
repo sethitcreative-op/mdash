@@ -33,7 +33,7 @@ class AgingEndpointService
             'role'     => $userRole,
         ];
 
-        if (isset($get['export']) && in_array($get['export'], ['csv', 'summary_pdf'], true)) {
+        if (isset($get['export']) && in_array($get['export'], ['csv', 'xlsx', 'xls', 'excel', 'summary_pdf'], true)) {
             self::streamExport($conn, $get, $actor);
             exit;
         }
@@ -217,73 +217,21 @@ class AgingEndpointService
             exit;
         }
 
-        while (ob_get_level() > 0) {
-            @ob_end_clean();
-        }
-        $filename = 'aging_report_' . $report['month'] . '.csv';
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
-        header('Pragma: no-cache');
-        header('Expires: 0');
+        $requestedFmt = strtolower(trim((string)($get['format'] ?? '')));
+        $fmt = in_array($requestedFmt, ['xlsx', 'xls', 'csv'], true)
+            ? $requestedFmt
+            : AgingExportService::normalizeFormat($exportType);
 
-        $out = fopen('php://output', 'w');
-        fwrite($out, "\xEF\xBB\xBF");
-
-        $fmt = static function ($amount, bool $blankIfZero = false): string {
-            $num = (float)$amount;
-            if ($blankIfZero && abs($num) < 0.005) {
-                return '';
-            }
-            return ($num < -0.004 ? '-$' : '$') . number_format(abs($num), 2);
-        };
-
-        fputcsv($out, [$companyTitleUpper . ' - ACCOUNTS RECEIVABLE / COLLECTION']);
-        fputcsv($out, [
-            $report['month_label'],
-            'As of: ' . $report['as_of_date'] . ' (America/New_York)',
-            'Status: ' . strtoupper((string)($report['period']['status'] ?? 'open')),
-        ]);
-        fputcsv($out, []);
-        fputcsv($out, ['Pharmacy', 'Current', '1-10', '11-30', '31-60', '61-90', '90+', 'Total Due', 'Collected', 'Balance']);
-
-        foreach ($filteredRows as $row) {
-            fputcsv($out, mdash_sanitize_csv_row([
-                $row['pharmacy_name'],
-                $fmt($row['current'], true),
-                $fmt($row['1_10'], true),
-                $fmt($row['11_30'], true),
-                $fmt($row['31_60'], true),
-                $fmt($row['61_90'], true),
-                $fmt($row['90_plus'], true),
-                $fmt($row['total_due'], false),
-                $fmt($row['collected'], false),
-                $fmt($row['balance'], false),
-            ]));
-        }
-
-        fputcsv($out, [
-            'GRAND TOTAL',
-            $fmt($totals['current'], false),
-            $fmt($totals['1_10'], false),
-            $fmt($totals['11_30'], false),
-            $fmt($totals['31_60'], false),
-            $fmt($totals['61_90'], false),
-            $fmt($totals['90_plus'], false),
-            $fmt($totals['total_due'], false),
-            $fmt($totals['collected'], false),
-            $fmt($totals['balance'], false),
-        ]);
-
-        fputcsv($out, []);
-        fputcsv($out, [$summary['company_title'] . ' - SUMMARY REPORT']);
-        fputcsv($out, ['', 'Amount', '']);
-        fputcsv($out, ['Current', $fmt($summary['current'], false), '']);
-        fputcsv($out, ['1-30', $fmt($summary['days_1_30'], false), '']);
-        fputcsv($out, ['30 +', $fmt($summary['days_30_plus'], false), '']);
-        fputcsv($out, [$summary['total_ar_label'], $fmt($summary['total_ar'], false), '']);
-        fputcsv($out, ['Collections', $fmt($summary['collections'], false), number_format($summary['collection_rate_pct'], 2) . '%']);
-        fputcsv($out, ['AR Balance', $fmt($summary['ar_balance'], false), '']);
-        fclose($out);
+        AgingExportService::streamExport(
+            $report,
+            $filteredRows,
+            $totals,
+            $summary,
+            $get,
+            $actor,
+            $companyName,
+            $fmt
+        );
     }
 
     private static function fetchReport(

@@ -959,21 +959,30 @@ function agingCreateFrozenSnapshotPayload(array $report, string $closedBy, strin
 }
 
 /**
- * Filter & sort aging rows consistently for both API responses and CSV exports.
+ * Filter & sort aging rows consistently for API responses, PDFs, and Excel/CSV exports.
  */
 function agingFilterAndSortRows(array $rows, array $params): array
 {
     $search = mb_strtoupper(trim((string)($params['search'] ?? '')), 'UTF-8');
     $quickMode = trim((string)($params['quick_filter'] ?? 'all'));
+    $onlyNeedsReview = in_array(strtolower(trim((string)($params['only_needs_review'] ?? ''))), ['1', 'true', 'yes'], true);
 
     $numericCols = ['current', '1_10', '11_30', '31_60', '61_90', '90_plus', 'total_due', 'collected', 'balance'];
 
-    $filtered = array_filter($rows, static function ($row) use ($search, $quickMode, $params, $numericCols) {
+    $filtered = array_filter($rows, static function ($row) use ($search, $quickMode, $onlyNeedsReview, $params, $numericCols) {
+        if ($onlyNeedsReview
+            && ($row['terms_is_set'] ?? true) !== false
+            && (int)($row['needs_review_count'] ?? 0) <= 0
+            && (int)($row['unapplied_payment_count'] ?? 0) <= 0
+        ) {
+            return false;
+        }
+
         if ($search !== '' && mb_strpos($row['pharmacy_name'], $search, 0, 'UTF-8') === false) {
             return false;
         }
 
-        if ($quickMode === 'nonzero_balance' && abs((float)$row['balance']) < 0.005) {
+        if ($quickMode === 'nonzero_balance' && (float)$row['balance'] <= 0.004) {
             return false;
         } elseif ($quickMode === 'nonzero_due' && (float)$row['total_due'] <= 0.0) {
             return false;
@@ -1036,5 +1045,82 @@ function agingFilterAndSortRows(array $rows, array $params): array
     });
 
     return $filtered;
+}
+
+/**
+ * Build active filter description strings from Aging Report query parameters.
+ */
+function agingDescribeActiveFilters(array $params): array
+{
+    $notes = [];
+
+    $search = trim((string)($params['search'] ?? ''));
+    if ($search !== '') {
+        $notes[] = 'Search: "' . $search . '"';
+    }
+
+    $quick = trim((string)($params['quick_filter'] ?? 'all'));
+    $quickLabels = [
+        'nonzero_due'     => 'With Invoices (> $0)',
+        'nonzero_balance' => 'Balance > $0',
+        'multi_bucket'    => 'Multiple Buckets',
+        'with_cm'         => 'With Credit Memo',
+    ];
+    if (isset($quickLabels[$quick])) {
+        $notes[] = 'Filter: ' . $quickLabels[$quick];
+    }
+
+    $onlyNeedsReview = in_array(strtolower(trim((string)($params['only_needs_review'] ?? ''))), ['1', 'true', 'yes'], true);
+    if ($onlyNeedsReview) {
+        $notes[] = 'Needs Review Only';
+    }
+
+    $fPharm = trim((string)($params['f_pharmacy'] ?? ''));
+    if ($fPharm !== '') {
+        $notes[] = 'Pharmacy contains: "' . $fPharm . '"';
+    }
+
+    $colLabels = [
+        'current'   => 'Current',
+        '1_10'      => '1-10',
+        '11_30'     => '11-30',
+        '31_60'     => '31-60',
+        '61_90'     => '61-90',
+        '90_plus'   => '90+',
+        'total_due' => 'Total Due',
+        'collected' => 'Collected',
+        'balance'   => 'Balance',
+    ];
+    $modeLabels = [
+        'nonzero'  => 'Non-Zero',
+        'zero'     => 'Zero / Blank',
+        'negative' => 'Negative (< $0)',
+    ];
+
+    $fmtAmt = static function (float $amount): string {
+        return ($amount < -0.004 ? '-$' : '$') . number_format(abs($amount), 2);
+    };
+
+    foreach ($colLabels as $col => $label) {
+        $mode = trim((string)($params["f_{$col}_mode"] ?? 'all'));
+        $minRaw = trim((string)($params["f_{$col}_min"] ?? ''));
+        $maxRaw = trim((string)($params["f_{$col}_max"] ?? ''));
+
+        $parts = [];
+        if (isset($modeLabels[$mode])) {
+            $parts[] = $modeLabels[$mode];
+        }
+        if ($minRaw !== '' && is_numeric($minRaw)) {
+            $parts[] = 'Min ' . $fmtAmt((float)$minRaw);
+        }
+        if ($maxRaw !== '' && is_numeric($maxRaw)) {
+            $parts[] = 'Max ' . $fmtAmt((float)$maxRaw);
+        }
+        if (!empty($parts)) {
+            $notes[] = $label . ': ' . implode(', ', $parts);
+        }
+    }
+
+    return $notes;
 }
 

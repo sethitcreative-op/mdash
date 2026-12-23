@@ -46,68 +46,76 @@ function agingPdfFormatDateMdy(?string $dateStr): string
 /**
  * Build active filter description strings from Aging Report filter query parameters.
  */
-function agingDescribeActiveFilters(array $params): array
-{
-    $notes = [];
+if (!function_exists('agingDescribeActiveFilters')) {
+    function agingDescribeActiveFilters(array $params): array
+    {
+        $notes = [];
 
-    $search = trim((string)($params['search'] ?? ''));
-    if ($search !== '') {
-        $notes[] = 'Search: "' . $search . '"';
-    }
-
-    $quick = trim((string)($params['quick_filter'] ?? 'all'));
-    $quickLabels = [
-        'nonzero_due'     => 'With Invoices (> $0)',
-        'nonzero_balance' => 'With Balance',
-        'multi_bucket'    => 'Multiple Buckets',
-    ];
-    if (isset($quickLabels[$quick])) {
-        $notes[] = 'Quick Filter: ' . $quickLabels[$quick];
-    }
-
-    $fPharm = trim((string)($params['f_pharmacy'] ?? ''));
-    if ($fPharm !== '') {
-        $notes[] = 'Pharmacy contains: "' . $fPharm . '"';
-    }
-
-    $colLabels = [
-        'current'   => 'Current',
-        '1_10'      => '1-10',
-        '11_30'     => '11-30',
-        '31_60'     => '31-60',
-        '61_90'     => '61-90',
-        '90_plus'   => '90+',
-        'total_due' => 'Total Due',
-        'collected' => 'Collected',
-        'balance'   => 'Balance',
-    ];
-    $modeLabels = [
-        'nonzero'  => 'Non-Zero',
-        'zero'     => 'Zero / Blank',
-        'negative' => 'Negative (< $0)',
-    ];
-
-    foreach ($colLabels as $col => $label) {
-        $mode = trim((string)($params["f_{$col}_mode"] ?? 'all'));
-        $minRaw = trim((string)($params["f_{$col}_min"] ?? ''));
-        $maxRaw = trim((string)($params["f_{$col}_max"] ?? ''));
-
-        $parts = [];
-        if (isset($modeLabels[$mode])) {
-            $parts[] = $modeLabels[$mode];
+        $search = trim((string)($params['search'] ?? ''));
+        if ($search !== '') {
+            $notes[] = 'Search: "' . $search . '"';
         }
-        if ($minRaw !== '' && is_numeric($minRaw)) {
-            $parts[] = 'Min ' . agingPdfFmtCurrency((float)$minRaw);
-        }
-        if ($maxRaw !== '' && is_numeric($maxRaw)) {
-            $parts[] = 'Max ' . agingPdfFmtCurrency((float)$maxRaw);
-        }
-        if (!empty($parts)) {
-            $notes[] = $label . ': ' . implode(', ', $parts);
-        }
-    }
 
-    return $notes;
+        $quick = trim((string)($params['quick_filter'] ?? 'all'));
+        $quickLabels = [
+            'nonzero_due'     => 'With Invoices (> $0)',
+            'nonzero_balance' => 'Balance > $0',
+            'multi_bucket'    => 'Multiple Buckets',
+            'with_cm'         => 'With Credit Memo',
+        ];
+        if (isset($quickLabels[$quick])) {
+            $notes[] = 'Filter: ' . $quickLabels[$quick];
+        }
+
+        $onlyNeedsReview = in_array(strtolower(trim((string)($params['only_needs_review'] ?? ''))), ['1', 'true', 'yes'], true);
+        if ($onlyNeedsReview) {
+            $notes[] = 'Needs Review Only';
+        }
+
+        $fPharm = trim((string)($params['f_pharmacy'] ?? ''));
+        if ($fPharm !== '') {
+            $notes[] = 'Pharmacy contains: "' . $fPharm . '"';
+        }
+
+        $colLabels = [
+            'current'   => 'Current',
+            '1_10'      => '1-10',
+            '11_30'     => '11-30',
+            '31_60'     => '31-60',
+            '61_90'     => '61-90',
+            '90_plus'   => '90+',
+            'total_due' => 'Total Due',
+            'collected' => 'Collected',
+            'balance'   => 'Balance',
+        ];
+        $modeLabels = [
+            'nonzero'  => 'Non-Zero',
+            'zero'     => 'Zero / Blank',
+            'negative' => 'Negative (< $0)',
+        ];
+
+        foreach ($colLabels as $col => $label) {
+            $mode = trim((string)($params["f_{$col}_mode"] ?? 'all'));
+            $minRaw = trim((string)($params["f_{$col}_min"] ?? ''));
+            $maxRaw = trim((string)($params["f_{$col}_max"] ?? ''));
+
+            $parts = [];
+            if (isset($modeLabels[$mode])) {
+                $parts[] = $modeLabels[$mode];
+            }
+            if ($minRaw !== '' && is_numeric($minRaw)) {
+                $parts[] = 'Min ' . agingPdfFmtCurrency((float)$minRaw);
+            }
+            if ($maxRaw !== '' && is_numeric($maxRaw)) {
+                $parts[] = 'Max ' . agingPdfFmtCurrency((float)$maxRaw);
+            }
+            if (!empty($parts)) {
+                $notes[] = $label . ': ' . implode(', ', $parts);
+            }
+        }
+
+        return $notes;
+    }
 }
 
 /**

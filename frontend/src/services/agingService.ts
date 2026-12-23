@@ -99,6 +99,65 @@ export const agingService = {
       ...(defaultAsOfDay !== undefined ? { default_as_of_day: defaultAsOfDay } : {}),
     }),
 
+  exportUrl: (options: {
+    month: string;
+    format?: 'xlsx' | 'xls' | 'csv';
+    search?: string;
+    quickFilter?: string;
+    onlyNeedsReview?: boolean;
+    sortCol?: string;
+    sortDir?: 'asc' | 'desc';
+  }) => {
+    const fmt = options.format || 'xlsx';
+    const params = new URLSearchParams();
+    params.set('export', fmt);
+    params.set('month', options.month);
+    if (options.search && options.search.trim() !== '') {
+      params.set('search', options.search.trim());
+    }
+    if (options.quickFilter && options.quickFilter !== 'all') {
+      params.set('quick_filter', options.quickFilter);
+    }
+    if (options.onlyNeedsReview) {
+      params.set('only_needs_review', '1');
+    }
+    if (options.sortCol && options.sortCol !== 'pharmacy_name') {
+      params.set('sort_col', options.sortCol);
+    }
+    if (options.sortDir && options.sortDir !== 'asc') {
+      params.set('sort_dir', options.sortDir);
+    }
+    return `${API_ENDPOINTS.aging.base}?${params.toString()}`;
+  },
+
+  downloadExport: async (options: {
+    month: string;
+    format?: 'xlsx' | 'xls' | 'csv';
+    search?: string;
+    quickFilter?: string;
+    onlyNeedsReview?: boolean;
+    sortCol?: string;
+    sortDir?: 'asc' | 'desc';
+  }) => {
+    const fmt = options.format || 'xlsx';
+    const url = agingService.exportUrl(options);
+    const { apiGetBlob } = await import('../lib/api');
+    const { blob, filename } = await apiGetBlob(url, `MGP_Aging_Report_${options.month}.${fmt}`);
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    }
+    return { filename };
+  },
+
   exportCsvUrl: (month: string) =>
     `${API_ENDPOINTS.aging.base}?export=csv&month=${encodeURIComponent(month)}`,
 

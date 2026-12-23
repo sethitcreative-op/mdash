@@ -96,6 +96,41 @@ class SpreadsheetExportHelper
         return $lines;
     }
 
+    public static function sanitizeSheetTitle(string $title, int $fallbackIndex = 1, array &$usedLower = []): string
+    {
+        $clean = self::sanitizeXmlString($title);
+        $clean = preg_replace('/[:\\\\\/?*\[\]]+/u', ' ', $clean) ?? $clean;
+        $clean = self::cleanInlineText($clean);
+        $clean = trim($clean, " '\t\r\n");
+        if ($clean === '') {
+            $clean = 'Sheet' . $fallbackIndex;
+        }
+
+        if (function_exists('mb_substr')) {
+            $clean = mb_substr($clean, 0, 31, 'UTF-8');
+        } else {
+            $clean = substr($clean, 0, 31);
+        }
+        $clean = trim($clean, " '");
+        if ($clean === '') {
+            $clean = 'Sheet' . $fallbackIndex;
+        }
+
+        $base = $clean;
+        $suffix = 2;
+        while (isset($usedLower[strtolower($clean)])) {
+            $tag = ' (' . $suffix . ')';
+            $maxBase = max(1, 31 - strlen($tag));
+            $head = function_exists('mb_substr')
+                ? mb_substr($base, 0, $maxBase, 'UTF-8')
+                : substr($base, 0, $maxBase);
+            $clean = rtrim($head) . $tag;
+            $suffix++;
+        }
+        $usedLower[strtolower($clean)] = true;
+        return $clean;
+    }
+
     /**
      * Packages an already-constructed worksheet + shared strings + styles into a compliant .xlsx binary.
      */
@@ -107,35 +142,98 @@ class SpreadsheetExportHelper
         string $docTitle,
         string $companyName
     ): string {
-        $sheetEscapedTitle = self::escapeXml($sheetTitle);
+        return self::packageMultiSheetXlsxWorkbook(
+            [
+                [
+                    'title'        => $sheetTitle,
+                    'xml'          => $sheet1Xml,
+                    'print_titles' => '$4:$4',
+                ],
+            ],
+            $sharedStringsXml,
+            $stylesXml,
+            $docTitle,
+            $companyName
+        );
+    }
+
+    /**
+     * Packages one or more worksheets + shared strings + styles into a compliant .xlsx binary.
+     *
+     * @param array<int,array{title:string,xml:string,print_titles?:string}> $sheets
+     */
+    public static function packageMultiSheetXlsxWorkbook(
+        array $sheets,
+        string $sharedStringsXml,
+        string $stylesXml,
+        string $docTitle,
+        string $companyName
+    ): string {
+        if (empty($sheets)) {
+            throw new \InvalidArgumentException('At least one worksheet is required to build an .xlsx workbook.');
+        }
+
         $docTitleXml = self::escapeXml(self::sanitizeXmlString($docTitle));
         $createdIso = gmdate('Y-m-d\TH:i:s\Z');
         $creatorXml = self::escapeXml(self::sanitizeXmlString($companyName ?: 'MDash ERP'));
+
+        $usedTitles = [];
+        $sheetsXml = '';
+        $definedNamesXml = '';
+        $sheetRelsXml = '';
+        $sheetOverridesXml = '';
+        $zipEntries = [
+            '[Content_Types].xml'        => '',
+            '_rels/.rels'                => '',
+            'docProps/core.xml'          => '',
+            'docProps/app.xml'           => '',
+            'xl/workbook.xml'            => '',
+            'xl/_rels/workbook.xml.rels' => '',
+            'xl/styles.xml'              => $stylesXml,
+            'xl/sharedStrings.xml'       => $sharedStringsXml,
+        ];
+
+        $sheetCount = count($sheets);
+        foreach (array_values($sheets) as $idx => $sheet) {
+            $sheetNum = $idx + 1;
+            $title = self::sanitizeSheetTitle((string)($sheet['title'] ?? ''), $sheetNum, $usedTitles);
+            $sheetEscapedTitle = self::escapeXml($title);
+            $formulaTitle = self::escapeXml(str_replace("'", "''", $title));
+
+            $sheetsXml .= "<sheet name=\"{$sheetEscapedTitle}\" sheetId=\"{$sheetNum}\" r:id=\"rId{$sheetNum}\"/>";
+            $sheetRelsXml .= "<Relationship Id=\"rId{$sheetNum}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{$sheetNum}.xml\"/>";
+            $sheetOverridesXml .= "<Override PartName=\"/xl/worksheets/sheet{$sheetNum}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>";
+            $zipEntries["xl/worksheets/sheet{$sheetNum}.xml"] = (string)($sheet['xml'] ?? '');
+
+            $printTitles = trim((string)($sheet['print_titles'] ?? ''));
+            if ($printTitles !== '') {
+                $definedNamesXml .= "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"{$idx}\">'{$formulaTitle}'!{$printTitles}</definedName>";
+            }
+        }
+
+        $stylesRelId = 'rId' . ($sheetCount + 1);
+        $ssRelId = 'rId' . ($sheetCount + 2);
 
         $workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
             . ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             . '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="14000"/></bookViews>'
-            . '<sheets>'
-            . "<sheet name=\"{$sheetEscapedTitle}\" sheetId=\"1\" r:id=\"rId1\"/>"
-            . '</sheets>'
-            . '<definedNames>'
-            . "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"0\">'{$sheetEscapedTitle}'!\$4:\$4</definedName>"
-            . '</definedNames>'
+            . "<sheets>{$sheetsXml}</sheets>"
+            . ($definedNamesXml !== '' ? "<definedNames>{$definedNamesXml}</definedNames>" : '')
             . '</workbook>';
 
         $workbookRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-            . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-            . '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+            . $sheetRelsXml
+            . "<Relationship Id=\"{$stylesRelId}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+            . "<Relationship Id=\"{$ssRelId}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/>"
             . '</Relationships>';
 
         $rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
             . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
-            . '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>'
+            . '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/package/2006/relationships/extended-properties" Target="docProps/app.xml"/>'
             . '</Relationships>';
 
         $coreXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -161,25 +259,28 @@ class SpreadsheetExportHelper
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             . '<Default Extension="xml" ContentType="application/xml"/>'
             . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            . $sheetOverridesXml
             . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             . '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
             . '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
             . '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'
             . '</Types>';
 
-        return self::buildZipArchiveInMemory([
-            '[Content_Types].xml'        => $contentTypesXml,
-            '_rels/.rels'                => $rootRelsXml,
-            'docProps/core.xml'          => $coreXml,
-            'docProps/app.xml'           => $appXml,
-            'xl/workbook.xml'            => $workbookXml,
-            'xl/_rels/workbook.xml.rels' => $workbookRelsXml,
-            'xl/styles.xml'              => $stylesXml,
-            'xl/sharedStrings.xml'       => $sharedStringsXml,
-            'xl/worksheets/sheet1.xml'   => $sheet1Xml,
-        ]);
+        $zipEntries['[Content_Types].xml'] = $contentTypesXml;
+        $zipEntries['_rels/.rels'] = $rootRelsXml;
+        $zipEntries['docProps/core.xml'] = $coreXml;
+        $zipEntries['docProps/app.xml'] = $appXml;
+        $zipEntries['xl/workbook.xml'] = $workbookXml;
+        $zipEntries['xl/_rels/workbook.xml.rels'] = $workbookRelsXml;
+
+        return self::buildZipArchiveInMemory($zipEntries);
     }
+
+
+
+
+
+
 
     /**
      * Packages files into a compliant PKZIP archive purely in memory (zero temp files).
