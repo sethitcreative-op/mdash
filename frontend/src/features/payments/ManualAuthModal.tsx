@@ -1,23 +1,37 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Building2,
   CheckCircle2,
   CreditCard,
   DollarSign,
   FileDown,
   Mail,
+  Plus,
   Receipt,
   ShieldCheck,
 } from 'lucide-react';
-import { paymentService } from '../../services';
+import { erpService, paymentService } from '../../services';
 import { fmtMoney, todayYmd } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
+import { CustomerSelect } from '../../components/CustomerSelect';
 import { Modal } from '../../components/Modal';
 import { triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { CardValidationCard } from './components/CardValidationBadge';
+import { PaymentMethodFormModal } from './components/PaymentMethodFormModal';
 import { paymentRowToValidationPreview } from './paymentHelpers';
-import type { CardValidationResult, OpenInvoiceOption, PaymentRow } from '../../types';
+import type { CardValidationResult, CustomerRow, OpenInvoiceOption, PaymentRow } from '../../types';
+
+const normalizeInvLookup = (val?: string | null): string =>
+  String(val || '').trim().replace(/^#/, '').toUpperCase();
+
+const parseAmountFallback = (raw?: string | number | null): string => {
+  if (raw === undefined || raw === null) return '';
+  const cleaned = String(raw).replace(/[^0-9.-]/g, '').trim();
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 ? num.toFixed(2) : '';
+};
 
 interface ManualAuthPanelProps {
   customerId: number;
@@ -26,8 +40,11 @@ interface ManualAuthPanelProps {
   payments: PaymentRow[];
   openInvoices: OpenInvoiceOption[];
   initialPayId?: number;
+  initialInvoiceNo?: string;
+  initialAmount?: string | number;
   formId?: string;
   onSuccess?: () => void;
+  onAddPaymentMethod?: () => void;
   showSubmitButton?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }
@@ -39,8 +56,11 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
   payments,
   openInvoices,
   initialPayId = 0,
+  initialInvoiceNo = '',
+  initialAmount = '',
   formId = 'manual-auth-form',
   onSuccess,
+  onAddPaymentMethod,
   showSubmitButton = false,
   onBusyChange,
 }) => {
@@ -87,20 +107,61 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
     receipt_pdf_url: string;
   } | null>(null);
 
+  const appliedInitialKeyRef = useRef<string>('');
+
   useEffect(() => {
-    if (initialPayId > 0) {
+    setRecipientEmail(customerEmail || '');
+    setSelectedInvKey('');
+    setInvNumber('');
+    setErpInvoiceId(null);
+    setAmount('');
+    setErrorMsg('');
+    setResult(null);
+    appliedInitialKeyRef.current = '';
+  }, [customerId, customerEmail]);
+
+  useEffect(() => {
+    const initKey = `${customerId}|${normalizeInvLookup(initialInvoiceNo)}|${parseAmountFallback(initialAmount)}`;
+    if (appliedInitialKeyRef.current === initKey) {
+      return;
+    }
+    appliedInitialKeyRef.current = initKey;
+
+    const targetNorm = normalizeInvLookup(initialInvoiceNo);
+    if (!targetNorm) {
+      const fallbackAmt = parseAmountFallback(initialAmount);
+      if (fallbackAmt) {
+        setAmount(fallbackAmt);
+      }
+      return;
+    }
+    const matched = openInvoices.find((i) => normalizeInvLookup(i.invoice_no) === targetNorm);
+    if (matched) {
+      setSelectedInvKey(`${matched.source}:${matched.invoice_no}`);
+      setInvNumber(matched.invoice_no);
+      setErpInvoiceId(matched.erp_invoice_id ?? null);
+      setAmount(matched.balance_due.toFixed(2));
+    } else {
+      setSelectedInvKey('');
+      setInvNumber(initialInvoiceNo.trim());
+      setErpInvoiceId(null);
+      const fallbackAmt = parseAmountFallback(initialAmount);
+      if (fallbackAmt) {
+        setAmount(fallbackAmt);
+      }
+    }
+  }, [customerId, initialInvoiceNo, initialAmount, openInvoices]);
+
+  useEffect(() => {
+    if (initialPayId > 0 && payments.some((p) => p.pay_id === initialPayId)) {
       setPayId(initialPayId);
     } else if (payments.length && !payments.some((p) => p.pay_id === payId)) {
       const avail = payments.find((p) => String(p.customer_status).toUpperCase() === 'AVAILABLE');
       setPayId(avail?.pay_id || payments[0].pay_id);
+    } else if (payments.length === 0) {
+      setPayId(0);
     }
   }, [initialPayId, payments, payId]);
-
-  useEffect(() => {
-    if (customerEmail && !recipientEmail) {
-      setRecipientEmail(customerEmail);
-    }
-  }, [customerEmail, recipientEmail]);
 
   const selectedPay = payments.find((p) => p.pay_id === payId) || null;
   const isSelectedCreditCard = String(selectedPay?.customer_mop || '').toUpperCase() === 'CREDIT CARD';
@@ -316,17 +377,29 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
                 <label className="cust-label !mb-0" htmlFor="ma-card">
                   Payment Method / Card <span className="cust-req">*</span>
                 </label>
-                {isSelectedCreditCard && (
-                  <button
-                    type="button"
-                    onClick={handleValidateSelectedCard}
-                    disabled={validatingCard || !payId}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>{validatingCard ? 'Validating...' : 'Validate Card'}</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2.5">
+                  {onAddPaymentMethod && (
+                    <button
+                      type="button"
+                      onClick={onAddPaymentMethod}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Method</span>
+                    </button>
+                  )}
+                  {isSelectedCreditCard && (
+                    <button
+                      type="button"
+                      onClick={handleValidateSelectedCard}
+                      disabled={validatingCard || !payId}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{validatingCard ? 'Validating...' : 'Validate Card'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <select
                 id="ma-card"
@@ -342,6 +415,20 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
                   </option>
                 ))}
               </select>
+              {payments.length === 0 && (
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                  <span>No saved card/ACH method for this customer yet.</span>
+                  {onAddPaymentMethod && (
+                    <button
+                      type="button"
+                      onClick={onAddPaymentMethod}
+                      className="font-bold underline hover:no-underline shrink-0"
+                    >
+                      + Add Payment Method
+                    </button>
+                  )}
+                </div>
+              )}
               {isSelectedCreditCard && (cardValidation || validatingCard) && (
                 <div className="mt-2">
                   <CardValidationCard
@@ -588,81 +675,248 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
 export const ManualAuthModal: React.FC<{
   open: boolean;
   onClose: () => void;
-  customerId: number;
+  customerId?: number;
+  customers?: CustomerRow[];
+  initialCustomerName?: string;
   initialPayId?: number;
+  initialInvoiceNo?: string;
+  initialAmount?: string | number;
   onSuccess?: () => void;
-}> = ({ open, onClose, customerId, initialPayId = 0, onSuccess }) => {
+}> = ({
+  open,
+  onClose,
+  customerId = 0,
+  customers: passedCustomers,
+  initialCustomerName = '',
+  initialPayId = 0,
+  initialInvoiceNo = '',
+  initialAmount = '',
+  onSuccess,
+}) => {
   const { notify } = useToast();
+  const [customersList, setCustomersList] = useState<CustomerRow[]>(passedCustomers || []);
+  const [selectedCustId, setSelectedCustId] = useState<number>(customerId > 0 ? customerId : 0);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [addMethodOpen, setAddMethodOpen] = useState(false);
+  const [profileNonce, setProfileNonce] = useState(0);
+  const [preferredPayId, setPreferredPayId] = useState<number>(initialPayId);
   const [profile, setProfile] = useState<{
+    customer_id: number;
+    customer_no?: string;
     customer_name: string;
     customer_email: string;
+    customer_phone?: string;
+    defaultTerms?: string;
+    defaultBillingAddress?: string;
+    defaultShippingAddress?: string;
     payments: PaymentRow[];
     open_invoices: OpenInvoiceOption[];
   } | null>(null);
 
   useEffect(() => {
-    if (!open || customerId <= 0) return;
+    if (passedCustomers && passedCustomers.length > 0) {
+      setCustomersList(passedCustomers);
+    }
+  }, [passedCustomers]);
+
+  useEffect(() => {
+    if (!open) return;
+    setPreferredPayId(initialPayId);
+    if (customerId > 0) {
+      setSelectedCustId(customerId);
+    } else {
+      setSelectedCustId(0);
+      setProfile(null);
+    }
+    if ((!passedCustomers || passedCustomers.length === 0) && customerId <= 0) {
+      erpService
+        .listCustomers('')
+        .then((res) => {
+          if (res?.success && Array.isArray(res.data)) {
+            setCustomersList(res.data);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [open, customerId, initialPayId, passedCustomers]);
+
+  useEffect(() => {
+    if (!open || selectedCustId > 0 || !initialCustomerName.trim() || customersList.length === 0) return;
+    const needle = initialCustomerName.trim().toUpperCase();
+    const matched = customersList.find((c) => String(c.customer_name || '').trim().toUpperCase() === needle);
+    if (matched) {
+      setSelectedCustId(Number(matched.customer_id));
+    }
+  }, [open, selectedCustId, initialCustomerName, customersList]);
+
+  useEffect(() => {
+    if (!open || selectedCustId <= 0) {
+      if (selectedCustId <= 0) setProfile(null);
+      return;
+    }
+    let cancelled = false;
     setLoading(true);
     paymentService
-      .getCustomerProfile(customerId)
+      .getCustomerProfile(selectedCustId)
       .then((res) => {
-        if (res?.success && res.data) {
+        if (!cancelled && res?.success && res.data) {
+          const c = res.data.customer;
+          const nextPayments = res.data.payments || [];
           setProfile({
-            customer_name: res.data.customer.customer_name,
-            customer_email: res.data.customer.customer_email || '',
-            payments: res.data.payments || [],
+            customer_id: c.customer_id,
+            customer_no: c.customer_no,
+            customer_name: c.customer_name,
+            customer_email: c.customer_email || '',
+            customer_phone: c.customer_phone || '',
+            defaultTerms: c.payment_terms_label || 'NET 30',
+            defaultBillingAddress: c.billing_address || c.shipping_address || '',
+            defaultShippingAddress: c.shipping_address || '',
+            payments: nextPayments,
             open_invoices: res.data.open_invoices || [],
           });
         }
       })
       .catch((err: any) => {
-        if (err?.status === 423) triggerPaymentGateLockEvent();
-        notify(err?.message || 'Unable to load customer payment profile.', 'error');
+        if (!cancelled) {
+          if (err?.status === 423) triggerPaymentGateLockEvent();
+          notify(err?.message || 'Unable to load customer payment profile.', 'error');
+        }
       })
-      .finally(() => setLoading(false));
-  }, [open, customerId, notify]);
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selectedCustId, profileNonce, notify]);
+
+  const canSwitchCustomer = customerId <= 0;
+  const activeCustomerTitle =
+    profile?.customer_name ||
+    customersList.find((c) => Number(c.customer_id) === selectedCustId)?.customer_name ||
+    initialCustomerName ||
+    'Select Customer';
 
   return (
-    <Modal
-      open={open}
-      onClose={() => !busy && onClose()}
-      title={`Manual Authorization — ${profile?.customer_name || 'Customer'}`}
-      subtitle="Charge card, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
-      icon={<CreditCard />}
-      tone="indigo"
-      size="2xl"
-      footer={
-        <>
-          <button type="button" onClick={onClose} disabled={busy} className="cust-btn cust-btn--secondary">
-            Close
-          </button>
-          {!loading && profile && (
-            <button type="submit" form="modal-manual-auth-form" disabled={busy} className="cust-btn cust-btn--primary">
-              <ShieldCheck /> {busy ? 'Processing...' : 'Authorize & Charge Card'}
+    <>
+      <Modal
+        open={open}
+        onClose={() => !busy && !addMethodOpen && onClose()}
+        disableEscape={addMethodOpen}
+        title={`Manual Authorization — ${activeCustomerTitle}`}
+        subtitle="Charge card, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
+        icon={<CreditCard />}
+        tone="indigo"
+        size="2xl"
+        footer={
+          <>
+            <button type="button" onClick={onClose} disabled={busy} className="cust-btn cust-btn--secondary">
+              Close
             </button>
+            {!loading && profile && (
+              <button type="submit" form="modal-manual-auth-form" disabled={busy} className="cust-btn cust-btn--primary">
+                <ShieldCheck /> {busy ? 'Processing...' : 'Authorize & Charge Card'}
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {canSwitchCustomer && (
+            <div className="cust-modal-panel !mt-0">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-7">
+                  <label className="cust-label" htmlFor="ma-customer-picker">
+                    <Building2 className="trk-label-icon" />
+                    <span>Customer / Pharmacy <span className="cust-req">*</span></span>
+                  </label>
+                  <CustomerSelect
+                    id="ma-customer-picker"
+                    customers={customersList}
+                    value={selectedCustId > 0 ? String(selectedCustId) : ''}
+                    onChange={(nextCid) => {
+                      setPreferredPayId(0);
+                      setSelectedCustId(Number(nextCid || 0));
+                    }}
+                    placeholder="Filter customer by name or #..."
+                  />
+                </div>
+                {profile && (
+                  <div className="md:col-span-5 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-3 md:justify-end">
+                    <span>
+                      Saved Methods: <strong>{profile.payments.length}</strong>
+                    </span>
+                    <span>
+                      Open Invoices: <strong>{profile.open_invoices.length}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAddMethodOpen(true)}
+                      className="cust-btn cust-btn--secondary cust-btn--sm"
+                    >
+                      <Plus />
+                      <span>Add Payment Method</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
-        </>
-      }
-    >
-      {loading || !profile ? (
-        <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-          Loading customer cards and unpaid invoices...
+
+          {selectedCustId <= 0 ? (
+            <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              Select a customer above to load their saved cards, open invoices, and registered email.
+            </div>
+          ) : loading || !profile ? (
+            <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              Loading customer cards and unpaid invoices...
+            </div>
+          ) : (
+            <ManualAuthPanel
+              customerId={selectedCustId}
+              customerName={profile.customer_name}
+              customerEmail={profile.customer_email}
+              payments={profile.payments}
+              openInvoices={profile.open_invoices}
+              initialPayId={preferredPayId}
+              initialInvoiceNo={initialInvoiceNo}
+              initialAmount={initialAmount}
+              formId="modal-manual-auth-form"
+              onBusyChange={setBusy}
+              onAddPaymentMethod={() => setAddMethodOpen(true)}
+              onSuccess={() => {
+                setProfileNonce((n) => n + 1);
+                onSuccess?.();
+              }}
+            />
+          )}
         </div>
-      ) : (
-        <ManualAuthPanel
-          customerId={customerId}
-          customerName={profile.customer_name}
-          customerEmail={profile.customer_email}
-          payments={profile.payments}
-          openInvoices={profile.open_invoices}
-          initialPayId={initialPayId}
-          formId="modal-manual-auth-form"
-          onBusyChange={setBusy}
-          onSuccess={onSuccess}
+      </Modal>
+
+      {profile && (
+        <PaymentMethodFormModal
+          open={addMethodOpen}
+          editingPay={null}
+          customers={customersList}
+          fixedCustomer={{
+            customer_id: profile.customer_id,
+            customer_name: profile.customer_name,
+            customer_no: profile.customer_no,
+            customer_email: profile.customer_email,
+            customer_phone: profile.customer_phone,
+            defaultTerms: profile.defaultTerms,
+            defaultBillingAddress: profile.defaultBillingAddress,
+            defaultShippingAddress: profile.defaultShippingAddress,
+          }}
+          onClose={() => setAddMethodOpen(false)}
+          onSaved={() => {
+            setPreferredPayId(0);
+            setProfileNonce((n) => n + 1);
+            onSuccess?.();
+          }}
         />
       )}
-    </Modal>
+    </>
   );
 };

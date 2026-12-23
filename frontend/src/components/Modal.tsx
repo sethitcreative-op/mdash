@@ -13,6 +13,8 @@ interface ModalProps {
   icon?: React.ReactNode;
   /** Gradient family of the header icon chip. */
   tone?: 'indigo' | 'teal' | 'amber' | 'pink' | 'rose';
+  /** Disable Escape-key closing when a child modal is stacked on top. */
+  disableEscape?: boolean;
 }
 
 const SIZE_MAP: Record<string, string> = {
@@ -42,15 +44,16 @@ export const Modal: React.FC<ModalProps> = ({
   footer,
   icon,
   tone = 'indigo',
+  disableEscape = false,
 }) => {
   useEffect(() => {
-    if (!open) return;
+    if (!open || disableEscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, disableEscape, onClose]);
 
   if (!open) return null;
 

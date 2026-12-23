@@ -16,8 +16,9 @@ export function triggerPaymentGateLockEvent(): void {
 }
 
 export const PaymentSecurityGate: React.FC<{
+  embedded?: boolean;
   children: (controls: PaymentGateControls) => React.ReactNode;
-}> = ({ children }) => {
+}> = ({ embedded = false, children }) => {
   const { user } = useAuth();
   const { notify } = useToast();
 
@@ -144,166 +145,172 @@ export const PaymentSecurityGate: React.FC<{
   }, []);
 
   if (checking) {
+    const gateCard = (
+      <div className={`pay-gate-wrap ${embedded ? 'pay-gate-wrap--embedded' : ''}`}>
+        <div className="pay-gate-card">
+          <div className="pay-gate-icon">
+            <ShieldCheck className="animate-pulse" />
+          </div>
+          <h1 className="pay-gate-title">Verifying Payment Security Session...</h1>
+          <p className="pay-gate-sub">Checking Admin / Accounting vault gate credentials.</p>
+        </div>
+      </div>
+    );
+    if (embedded) return <div className="pay-page">{gateCard}</div>;
     return (
       <div className="cust-page pay-page">
-        <div className="cust-inner">
-          <div className="pay-gate-wrap">
-            <div className="pay-gate-card">
-              <div className="pay-gate-icon">
-                <ShieldCheck className="animate-pulse" />
-              </div>
-              <h1 className="pay-gate-title">Verifying Payment Security Session...</h1>
-              <p className="pay-gate-sub">Checking Admin / Accounting vault gate credentials.</p>
-            </div>
-          </div>
-        </div>
+        <div className="cust-inner">{gateCard}</div>
       </div>
     );
   }
 
   if (!status.allowed) {
+    const gateCard = (
+      <div className={`pay-gate-wrap ${embedded ? 'pay-gate-wrap--embedded' : ''}`}>
+        <div className="pay-gate-card">
+          <div className="pay-gate-icon pay-gate-icon--danger">
+            <ShieldAlert />
+          </div>
+          <h1 className="pay-gate-title">Restricted Access</h1>
+          <p className="pay-gate-sub">
+            The Credit Cards module is restricted strictly to <strong>Admin</strong> and <strong>Accounting</strong> staff with personal security codes.
+          </p>
+        </div>
+      </div>
+    );
+    if (embedded) return <div className="pay-page">{gateCard}</div>;
     return (
       <div className="cust-page pay-page">
-        <div className="cust-inner">
-          <div className="pay-gate-wrap">
-            <div className="pay-gate-card">
-              <div className="pay-gate-icon pay-gate-icon--danger">
-                <ShieldAlert />
-              </div>
-              <h1 className="pay-gate-title">Restricted Access</h1>
-              <p className="pay-gate-sub">
-                The Credit Cards module is restricted strictly to <strong>Admin</strong> and <strong>Accounting</strong> staff with personal security codes.
-              </p>
-            </div>
-          </div>
-        </div>
+        <div className="cust-inner">{gateCard}</div>
       </div>
     );
   }
 
   if (!status.has_code || !status.unlocked) {
+    const gateCard = (
+      <div className={`pay-gate-wrap ${embedded ? 'pay-gate-wrap--embedded' : ''}`}>
+        <div className="pay-gate-card">
+          <div className={`pay-gate-icon ${status.has_code ? '' : 'pay-gate-icon--amber'}`}>
+            {status.has_code ? <Lock /> : <KeyRound />}
+          </div>
+
+          <div className="pay-gate-badge">
+            {user?.role} PERSONAL VAULT GATE · {user?.full_name || user?.username}
+          </div>
+
+          <h1 className="pay-gate-title">
+            {status.has_code ? 'Enter Your Security Code' : 'Set Your Personal Security Code'}
+          </h1>
+          <p className="pay-gate-sub">
+            {status.has_code
+              ? 'Only Admin and Accounting users have individual security codes. Enter your personal code to unlock customer credit card vaults.'
+              : 'Before entering Credit Cards for the first time, create your personal security code (or ask an Admin to assign one in Manage Users).'}
+          </p>
+
+          {status.has_code ? (
+            <form onSubmit={handleUnlock} className="pay-gate-form space-y-4">
+              <div>
+                <label className="cust-label" htmlFor="pay-gate-code">
+                  Personal Security Code <span className="cust-req">*</span>
+                </label>
+                <div className="usr-pw-wrap">
+                  <input
+                    id="pay-gate-code"
+                    type={showCode ? 'text' : 'password'}
+                    required
+                    autoFocus
+                    value={codeInput}
+                    onChange={(e) => setCodeInput(e.target.value)}
+                    placeholder="Enter your personal security code"
+                    className="cust-input cust-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCode((v) => !v)}
+                    className="usr-pw-eye"
+                    aria-label={showCode ? 'Hide code' : 'Show code'}
+                  >
+                    {showCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <button type="submit" disabled={busy} className="cust-btn cust-btn--primary w-full justify-center">
+                <Unlock />
+                <span>{busy ? 'Verifying...' : 'Unlock Credit Cards Module'}</span>
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSaveCode} className="pay-gate-form space-y-3.5">
+              <div>
+                <label className="cust-label" htmlFor="pay-setup-login">
+                  Your MDash Login Password <span className="cust-req">*</span>
+                </label>
+                <input
+                  id="pay-setup-login"
+                  type="password"
+                  required
+                  autoFocus
+                  value={loginPwd}
+                  onChange={(e) => setLoginPwd(e.target.value)}
+                  placeholder="Confirm your login password"
+                  className="cust-input"
+                />
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-setup-new">
+                  New Personal Security Code (4–32 chars) <span className="cust-req">*</span>
+                </label>
+                <div className="usr-pw-wrap">
+                  <input
+                    id="pay-setup-new"
+                    type={showNewCode ? 'text' : 'password'}
+                    required
+                    minLength={4}
+                    maxLength={32}
+                    value={newCode}
+                    onChange={(e) => setNewCode(e.target.value)}
+                    placeholder="Create your personal security code"
+                    className="cust-input cust-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCode((v) => !v)}
+                    className="usr-pw-eye"
+                    aria-label={showNewCode ? 'Hide code' : 'Show code'}
+                  >
+                    {showNewCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="cust-label" htmlFor="pay-setup-confirm">
+                  Confirm Security Code <span className="cust-req">*</span>
+                </label>
+                <input
+                  id="pay-setup-confirm"
+                  type={showNewCode ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  maxLength={32}
+                  value={confirmCode}
+                  onChange={(e) => setConfirmCode(e.target.value)}
+                  placeholder="Re-enter security code"
+                  className="cust-input cust-mono"
+                />
+              </div>
+              <button type="submit" disabled={busy} className="cust-btn cust-btn--primary w-full justify-center">
+                <ShieldCheck />
+                <span>{busy ? 'Saving...' : 'Save & Unlock Credit Cards'}</span>
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+    if (embedded) return <div className="pay-page">{gateCard}</div>;
     return (
       <div className="cust-page pay-page">
-        <div className="cust-inner">
-          <div className="pay-gate-wrap">
-            <div className="pay-gate-card">
-              <div className={`pay-gate-icon ${status.has_code ? '' : 'pay-gate-icon--amber'}`}>
-                {status.has_code ? <Lock /> : <KeyRound />}
-              </div>
-
-              <div className="pay-gate-badge">
-                {user?.role} PERSONAL VAULT GATE · {user?.full_name || user?.username}
-              </div>
-
-              <h1 className="pay-gate-title">
-                {status.has_code ? 'Enter Your Security Code' : 'Set Your Personal Security Code'}
-              </h1>
-              <p className="pay-gate-sub">
-                {status.has_code
-                  ? 'Only Admin and Accounting users have individual security codes. Enter your personal code to unlock customer credit card vaults.'
-                  : 'Before entering Credit Cards for the first time, create your personal security code (or ask an Admin to assign one in Manage Users).'}
-              </p>
-
-              {status.has_code ? (
-                <form onSubmit={handleUnlock} className="pay-gate-form space-y-4">
-                  <div>
-                    <label className="cust-label" htmlFor="pay-gate-code">
-                      Personal Security Code <span className="cust-req">*</span>
-                    </label>
-                    <div className="usr-pw-wrap">
-                      <input
-                        id="pay-gate-code"
-                        type={showCode ? 'text' : 'password'}
-                        required
-                        autoFocus
-                        value={codeInput}
-                        onChange={(e) => setCodeInput(e.target.value)}
-                        placeholder="Enter your personal security code"
-                        className="cust-input cust-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowCode((v) => !v)}
-                        className="usr-pw-eye"
-                        aria-label={showCode ? 'Hide code' : 'Show code'}
-                      >
-                        {showCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-                  <button type="submit" disabled={busy} className="cust-btn cust-btn--primary w-full justify-center">
-                    <Unlock />
-                    <span>{busy ? 'Verifying...' : 'Unlock Credit Cards Module'}</span>
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleSaveCode} className="pay-gate-form space-y-3.5">
-                  <div>
-                    <label className="cust-label" htmlFor="pay-setup-login">
-                      Your MDash Login Password <span className="cust-req">*</span>
-                    </label>
-                    <input
-                      id="pay-setup-login"
-                      type="password"
-                      required
-                      autoFocus
-                      value={loginPwd}
-                      onChange={(e) => setLoginPwd(e.target.value)}
-                      placeholder="Confirm your login password"
-                      className="cust-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="cust-label" htmlFor="pay-setup-new">
-                      New Personal Security Code (4–32 chars) <span className="cust-req">*</span>
-                    </label>
-                    <div className="usr-pw-wrap">
-                      <input
-                        id="pay-setup-new"
-                        type={showNewCode ? 'text' : 'password'}
-                        required
-                        minLength={4}
-                        maxLength={32}
-                        value={newCode}
-                        onChange={(e) => setNewCode(e.target.value)}
-                        placeholder="Create your personal security code"
-                        className="cust-input cust-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewCode((v) => !v)}
-                        className="usr-pw-eye"
-                        aria-label={showNewCode ? 'Hide code' : 'Show code'}
-                      >
-                        {showNewCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="cust-label" htmlFor="pay-setup-confirm">
-                      Confirm Security Code <span className="cust-req">*</span>
-                    </label>
-                    <input
-                      id="pay-setup-confirm"
-                      type={showNewCode ? 'text' : 'password'}
-                      required
-                      minLength={4}
-                      maxLength={32}
-                      value={confirmCode}
-                      onChange={(e) => setConfirmCode(e.target.value)}
-                      placeholder="Re-enter security code"
-                      className="cust-input cust-mono"
-                    />
-                  </div>
-                  <button type="submit" disabled={busy} className="cust-btn cust-btn--primary w-full justify-center">
-                    <ShieldCheck />
-                    <span>{busy ? 'Saving...' : 'Save & Unlock Credit Cards'}</span>
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        </div>
+        <div className="cust-inner">{gateCard}</div>
       </div>
     );
   }

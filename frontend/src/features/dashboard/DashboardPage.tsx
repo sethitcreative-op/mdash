@@ -453,10 +453,6 @@ export const DashboardPage: React.FC = () => {
                 <BarChart3 aria-hidden="true" />
                 <span>Aging Report</span>
               </Link>
-              <Link to="/trackers?action=new" className="cust-btn cust-btn--secondary">
-                <Plus aria-hidden="true" />
-                <span>Add Tracker</span>
-              </Link>
               <Link to="/erp?view=new_sales_order" className="cust-btn cust-btn--primary">
                 <Plus aria-hidden="true" />
                 <span>New Sales Order</span>
@@ -496,8 +492,8 @@ export const DashboardPage: React.FC = () => {
                 <span>Edit Period Goal</span>
               </button>
               {canPayments && (
-                <Link to="/payments" className="cust-btn cust-btn--secondary cust-btn--sm">
-                  <span>Payments Vault</span>
+                <Link to="/trackers?tab=cards" className="cust-btn cust-btn--secondary cust-btn--sm">
+                  <span>Credit Cards Vault</span>
                   <ArrowRight aria-hidden="true" />
                 </Link>
               )}

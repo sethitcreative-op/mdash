@@ -32,6 +32,7 @@ import {
   Search,
   Send,
   Shield,
+  ShieldCheck,
   Trash2,
   Truck,
   Unlock,
@@ -58,18 +59,23 @@ import { AppHeaderSlot } from '../../components';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
+import { CreditCardsVaultWorkspace } from '../payments/CreditCardsVaultWorkspace';
 import { ImportPaymentModal } from '../payments/ImportPaymentModal';
+import { ManualAuthModal } from '../payments/ManualAuthModal';
+import { PaymentSecurityGate } from '../payments/PaymentSecurityGate';
+import { PaymentMethodFormModal } from '../payments/components/PaymentMethodFormModal';
 import { canManageAccounting, canVerifyInvoicePayment } from '../../types';
 import type { CustomerRow } from '../../types';
 import './tracker.css';
 
-type TopTabKey = 'orders' | 'process' | 'transactions';
+type TopTabKey = 'orders' | 'process' | 'cards' | 'transactions';
 type OrderFilterMode = 'all' | 'open' | 'processed' | 'sales_orders';
 
 interface TopTabMeta {
   key: TopTabKey;
   label: string;
   icon: React.ReactNode;
+  restrictedToAccountingAdmin?: boolean;
 }
 
 interface ViewMeta {
@@ -87,6 +93,7 @@ interface ViewMeta {
 const TOP_TABS: TopTabMeta[] = [
   { key: 'orders', label: 'Orders & Delivery', icon: <Truck /> },
   { key: 'process', label: 'Payments', icon: <CreditCard /> },
+  { key: 'cards', label: 'Credit Cards', icon: <ShieldCheck />, restrictedToAccountingAdmin: true },
   { key: 'transactions', label: 'Transaction History', icon: <Receipt /> },
 ];
 
@@ -169,10 +176,16 @@ const EXTRA_VIEW_META: Record<'process' | 'transactions', ViewMeta> = {
   },
 };
 
-function parseTrackerUrl(params: URLSearchParams): { topTab: TopTabKey; orderMode: OrderFilterMode } {
+function parseTrackerUrl(
+  params: URLSearchParams,
+  allowCardsTab = true
+): { topTab: TopTabKey; orderMode: OrderFilterMode } {
   const rawTab = String(params.get('tab') || '').toLowerCase();
   const rawMode = String(params.get('mode') || '').toLowerCase();
 
+  if (rawTab === 'cards' || rawTab === 'vault') {
+    return { topTab: allowCardsTab ? 'cards' : 'orders', orderMode: 'all' };
+  }
   if (rawTab === 'process') return { topTab: 'process', orderMode: 'all' };
   if (rawTab === 'transactions') return { topTab: 'transactions', orderMode: 'all' };
   if (rawTab === 'open' || rawTab === 'processed' || rawTab === 'sales_orders') {
@@ -242,10 +255,11 @@ export const TrackersPage: React.FC = () => {
   const companyDisplay = (companySettings.company_name || 'Medical General Products, LLC').trim();
   const canVerifyPaid = canVerifyInvoicePayment(user?.role);
   const canManagePaymentStatus = canManageAccounting(user?.role);
+  const canAccessCreditCards = user?.role === 'ADMIN' || user?.role === 'ACCOUNTING';
   const { notify } = useToast();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialRoute = parseTrackerUrl(searchParams);
+  const initialRoute = parseTrackerUrl(searchParams, canAccessCreditCards);
   const [tab, setTabState] = useState<TopTabKey>(initialRoute.topTab);
   const [orderMode, setOrderModeState] = useState<OrderFilterMode>(initialRoute.orderMode);
 
@@ -259,6 +273,7 @@ export const TrackersPage: React.FC = () => {
   };
 
   const setTab = (t: TopTabKey) => {
+    if (t === 'cards' && !canAccessCreditCards) return;
     setPage(1);
     setTabState(t);
     const nextMode = t === 'orders' ? orderMode : 'all';
@@ -308,7 +323,7 @@ export const TrackersPage: React.FC = () => {
   const scrolledTriggerRef = useRef(0);
 
   useEffect(() => {
-    const parsed = parseTrackerUrl(searchParams);
+    const parsed = parseTrackerUrl(searchParams, canAccessCreditCards);
     const qp = searchParams.get('q');
     const sd = searchParams.get('start_date');
     const ed = searchParams.get('end_date');
@@ -391,6 +406,9 @@ export const TrackersPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
+  const [cardsTotal, setCardsTotal] = useState<number | null>(null);
+  const [cardsLoading, setCardsLoading] = useState(false);
+  const [cardsRefreshNonce, setCardsRefreshNonce] = useState(0);
   const headerTabsScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -405,7 +423,7 @@ export const TrackersPage: React.FC = () => {
     } else if (right > container.scrollLeft + container.clientWidth) {
       container.scrollTo({ left: right - container.clientWidth + 8, behavior: 'smooth' });
     }
-  }, [tab, loading, total]);
+  }, [tab, loading, total, cardsLoading, cardsTotal]);
 
   // Main Tracker Modal
   const [mtModal, setMtModal] = useState<{ open: boolean; row: any | null }>({ open: false, row: null });
@@ -450,8 +468,28 @@ export const TrackersPage: React.FC = () => {
   const [ptEmailMessage, setPtEmailMessage] = useState('');
   const [ptInvPreviewOpen, setPtInvPreviewOpen] = useState(false);
 
-  // Import ACH/CC Modal + Inline Vault Gate Unlock for Tracker -> Payments
+  // Import ACH/CC + Payment Method + Manual Auth + Inline Vault Gate Unlock for Tracker
+  type PendingVaultAction =
+    | { type: 'import' }
+    | { type: 'add_method' }
+    | {
+        type: 'manual_auth';
+        customerId?: number;
+        customerName?: string;
+        payId?: number;
+        invoiceNo?: string;
+        amount?: string | number;
+      };
   const [importOpen, setImportOpen] = useState(false);
+  const [addMethodOpen, setAddMethodOpen] = useState(false);
+  const [manualAuthTarget, setManualAuthTarget] = useState<{
+    customerId?: number;
+    customerName?: string;
+    payId?: number;
+    invoiceNo?: string;
+    amount?: string | number;
+  } | null>(null);
+  const [pendingVaultAction, setPendingVaultAction] = useState<PendingVaultAction | null>(null);
   const [gateUnlockOpen, setGateUnlockOpen] = useState(false);
   const [gateCodeInput, setGateCodeInput] = useState('');
   const [gateBusy, setGateBusy] = useState(false);
@@ -482,6 +520,10 @@ export const TrackersPage: React.FC = () => {
   const mailFileInputRef = useRef<HTMLInputElement>(null);
 
   const loadRows = useCallback(async () => {
+    if (tab === 'cards') {
+      setLoading(false);
+      return;
+    }
     if (suppressPageFetchRef.current > 0 && suppressPageFetchRef.current === page) {
       suppressPageFetchRef.current = 0;
       return;
@@ -585,38 +627,25 @@ export const TrackersPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [notifHighlight, loading, rows, tab, orderMode]);
 
-  const ensureCustomers = async () => {
+  const ensureCustomers = useCallback(async () => {
     if (customers.length) return;
     const res = await erpService.listCustomers('').catch(() => ({ data: [] }));
     setCustomers(res?.data || []);
-  };
+  }, [customers.length]);
 
   const openMtModal = (r: any | null) => {
+    if (!r) return;
     ensureCustomers();
     setMtModal({ open: true, row: r });
     setMtDate(r?.date || todayYmd());
     setMtAccount(r?.account_name || '');
     setMtInv(r?.inv_no || '');
     setMtAmt(String(r?.total_amount ?? '0.00'));
-    if (r) {
-      setMtPayStat(normalizeSelectOption(r?.payment_status, MAIN_TRACKER_PAYMENT_STATUS_OPTIONS));
-    } else {
-      setMtPayStat('PENDING');
-    }
+    setMtPayStat(normalizeSelectOption(r?.payment_status, MAIN_TRACKER_PAYMENT_STATUS_OPTIONS));
     setMtDelStat(normalizeSelectOption(r?.delivery_status, DELIVERY_STATUS_OPTIONS));
     setMtTracking(r?.tracking_number || '');
     setMtNotes(r?.notes || '');
   };
-
-  useEffect(() => {
-    if (searchParams.get('action') === 'new') {
-      openMtModal(null);
-      const next = new URLSearchParams(searchParams);
-      next.delete('action');
-      setSearchParams(next, { replace: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
 
   const mtRowIsPaid = Boolean(
     mtModal.row &&
@@ -626,9 +655,11 @@ export const TrackersPage: React.FC = () => {
 
   const saveMainTracker = async (e: React.FormEvent) => {
     e.preventDefault();
-    const lockedPayStat = mtModal.row
-      ? normalizeSelectOption(mtModal.row.payment_status, MAIN_TRACKER_PAYMENT_STATUS_OPTIONS)
-      : 'PENDING';
+    if (!mtModal.row) return;
+    const lockedPayStat = normalizeSelectOption(
+      mtModal.row.payment_status,
+      MAIN_TRACKER_PAYMENT_STATUS_OPTIONS
+    );
     if (!canManagePaymentStatus) {
       if (mtPayStat.trim().toUpperCase() !== lockedPayStat.toUpperCase()) {
         notify('Only Accounting and Admin can set or change Payment status.', 'warning');
@@ -753,53 +784,83 @@ export const TrackersPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [ptModal.open, ptPharmacy, fetchPharmacyLookupData]);
 
+  const executeVaultAction = useCallback((action: PendingVaultAction) => {
+    if (action.type === 'import') {
+      setImportOpen(true);
+    } else if (action.type === 'add_method') {
+      setAddMethodOpen(true);
+    } else if (action.type === 'manual_auth') {
+      setManualAuthTarget({
+        customerId: action.customerId,
+        customerName: action.customerName,
+        payId: action.payId,
+        invoiceNo: action.invoiceNo,
+        amount: action.amount,
+      });
+    }
+  }, []);
+
   useEffect(() => {
     const onGateLocked = () => {
-      if (importOpen) {
+      if (importOpen || addMethodOpen || manualAuthTarget) {
+        if (importOpen) setPendingVaultAction({ type: 'import' });
+        else if (addMethodOpen) setPendingVaultAction({ type: 'add_method' });
+        else if (manualAuthTarget) setPendingVaultAction({ type: 'manual_auth', ...manualAuthTarget });
         setImportOpen(false);
+        setAddMethodOpen(false);
+        setManualAuthTarget(null);
+        setGateCodeInput('');
         setGateUnlockOpen(true);
       }
     };
     window.addEventListener('mdash:payment-gate-locked', onGateLocked);
     return () => window.removeEventListener('mdash:payment-gate-locked', onGateLocked);
-  }, [importOpen]);
+  }, [importOpen, addMethodOpen, manualAuthTarget]);
 
-  const handleOpenImportAchCc = async () => {
+  const runVaultProtectedAction = useCallback(async (action: PendingVaultAction) => {
     await ensureCustomers();
     try {
       const st = await paymentService.securityStatus();
       if (st?.success && st.data) {
         if (!st.data.allowed) {
-          notify('Only Admin and Accounting can import ACH/CC forms.', 'warning');
+          notify('Only Admin and Accounting can access Credit Cards and Manual Authorization.', 'warning');
           return;
         }
         if (!st.data.has_code) {
-          notify('Please set your personal security code in Credit Cards first.', 'warning');
+          notify('Please set your personal security code in the Credit Cards tab first.', 'warning');
+          setPage(1);
+          setTabState('cards');
+          const next = new URLSearchParams();
+          next.set('tab', 'cards');
+          setSearchParams(next, { replace: true });
           return;
         }
         if (!st.data.unlocked) {
+          setPendingVaultAction(action);
           setGateCodeInput('');
           setGateUnlockOpen(true);
           return;
         }
       }
-      setImportOpen(true);
+      executeVaultAction(action);
     } catch (err: any) {
       notify(err?.message || 'Unable to verify Credit Card vault access.', 'error');
     }
-  };
+  }, [ensureCustomers, executeVaultAction, notify, setSearchParams]);
 
-  const handleUnlockGateForImport = async (e: React.FormEvent) => {
+  const handleUnlockGateForAction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!gateCodeInput.trim()) return;
     setGateBusy(true);
     try {
       const res = await paymentService.verifySecurityCode(gateCodeInput.trim());
       if (res?.success && res.unlocked) {
+        const nextAction = pendingVaultAction || { type: 'import' as const };
         setGateUnlockOpen(false);
         setGateCodeInput('');
-        setImportOpen(true);
-        notify('Credit Cards vault unlocked. Ready to import ACH/CC forms.', 'success');
+        setPendingVaultAction(null);
+        executeVaultAction(nextAction);
+        notify('Credit Cards vault unlocked.', 'success');
       } else {
         notify(res?.message || 'Incorrect security code.', 'error');
       }
@@ -1157,7 +1218,11 @@ export const TrackersPage: React.FC = () => {
   const isMainTab = tab === 'orders' && orderMode !== 'sales_orders';
   const isSalesOrdersView = tab === 'orders' && orderMode === 'sales_orders';
   const activeMeta: ViewMeta =
-    tab === 'orders' ? ORDER_VIEW_META[orderMode] : EXTRA_VIEW_META[tab];
+    tab === 'orders'
+      ? ORDER_VIEW_META[orderMode]
+      : tab === 'transactions'
+        ? EXTRA_VIEW_META.transactions
+        : EXTRA_VIEW_META.process;
   const hasActiveFilters = Boolean(q || startDate || endDate || (tab === 'process' && ptFilter !== 'all'));
 
   const [exportingMain, setExportingMain] = useState(false);
@@ -1265,7 +1330,7 @@ export const TrackersPage: React.FC = () => {
       role="tablist"
       aria-label="Tracker views"
     >
-      {TOP_TABS.map((tMeta) => {
+      {TOP_TABS.filter((tMeta) => !tMeta.restrictedToAccountingAdmin || canAccessCreditCards).map((tMeta) => {
         const isActive = tab === tMeta.key;
         return (
           <button
@@ -1280,7 +1345,9 @@ export const TrackersPage: React.FC = () => {
             <span>{tMeta.label}</span>
             {isActive && (
               <span className="cust-tab__count">
-                {loading ? '…' : total.toLocaleString()}
+                {tab === 'cards'
+                  ? (cardsLoading ? '…' : cardsTotal !== null ? cardsTotal.toLocaleString() : 'Vault')
+                  : (loading ? '…' : total.toLocaleString())}
               </span>
             )}
           </button>
@@ -1304,120 +1371,114 @@ export const TrackersPage: React.FC = () => {
         <header className="cust-header">
           <div className="cust-header__titles">
             <h1 className="cust-title">Trackers &amp; Order Logs</h1>
-            <p className="cust-subtitle">Orders &amp; Delivery, Payments &amp; Transaction History</p>
+            <p className="cust-subtitle">
+              {canAccessCreditCards
+                ? 'Orders & Delivery, Payments, Credit Cards & Transaction History'
+                : 'Orders & Delivery, Payments & Transaction History'}
+            </p>
           </div>
 
           <div className="cust-actions">
             {isMainTab && (
-              <>
-                <div className="cust-split-btn" ref={exportMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => handleExportMainTracker('xlsx', false)}
-                    disabled={exportingMain}
-                    className="cust-btn cust-btn--export cust-split-btn__main"
-                    title={`Export ${activeMeta.cardTitle} to a formatted Excel workbook (.xlsx)`}
-                  >
-                    {exportingMain ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
-                    <span>{exportingMain ? 'Exporting...' : 'Export Excel'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setExportMenuOpen((prev) => !prev)}
-                    disabled={exportingMain}
-                    className="cust-btn cust-btn--export cust-split-btn__caret"
-                    aria-haspopup="menu"
-                    aria-expanded={exportMenuOpen}
-                    aria-label="Main Tracker export options"
-                    title="Choose Excel (.xlsx / .xls) or CSV format"
-                  >
-                    <ChevronDown />
-                  </button>
-
-                  {exportMenuOpen && (
-                    <div className="cust-dropdown-menu" role="menu">
-                      <div className="cust-dropdown-menu__label">
-                        {hasMainScopeOrFilters
-                          ? `${activeMeta.cardTitle}${loading ? '' : ` (${total.toLocaleString()})`}`
-                          : 'Export All Orders'}
-                      </div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cust-dropdown-menu__item"
-                        onClick={() => handleExportMainTracker('xlsx', false)}
-                      >
-                        <span>Excel Workbook (.xlsx)</span>
-                        <span className="cust-dropdown-menu__badge">Recommended</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cust-dropdown-menu__item"
-                        onClick={() => handleExportMainTracker('xls', false)}
-                      >
-                        <span>Legacy Excel (.xls)</span>
-                        <span className="cust-dropdown-menu__hint">Styled XML</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cust-dropdown-menu__item"
-                        onClick={() => handleExportMainTracker('csv', false)}
-                      >
-                        <span>CSV File (.csv)</span>
-                        <span className="cust-dropdown-menu__hint">Clean data</span>
-                      </button>
-
-                      {hasMainScopeOrFilters && (
-                        <>
-                          <div className="cust-dropdown-menu__divider" />
-                          <div className="cust-dropdown-menu__label">Export All Orders (Unfiltered)</div>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="cust-dropdown-menu__item"
-                            onClick={() => handleExportMainTracker('xlsx', true)}
-                          >
-                            <span>All Orders Excel (.xlsx)</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="cust-dropdown-menu__item"
-                            onClick={() => handleExportMainTracker('xls', true)}
-                          >
-                            <span>All Orders Legacy Excel (.xls)</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="cust-dropdown-menu__item"
-                            onClick={() => handleExportMainTracker('csv', true)}
-                          >
-                            <span>All Orders CSV (.csv)</span>
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
+              <div className="cust-split-btn" ref={exportMenuRef}>
                 <button
                   type="button"
-                  onClick={() => openMtModal(null)}
-                  className="cust-btn cust-btn--primary"
+                  onClick={() => handleExportMainTracker('xlsx', false)}
+                  disabled={exportingMain}
+                  className="cust-btn cust-btn--export cust-split-btn__main"
+                  title={`Export ${activeMeta.cardTitle} to a formatted Excel workbook (.xlsx)`}
                 >
-                  <Plus />
-                  <span>Add Main Tracker</span>
+                  {exportingMain ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+                  <span>{exportingMain ? 'Exporting...' : 'Export Excel'}</span>
                 </button>
-              </>
+                <button
+                  type="button"
+                  onClick={() => setExportMenuOpen((prev) => !prev)}
+                  disabled={exportingMain}
+                  className="cust-btn cust-btn--export cust-split-btn__caret"
+                  aria-haspopup="menu"
+                  aria-expanded={exportMenuOpen}
+                  aria-label="Main Tracker export options"
+                  title="Choose Excel (.xlsx / .xls) or CSV format"
+                >
+                  <ChevronDown />
+                </button>
+
+                {exportMenuOpen && (
+                  <div className="cust-dropdown-menu" role="menu">
+                    <div className="cust-dropdown-menu__label">
+                      {hasMainScopeOrFilters
+                        ? `${activeMeta.cardTitle}${loading ? '' : ` (${total.toLocaleString()})`}`
+                        : 'Export All Orders'}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cust-dropdown-menu__item"
+                      onClick={() => handleExportMainTracker('xlsx', false)}
+                    >
+                      <span>Excel Workbook (.xlsx)</span>
+                      <span className="cust-dropdown-menu__badge">Recommended</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cust-dropdown-menu__item"
+                      onClick={() => handleExportMainTracker('xls', false)}
+                    >
+                      <span>Legacy Excel (.xls)</span>
+                      <span className="cust-dropdown-menu__hint">Styled XML</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cust-dropdown-menu__item"
+                      onClick={() => handleExportMainTracker('csv', false)}
+                    >
+                      <span>CSV File (.csv)</span>
+                      <span className="cust-dropdown-menu__hint">Clean data</span>
+                    </button>
+
+                    {hasMainScopeOrFilters && (
+                      <>
+                        <div className="cust-dropdown-menu__divider" />
+                        <div className="cust-dropdown-menu__label">Export All Orders (Unfiltered)</div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cust-dropdown-menu__item"
+                          onClick={() => handleExportMainTracker('xlsx', true)}
+                        >
+                          <span>All Orders Excel (.xlsx)</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cust-dropdown-menu__item"
+                          onClick={() => handleExportMainTracker('xls', true)}
+                        >
+                          <span>All Orders Legacy Excel (.xls)</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cust-dropdown-menu__item"
+                          onClick={() => handleExportMainTracker('csv', true)}
+                        >
+                          <span>All Orders CSV (.csv)</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
             {tab === 'process' && (
               <>
-                {canVerifyPaid && (
+                {canAccessCreditCards && (
                   <button
                     type="button"
-                    onClick={handleOpenImportAchCc}
+                    onClick={() => void runVaultProtectedAction({ type: 'import' })}
                     className="cust-btn cust-btn--secondary"
                     title="Import ACH / Credit Card authorization forms directly into Credit Cards & Payments"
                   >
@@ -1433,14 +1494,46 @@ export const TrackersPage: React.FC = () => {
                   <Download />
                   <span>CSV</span>
                 </a>
-                <button
-                  type="button"
-                  onClick={() => openPtModal(null)}
-                  className="cust-btn cust-btn--primary"
-                >
-                  <Plus />
-                  <span>Add Entry</span>
-                </button>
+                {canAccessCreditCards ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openPtModal(null)}
+                      className="cust-btn cust-btn--secondary"
+                      title="Log non-card payment (Cheque, Website, Paylink, COD) or pending queue entry"
+                    >
+                      <Plus />
+                      <span>Queue / Non-Card</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runVaultProtectedAction({ type: 'add_method' })}
+                      className="cust-btn cust-btn--secondary"
+                      title="Register an encrypted card, ACH, or cheque profile"
+                    >
+                      <CreditCard />
+                      <span>Add Payment Method</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runVaultProtectedAction({ type: 'manual_auth' })}
+                      className="cust-btn cust-btn--primary"
+                      title="Charge card/ACH, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
+                    >
+                      <ShieldCheck />
+                      <span>Manual Authorization</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openPtModal(null)}
+                    className="cust-btn cust-btn--primary"
+                  >
+                    <Plus />
+                    <span>Add Entry</span>
+                  </button>
+                )}
               </>
             )}
             {isSalesOrdersView && (
@@ -1642,7 +1735,30 @@ export const TrackersPage: React.FC = () => {
           </section>
         )}
 
+        {/* Credit Cards Vault Tab (Admin & Accounting only) */}
+        {tab === 'cards' && canAccessCreditCards && (
+          <PaymentSecurityGate embedded>
+            {({ lockVault, openChangeCode }) => (
+              <CreditCardsVaultWorkspace
+                key={cardsRefreshNonce}
+                embedded
+                customers={customers}
+                lockVault={lockVault}
+                openChangeCode={openChangeCode}
+                onTotalChange={(nextTotal, nextLoading) => {
+                  setCardsTotal(nextTotal);
+                  setCardsLoading(nextLoading);
+                }}
+                onDataChanged={() => {
+                  setReloadNonce((n) => n + 1);
+                }}
+              />
+            )}
+          </PaymentSecurityGate>
+        )}
+
         {/* Active Tracker Card */}
+        {tab !== 'cards' && (
         <section className="cust-card" aria-label={activeMeta.cardTitle}>
           <div className="cust-card-head">
             <div className="cust-card-head__left">
@@ -1876,6 +1992,28 @@ export const TrackersPage: React.FC = () => {
                           </td>
                           <td className="cust-center">
                             <div className="cust-row-actions">
+                              {canAccessCreditCards &&
+                                !isPaidOrCollectedStatusValue(r.payment_status) &&
+                                String(r.payment_status || '').trim().toUpperCase() !== 'CANCELLED' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runVaultProtectedAction({
+                                        type: 'manual_auth',
+                                        customerId: Number(r.customerID || 0) || undefined,
+                                        customerName: String(r.account_name || ''),
+                                        invoiceNo: String(r.inv_no || ''),
+                                        amount: r.balance_due ?? r.total_amount,
+                                      })
+                                    }
+                                    className="pay-charge-btn"
+                                    title="Charge card / Manual Authorization for this invoice"
+                                    aria-label={`Charge invoice ${r.inv_no || ''}`}
+                                  >
+                                    <Send aria-hidden="true" />
+                                    <span>Charge</span>
+                                  </button>
+                                )}
                               <button
                                 type="button"
                                 onClick={() => openMtModal(r)}
@@ -2059,6 +2197,29 @@ export const TrackersPage: React.FC = () => {
                           <td className="cust-center">
                             {(canVerifyPaid || !isPaidOrCollectedStatusValue(r.status)) ? (
                               <div className="cust-row-actions">
+                                {canAccessCreditCards &&
+                                  !isPaidOrCollectedStatusValue(r.status) &&
+                                  String(r.status || '').trim().toUpperCase() !== 'CANCELLED' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void runVaultProtectedAction({
+                                          type: 'manual_auth',
+                                          customerId: Number(r.customer_id || 0) || undefined,
+                                          customerName: String(r.pharmacy_name || ''),
+                                          payId: Number(r.pay_id || 0) || undefined,
+                                          invoiceNo: String(r.inv_number || ''),
+                                          amount: r.processed_amount,
+                                        })
+                                      }
+                                      className="pay-charge-btn"
+                                      title="Manual Authorization & Charge Card"
+                                      aria-label={`Charge payment for ${r.pharmacy_name || ''}`}
+                                    >
+                                      <Send aria-hidden="true" />
+                                      <span>Charge</span>
+                                    </button>
+                                  )}
                                 <button
                                   type="button"
                                   onClick={() => openPtModal(r)}
@@ -2250,19 +2411,16 @@ export const TrackersPage: React.FC = () => {
 
           <Pagination page={page} limit={limit} total={total} onPageChange={setPage} />
         </section>
+        )}
 
-        {/* Main Tracker Add/Edit Modal */}
+        {/* Main Tracker Edit Modal */}
         <Modal
           open={mtModal.open}
           onClose={() => !mtBusy && setMtModal({ open: false, row: null })}
-          title={mtModal.row ? 'Edit Main Tracker Entry' : 'Add Main Tracker Entry'}
-          subtitle={
-            mtModal.row
-              ? 'Update invoice amount, payment status, or delivery progress'
-              : 'Create a new invoice, payment, and delivery record'
-          }
-          icon={mtModal.row ? <Pencil /> : <Plus />}
-          tone={mtModal.row ? 'amber' : 'indigo'}
+          title="Edit Main Tracker Entry"
+          subtitle="Update invoice amount, payment status, or delivery progress"
+          icon={<Pencil />}
+          tone="amber"
           size="lg"
           footer={
             <>
@@ -3516,15 +3674,59 @@ export const TrackersPage: React.FC = () => {
           customers={customers}
           onImported={() => {
             loadRows();
+            setCardsRefreshNonce((n) => n + 1);
           }}
         />
 
-        {/* Inline Credit Cards Vault Unlock Modal (for Import ACH/CC from Trackers) */}
+        {/* Add Payment Method Modal (launched from Payments tab) */}
+        {canAccessCreditCards && (
+          <PaymentMethodFormModal
+            open={addMethodOpen}
+            editingPay={null}
+            customers={customers}
+            onClose={() => setAddMethodOpen(false)}
+            onSaved={() => {
+              loadRows();
+              setCardsRefreshNonce((n) => n + 1);
+            }}
+          />
+        )}
+
+        {/* Manual Authorization Modal (launched from Payments / Open Invoices tabs) */}
+        {canAccessCreditCards && manualAuthTarget && (
+          <ManualAuthModal
+            open={Boolean(manualAuthTarget)}
+            onClose={() => setManualAuthTarget(null)}
+            customerId={manualAuthTarget.customerId}
+            customers={customers}
+            initialCustomerName={manualAuthTarget.customerName}
+            initialPayId={manualAuthTarget.payId}
+            initialInvoiceNo={manualAuthTarget.invoiceNo}
+            initialAmount={manualAuthTarget.amount}
+            onSuccess={() => {
+              loadRows();
+              setCardsRefreshNonce((n) => n + 1);
+            }}
+          />
+        )}
+
+        {/* Inline Credit Cards Vault Unlock Modal */}
         <Modal
           open={gateUnlockOpen}
-          onClose={() => !gateBusy && setGateUnlockOpen(false)}
+          onClose={() => {
+            if (!gateBusy) {
+              setGateUnlockOpen(false);
+              setPendingVaultAction(null);
+            }
+          }}
           title="Unlock Credit Cards Vault"
-          subtitle="Enter your personal security code to import ACH/CC authorization forms"
+          subtitle={
+            pendingVaultAction?.type === 'manual_auth'
+              ? 'Enter your personal security code to authorize a card/ACH charge'
+              : pendingVaultAction?.type === 'add_method'
+                ? 'Enter your personal security code to register a payment method'
+                : 'Enter your personal security code to import ACH/CC authorization forms'
+          }
           icon={<Lock />}
           tone="amber"
           size="sm"
@@ -3533,7 +3735,10 @@ export const TrackersPage: React.FC = () => {
               <button
                 type="button"
                 disabled={gateBusy}
-                onClick={() => setGateUnlockOpen(false)}
+                onClick={() => {
+                  setGateUnlockOpen(false);
+                  setPendingVaultAction(null);
+                }}
                 className="cust-btn cust-btn--secondary"
               >
                 Cancel
@@ -3545,12 +3750,20 @@ export const TrackersPage: React.FC = () => {
                 className="cust-btn cust-btn--primary"
               >
                 <Unlock />
-                <span>{gateBusy ? 'Verifying...' : 'Unlock & Import'}</span>
+                <span>
+                  {gateBusy
+                    ? 'Verifying...'
+                    : pendingVaultAction?.type === 'manual_auth'
+                      ? 'Unlock & Authorize'
+                      : pendingVaultAction?.type === 'add_method'
+                        ? 'Unlock & Add Method'
+                        : 'Unlock & Import'}
+                </span>
               </button>
             </>
           }
         >
-          <form id="trk-gate-unlock-form" onSubmit={handleUnlockGateForImport} className="space-y-3">
+          <form id="trk-gate-unlock-form" onSubmit={handleUnlockGateForAction} className="space-y-3">
             <label className="cust-label" htmlFor="trk-gate-code">
               Personal Security Code <span className="cust-req">*</span>
             </label>
@@ -3565,7 +3778,7 @@ export const TrackersPage: React.FC = () => {
               className="cust-input cust-mono"
             />
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Imported ACH and credit card records are encrypted and automatically saved in the Credit Cards module.
+              Credit cards, ACH records, and manual authorizations are encrypted and logged in the Credit Cards vault.
             </p>
           </form>
         </Modal>

@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   Grid,
   Users,
-  CreditCard,
   ClipboardList,
   BarChart3,
   FileMinus,
@@ -53,6 +52,7 @@ const inferDestinationLabel = (target: string): string => {
   if (path === '/trackers') {
     const tab = (params.get('tab') || '').toLowerCase();
     if (tab === 'process') return 'Payments Tracker';
+    if (tab === 'cards' || tab === 'vault') return 'Credit Cards';
     if (tab === 'transactions') return 'Transactions';
     return 'Orders Tracker';
   }
@@ -265,7 +265,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/erp', label: 'OneUp ERP', icon: Grid, show: true },
     { to: '/products', label: 'Products', icon: Tag, show: true },
     { to: '/customers', label: 'Customers', icon: Users, show: true },
-    { to: '/payments', label: 'Credit Cards', icon: CreditCard, show: role === 'ADMIN' || role === 'ACCOUNTING' },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
     { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: true },

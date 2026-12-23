@@ -121,7 +121,7 @@ function PaymentVaultPageInner({
   const handleLockCredentials = () => {
     clearRevealed(numericPayId);
     setRevealedData(null);
-    navigate('/payments', { replace: true });
+    navigate('/trackers?tab=cards', { replace: true });
   };
 
   const handleCopy = async (label: string, value: string) => {
@@ -274,7 +274,7 @@ function PaymentVaultPageInner({
                   <span>Back to Customer</span>
                 </Link>
               ) : null}
-              <Link to="/payments" className="cust-btn cust-btn--secondary">
+              <Link to="/trackers?tab=cards" className="cust-btn cust-btn--secondary">
                 <ArrowLeft />
                 <span>Back to Credit Cards</span>
               </Link>
@@ -306,7 +306,7 @@ function PaymentVaultPageInner({
               <div className="cust-card-body">
                 <div className="cust-empty-box space-y-3">
                   <p>Payment method #{numericPayId} could not be found or is no longer available.</p>
-                  <Link to="/payments" className="cust-btn cust-btn--primary">
+                  <Link to="/trackers?tab=cards" className="cust-btn cust-btn--primary">
                     <ArrowLeft />
                     <span>Back to Credit Cards</span>
                   </Link>
@@ -322,7 +322,7 @@ function PaymentVaultPageInner({
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
                       Vault password verification required to access this restricted payment method.
                     </p>
-                    <Link to="/payments" className="cust-btn cust-btn--secondary">
+                    <Link to="/trackers?tab=cards" className="cust-btn cust-btn--secondary">
                       <ArrowLeft />
                       <span>Back to Credit Cards</span>
                     </Link>
@@ -331,7 +331,7 @@ function PaymentVaultPageInner({
               </section>
               <VaultPasswordModal
                 pay={pay}
-                onClose={() => navigate('/payments', { replace: true })}
+                onClose={() => navigate('/trackers?tab=cards', { replace: true })}
                 onVerified={(_verifiedPay, revealed) => {
                   setRevealed(numericPayId, revealed);
                   setRevealedData(revealed);

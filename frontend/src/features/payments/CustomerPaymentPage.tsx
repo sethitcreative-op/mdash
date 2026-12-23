@@ -145,7 +145,7 @@ function CustomerPaymentPageInner({
               <ArrowLeft />
               <span>Back to Customer</span>
             </Link>
-            <Link to="/payments" className="cust-btn cust-btn--secondary cust-btn--sm">
+            <Link to="/trackers?tab=cards" className="cust-btn cust-btn--secondary cust-btn--sm">
               <ArrowLeft />
               <span>All Credit Cards</span>
             </Link>

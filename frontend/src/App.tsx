@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CompanySettingsProvider, useCompanySettings } from './context/CompanySettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -17,7 +17,6 @@ import {
   LoginPage,
   LogsPage,
   OneUpErpPage,
-  PaymentsPage,
   CustomerPaymentPage,
   PaymentVaultPage,
   ProductsPage,
@@ -26,6 +25,13 @@ import {
   UsersPage,
 } from './features';
 import type { UserRole } from './types';
+
+const LegacyPaymentsRedirect: React.FC = () => {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  params.set('tab', 'cards');
+  return <Navigate to={`/trackers?${params.toString()}`} replace />;
+};
 
 const Guard: React.FC<{ roles?: UserRole[]; children: React.ReactNode }> = ({ roles, children }) => {
   const { authenticated, loading, user } = useAuth();
@@ -61,7 +67,7 @@ export const App: React.FC = () => {
                 <Route path="/erp" element={<Guard><OneUpErpPage /></Guard>} />
                 <Route path="/products" element={<Guard><ProductsPage /></Guard>} />
                 <Route path="/customers" element={<Guard><CustomersPage /></Guard>} />
-                <Route path="/payments" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentsPage /></Guard>} />
+                <Route path="/payments" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><LegacyPaymentsRedirect /></Guard>} />
                 <Route path="/payments/customer/:customerId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><CustomerPaymentPage /></Guard>} />
                 <Route path="/payments/vault/:payId" element={<Guard roles={['ADMIN', 'ACCOUNTING']}><PaymentVaultPage /></Guard>} />
                 <Route path="/trackers" element={<Guard><TrackersPage /></Guard>} />
