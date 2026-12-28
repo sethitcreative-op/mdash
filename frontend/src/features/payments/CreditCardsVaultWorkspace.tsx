@@ -10,7 +10,6 @@ import {
   FileDown,
   Filter,
   History,
-  Info,
   KeyRound,
   Lock,
   MessageSquare,
@@ -18,7 +17,6 @@ import {
   Pencil,
   Plus,
   Search,
-  Send,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -38,7 +36,6 @@ import { AppHeaderSlot } from '../../components/AppShell';
 import type { CustomerRow, PaymentRow } from '../../types';
 import { triggerPaymentGateLockEvent } from './PaymentSecurityGate';
 import { ChargeHistoryModal } from './ChargeHistoryPanel';
-import { ManualAuthModal } from './ManualAuthModal';
 import { ImportPaymentModal } from './ImportPaymentModal';
 import { getInitials, getMopMeta } from './paymentHelpers';
 import { PaymentBulkResetModal } from './components/PaymentBulkResetModal';
@@ -136,7 +133,6 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
 
   // Enhanced modals & triggers
   const [importOpen, setImportOpen] = useState(false);
-  const [manualAuthTarget, setManualAuthTarget] = useState<{ customerId: number; payId: number } | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{
     customerId: number;
     customerName: string;
@@ -378,12 +374,6 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
     setColFilters(EMPTY_COL_FILTERS);
   };
 
-  const countBadgeText = loading
-    ? 'Loading...'
-    : hasColFilters
-      ? `${visibleRows.length} of ${total.toLocaleString()} methods`
-      : `${total.toLocaleString()} ${total === 1 ? 'method' : 'methods'}`;
-
   const vaultActionButtons = canModify ? (
     <div className="flex flex-wrap items-center gap-2">
       <button
@@ -454,14 +444,9 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
       {embedded && canModify && (
         <div className="cust-card mb-4">
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="cust-kicker !mb-0">
-                <ShieldCheck className="w-3.5 h-3.5" /> Restricted Credit Card Vault · AES-256-GCM
-              </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400 hidden xl:inline">
-                Encrypted cards &amp; ACH profiles synced with Tracker Payments
-              </span>
-            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Encrypted cards &amp; ACH profiles synced with Tracker Payments
+            </span>
             {vaultActionButtons}
           </div>
         </div>
@@ -532,14 +517,9 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
                 Credit cards &amp; payment methods
               </h2>
             </div>
-            <span className="cust-count-pill">{countBadgeText}</span>
           </div>
 
           <div className="cust-card-head__right">
-            <span className="pay-hint-chip">
-              <Info aria-hidden="true" />
-              <span>Audited vault · Reveal, charge, or edit</span>
-            </span>
             <button
               type="button"
               onClick={() => setShowColFilters((v) => !v)}
@@ -881,16 +861,6 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
                             <>
                               <button
                                 type="button"
-                                onClick={() => setManualAuthTarget({ customerId: p.customer_id, payId: p.pay_id })}
-                                className="pay-charge-btn"
-                                title="Manual Authorization & Receipt Email"
-                                aria-label={`Manual authorization for ${p.customer_name}`}
-                              >
-                                <Send aria-hidden="true" />
-                                <span>Charge</span>
-                              </button>
-                              <button
-                                type="button"
                                 onClick={() => setVaultPromptPay(p)}
                                 className="cust-icon-btn"
                                 title="Open restricted payment vault"
@@ -1052,19 +1022,6 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
         onClose={() => setValidatorCfgOpen(false)}
       />
 
-      {manualAuthTarget && (
-        <ManualAuthModal
-          open={Boolean(manualAuthTarget)}
-          onClose={() => setManualAuthTarget(null)}
-          customerId={manualAuthTarget.customerId}
-          initialPayId={manualAuthTarget.payId}
-          onSuccess={() => {
-            loadPayments();
-            onDataChanged?.();
-          }}
-        />
-      )}
-
       {historyTarget && (
         <ChargeHistoryModal
           open={Boolean(historyTarget)}
@@ -1129,7 +1086,7 @@ export const CreditCardsVaultWorkspace: React.FC<CreditCardsVaultWorkspaceProps>
               </span>
               <h1 className="cust-title">Credit Cards &amp; Billing Methods</h1>
               <p className="cust-subtitle">
-                Encrypted credit cards &amp; ACH accounts synced with Tracker Payments, audited reveal, and instant charge authorization
+                Encrypted credit cards &amp; ACH accounts synced with Tracker Payments and audited reveal
               </p>
             </div>
             {canModify && (

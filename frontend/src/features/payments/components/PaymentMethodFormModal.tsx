@@ -1,5 +1,15 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
-import { CheckCircle2, CreditCard, FileDown, Pencil, Plus, ShieldCheck } from 'lucide-react';
+import {
+  CheckCircle2,
+  CreditCard,
+  FileDown,
+  Landmark,
+  Lock,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { paymentService } from '../../../services';
 import { todayYmd } from '../../../lib/format';
 import { useToast } from '../../../context/ToastContext';
@@ -529,21 +539,48 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
     ? [...PAYMENT_STATUS_OPTIONS]
     : [status, ...PAYMENT_STATUS_OPTIONS];
 
+  const previewDigits = (() => {
+    const clean = typedCardDigits.slice(0, 19);
+    if (!clean) {
+      return isEdit && editingPay?.customer_cc_last4
+        ? `••••  ••••  ••••  ${editingPay.customer_cc_last4}`
+        : '••••  ••••  ••••  ••••';
+    }
+    const groups = formatCardNumberGroups(clean).split(' ');
+    while (groups.length < 4) groups.push('••••');
+    return groups.join('  ');
+  })();
+  const previewBrand = identifiedCardType || 'CARD';
+  const previewName = (cardName || '').trim().toUpperCase() || 'CARDHOLDER NAME';
+  const previewExp = (exp || '').trim() || 'MM/YY';
+
+  const cardSurfaceClass =
+    'rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900/70 shadow-sm flex flex-col';
+  const cardHeaderClass =
+    'flex items-center justify-between gap-2 px-4 py-3 rounded-t-2xl border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40';
+
   return (
       <form id={formId} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-        <div className="cust-modal-panel !mt-0 md:col-span-5 flex flex-col">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="cust-modal-section-label !mb-0">
-              {isEdit ? 'Method configuration' : 'Account & method rules'}
+        <div className={`${cardSurfaceClass} md:col-span-5`}>
+          <div className={cardHeaderClass}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/50 shrink-0">
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-[13px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                {isEdit ? 'Method configuration' : 'Account & method rules'}
+              </span>
             </div>
             {renderStatusBadge(isSectionOneComplete)}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
+          <div className="p-4 flex-1 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3.5 content-start">
             {showCustomerPicker && (
               <div>
-                <label className="cust-label" htmlFor="pay-form-customer">
-                  Customer <span className="cust-req">*</span>
-                </label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-form-customer">
+                    Customer <span className="cust-req">*</span>
+                  </label>
+                </div>
                 <CustomerSelect
                   id="pay-form-customer"
                   customers={customers}
@@ -563,9 +600,11 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
               </div>
             )}
             <div>
-              <label className="cust-label" htmlFor="pay-form-mop">
-                Mode of Payment
-              </label>
+              <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                <label className="cust-label !mb-0" htmlFor="pay-form-mop">
+                  Mode of Payment
+                </label>
+              </div>
               <select
                 id="pay-form-mop"
                 value={mop}
@@ -580,9 +619,11 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
               </select>
             </div>
             <div>
-              <label className="cust-label" htmlFor="pay-form-terms">
-                Card/ACH Billing Rule
-              </label>
+              <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                <label className="cust-label !mb-0" htmlFor="pay-form-terms">
+                  Card/ACH Billing Rule
+                </label>
+              </div>
               <select
                 id="pay-form-terms"
                 value={terms}
@@ -595,14 +636,16 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                   </option>
                 ))}
               </select>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">
+              <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-1 block">
                 Method-level billing rule (distinct from Customer Aging Terms).
               </span>
             </div>
             <div>
-              <label className="cust-label" htmlFor="pay-form-status">
-                Status
-              </label>
+              <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                <label className="cust-label !mb-0" htmlFor="pay-form-status">
+                  Status
+                </label>
+              </div>
               <select
                 id="pay-form-status"
                 value={status}
@@ -619,146 +662,201 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
           </div>
         </div>
 
-        <div className="cust-modal-panel !mt-0 md:col-span-7 flex flex-col">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="cust-modal-section-label !mb-0">
-              {isEdit
-                ? 'Card & bank credentials'
-                : isCardMode
-                  ? 'Card details'
-                  : 'Bank & ACH details'}
+        <div className={`${cardSurfaceClass} md:col-span-7`}>
+          <div className={cardHeaderClass}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/50 shrink-0">
+                {isCardMode ? <CreditCard className="w-3.5 h-3.5" /> : <Landmark className="w-3.5 h-3.5" />}
+              </span>
+              <span className="text-[13px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                {isEdit
+                  ? 'Card & bank credentials'
+                  : isCardMode
+                    ? 'Card details'
+                    : 'Bank & ACH details'}
+              </span>
             </div>
             {renderStatusBadge(isSectionTwoComplete)}
           </div>
 
+          <div className="p-4 flex-1 flex flex-col gap-3.5">
           {!isEdit && isCardMode && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="cust-label" htmlFor="pay-form-cardname">
-                  Cardholder Name <span className="cust-req">*</span>
-                </label>
-                <input
-                  id="pay-form-cardname"
-                  type="text"
-                  required
-                  placeholder="Cardholder Name"
-                  value={cardName}
-                  onChange={(e) => setCardName(e.target.value)}
-                  className="cust-input"
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="cust-label !mb-0" htmlFor="pay-form-ccnum">
-                    Card Number <span className="cust-req">*</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleValidateCard}
-                    disabled={validating || typedCardDigits.length < 12}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45 disabled:no-underline"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>{validating ? 'Validating...' : 'Validate Card'}</span>
-                  </button>
-                </div>
-                <input
-                  id="pay-form-ccnum"
-                  type="text"
-                  inputMode="numeric"
-                  required
-                  maxLength={23}
-                  placeholder="1234 5678 9012 3456"
-                  value={cardNum}
-                  onChange={(e) => {
-                    setCardNum(formatCardNumberGroups(e.target.value));
-                    setValidationResult(null);
-                  }}
-                  className={`cust-input cust-mono ${typedLuhnValid === false ? 'border-rose-500 focus:border-rose-500' : ''}`}
-                />
-                <span className="text-[11px] text-slate-400 mt-0.5 block">
-                  {typedCardDigits.length >= 12 ? (
-                    <span className={typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
-                      {typedBrandHint ? `${typedBrandHint} · ` : ''}
-                      {typedLuhnValid ? 'Checksum OK — verified locally on save or Validate' : 'Invalid card checksum'}
+            <>
+              {/* Compact live card preview strip */}
+              <div
+                aria-hidden="true"
+                className="relative overflow-hidden rounded-xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-800 px-4 py-3 text-white shadow-md shadow-indigo-950/15"
+              >
+                <div className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-indigo-400/20 blur-xl" />
+                <div className="pointer-events-none absolute -left-8 -bottom-10 h-24 w-24 rounded-full bg-sky-400/15 blur-xl" />
+                <div className="relative flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-block w-6 h-4 rounded-[4px] bg-gradient-to-br from-amber-200 to-amber-400/90 shadow-inner" />
+                    <span className="text-[10px] font-medium uppercase tracking-widest text-white/60">
+                      AES-256 Encrypted
                     </span>
-                  ) : (
-                    <>
-                      {typedBrandHint ? `${typedBrandHint} detected · ` : ''}
-                      Auto-spaced by 4s · 15 digits (Amex) or 16–19 digits
-                    </>
-                  )}
-                </span>
-              </div>
-              <div>
-                <label className="cust-label" htmlFor="pay-form-exp">
-                  Expiration (MM/YY) <span className="cust-req">*</span>
-                </label>
-                <input
-                  id="pay-form-exp"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={5}
-                  required
-                  placeholder="MM/YY (e.g. 12/27)"
-                  value={exp}
-                  onChange={(e) => setExp(formatExpMmYyInput(e.target.value))}
-                  className={`cust-input cust-mono ${isExpExpired || isExpMalformed ? 'border-rose-500 focus:border-rose-500' : ''}`}
-                />
-                {isExpExpired && (
-                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
-                    Expired card date cannot be saved.
+                  </div>
+                  <span className="rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase text-white backdrop-blur-sm">
+                    {previewBrand}
                   </span>
-                )}
-                {!isExpExpired && isExpMalformed && (
-                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
-                    Use MM/YY format (e.g. 12/27).
-                  </span>
-                )}
+                </div>
+                <div className="relative cust-mono text-[15px] sm:text-base font-semibold tracking-[0.14em] text-white/95 truncate mb-2">
+                  {previewDigits}
+                </div>
+                <div className="relative flex items-end justify-between gap-3 text-[11px]">
+                  <div className="min-w-0">
+                    <div className="text-[9px] uppercase tracking-wider text-white/50">Cardholder</div>
+                    <div className="font-semibold tracking-wide truncate max-w-[230px] text-white/90">
+                      {previewName}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[9px] uppercase tracking-wider text-white/50">Expires</div>
+                    <div className="cust-mono font-semibold text-white/90">{previewExp}</div>
+                  </div>
+                </div>
               </div>
-              {identifiedCardType && (
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
                 <div>
-                  <label className="cust-label" htmlFor={`${formId}-cardtype`}>
-                    Card Type
-                  </label>
-                  <div className="flex items-center gap-2 h-[35px] px-3 rounded-[11px] border border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/75 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-[13px] font-semibold">
-                    <CreditCard className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-form-cardname">
+                      Cardholder Name <span className="cust-req">*</span>
+                    </label>
+                  </div>
+                  <input
+                    id="pay-form-cardname"
+                    type="text"
+                    required
+                    placeholder="Full name on card"
+                    value={cardName}
+                    onChange={(e) => setCardName(e.target.value)}
+                    className="cust-input w-full"
+                  />
+                </div>
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-form-ccnum">
+                      Card Number <span className="cust-req">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleValidateCard}
+                      disabled={validating || typedCardDigits.length < 12}
+                      className="inline-flex items-center gap-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-700/60 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors disabled:opacity-45 disabled:hover:bg-indigo-50 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{validating ? 'Validating...' : 'Validate'}</span>
+                    </button>
+                  </div>
+                  <input
+                    id="pay-form-ccnum"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={23}
+                    placeholder="1234 5678 9012 3456"
+                    value={cardNum}
+                    onChange={(e) => {
+                      setCardNum(formatCardNumberGroups(e.target.value));
+                      setValidationResult(null);
+                    }}
+                    className={`cust-input cust-mono w-full ${typedLuhnValid === false ? 'border-rose-500 focus:border-rose-500' : ''}`}
+                  />
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-1 block">
+                    {typedCardDigits.length >= 12 ? (
+                      <span className={typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
+                        {typedBrandHint ? `${typedBrandHint} · ` : ''}
+                        {typedLuhnValid ? 'Checksum OK — verified locally on save' : 'Invalid card checksum'}
+                      </span>
+                    ) : (
+                      'Auto-spaced · 15 digits (Amex) or 16–19 digits'
+                    )}
+                  </span>
+                </div>
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-form-exp">
+                      Expiration (MM/YY) <span className="cust-req">*</span>
+                    </label>
+                  </div>
+                  <input
+                    id="pay-form-exp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    required
+                    placeholder="MM/YY (e.g. 12/27)"
+                    value={exp}
+                    onChange={(e) => setExp(formatExpMmYyInput(e.target.value))}
+                    className={`cust-input cust-mono w-full ${isExpExpired || isExpMalformed ? 'border-rose-500 focus:border-rose-500' : ''}`}
+                  />
+                  {isExpExpired && (
+                    <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1 block">
+                      Expired card date cannot be saved.
+                    </span>
+                  )}
+                  {!isExpExpired && isExpMalformed && (
+                    <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1 block">
+                      Use MM/YY format (e.g. 12/27).
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor={`${formId}-cardtype`}>
+                      Card Network
+                    </label>
+                  </div>
+                  <div
+                    className={`flex items-center gap-2 h-[38px] px-3 rounded-[12px] border text-[13px] font-semibold transition-colors ${
+                      identifiedCardType
+                        ? 'border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200'
+                        : 'border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 text-slate-400 dark:text-slate-500 font-medium'
+                    }`}
+                  >
+                    <CreditCard className={`w-4 h-4 shrink-0 ${identifiedCardType ? 'text-indigo-600 dark:text-indigo-300' : 'text-slate-400 dark:text-slate-500'}`} />
                     <input
                       id={`${formId}-cardtype`}
                       type="text"
                       readOnly
-                      value={identifiedCardType}
-                      aria-label="Card Type"
-                      className="w-full bg-transparent border-0 p-0 text-[13px] font-semibold text-indigo-800 dark:text-indigo-200 focus:outline-none cursor-default"
+                      value={identifiedCardType || 'Auto-detected'}
+                      aria-label="Card Network"
+                      className="w-full !bg-transparent !border-0 !p-0 !shadow-none text-[13px] focus:!outline-none focus:!ring-0 cursor-default text-inherit font-inherit"
                     />
                   </div>
-                  <span className="text-[11px] text-indigo-600/80 dark:text-indigo-300/80 mt-0.5 block">
-                    Auto-identified from card number
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-1 block">
+                    Detected from card number prefix
                   </span>
                 </div>
-              )}
-              {(validationResult || validating) && (
-                <div className="sm:col-span-2">
-                  <CardValidationCard
-                    result={validationResult}
-                    loading={validating}
-                    onRevalidate={typedCardDigits.length >= 12 ? handleValidateCard : undefined}
-                    revalidateLabel="Re-check"
-                  />
+                {(validationResult || validating) && (
+                  <div className="sm:col-span-2">
+                    <CardValidationCard
+                      result={validationResult}
+                      loading={validating}
+                      onRevalidate={typedCardDigits.length >= 12 ? handleValidateCard : undefined}
+                      revalidateLabel="Re-check"
+                    />
+                  </div>
+                )}
+                <div className="sm:col-span-2 flex items-center gap-2.5 rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/55 dark:bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 shrink-0">
+                    <Lock className="w-3.5 h-3.5" />
+                  </span>
+                  <span>For PCI security, CVV/CVC is never stored in the Payment Vault or sent to the Card Validator.</span>
                 </div>
-              )}
-              <div className="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
-                For PCI security, CVV/CVC is never stored in the Payment Vault or sent to the Card Validator.
               </div>
-            </div>
+            </>
           )}
 
           {!isEdit && !isCardMode && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
               <div>
-                <label className="cust-label" htmlFor="pay-form-routing">
-                  Routing Number {mop !== 'COD' && <span className="cust-req">*</span>}
-                </label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-form-routing">
+                    Routing Number {mop !== 'COD' && <span className="cust-req">*</span>}
+                  </label>
+                </div>
                 <input
                   id="pay-form-routing"
                   type="text"
@@ -768,18 +866,20 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                   placeholder="9-digit ABA Routing #"
                   value={routing}
                   onChange={(e) => handleRoutingChange(e.target.value)}
-                  className={`cust-input cust-mono ${isRoutingFormatInvalid ? 'border-rose-500' : ''}`}
+                  className={`cust-input cust-mono w-full ${isRoutingFormatInvalid ? 'border-rose-500' : ''}`}
                 />
                 {isRoutingFormatInvalid && (
-                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1 block">
                     Invalid 9-digit ABA routing checksum.
                   </span>
                 )}
               </div>
               <div>
-                <label className="cust-label" htmlFor="pay-form-bank">
-                  Bank Name {mop !== 'COD' && <span className="cust-req">*</span>}
-                </label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-form-bank">
+                    Bank Name {mop !== 'COD' && <span className="cust-req">*</span>}
+                  </label>
+                </div>
                 <input
                   id="pay-form-bank"
                   type="text"
@@ -790,18 +890,20 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                     setBankName(e.target.value);
                     setBankAutoMatched(false);
                   }}
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
                 {bankAutoMatched && (
-                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5 block">
+                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 block">
                     Auto-detected from ABA routing number
                   </span>
                 )}
               </div>
               <div>
-                <label className="cust-label" htmlFor="pay-form-acc">
-                  Account Number {mop !== 'COD' && <span className="cust-req">*</span>}
-                </label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-form-acc">
+                    Account Number {mop !== 'COD' && <span className="cust-req">*</span>}
+                  </label>
+                </div>
                 <input
                   id="pay-form-acc"
                   type="text"
@@ -810,13 +912,15 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                   placeholder="Account Number"
                   value={accNum}
                   onChange={(e) => setAccNum(e.target.value.replace(/\D+/g, '').slice(0, 20))}
-                  className="cust-input cust-mono"
+                  className="cust-input cust-mono w-full"
                 />
               </div>
               <div>
-                <label className="cust-label" htmlFor="pay-form-bankholder">
-                  Name on Bank {mop !== 'COD' && <span className="cust-req">*</span>}
-                </label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-form-bankholder">
+                    Name on Bank {mop !== 'COD' && <span className="cust-req">*</span>}
+                  </label>
+                </div>
                 <input
                   id="pay-form-bankholder"
                   type="text"
@@ -824,31 +928,33 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                   placeholder="Name on Bank"
                   value={nameOnBank}
                   onChange={(e) => setNameOnBank(e.target.value)}
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
               </div>
             </div>
           )}
 
           {isEdit && (
-            <>
+            <div className="space-y-3.5">
               <div>
-                <label className="cust-label" htmlFor="pay-edit-cardname">
-                  Cardholder / Name on Bank
-                </label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-edit-cardname">
+                    Cardholder / Name on Bank
+                  </label>
+                </div>
                 <input
                   id="pay-edit-cardname"
                   type="text"
                   placeholder="Cardholder / Name on Bank"
                   value={cardName}
                   onChange={(e) => setCardName(e.target.value)}
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
                     <label className="cust-label !mb-0" htmlFor="pay-edit-ccnum">
                       New Card/Acc #
                     </label>
@@ -857,10 +963,10 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                         type="button"
                         onClick={handleValidateCard}
                         disabled={validating || (typedCardDigits !== '' && typedCardDigits.length < 12)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45 disabled:no-underline"
+                        className="inline-flex items-center gap-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-700/60 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 disabled:opacity-45 cursor-pointer"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{validating ? 'Validating...' : 'Validate Card'}</span>
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>{validating ? 'Validating...' : 'Validate'}</span>
                       </button>
                     )}
                   </div>
@@ -885,19 +991,21 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                         setValidationResult(cleanNext === '' ? paymentRowToValidationPreview(editingPay) : null);
                       }
                     }}
-                    className={`cust-input cust-mono ${isCardMode && typedLuhnValid === false ? 'border-rose-500' : ''}`}
+                    className={`cust-input cust-mono w-full ${isCardMode && typedLuhnValid === false ? 'border-rose-500' : ''}`}
                   />
                   {isCardMode && typedCardDigits.length >= 12 && (
-                    <span className={`text-[11px] font-semibold mt-0.5 block ${typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    <span className={`text-[11px] font-semibold mt-1 block ${typedLuhnValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                       {typedBrandHint ? `${typedBrandHint} · ` : ''}
                       {typedLuhnValid ? 'Checksum OK' : 'Invalid card checksum'}
                     </span>
                   )}
                 </div>
                 <div>
-                  <label className="cust-label" htmlFor="pay-edit-exp">
-                    Expiration (MM/YY)
-                  </label>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-edit-exp">
+                      Expiration (MM/YY)
+                    </label>
+                  </div>
                   <input
                     id="pay-edit-exp"
                     type="text"
@@ -906,21 +1014,23 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                     placeholder="MM/YY (e.g. 12/27)"
                     value={exp}
                     onChange={(e) => setExp(formatExpMmYyInput(e.target.value))}
-                    className={`cust-input cust-mono ${isExpExpired || isExpMalformed ? 'border-rose-500' : ''}`}
+                    className={`cust-input cust-mono w-full ${isExpExpired || isExpMalformed ? 'border-rose-500' : ''}`}
                   />
                   {isExpExpired && (
-                    <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 block">
+                    <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1 block">
                       Card expiration is in the past.
                     </span>
                   )}
                 </div>
               </div>
               {isCardMode && identifiedCardType && (
-                <div className="mt-3">
-                  <label className="cust-label" htmlFor={`${formId}-edit-cardtype`}>
-                    Card Type
-                  </label>
-                  <div className="flex items-center gap-2 h-[35px] px-3 rounded-[11px] border border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/75 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-[13px] font-semibold">
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor={`${formId}-edit-cardtype`}>
+                      Card Type
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2 h-[38px] px-3 rounded-[12px] border border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/75 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-[13px] font-semibold">
                     <CreditCard className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
                     <input
                       id={`${formId}-edit-cardtype`}
@@ -928,16 +1038,13 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                       readOnly
                       value={identifiedCardType}
                       aria-label="Card Type"
-                      className="w-full bg-transparent border-0 p-0 text-[13px] font-semibold text-indigo-800 dark:text-indigo-200 focus:outline-none cursor-default"
+                      className="w-full !bg-transparent !border-0 !p-0 !shadow-none text-[13px] font-semibold text-indigo-800 dark:text-indigo-200 focus:!outline-none focus:!ring-0 cursor-default"
                     />
                   </div>
-                  <span className="text-[11px] text-indigo-600/80 dark:text-indigo-300/80 mt-0.5 block">
-                    Auto-identified from card number
-                  </span>
                 </div>
               )}
               {isCardMode && (validationResult || validating) && (
-                <div className="mt-2.5">
+                <div>
                   <CardValidationCard
                     result={validationResult}
                     loading={validating}
@@ -946,15 +1053,20 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                   />
                 </div>
               )}
-              <div className="mt-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
-                For PCI security, CVV/CVC is not retained in the vault and is cleared on update.
+              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/55 dark:bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 shrink-0">
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+                <span>For PCI security, CVV/CVC is not retained in the vault and is cleared on update.</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
                 <div>
-                  <label className="cust-label" htmlFor="pay-edit-routing">
-                    Routing Number {(!isCardMode && mop !== 'COD') && <span className="cust-req">*</span>}
-                  </label>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-edit-routing">
+                      Routing Number {(!isCardMode && mop !== 'COD') && <span className="cust-req">*</span>}
+                    </label>
+                  </div>
                   <input
                     id="pay-edit-routing"
                     type="text"
@@ -964,13 +1076,15 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                     placeholder="9-digit ABA Routing #"
                     value={routing}
                     onChange={(e) => handleRoutingChange(e.target.value)}
-                    className={`cust-input cust-mono ${isRoutingFormatInvalid ? 'border-rose-500' : ''}`}
+                    className={`cust-input cust-mono w-full ${isRoutingFormatInvalid ? 'border-rose-500' : ''}`}
                   />
                 </div>
                 <div>
-                  <label className="cust-label" htmlFor="pay-edit-bankname">
-                    Bank Name {(!isCardMode && mop !== 'COD') && <span className="cust-req">*</span>}
-                  </label>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="pay-edit-bankname">
+                      Bank Name {(!isCardMode && mop !== 'COD') && <span className="cust-req">*</span>}
+                    </label>
+                  </div>
                   <input
                     id="pay-edit-bankname"
                     type="text"
@@ -981,34 +1095,36 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                       setBankName(e.target.value);
                       setBankAutoMatched(false);
                     }}
-                    className="cust-input"
+                    className="cust-input w-full"
                   />
                 </div>
               </div>
 
-              <div className="mt-3">
-                <label className="cust-label" htmlFor="pay-edit-namebank">
-                  Name on Bank
-                </label>
+              <div>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="pay-edit-namebank">
+                    Name on Bank
+                  </label>
+                </div>
                 <input
                   id="pay-edit-namebank"
                   type="text"
                   placeholder="Name on Bank"
                   value={nameOnBank}
                   onChange={(e) => setNameOnBank(e.target.value)}
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
               </div>
-            </>
+            </div>
           )}
 
-          <div className="mt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 mt-auto">
+            <div className="min-h-[24px] flex flex-wrap items-center justify-between gap-2 mb-1">
               <label className="cust-label !mb-0" htmlFor="pay-form-billaddr">
                 Billing Address {mop !== 'COD' && <span className="cust-req">*</span>}
               </label>
               {customerShippingAddr && (
-                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-300 cursor-pointer select-none">
+                <label className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50/80 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={sameAsShipping}
@@ -1023,7 +1139,7 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
               id="pay-form-billaddr"
               type="text"
               required={mop !== 'COD'}
-              placeholder="Billing Address"
+              placeholder="Street address, city, state, ZIP"
               value={billAddr}
               onChange={(e) => {
                 const next = e.target.value;
@@ -1032,8 +1148,9 @@ export const PaymentMethodFormContent = forwardRef<PaymentMethodFormHandle, Paym
                   setSameAsShipping(false);
                 }
               }}
-              className="cust-input"
+              className="cust-input w-full"
             />
+          </div>
           </div>
         </div>
       </form>

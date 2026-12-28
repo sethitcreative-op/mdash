@@ -365,158 +365,182 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
       )}
 
       <form id={formId} onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-          <div className="cust-modal-panel !mt-0 flex flex-col space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="cust-modal-section-label !mb-0">1. Card &amp; Invoice Selection ({customerName})</div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          <div className="rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900/70 shadow-sm flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/50 shrink-0">
+                  <CreditCard className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[13px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                  1. Card &amp; Invoice Selection
+                </span>
+              </div>
               {renderStatusBadge(isSectionOneComplete)}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label className="cust-label !mb-0" htmlFor="ma-card">
-                  Payment Method / Card <span className="cust-req">*</span>
-                </label>
-                <div className="flex items-center gap-2.5">
-                  {onAddPaymentMethod && (
-                    <button
-                      type="button"
-                      onClick={onAddPaymentMethod}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Method</span>
-                    </button>
-                  )}
-                  {isSelectedCreditCard && (
-                    <button
-                      type="button"
-                      onClick={handleValidateSelectedCard}
-                      disabled={validatingCard || !payId}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-45"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>{validatingCard ? 'Validating...' : 'Validate Card'}</span>
-                    </button>
-                  )}
+            <div className="p-4 flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3.5 content-start">
+              <div className="sm:col-span-2">
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-card">
+                    Payment Method / Card <span className="cust-req">*</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {onAddPaymentMethod && (
+                      <button
+                        type="button"
+                        onClick={onAddPaymentMethod}
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-700/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Method</span>
+                      </button>
+                    )}
+                    {isSelectedCreditCard && (
+                      <button
+                        type="button"
+                        onClick={handleValidateSelectedCard}
+                        disabled={validatingCard || !payId}
+                        className="inline-flex items-center gap-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-700/60 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 disabled:opacity-45 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>{validatingCard ? 'Validating...' : 'Validate'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
+                <select
+                  id="ma-card"
+                  required
+                  value={payId || ''}
+                  onChange={(e) => setPayId(Number(e.target.value))}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="">-- Select Card / Account --</option>
+                  {payments.map((p) => (
+                    <option key={p.pay_id} value={p.pay_id}>
+                      {p.customer_mop} · {p.card_brand ? `${p.card_brand} · ` : ''}{p.card_name || p.bank_name || 'Holder'} · •••• {p.customer_cc_last4 || 'XXXX'} ({p.customer_status})
+                    </option>
+                  ))}
+                </select>
+                {payments.length === 0 && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                    <span>No saved card/ACH method for {customerName} yet.</span>
+                    {onAddPaymentMethod && (
+                      <button
+                        type="button"
+                        onClick={onAddPaymentMethod}
+                        className="font-bold underline hover:no-underline shrink-0 cursor-pointer"
+                      >
+                        + Add Payment Method
+                      </button>
+                    )}
+                  </div>
+                )}
+                {isSelectedCreditCard && (cardValidation || validatingCard) && (
+                  <div className="mt-2">
+                    <CardValidationCard
+                      result={cardValidation}
+                      loading={validatingCard}
+                      onRevalidate={handleValidateSelectedCard}
+                      revalidateLabel="Re-check"
+                      compact
+                    />
+                  </div>
+                )}
               </div>
-              <select
-                id="ma-card"
-                required
-                value={payId || ''}
-                onChange={(e) => setPayId(Number(e.target.value))}
-                className="cust-select pay-select-full"
-              >
-                <option value="">-- Select Card / Account --</option>
-                {payments.map((p) => (
-                  <option key={p.pay_id} value={p.pay_id}>
-                    {p.customer_mop} · {p.card_brand ? `${p.card_brand} · ` : ''}{p.card_name || p.bank_name || 'Holder'} · •••• {p.customer_cc_last4 || 'XXXX'} ({p.customer_status})
-                  </option>
-                ))}
-              </select>
-              {payments.length === 0 && (
-                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
-                  <span>No saved card/ACH method for this customer yet.</span>
-                  {onAddPaymentMethod && (
-                    <button
-                      type="button"
-                      onClick={onAddPaymentMethod}
-                      className="font-bold underline hover:no-underline shrink-0"
-                    >
-                      + Add Payment Method
-                    </button>
-                  )}
+
+              <div className="sm:col-span-2">
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-open-inv">
+                    Link Unpaid Invoice <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                  </label>
                 </div>
-              )}
-              {isSelectedCreditCard && (cardValidation || validatingCard) && (
-                <div className="mt-2">
-                  <CardValidationCard
-                    result={cardValidation}
-                    loading={validatingCard}
-                    onRevalidate={handleValidateSelectedCard}
-                    revalidateLabel="Re-check"
-                    compact
-                  />
+                <select
+                  id="ma-open-inv"
+                  value={selectedInvKey}
+                  onChange={(e) => handleInvoiceSelect(e.target.value)}
+                  className="cust-select pay-select-full"
+                >
+                  <option value="">-- Select Open Invoice or enter manually --</option>
+                  {openInvoices.map((inv) => (
+                    <option key={`${inv.source}:${inv.invoice_no}`} value={`${inv.source}:${inv.invoice_no}`}>
+                      {inv.invoice_no} — Balance: {fmtMoney(inv.balance_due)} ({inv.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-inv-no">
+                    <Receipt className="trk-label-icon" /> Invoice Number
+                  </label>
                 </div>
-              )}
-            </div>
+                <input
+                  id="ma-inv-no"
+                  type="text"
+                  value={invNumber}
+                  onChange={(e) => {
+                    setInvNumber(e.target.value);
+                    setSelectedInvKey('');
+                    setErpInvoiceId(null);
+                  }}
+                  placeholder="e.g. CINV-1042"
+                  className="cust-input cust-mono w-full"
+                />
+              </div>
 
-            <div>
-              <label className="cust-label" htmlFor="ma-open-inv">
-                Link Unpaid Invoice (optional)
-              </label>
-              <select
-                id="ma-open-inv"
-                value={selectedInvKey}
-                onChange={(e) => handleInvoiceSelect(e.target.value)}
-                className="cust-select pay-select-full"
-              >
-                <option value="">-- Select Open Invoice or enter manually --</option>
-                {openInvoices.map((inv) => (
-                  <option key={`${inv.source}:${inv.invoice_no}`} value={`${inv.source}:${inv.invoice_no}`}>
-                    {inv.invoice_no} — Balance: {fmtMoney(inv.balance_due)} ({inv.status})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="cust-label" htmlFor="ma-inv-no">
-                <Receipt className="trk-label-icon" /> Invoice Number
-              </label>
-              <input
-                id="ma-inv-no"
-                type="text"
-                value={invNumber}
-                onChange={(e) => {
-                  setInvNumber(e.target.value);
-                  setSelectedInvKey('');
-                  setErpInvoiceId(null);
-                }}
-                placeholder="e.g. CINV-1042"
-                className="cust-input cust-mono"
-              />
-            </div>
-
-            <div>
-              <label className="cust-label" htmlFor="ma-amount">
-                <DollarSign className="trk-label-icon" /> Amount to Charge (USD) <span className="cust-req">*</span>
-              </label>
-              <input
-                id="ma-amount"
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="0.00"
-                className="cust-input cust-mono"
-              />
+              <div>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-amount">
+                    <DollarSign className="trk-label-icon" /> Amount (USD) <span className="cust-req">*</span>
+                  </label>
+                </div>
+                <input
+                  id="ma-amount"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="cust-input cust-mono w-full"
+                />
+              </div>
             </div>
           </div>
-        </div>
 
-          <div className="cust-modal-panel !mt-0 flex flex-col space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="cust-modal-section-label !mb-0">2. Authorization Details</div>
+          <div className="rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900/70 shadow-sm flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/50 shrink-0">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[13px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                  2. Authorization Details
+                </span>
+              </div>
               {renderStatusBadge(isSectionTwoComplete)}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-4 flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3.5 content-start">
               <div>
-                <label className="cust-label" htmlFor="ma-date">Charge Date</label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-date">Charge Date</label>
+                </div>
                 <input
                   id="ma-date"
                   type="date"
                   required
                   value={chargeDate}
                   onChange={(e) => setChargeDate(e.target.value)}
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
               </div>
               <div>
-                <label className="cust-label" htmlFor="ma-status">Status</label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-status">Status</label>
+                </div>
                 <select
                   id="ma-status"
                   value={status}
@@ -530,133 +554,158 @@ export const ManualAuthPanel: React.FC<ManualAuthPanelProps> = ({
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="cust-label" htmlFor="ma-auth-by">Authorized By</label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-auth-by">Authorized By</label>
+                </div>
                 <input
                   id="ma-auth-by"
                   type="text"
                   value={authorizedBy}
                   onChange={(e) => setAuthorizedBy(e.target.value)}
                   placeholder="Staff / Authorization source"
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
               </div>
               <div>
-                <label className="cust-label" htmlFor="ma-auth-code">Auth Code (auto if blank)</label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-auth-code">Auth Code</label>
+                </div>
                 <input
                   id="ma-auth-code"
                   type="text"
                   value={authCode}
                   onChange={(e) => setAuthCode(e.target.value)}
                   placeholder="Auto-generated if blank"
-                  className="cust-input cust-mono"
+                  className="cust-input cust-mono w-full"
                 />
               </div>
               <div>
-                <label className="cust-label" htmlFor="ma-trans-no">Transaction # (auto if blank)</label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-trans-no">Transaction #</label>
+                </div>
                 <input
                   id="ma-trans-no"
                   type="text"
                   value={transNumber}
                   onChange={(e) => setTransNumber(e.target.value)}
                   placeholder="Auto-generated if blank"
-                  className="cust-input cust-mono"
+                  className="cust-input cust-mono w-full"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="cust-label" htmlFor="ma-notes">Charge Notes</label>
+                <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                  <label className="cust-label !mb-0" htmlFor="ma-notes">Charge Notes</label>
+                </div>
                 <input
                   id="ma-notes"
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Optional remarks..."
-                  className="cust-input"
+                  className="cust-input w-full"
                 />
               </div>
             </div>
           </div>
+        </div>
 
-          <div className="cust-modal-panel !mt-0 flex flex-col space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="cust-modal-section-label !mb-0">3. Auto-Email CC Receipt &amp; Invoice PDF</div>
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900/70 shadow-sm overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/50 shrink-0">
+                <Mail className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-[13px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                3. Auto-Email CC Receipt &amp; Invoice PDF
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer text-slate-700 dark:text-slate-200 select-none">
+                <input
+                  type="checkbox"
+                  checked={sendEmail}
+                  onChange={(e) => setSendEmail(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Send email automatically</span>
+              </label>
               {renderStatusBadge(isSectionThreeComplete)}
             </div>
-            <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer text-slate-700 dark:text-slate-200">
-              <input
-                type="checkbox"
-                checked={sendEmail}
-                onChange={(e) => setSendEmail(e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              <span>Send email automatically after charging</span>
-            </label>
+          </div>
 
-            {sendEmail && (
-              <>
-                <div className="pay-attach-banner">
-                  <Mail className="w-4 h-4 shrink-0" />
-                  <span>
-                    Auto-attaches <strong>CC Charge Receipt PDF</strong> + <strong>Invoice PDF</strong> to the pharmacy&apos;s registered email.
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 gap-3">
-                  <div>
-                    <label className="cust-label" htmlFor="ma-email-to">
+          {sendEmail && (
+            <div className="p-4 space-y-3.5">
+              <div className="pay-attach-banner">
+                <Mail className="w-4 h-4 shrink-0" />
+                <span>
+                  Auto-attaches <strong>CC Charge Receipt PDF</strong> + <strong>Invoice PDF</strong> to the pharmacy&apos;s registered email.
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="ma-email-to">
                       Pharmacy Registered Email <span className="cust-req">*</span>
                     </label>
-                    <input
-                      id="ma-email-to"
-                      type="email"
-                      required={sendEmail}
-                      value={recipientEmail}
-                      onChange={(e) => setRecipientEmail(e.target.value)}
-                      placeholder="pharmacy@example.com"
-                      className="cust-input"
-                    />
                   </div>
-                  <div>
-                    <label className="cust-label" htmlFor="ma-email-cc">
-                      CC Emails (optional)
-                    </label>
-                    <input
-                      id="ma-email-cc"
-                      type="text"
-                      value={ccEmails}
-                      onChange={(e) => setCcEmails(e.target.value)}
-                      placeholder="Comma-separated CC emails"
-                      className="cust-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="cust-label" htmlFor="ma-email-subj">
-                      Email Subject (optional)
-                    </label>
-                    <input
-                      id="ma-email-subj"
-                      type="text"
-                      value={emailSubject}
-                      onChange={(e) => setEmailSubject(e.target.value)}
-                      placeholder={`Defaults to: Payment Receipt & Invoice #... - ${siteCompany.company_name || 'Medical General Products, LLC'}`}
-                      className="cust-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="cust-label" htmlFor="ma-email-msg">
-                      Custom Email Message (optional)
-                    </label>
-                    <textarea
-                      id="ma-email-msg"
-                      rows={2}
-                      value={emailMessage}
-                      onChange={(e) => setEmailMessage(e.target.value)}
-                      placeholder="Leave blank for standard payment confirmation message..."
-                      className="cust-input"
-                    />
-                  </div>
+                  <input
+                    id="ma-email-to"
+                    type="email"
+                    required={sendEmail}
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                    placeholder="pharmacy@example.com"
+                    className="cust-input w-full"
+                  />
                 </div>
-              </>
-            )}
-          </div>
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="ma-email-cc">
+                      CC Emails <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                    </label>
+                  </div>
+                  <input
+                    id="ma-email-cc"
+                    type="text"
+                    value={ccEmails}
+                    onChange={(e) => setCcEmails(e.target.value)}
+                    placeholder="Comma-separated CC emails"
+                    className="cust-input w-full"
+                  />
+                </div>
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="ma-email-subj">
+                      Email Subject <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                    </label>
+                  </div>
+                  <input
+                    id="ma-email-subj"
+                    type="text"
+                    value={emailSubject}
+                    onChange={(e) => setEmailSubject(e.target.value)}
+                    placeholder={`Payment Receipt & Invoice #... - ${siteCompany.company_name || 'Medical General Products, LLC'}`}
+                    className="cust-input w-full"
+                  />
+                </div>
+                <div>
+                  <div className="min-h-[24px] flex items-center justify-between gap-2 mb-1">
+                    <label className="cust-label !mb-0" htmlFor="ma-email-msg">
+                      Custom Email Message <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+                    </label>
+                  </div>
+                  <input
+                    id="ma-email-msg"
+                    type="text"
+                    value={emailMessage}
+                    onChange={(e) => setEmailMessage(e.target.value)}
+                    placeholder="Leave blank for standard confirmation message..."
+                    className="cust-input w-full"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {showSubmitButton && (
@@ -808,13 +857,18 @@ export const ManualAuthModal: React.FC<{
     '';
   const isAnyBusy = busy || methodBusy || methodExportBusy;
   const isMethodCardMode = methodMop === 'CREDIT CARD';
-  const modalTitle = activeCustomerTitle
-    ? `Add Payment Process — ${activeCustomerTitle}`
-    : 'Add Payment Process';
+  const modalTitle =
+    mode === 'method'
+      ? activeCustomerTitle
+        ? `Add Payment Method — ${activeCustomerTitle}`
+        : 'Add Payment Method'
+      : activeCustomerTitle
+        ? `Add Payment Process — ${activeCustomerTitle}`
+        : 'Add Payment Process';
   const modalSubtitle =
     mode === 'process'
       ? 'Charge card, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs'
-      : 'Register an encrypted card, ACH, or cheque profile';
+      : 'Register an encrypted card, ACH, or cheque profile in the Payment Vault';
 
   const fixedCustomerForMethod =
     !canSwitchCustomer && profile
@@ -877,16 +931,16 @@ export const ManualAuthModal: React.FC<{
       }
     >
       <div className="space-y-4">
-        {/* Sliding mode switcher: Add Payment Process vs Add Payment Method */}
-        <div className="flex items-center justify-center">
+        {/* Refined mode switcher: Add Payment Process vs Add Payment Method */}
+        <div className="flex items-center justify-between flex-wrap gap-3 pb-1 border-b border-slate-100 dark:border-slate-800/80">
           <div
             role="tablist"
             aria-label="Payment modal mode"
-            className="relative grid grid-cols-2 w-full max-w-md p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 shadow-inner"
+            className="relative grid grid-cols-2 w-full sm:w-[400px] p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700/80"
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-xl bg-gradient-to-r from-[#7C5CFF] to-[#2F6BFF] shadow-md transition-transform duration-200 ease-out"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-gradient-to-r from-[#7C5CFF] to-[#2F6BFF] shadow-sm shadow-indigo-500/30 transition-transform duration-200 ease-out"
               style={{ transform: mode === 'method' ? 'translateX(100%)' : 'translateX(0)' }}
             />
             <button
@@ -895,7 +949,7 @@ export const ManualAuthModal: React.FC<{
               aria-selected={mode === 'process'}
               disabled={isAnyBusy}
               onClick={() => setMode('process')}
-              className={`relative z-10 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
+              className={`relative z-10 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-lg text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 mode === 'process'
                   ? 'text-white'
                   : 'text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-200'
@@ -910,7 +964,7 @@ export const ManualAuthModal: React.FC<{
               aria-selected={mode === 'method'}
               disabled={isAnyBusy}
               onClick={() => setMode('method')}
-              className={`relative z-10 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
+              className={`relative z-10 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-lg text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 mode === 'method'
                   ? 'text-white'
                   : 'text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-200'
@@ -920,15 +974,27 @@ export const ManualAuthModal: React.FC<{
               <span>Add Payment Method</span>
             </button>
           </div>
+          {profile && mode === 'process' && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 px-2.5 py-1 font-semibold text-indigo-700 dark:text-indigo-300">
+                <CreditCard className="w-3.5 h-3.5" />
+                {profile.payments.length} Saved {profile.payments.length === 1 ? 'Method' : 'Methods'}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200/70 dark:border-amber-800/60 px-2.5 py-1 font-semibold text-amber-700 dark:text-amber-300">
+                <Receipt className="w-3.5 h-3.5" />
+                {profile.open_invoices.length} Open {profile.open_invoices.length === 1 ? 'Invoice' : 'Invoices'}
+              </span>
+            </div>
+          )}
         </div>
 
         {mode === 'process' ? (
           <>
             {canSwitchCustomer && (
-              <div className="cust-modal-panel !mt-0">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                  <div className="md:col-span-7">
-                    <label className="cust-label" htmlFor="ma-customer-picker">
+              <div className="rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/75 dark:bg-slate-800/35 px-4 py-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="flex-1 min-w-0 max-w-xl">
+                    <label className="cust-label !mb-1.5" htmlFor="ma-customer-picker">
                       <Building2 className="trk-label-icon" />
                       <span>Customer / Pharmacy <span className="cust-req">*</span></span>
                     </label>
@@ -940,37 +1006,37 @@ export const ManualAuthModal: React.FC<{
                         setPreferredPayId(0);
                         setSelectedCustId(Number(nextCid || 0));
                       }}
-                      placeholder="Filter customer by name or #..."
+                      placeholder="Search customer by name or #..."
                     />
                   </div>
                   {profile && (
-                    <div className="md:col-span-5 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-3 md:justify-end">
-                      <span>
-                        Saved Methods: <strong>{profile.payments.length}</strong>
-                      </span>
-                      <span>
-                        Open Invoices: <strong>{profile.open_invoices.length}</strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setMode('method')}
-                        className="cust-btn cust-btn--secondary cust-btn--sm"
-                      >
-                        <Plus />
-                        <span>Add Payment Method</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMode('method')}
+                      className="cust-btn cust-btn--secondary cust-btn--sm shrink-0"
+                    >
+                      <Plus />
+                      <span>New Payment Method</span>
+                    </button>
                   )}
                 </div>
               </div>
             )}
 
             {selectedCustId <= 0 ? (
-              <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                Select a customer above to load their saved cards, open invoices, and registered email.
+              <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/25 py-12 px-4 text-center">
+                <span className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/50 mb-3">
+                  <Building2 className="w-5 h-5" />
+                </span>
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  Choose a customer to get started
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Saved payment methods, open invoices, and the registered email will load automatically.
+                </p>
               </div>
             ) : loading || !profile ? (
-              <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/25 py-12 text-center text-sm text-slate-500 dark:text-slate-400">
                 Loading customer cards and unpaid invoices...
               </div>
             ) : (

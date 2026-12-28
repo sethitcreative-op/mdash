@@ -21,8 +21,11 @@ import {
   Settings,
   ChevronDown,
   ChevronRight,
+  CreditCard,
   FileSpreadsheet,
   PieChart,
+  Receipt,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCompanySettings } from '../context/CompanySettingsContext';
@@ -153,6 +156,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       setErpOpen(true);
     }
   }, [isSalesOrderActive, isInvoicesActive]);
+
+  const isTrackersRoute = location.pathname.startsWith('/trackers');
+  const currentTrackerTab = isTrackersRoute
+    ? (new URLSearchParams(location.search).get('tab') || 'orders').toLowerCase()
+    : '';
+  const isTrackerPaymentsActive = isTrackersRoute && currentTrackerTab === 'process';
+  const isTrackerCardsActive = isTrackersRoute && (currentTrackerTab === 'cards' || currentTrackerTab === 'vault');
+  const isTrackerTxActive = isTrackersRoute && currentTrackerTab === 'transactions';
+  const [trackersOpen, setTrackersOpen] = useState(() => isTrackersRoute);
+
+  useEffect(() => {
+    if (isTrackersRoute) {
+      setTrackersOpen(true);
+    }
+  }, [isTrackersRoute, currentTrackerTab]);
 
   const loadBadges = useCallback(async () => {
     try {
@@ -286,6 +304,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/erp?view=invoices', label: 'Invoices', icon: PieChart, active: isInvoicesActive },
   ];
 
+  const canAccessTrackerCards = role === 'ADMIN' || role === 'ACCOUNTING';
+  const trackerSubItems = [
+    { to: '/trackers?tab=process', label: 'Payments', icon: CreditCard, active: isTrackerPaymentsActive, show: true },
+    { to: '/trackers?tab=cards', label: 'Credit Cards', icon: ShieldCheck, active: isTrackerCardsActive, show: canAccessTrackerCards },
+    { to: '/trackers?tab=transactions', label: 'Transaction History', icon: Receipt, active: isTrackerTxActive, show: true },
+  ].filter((sub) => sub.show);
+
   const iconClass = "w-[18px] h-[18px] shrink-0";
 
   const renderNavItem = (item: (typeof navItems)[number], isMobile = false) => {
@@ -335,6 +360,76 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               className="mt-1 ml-6 pl-3 border-l border-slate-200 dark:border-slate-700/80 space-y-0.5"
             >
               {erpSubItems.map((sub) => {
+                const SubIcon = sub.icon;
+                return (
+                  <NavLink
+                    key={sub.to}
+                    to={sub.to}
+                    onClick={() => {
+                      if (isMobile) setMobileOpen(false);
+                    }}
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-all duration-150 ${sub.active
+                      ? 'bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 font-semibold'
+                      : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-100 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <SubIcon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{sub.label}</span>
+                  </NavLink>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (item.to === '/trackers') {
+      const submenuId = isMobile ? 'trackers-sidebar-submenu-mobile' : 'trackers-sidebar-submenu-desktop';
+      const isOnOrdersOverview = isTrackersRoute && !isTrackerPaymentsActive && !isTrackerCardsActive && !isTrackerTxActive;
+      return (
+        <div key={item.to}>
+          <div className={`${linkClass({ isActive: isTrackersRoute })} justify-between gap-2 !pr-2`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isOnOrdersOverview) {
+                  setTrackersOpen(true);
+                  navigate('/trackers?tab=orders');
+                  if (isMobile) setMobileOpen(false);
+                } else {
+                  setTrackersOpen((v) => !v);
+                }
+              }}
+              aria-expanded={trackersOpen}
+              aria-controls={submenuId}
+              className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+            >
+              <Icon className={iconClass} />
+              <span className="flex-1 truncate">{item.label}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrackersOpen((v) => !v)}
+              aria-expanded={trackersOpen}
+              aria-controls={submenuId}
+              aria-label={trackersOpen ? 'Collapse Trackers menu' : 'Expand Trackers menu'}
+              className={`p-1 rounded-md transition-colors cursor-pointer ${isTrackersRoute
+                ? 'text-white/80 hover:text-white hover:bg-white/15'
+                : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <ChevronDown
+                className={`w-4 h-4 transition-transform duration-200 ${trackersOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
+          {trackersOpen && (
+            <div
+              id={submenuId}
+              className="mt-1 ml-6 pl-3 border-l border-slate-200 dark:border-slate-700/80 space-y-0.5"
+            >
+              {trackerSubItems.map((sub) => {
                 const SubIcon = sub.icon;
                 return (
                   <NavLink

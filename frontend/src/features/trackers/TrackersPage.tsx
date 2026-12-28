@@ -55,7 +55,6 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
-import { AppHeaderSlot } from '../../components';
 import { Pagination } from '../../components/Pagination';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Modal } from '../../components/Modal';
@@ -70,13 +69,6 @@ import './tracker.css';
 type TopTabKey = 'orders' | 'process' | 'cards' | 'transactions';
 type OrderFilterMode = 'all' | 'open' | 'processed' | 'sales_orders';
 
-interface TopTabMeta {
-  key: TopTabKey;
-  label: string;
-  icon: React.ReactNode;
-  restrictedToAccountingAdmin?: boolean;
-}
-
 interface ViewMeta {
   cardTitle: string;
   cardSub: string;
@@ -88,13 +80,6 @@ interface ViewMeta {
   emptyTitle: string;
   emptyDesc: string;
 }
-
-const TOP_TABS: TopTabMeta[] = [
-  { key: 'orders', label: 'Orders & Delivery', icon: <Truck /> },
-  { key: 'process', label: 'Payments', icon: <CreditCard /> },
-  { key: 'cards', label: 'Credit Cards', icon: <ShieldCheck />, restrictedToAccountingAdmin: true },
-  { key: 'transactions', label: 'Transaction History', icon: <Receipt /> },
-];
 
 const ORDER_MODE_FILTERS: { key: OrderFilterMode; label: string; icon: React.ReactNode }[] = [
   { key: 'all', label: 'All Orders', icon: <Truck /> },
@@ -273,14 +258,6 @@ export const TrackersPage: React.FC = () => {
     setSearchParams(next, { replace: true });
   };
 
-  const setTab = (t: TopTabKey) => {
-    if (t === 'cards' && !canAccessCreditCards) return;
-    setPage(1);
-    setTabState(t);
-    const nextMode = t === 'orders' ? orderMode : 'all';
-    syncTrackerUrl(t, nextMode);
-  };
-
   const setOrderMode = (m: OrderFilterMode) => {
     setPage(1);
     setTabState('orders');
@@ -407,24 +384,7 @@ export const TrackersPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
-  const [cardsTotal, setCardsTotal] = useState<number | null>(null);
-  const [cardsLoading, setCardsLoading] = useState(false);
   const [cardsRefreshNonce, setCardsRefreshNonce] = useState(0);
-  const headerTabsScrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = headerTabsScrollRef.current;
-    if (!container) return;
-    const activeEl = container.querySelector<HTMLElement>('.cust-tab--active');
-    if (!activeEl) return;
-    const left = activeEl.offsetLeft;
-    const right = left + activeEl.offsetWidth;
-    if (left < container.scrollLeft) {
-      container.scrollTo({ left: Math.max(0, left - 8), behavior: 'smooth' });
-    } else if (right > container.scrollLeft + container.clientWidth) {
-      container.scrollTo({ left: right - container.clientWidth + 8, behavior: 'smooth' });
-    }
-  }, [tab, loading, total, cardsLoading, cardsTotal]);
 
   // Main Tracker Modal
   const [mtModal, setMtModal] = useState<{ open: boolean; row: any | null }>({ open: false, row: null });
@@ -1339,49 +1299,8 @@ export const TrackersPage: React.FC = () => {
     </tr>
   );
 
-  const renderTabsList = (inHeader: boolean) => (
-    <div
-      className={`cust-tabs trk-tabs ${inHeader ? 'trk-tabs--header' : ''}`}
-      role="tablist"
-      aria-label="Tracker views"
-    >
-      {TOP_TABS.filter((tMeta) => !tMeta.restrictedToAccountingAdmin || canAccessCreditCards).map((tMeta) => {
-        const isActive = tab === tMeta.key;
-        return (
-          <button
-            key={tMeta.key}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            onClick={() => setTab(tMeta.key)}
-            className={`cust-tab trk-tab ${isActive ? 'cust-tab--active' : ''}`}
-          >
-            {tMeta.icon}
-            <span>{tMeta.label}</span>
-            {isActive && (
-              <span className="cust-tab__count">
-                {tab === 'cards'
-                  ? (cardsLoading ? '…' : cardsTotal !== null ? cardsTotal.toLocaleString() : 'Vault')
-                  : (loading ? '…' : total.toLocaleString())}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
-
   return (
     <div className="cust-page mt-page">
-      <AppHeaderSlot>
-        <div
-          ref={headerTabsScrollRef}
-          className="cust-scope trk-header-tabs-wrap erp-scroll-thin hidden md:flex items-center"
-        >
-          {renderTabsList(true)}
-        </div>
-      </AppHeaderSlot>
-
       <div className="cust-inner">
         <header className="cust-header">
           <div className="cust-header__titles">
@@ -1560,11 +1479,6 @@ export const TrackersPage: React.FC = () => {
           </div>
         </header>
 
-        {/* Mobile fallback sub-navigation pill tabs */}
-        <div className="trk-tabs-wrap md:hidden">
-          {renderTabsList(false)}
-        </div>
-
         {/* Payments (Process Tracker) 3-Card KPI Strip */}
         {tab === 'process' && (
           <section className="trk-kpi-grid" aria-label="Payments summary metrics">
@@ -1731,10 +1645,6 @@ export const TrackersPage: React.FC = () => {
                 customers={customers}
                 lockVault={lockVault}
                 openChangeCode={openChangeCode}
-                onTotalChange={(nextTotal, nextLoading) => {
-                  setCardsTotal(nextTotal);
-                  setCardsLoading(nextLoading);
-                }}
                 onDataChanged={() => {
                   setReloadNonce((n) => n + 1);
                 }}
