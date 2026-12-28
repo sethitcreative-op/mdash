@@ -36,12 +36,15 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
   onOpenOverride,
   onClose,
 }) => {
-  const [cmViewerId, setCmViewerId] = useState<number>(0);
+  const [docViewer, setDocViewer] = useState<{ type: 'cm' | 'inv'; id: number }>({
+    type: 'cm',
+    id: 0,
+  });
   const modalOpen = detailLoading || Boolean(detailPharmacy);
 
   useEffect(() => {
     if (!modalOpen) {
-      setCmViewerId(0);
+      setDocViewer({ type: 'cm', id: 0 });
     }
   }, [modalOpen]);
 
@@ -64,7 +67,7 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
       <Modal
         open={modalOpen}
         onClose={onClose}
-        disableEscape={cmViewerId > 0}
+        disableEscape={docViewer.id > 0}
         title={detailPharmacy?.pharmacy_name || 'Pharmacy Breakdown'}
       subtitle={
         detailPharmacy
@@ -251,6 +254,15 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                       const isHighlighted =
                         (highlightTrackerId > 0 && Number(inv.mgptracker_id) === highlightTrackerId) ||
                         (highlightInvNo !== '' && normInv(inv.inv_no) === normInv(highlightInvNo));
+                      const erpInvoiceId = Number(inv.erp_invoice_id || 0);
+                      const hasErpItems = Boolean(inv.has_erp_items);
+                      const invoiceFile = String(inv.invoice_file || '').trim();
+                      const invLabel =
+                        inv.inv_no || (erpInvoiceId > 0 ? `INV-${erpInvoiceId}` : `#${inv.mgptracker_id || ''}`);
+                      const useErpViewer = erpInvoiceId > 0 && (hasErpItems || invoiceFile === '');
+                      const hasUploadedFile = invoiceFile !== '';
+                      const canOverride = Boolean(canOverrideDueDate && inv.mgptracker_id);
+                      const hasAnyAction = useErpViewer || hasUploadedFile || canOverride;
 
                       return (
                         <tr
@@ -275,17 +287,77 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                             <StatusBadge status={invStatus} />
                           </td>
                           <td className="cust-right">
-                            {canOverrideDueDate && inv.mgptracker_id ? (
+                            {hasAnyAction ? (
                               <div className="cust-row-actions">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenOverride(inv.mgptracker_id, inv.inv_no, inv.due_date || '')}
-                                  className="cust-icon-btn cust-icon-btn--warning"
-                                  title="Override Due Date"
-                                  aria-label={`Override due date for ${inv.inv_no}`}
-                                >
-                                  <CalendarClock />
-                                </button>
+                                {useErpViewer ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDocViewer({ type: 'inv', id: erpInvoiceId })}
+                                      className="cust-icon-btn"
+                                      title={`View Invoice PDF (${invLabel})`}
+                                      aria-label={`View invoice PDF for ${invLabel}`}
+                                    >
+                                      <FileText className="ar-pdf-icon" />
+                                    </button>
+                                    <a
+                                      href={erpService.documentPdfUrl('inv', erpInvoiceId, true)}
+                                      download
+                                      className="cust-icon-btn cust-icon-btn--teal"
+                                      title={`Download Invoice PDF (${invLabel})`}
+                                      aria-label={`Download invoice PDF for ${invLabel}`}
+                                    >
+                                      <FileDown />
+                                    </a>
+                                    {hasUploadedFile && (
+                                      <a
+                                        href={agingService.invoiceFileUrl(invoiceFile, 'preview')}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="cust-icon-btn cust-icon-btn--primary"
+                                        title={`View Uploaded Invoice PDF (${invLabel})`}
+                                        aria-label={`View uploaded invoice PDF for ${invLabel}`}
+                                      >
+                                        <ExternalLink />
+                                      </a>
+                                    )}
+                                  </>
+                                ) : (
+                                  hasUploadedFile && (
+                                    <>
+                                      <a
+                                        href={agingService.invoiceFileUrl(invoiceFile, 'preview')}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="cust-icon-btn"
+                                        title={`View Invoice PDF (${invLabel})`}
+                                        aria-label={`View invoice PDF for ${invLabel}`}
+                                      >
+                                        <FileText className="ar-pdf-icon" />
+                                      </a>
+                                      <a
+                                        href={agingService.invoiceFileUrl(invoiceFile, 'download')}
+                                        download
+                                        className="cust-icon-btn cust-icon-btn--teal"
+                                        title={`Download Invoice PDF (${invLabel})`}
+                                        aria-label={`Download invoice PDF for ${invLabel}`}
+                                      >
+                                        <FileDown />
+                                      </a>
+                                    </>
+                                  )
+                                )}
+                                {canOverride && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenOverride(inv.mgptracker_id, inv.inv_no, inv.due_date || '')}
+                                    className="cust-icon-btn cust-icon-btn--warning"
+                                    title="Override Due Date"
+                                    aria-label={`Override due date for ${inv.inv_no}`}
+                                  >
+                                    <CalendarClock />
+                                  </button>
+                                )}
                               </div>
                             ) : (
                               <span className="cust-empty-dash">—</span>
@@ -438,7 +510,7 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => setCmViewerId(cmId)}
+                                      onClick={() => setDocViewer({ type: 'cm', id: cmId })}
                                       className="cust-btn cust-btn--secondary cust-btn--sm"
                                       title={`View Credit Memo PDF (${cmLabel})`}
                                       aria-label={`View Credit Memo PDF for ${cmLabel}`}
@@ -510,10 +582,10 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
       </Modal>
 
       <ErpDocumentViewerModal
-        open={cmViewerId > 0}
-        docType="cm"
-        docId={cmViewerId}
-        onClose={() => setCmViewerId(0)}
+        open={docViewer.id > 0}
+        docType={docViewer.type}
+        docId={docViewer.id}
+        onClose={() => setDocViewer({ type: 'cm', id: 0 })}
       />
     </>
   );

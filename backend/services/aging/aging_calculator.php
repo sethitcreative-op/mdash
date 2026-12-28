@@ -834,6 +834,7 @@ function agingBuildMonthlyReportData(
 
         $pharmacies[$pk]['invoices'][] = [
             'mgptracker_id'            => $inv['mgptracker_id'],
+            'erp_invoice_id'           => (int)($inv['erp_invoice_id'] ?? 0),
             'inv_no'                   => $inv['inv_no'],
             'normalized_inv_no'        => $inv['normalized_inv_no'],
             'date'                     => $inv['invoice_date'],

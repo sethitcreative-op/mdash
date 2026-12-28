@@ -396,6 +396,7 @@ class AgingEndpointService
             }
             unset($pItem);
         }
+        self::enrichPharmacyInvoiceViewMetadata($conn, $matched);
 
         return [
             'success'     => true,
@@ -1127,5 +1128,189 @@ class AgingEndpointService
         }
 
         return [$customerId, $accountName, $normPharm, $custTermsLabel, $custTermsDays];
+    }
+
+    /**
+     * Resolve OneUp ERP invoice linkage (`erp_invoice_id`, `has_erp_items`) for a single pharmacy's drilldown rows
+     * across both live open periods and frozen closed snapshots.
+     */
+    private static function enrichPharmacyInvoiceViewMetadata(mysqli $conn, array &$matched): void
+    {
+        $sections = ['invoices', 'future_invoices'];
+        $mtIdsNeedErp = [];
+        $erpIds = [];
+        $candNos = [];
+
+        foreach ($sections as $sec) {
+            if (empty($matched[$sec]) || !is_array($matched[$sec])) {
+                continue;
+            }
+            foreach ($matched[$sec] as &$row) {
+                $row['erp_invoice_id'] = (int)($row['erp_invoice_id'] ?? 0);
+                $row['has_erp_items'] = false;
+                $mtId = (int)($row['mgptracker_id'] ?? 0);
+                if ($row['erp_invoice_id'] <= 0 && $mtId > 0) {
+                    $mtIdsNeedErp[$mtId] = true;
+                }
+                if ($row['erp_invoice_id'] > 0) {
+                    $erpIds[$row['erp_invoice_id']] = true;
+                }
+                $rawNo = trim((string)($row['inv_no'] ?? ''));
+                $normNo = agingNormalizeInvoiceNo($rawNo);
+                if ($rawNo !== '') {
+                    $candNos[$rawNo] = true;
+                }
+                if ($normNo !== '') {
+                    $candNos[$normNo] = true;
+                    $candNos['#' . $normNo] = true;
+                }
+            }
+            unset($row);
+        }
+
+        if (
+            !empty($mtIdsNeedErp)
+            && Connection::tableExists($conn, 'mgp_maintracker')
+            && Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id')
+        ) {
+            $mtIdList = array_keys($mtIdsNeedErp);
+            $ph = implode(', ', array_fill(0, count($mtIdList), '?'));
+            $mtToErp = [];
+            foreach (Connection::fetchAll(
+                $conn,
+                "SELECT mgptracker_id, erp_invoice_id FROM mgp_maintracker WHERE mgptracker_id IN ({$ph}) AND erp_invoice_id > 0",
+                str_repeat('i', count($mtIdList)),
+                $mtIdList
+            ) as $mtRow) {
+                $eid = (int)($mtRow['erp_invoice_id'] ?? 0);
+                if ($eid > 0) {
+                    $mtToErp[(int)$mtRow['mgptracker_id']] = $eid;
+                    $erpIds[$eid] = true;
+                }
+            }
+            if (!empty($mtToErp)) {
+                foreach ($sections as $sec) {
+                    if (empty($matched[$sec]) || !is_array($matched[$sec])) {
+                        continue;
+                    }
+                    foreach ($matched[$sec] as &$row) {
+                        $mtId = (int)($row['mgptracker_id'] ?? 0);
+                        if ((int)($row['erp_invoice_id'] ?? 0) <= 0 && $mtId > 0 && isset($mtToErp[$mtId])) {
+                            $row['erp_invoice_id'] = $mtToErp[$mtId];
+                        }
+                    }
+                    unset($row);
+                }
+            }
+        }
+
+        if (!Connection::tableExists($conn, 'erp_invoices')) {
+            return;
+        }
+
+        $custIdsMap = [];
+        foreach ((array)($matched['customer_ids'] ?? []) as $cid) {
+            $cidInt = (int)$cid;
+            if ($cidInt > 0) {
+                $custIdsMap[$cidInt] = true;
+            }
+        }
+        $primaryCid = (int)($matched['primary_customer_id'] ?? 0);
+        if ($primaryCid > 0) {
+            $custIdsMap[$primaryCid] = true;
+        }
+        $custIdList = array_keys($custIdsMap);
+
+        $whereParts = [];
+        $types = '';
+        $params = [];
+        if (!empty($erpIds)) {
+            $idList = array_keys($erpIds);
+            $whereParts[] = 'erp_invoice_id IN (' . implode(', ', array_fill(0, count($idList), '?')) . ')';
+            $types .= str_repeat('i', count($idList));
+            $params = array_merge($params, $idList);
+        }
+        if (!empty($custIdList)) {
+            $whereParts[] = 'customer_id IN (' . implode(', ', array_fill(0, count($custIdList), '?')) . ')';
+            $types .= str_repeat('i', count($custIdList));
+            $params = array_merge($params, $custIdList);
+        }
+        if (!empty($candNos)) {
+            $noList = array_keys($candNos);
+            $whereParts[] = 'invoice_no IN (' . implode(', ', array_fill(0, count($noList), '?')) . ')';
+            $types .= str_repeat('s', count($noList));
+            $params = array_merge($params, $noList);
+        }
+        if (empty($whereParts)) {
+            return;
+        }
+
+        $hasErpItemsTable = Connection::tableExists($conn, 'erp_invoice_items');
+        $hasItemsCol = $hasErpItemsTable
+            ? 'EXISTS(SELECT 1 FROM erp_invoice_items ii WHERE ii.erp_invoice_id = erp_invoices.erp_invoice_id) AS has_erp_items'
+            : '0 AS has_erp_items';
+
+        $erpRows = Connection::fetchAll(
+            $conn,
+            "SELECT erp_invoice_id, invoice_no, customer_id, source_so_id, status, {$hasItemsCol}
+             FROM erp_invoices
+             WHERE LOWER(COALESCE(status, '')) != 'draft'
+               AND (" . implode(' OR ', $whereParts) . ")
+             ORDER BY CASE WHEN LOWER(COALESCE(status, '')) = 'cancelled' THEN 1 ELSE 0 END ASC, erp_invoice_id DESC",
+            $types,
+            $params
+        );
+
+        $erpById = [];
+        $erpByCustAndNo = [];
+        $erpByNo = [];
+        foreach ($erpRows as $er) {
+            $eid = (int)($er['erp_invoice_id'] ?? 0);
+            if ($eid <= 0) {
+                continue;
+            }
+            $erpById[$eid] = $er;
+            $k = agingNormalizeInvoiceNo($er['invoice_no'] ?? '');
+            if ($k === '') {
+                continue;
+            }
+            $ck = (int)($er['customer_id'] ?? 0) . '|' . $k;
+            if (!isset($erpByCustAndNo[$ck])) {
+                $erpByCustAndNo[$ck] = $er;
+            }
+            if (!isset($erpByNo[$k])) {
+                $erpByNo[$k] = $er;
+            }
+        }
+
+        foreach ($sections as $sec) {
+            if (empty($matched[$sec]) || !is_array($matched[$sec])) {
+                continue;
+            }
+            foreach ($matched[$sec] as &$row) {
+                $rowErpId = (int)($row['erp_invoice_id'] ?? 0);
+                $k = agingNormalizeInvoiceNo($row['inv_no'] ?? '');
+                $erpMatch = ($rowErpId > 0 && isset($erpById[$rowErpId])) ? $erpById[$rowErpId] : null;
+                if ($erpMatch === null && $k !== '') {
+                    foreach ($custIdList as $cid) {
+                        if (isset($erpByCustAndNo[$cid . '|' . $k])) {
+                            $erpMatch = $erpByCustAndNo[$cid . '|' . $k];
+                            break;
+                        }
+                    }
+                }
+                if ($erpMatch === null && $k !== '' && isset($erpByNo[$k])) {
+                    $fallbackCid = (int)($erpByNo[$k]['customer_id'] ?? 0);
+                    if (empty($custIdsMap) || isset($custIdsMap[$fallbackCid])) {
+                        $erpMatch = $erpByNo[$k];
+                    }
+                }
+                if ($erpMatch !== null) {
+                    $row['erp_invoice_id'] = (int)$erpMatch['erp_invoice_id'];
+                    $row['has_erp_items'] = (!empty($erpMatch['source_so_id']) || !empty($erpMatch['has_erp_items']));
+                }
+            }
+            unset($row);
+        }
     }
 }
