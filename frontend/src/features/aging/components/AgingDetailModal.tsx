@@ -1,8 +1,10 @@
-import React from 'react';
-import { Banknote, Building2, CalendarClock } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Banknote, Building2, CalendarClock, ExternalLink, FileDown, FileText, Paperclip } from 'lucide-react';
+import { agingService, erpService } from '../../../services';
 import { fmtMoney } from '../../../lib/format';
 import { Modal } from '../../../components/Modal';
 import { StatusBadge } from '../../../components/StatusBadge';
+import { ErpDocumentViewerModal } from '../../erp/ErpDocumentViewerModal';
 import type { DetailTab } from '../agingHelpers';
 
 interface AgingDetailModalProps {
@@ -34,6 +36,15 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
   onOpenOverride,
   onClose,
 }) => {
+  const [cmViewerId, setCmViewerId] = useState<number>(0);
+  const modalOpen = detailLoading || Boolean(detailPharmacy);
+
+  useEffect(() => {
+    if (!modalOpen) {
+      setCmViewerId(0);
+    }
+  }, [modalOpen]);
+
   const detailCmCount = Number(detailPharmacy?.credit_memo_count || 0);
   const detailCmTotal = Number(detailPharmacy?.credit_memo_total || 0);
   const detailAvailCm = Number(detailPharmacy?.available_store_credit_total ?? 0);
@@ -49,10 +60,12 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
   );
 
   return (
-    <Modal
-      open={detailLoading || Boolean(detailPharmacy)}
-      onClose={onClose}
-      title={detailPharmacy?.pharmacy_name || 'Pharmacy Breakdown'}
+    <>
+      <Modal
+        open={modalOpen}
+        onClose={onClose}
+        disableEscape={cmViewerId > 0}
+        title={detailPharmacy?.pharmacy_name || 'Pharmacy Breakdown'}
       subtitle={
         detailPharmacy
           ? `${monthLabel} • As of ${asOfDate || '--'} (${timezone || 'America/New_York'})`
@@ -385,35 +398,108 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                     <th className="cust-right">Original Credit</th>
                     <th className="cust-right">Avail. Remaining</th>
                     <th>Uploaded By</th>
+                    <th className="cust-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {!(detailPharmacy?.credit_memos || []).length ? (
                     <tr>
-                      <td colSpan={7} className="cust-empty-cell">
+                      <td colSpan={8} className="cust-empty-cell">
                         <div className="cust-empty-box">No credit memos recorded for this period.</div>
                       </td>
                     </tr>
                   ) : (
-                    (detailPharmacy?.credit_memos || []).map((cm: any) => (
-                      <tr key={cm.creditmemo_id || cm.credit_no}>
-                        <td>
-                          <span className="cust-no-chip cust-mono">
-                            {cm.credit_no || `CM-${cm.creditmemo_id}`}
-                          </span>
-                        </td>
-                        <td>{cm.date || '—'}</td>
-                        <td>{cm.pharmacy_name || detailPharmacy?.pharmacy_name || '—'}</td>
-                        <td>
-                          <StatusBadge status={cm.status || 'Legacy'} />
-                        </td>
-                        <td className="cust-right cust-num">-{fmtMoney(cm.balance_credit)}</td>
-                        <td className="cust-right cust-num ar-cell-collected">
-                          -{fmtMoney(cm.remaining_credit ?? 0)}
-                        </td>
-                        <td>{cm.uploaded_by || '—'}</td>
-                      </tr>
-                    ))
+                    (detailPharmacy?.credit_memos || []).map((cm: any) => {
+                      const cmId = Number(cm.creditmemo_id || 0);
+                      const cmLabel = cm.credit_no || (cmId > 0 ? `CM-${cmId}` : 'Credit Memo');
+                      const uploadedCmFile = String(cm.creditfile || '').trim();
+                      const uploadedIrFile = String(cm.ir_file || '').trim();
+                      const hasPdfAction = cmId > 0 || uploadedCmFile !== '' || uploadedIrFile !== '';
+
+                      return (
+                        <tr key={cm.creditmemo_id || cm.credit_no}>
+                          <td>
+                            <span className="cust-no-chip cust-mono">{cmLabel}</span>
+                          </td>
+                          <td>{cm.date || '—'}</td>
+                          <td>{cm.pharmacy_name || detailPharmacy?.pharmacy_name || '—'}</td>
+                          <td>
+                            <StatusBadge status={cm.status || 'Legacy'} />
+                          </td>
+                          <td className="cust-right cust-num">-{fmtMoney(cm.balance_credit)}</td>
+                          <td className="cust-right cust-num ar-cell-collected">
+                            -{fmtMoney(cm.remaining_credit ?? 0)}
+                          </td>
+                          <td>{cm.uploaded_by || '—'}</td>
+                          <td className="cust-right">
+                            {hasPdfAction ? (
+                              <div className="cust-row-actions">
+                                {cmId > 0 && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCmViewerId(cmId)}
+                                      className="cust-btn cust-btn--secondary cust-btn--sm"
+                                      title={`View Credit Memo PDF (${cmLabel})`}
+                                      aria-label={`View Credit Memo PDF for ${cmLabel}`}
+                                    >
+                                      <FileText className="ar-pdf-icon" />
+                                      <span>View PDF</span>
+                                    </button>
+                                    <a
+                                      href={erpService.documentPdfUrl('cm', cmId, true)}
+                                      download
+                                      className="cust-icon-btn cust-icon-btn--teal"
+                                      title={`Download Credit Memo PDF (${cmLabel})`}
+                                      aria-label={`Download Credit Memo PDF for ${cmLabel}`}
+                                    >
+                                      <FileDown />
+                                    </a>
+                                  </>
+                                )}
+                                {uploadedCmFile !== '' && (
+                                  <a
+                                    href={agingService.creditMemoFileUrl(uploadedCmFile, 'preview')}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className={
+                                      cmId > 0
+                                        ? 'cust-icon-btn cust-icon-btn--primary'
+                                        : 'cust-btn cust-btn--secondary cust-btn--sm'
+                                    }
+                                    title={`View Uploaded Credit Memo PDF (${cmLabel})`}
+                                    aria-label={`View uploaded Credit Memo PDF for ${cmLabel}`}
+                                  >
+                                    {cmId > 0 ? (
+                                      <ExternalLink />
+                                    ) : (
+                                      <>
+                                        <FileText className="ar-pdf-icon" />
+                                        <span>View PDF</span>
+                                      </>
+                                    )}
+                                  </a>
+                                )}
+                                {uploadedIrFile !== '' && (
+                                  <a
+                                    href={agingService.incidentReportFileUrl(uploadedIrFile, 'preview')}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="cust-icon-btn cust-icon-btn--warning"
+                                    title={`View Incident Report PDF (${cmLabel})`}
+                                    aria-label={`View Incident Report PDF for ${cmLabel}`}
+                                  >
+                                    <Paperclip />
+                                  </a>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="cust-empty-dash">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -421,6 +507,14 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
           )}
         </div>
       )}
-    </Modal>
+      </Modal>
+
+      <ErpDocumentViewerModal
+        open={cmViewerId > 0}
+        docType="cm"
+        docId={cmViewerId}
+        onClose={() => setCmViewerId(0)}
+      />
+    </>
   );
 };

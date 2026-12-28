@@ -96,6 +96,12 @@ export const agingService = {
   invoiceFileUrl: (file: string, mode: 'preview' | 'download' = 'preview') =>
     `${API_ENDPOINTS.aging.base}?action=invoice_file&file=${encodeURIComponent(file)}&mode=${mode}`,
 
+  creditMemoFileUrl: (file: string, mode: 'preview' | 'download' = 'preview') =>
+    `${API_ENDPOINTS.aging.base}?action=credit_memo_file&file=${encodeURIComponent(file)}&mode=${mode}`,
+
+  incidentReportFileUrl: (file: string, mode: 'preview' | 'download' = 'preview') =>
+    `${API_ENDPOINTS.aging.base}?action=incident_report_file&file=${encodeURIComponent(file)}&mode=${mode}`,
+
   updateAsOfDate: (month: string, asOfDate: string, defaultAsOfDay?: number) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
       action: 'update_as_of_date',
