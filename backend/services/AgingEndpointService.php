@@ -97,6 +97,22 @@ class AgingEndpointService
             self::assertPostAndCanEdit($method, $canReopenMonth, 'Only ADMIN or authorized Accounting users can reopen a closed month.');
             return self::reopenMonth($conn, $post, $actor);
         }
+        if ($action === 'sync_payment_applications') {
+            self::assertPostAndCanEdit($method, $canEditAccounting, 'Only Admin and Accounting can synchronize payment applications.');
+            $today = agingGetToday();
+            $month = agingParseMonth($post['month'] ?? null) ?? $today->format('Y-m');
+            $synced = agingFetchMonthlyReportFromDb($conn, $month, $today, true);
+            return [
+                'success' => true,
+                'month'   => $synced['month'],
+                'count'   => count($synced['payment_applications_log'] ?? []),
+            ];
+        }
+        if ($action === 'run_auto_close') {
+            self::assertPostAndCanEdit($method, $canCloseMonth, 'Only ADMIN or authorized Accounting users can run auto-close.');
+            agingAutoClosePreviousMonthIfDue($conn);
+            return ['success' => true];
+        }
 
         throw new \InvalidArgumentException('Unknown action.');
     }
@@ -165,7 +181,6 @@ class AgingEndpointService
             exit($e->getMessage());
         }
 
-        agingAutoClosePreviousMonthIfDue($conn);
         $company = CompanySettingsService::getSettings($conn);
         $companyName = trim((string)($company['company_name'] ?? '')) ?: 'Medical General Products, LLC';
         $companyTitleUpper = mb_strtoupper($companyName, 'UTF-8');
@@ -173,6 +188,22 @@ class AgingEndpointService
         $filteredRows = agingFilterAndSortRows($report['rows'], $get);
         $totals = agingComputeGrandTotals($filteredRows);
         $summary = agingComputeSummaryReport($totals, $report['month'], $customRangeFrom, $customReportDate, $companyTitleUpper);
+
+        $scopeDesc = $customRangeFrom !== null && $customReportDate !== null
+            ? "{$customRangeFrom}..{$customReportDate}"
+            : ($customReportDate !== null ? "as_of={$customReportDate}" : $report['month']);
+        agingWriteAuditLog(
+            $conn,
+            'export_report',
+            'aging_report_export',
+            null,
+            $report['month'],
+            $actor,
+            "Format={$exportType}",
+            null,
+            "{$scopeDesc} rows=" . count($filteredRows),
+            "{$actor['name']} exported Aging Report ({$exportType}) for {$scopeDesc} (" . count($filteredRows) . " rows)."
+        );
 
         if ($exportType === 'summary_pdf') {
             require_once MDASH_BACKEND_ROOT . '/services/AgingPdfService.php';
@@ -243,8 +274,7 @@ class AgingEndpointService
     ): array {
         $today = agingGetToday();
         $month = agingParseMonth($request['month'] ?? null) ?? $today->format('Y-m');
-        agingAutoClosePreviousMonthIfDue($conn);
-        $report = agingFetchMonthlyReportFromDb($conn, $month, $today, true);
+        $report = agingFetchMonthlyReportFromDb($conn, $month, $today, false);
         $company = CompanySettingsService::getSettings($conn);
         $companyTitleUpper = mb_strtoupper(trim((string)($company['company_name'] ?? '')) ?: 'MEDICAL GENERAL PRODUCTS', 'UTF-8');
         if (isset($report['summary_report']) && is_array($report['summary_report'])) {
@@ -278,15 +308,23 @@ class AgingEndpointService
             }
         }
 
+        if (isset($report['needs_review']['unapplied_payments']) && is_array($report['needs_review']['unapplied_payments'])) {
+            foreach ($report['needs_review']['unapplied_payments'] as &$upItem) {
+                unset($upItem['ccdigit']);
+            }
+            unset($upItem);
+        }
+
         return [
-            'success'           => true,
-            'month'             => $report['month'],
-            'month_label'       => $report['month_label'],
-            'as_of_date'        => $report['as_of_date'],
-            'default_as_of_day' => $report['default_as_of_day'],
-            'timezone'          => $report['timezone'],
-            'period'            => $report['period'],
-            'permissions'       => [
+            'success'                 => true,
+            'month'                   => $report['month'],
+            'month_label'             => $report['month_label'],
+            'as_of_date'              => $report['as_of_date'],
+            'default_as_of_day'       => $report['default_as_of_day'],
+            'timezone'                => $report['timezone'],
+            'period'                  => $report['period'],
+            'duplicate_skipped_count' => (int)($report['duplicate_skipped_count'] ?? 0),
+            'permissions'             => [
                 'can_resolve_review'    => $canEditAccounting,
                 'can_edit_terms'        => $canEditAccounting,
                 'can_override_due_date' => $canEditAccounting,
@@ -308,7 +346,6 @@ class AgingEndpointService
         $today = agingGetToday();
         [$month, $customReportDate, $customRangeFrom] = self::parseDateRangeInputs($request, $today, false);
 
-        agingAutoClosePreviousMonthIfDue($conn);
         $report = agingFetchMonthlyReportFromDb($conn, $month, $today, false, $customReportDate, $customRangeFrom);
         $filteredRows = agingFilterAndSortRows($report['rows'], $request);
         $totals = agingComputeGrandTotals($filteredRows);
@@ -352,6 +389,12 @@ class AgingEndpointService
         }
         if ($matched === null) {
             throw new \RuntimeException('Pharmacy not found in this period.', 404);
+        }
+        if (!empty($matched['payments']) && is_array($matched['payments'])) {
+            foreach ($matched['payments'] as &$pItem) {
+                unset($pItem['ccdigit']);
+            }
+            unset($pItem);
         }
 
         return [
@@ -1026,7 +1069,9 @@ class AgingEndpointService
         }
 
         mdash_rate_limit_reset($conn, 'aging_reopen', $rateKey);
-        $reopenedReport = agingReopenPeriod($conn, $month, 'Verified via Universal Password', $actor);
+        $reasonInput = trim((string)($post['reason'] ?? $post['audit_note'] ?? ''));
+        $auditReason = $reasonInput !== '' ? $reasonInput : 'Verified via Universal Password';
+        $reopenedReport = agingReopenPeriod($conn, $month, $auditReason, $actor);
         return [
             'success' => true,
             'message' => "{$reopenedReport['month_label']} has been reopened.",

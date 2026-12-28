@@ -266,7 +266,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/products', label: 'Products', icon: Tag, show: true },
     { to: '/customers', label: 'Customers', icon: Users, show: true },
     { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
-    { to: '/aging', label: 'Aging Report', icon: BarChart3, show: true },
+    { to: '/aging', label: 'Aging Report', icon: BarChart3, show: role === 'ADMIN' || role === 'ACCOUNTING' },
     { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: role !== 'EMPLOYEE' },
     { to: '/training', label: 'Training', icon: GraduationCap, show: true },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },

@@ -126,7 +126,7 @@ export const AgingReportPage: React.FC = () => {
   );
   const [search, setSearch] = useState('');
   const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>('nonzero_balance');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [sortCol, setSortCol] = useState<string>('pharmacy_name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
@@ -140,6 +140,7 @@ export const AgingReportPage: React.FC = () => {
   const [closeOpen, setCloseOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [universalPwd, setUniversalPwd] = useState('');
+  const [reopenReason, setReopenReason] = useState('');
   const [busyPeriod, setBusyPeriod] = useState(false);
 
   const [overrideModal, setOverrideModal] = useState<OverrideModalState>({
@@ -207,11 +208,12 @@ export const AgingReportPage: React.FC = () => {
     e.preventDefault();
     setBusyPeriod(true);
     try {
-      const res = await agingService.reopenMonth(month, universalPwd);
+      const res = await agingService.reopenMonth(month, universalPwd, reopenReason);
       if (res?.success) {
         notify(res.message || 'Month reopened.', 'success');
         setReopenOpen(false);
         setUniversalPwd('');
+        setReopenReason('');
         loadReport();
       }
     } catch (err: any) {
@@ -265,6 +267,9 @@ export const AgingReportPage: React.FC = () => {
   );
   const reviewCount = Number(
     report?.needs_review?.total_attention_count ?? flaggedCount + unappliedCount + termsNotSetCount
+  );
+  const duplicateSkippedCount = Number(
+    report?.duplicate_skipped_count ?? report?.needs_review?.duplicate_count ?? 0
   );
 
   const allRows: any[] = useMemo(() => report?.rows || [], [report?.rows]);
@@ -402,7 +407,8 @@ export const AgingReportPage: React.FC = () => {
       acc.total_due += Number(r.total_due || 0);
       acc.collected += Number(r.collected || 0);
     }
-    acc.balance = acc.total_due - acc.collected;
+    acc.balance = acc.current + acc['1_10'] + acc['11_30'] + acc['31_60'] + acc['61_90'] + acc['90_plus'];
+    acc.total_due = acc.balance + acc.collected;
     return acc;
   }, [hasActiveFilters, report?.grand_totals, allRows.length, rows]);
 
@@ -419,14 +425,14 @@ export const AgingReportPage: React.FC = () => {
     return list;
   }, [selYear]);
 
-  // Summary Report breakdown derived from visible totals
+  // Summary Report breakdown derived from visible Net GAAP totals (Current + 1-30 + 30+ = AR Balance)
   const sumCurrent = visibleTotals.current;
   const sum1To30 = visibleTotals['1_10'] + visibleTotals['11_30'];
   const sum30Plus = visibleTotals['31_60'] + visibleTotals['61_90'] + visibleTotals['90_plus'];
-  const sumTotalAr = sumCurrent + sum1To30 + sum30Plus;
+  const sumArBalance = sumCurrent + sum1To30 + sum30Plus;
   const sumCollections = visibleTotals.collected;
+  const sumTotalAr = sumArBalance + sumCollections;
   const sumCollectionPct = sumTotalAr > 0.004 ? (sumCollections / sumTotalAr) * 100 : 0;
-  const sumArBalance = sumTotalAr - sumCollections;
 
   const highlightedPharmacyKey = useMemo(() => {
     if (!notifHighlight || !allRows.length) return '';
@@ -821,6 +827,26 @@ export const AgingReportPage: React.FC = () => {
           </div>
         )}
 
+        {/* Duplicate Invoice Alert Banner */}
+        {duplicateSkippedCount > 0 && (
+          <div className="ar-review-banner" role="alert">
+            <div className="ar-review-banner__left">
+              <span className="ar-review-banner__icon" aria-hidden="true">
+                <AlertTriangle />
+              </span>
+              <div>
+                <div className="ar-review-banner__title">
+                  {duplicateSkippedCount.toLocaleString()} duplicate invoice{' '}
+                  {duplicateSkippedCount === 1 ? 'row' : 'rows'} detected and skipped in calculation
+                </div>
+                <div className="ar-review-banner__sub">
+                  Duplicate entries sharing the same pharmacy and invoice # were de-duplicated so AR is not double-billed. Inspect Main Tracker if distinct adjustments were intended.
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Overview Row: Summary Report + 2x2 KPI Grid */}
         <section className="ar-overview-row" aria-label="Aging Summary Report and Totals">
           <div className="ar-summary-card">
@@ -835,7 +861,15 @@ export const AgingReportPage: React.FC = () => {
 
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <a
-                  href={agingService.summaryPdfUrl(month, 'preview')}
+                  href={agingService.summaryPdfUrl({
+                    month,
+                    mode: 'preview',
+                    search,
+                    quickFilter,
+                    onlyNeedsReview,
+                    sortCol,
+                    sortDir,
+                  })}
                   target="_blank"
                   rel="noreferrer"
                   className="cust-btn cust-btn--secondary cust-btn--sm"
@@ -845,7 +879,15 @@ export const AgingReportPage: React.FC = () => {
                   <span>View PDF</span>
                 </a>
                 <a
-                  href={agingService.summaryPdfUrl(month, 'download')}
+                  href={agingService.summaryPdfUrl({
+                    month,
+                    mode: 'download',
+                    search,
+                    quickFilter,
+                    onlyNeedsReview,
+                    sortCol,
+                    sortDir,
+                  })}
                   download={`aging_summary_report_${month}.pdf`}
                   className="cust-icon-btn cust-icon-btn--teal"
                   title="Download Summary Report PDF"
@@ -882,18 +924,18 @@ export const AgingReportPage: React.FC = () => {
                     <td>30 +</td>
                     <td colSpan={2}>{fmtMoney(sum30Plus)}</td>
                   </tr>
-                  <tr className="ar-sum-total-ar">
-                    <td>Total AR ({monthShort})</td>
-                    <td colSpan={2}>{fmtMoney(sumTotalAr)}</td>
+                  <tr className="ar-sum-balance">
+                    <td>AR Balance</td>
+                    <td colSpan={2}>{fmtMoney(sumArBalance)}</td>
                   </tr>
                   <tr className="ar-sum-collections">
                     <td>Collections</td>
                     <td>{fmtMoney(sumCollections)}</td>
                     <td>{sumCollectionPct.toFixed(2)}%</td>
                   </tr>
-                  <tr className="ar-sum-balance">
-                    <td>AR Balance</td>
-                    <td colSpan={2}>{fmtMoney(sumArBalance)}</td>
+                  <tr className="ar-sum-total-ar">
+                    <td>Total Due ({monthShort})</td>
+                    <td colSpan={2}>{fmtMoney(sumTotalAr)}</td>
                   </tr>
                 </tbody>
               </table>
@@ -1136,8 +1178,9 @@ export const AgingReportPage: React.FC = () => {
                     const multiBucket = isMultiBucketRow(r);
                     const cmCount = Number(r.credit_memo_count || 0);
                     const cmTotal = Number(r.credit_memo_total || 0);
+                    const availCm = Number(r.available_store_credit_total || 0);
                     const netAfterCm =
-                      r.net_balance_after_cm != null ? Number(r.net_balance_after_cm) : bal - cmTotal;
+                      r.net_balance_after_cm != null ? Number(r.net_balance_after_cm) : bal - availCm;
 
                     const rowClasses = ['ar-row-clickable'];
                     if (hasPositiveBal) rowClasses.push('cust-row--green');
@@ -1181,9 +1224,9 @@ export const AgingReportPage: React.FC = () => {
                               {cmCount > 0 && (
                                 <span
                                   className="ar-cm-pill"
-                                  title={`${cmCount} credit memo(s) on file as of report date`}
+                                  title={`${cmCount} credit memo(s) on file (-${fmtMoney(cmTotal)} issued; -${fmtMoney(availCm)} available credit)`}
                                 >
-                                  CM ({cmCount}): -{fmtMoney(cmTotal)}
+                                  CM ({cmCount}): -{fmtMoney(availCm > 0.004 ? availCm : cmTotal)}
                                 </span>
                               )}
                             </div>
@@ -1213,7 +1256,7 @@ export const AgingReportPage: React.FC = () => {
                         <td className="cust-right cust-num ar-cell-collected">{fmtMoney(r.collected)}</td>
                         <td className={`cust-right cust-num ${balClass}`}>
                           {fmtMoney(r.balance)}
-                          {cmTotal > 0.004 && (
+                          {availCm > 0.004 && (
                             <span className="ar-cm-net">Net after CM: {fmtMoney(netAfterCm)}</span>
                           )}
                         </td>
@@ -1294,10 +1337,13 @@ export const AgingReportPage: React.FC = () => {
         reopenOpen={reopenOpen}
         universalPwd={universalPwd}
         onUniversalPwdChange={setUniversalPwd}
+        reopenReason={reopenReason}
+        onReopenReasonChange={setReopenReason}
         onCloseReopenModal={() => {
           if (!busyPeriod) {
             setReopenOpen(false);
             setUniversalPwd('');
+            setReopenReason('');
           }
         }}
         onConfirmReopenMonth={handleReopenMonth}

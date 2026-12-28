@@ -779,12 +779,8 @@ export const AgingReviewModal: React.FC<AgingReviewModalProps> = ({
                           <td className="cust-right cust-num ar-cell-collected">{fmtMoney(p.amount)}</td>
                           <td>
                             <StatusBadge status={p.status || 'PAID'} />
-                            {(p.trans_number || p.ccdigit) && (
-                              <div className="cust-sub mt-0.5">
-                                {p.ccdigit ? `${p.ccdigit}` : ''}
-                                {p.ccdigit && p.trans_number ? ' • ' : ''}
-                                {p.trans_number ? `#${p.trans_number}` : ''}
-                              </div>
+                            {p.trans_number && (
+                              <div className="cust-sub mt-0.5">#{p.trans_number}</div>
                             )}
                           </td>
                           <td>

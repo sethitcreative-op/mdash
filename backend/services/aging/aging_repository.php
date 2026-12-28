@@ -43,15 +43,20 @@ function agingWriteAuditLog(
                 $oldValue,
                 $newValue
             );
-            @$stmt->execute();
+            $ok = $stmt->execute();
+            if (!$ok) {
+                error_log('Aging audit log insert failed: ' . $stmt->error);
+            }
             $stmt->close();
         }
     }
 
     $logDesc = mb_substr($summaryText, 0, 255);
-    if ($logStmt = $conn->prepare("INSERT INTO log_entries (date, description) VALUES (NOW(), ?)")) {
+    if ($logStmt = $conn->prepare("INSERT INTO log_entries (date, description) VALUES (UTC_TIMESTAMP(), ?)")) {
         $logStmt->bind_param('s', $logDesc);
-        @$logStmt->execute();
+        if (!$logStmt->execute()) {
+            error_log('log_entries insert failed: ' . $logStmt->error);
+        }
         $logStmt->close();
     }
 }
@@ -318,7 +323,7 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
         : 'customer_id, customer_name, is_deleted';
 
     $customers = [];
-    if ($custRes = $conn->query("SELECT {$custCols} FROM customer WHERE is_deleted = 0 OR is_deleted IS NULL")) {
+    if ($custRes = $conn->query("SELECT {$custCols} FROM customer")) {
         while ($r = $custRes->fetch_assoc()) {
             $customers[] = $r;
         }
@@ -368,16 +373,85 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
         WHERE (m.is_deleted = 0 OR m.is_deleted IS NULL)
         ORDER BY m.date DESC, m.mgptracker_id DESC
     ";
+    $linkedErpIds = [];
+    $trackerInvKeys = [];
     if ($invRes = $conn->query($invSql)) {
         while ($r = $invRes->fetch_assoc()) {
             $invoices[] = $r;
+            $eId = (int)($r['erp_invoice_id'] ?? 0);
+            if ($eId > 0) {
+                $linkedErpIds[$eId] = true;
+            }
+            $kNorm = agingNormalizeInvoiceNo($r['inv_no'] ?? '');
+            $cId = (int)($r['customerID'] ?? 0);
+            if ($kNorm !== '') {
+                $trackerInvKeys[$cId . '||' . $kNorm] = true;
+            }
         }
         $invRes->free();
     }
 
+    // Merge unlinked OneUp ERP invoices so Aging AR reconciles with ERP & Balance Sheet AR
+    if (agingHasTable($conn, 'erp_invoices')) {
+        $erpSql = "
+            SELECT
+                ei.erp_invoice_id,
+                ei.customer_id,
+                ei.invoice_date,
+                ei.due_date,
+                ei.invoice_no,
+                ei.total_amount,
+                ei.status,
+                COALESCE(c.customer_name, '') AS customer_name,
+                c.payment_terms_days,
+                c.payment_terms_label
+            FROM erp_invoices ei
+            LEFT JOIN customer c ON c.customer_id = ei.customer_id
+            WHERE UPPER(TRIM(COALESCE(ei.status, ''))) NOT IN ('DRAFT', 'CANCELLED', 'VOID', 'DECLINED')
+            ORDER BY ei.invoice_date DESC, ei.erp_invoice_id DESC
+        ";
+        if ($erpRes = @$conn->query($erpSql)) {
+            while ($er = $erpRes->fetch_assoc()) {
+                $eId = (int)($er['erp_invoice_id'] ?? 0);
+                $cId = (int)($er['customer_id'] ?? 0);
+                $kNorm = agingNormalizeInvoiceNo($er['invoice_no'] ?? '');
+                if ($eId > 0 && isset($linkedErpIds[$eId])) {
+                    continue;
+                }
+                if ($kNorm !== '' && isset($trackerInvKeys[$cId . '||' . $kNorm])) {
+                    continue;
+                }
+                $invoices[] = [
+                    'mgptracker_id'            => 0,
+                    'erp_invoice_id'           => $eId,
+                    'customerID'               => $cId,
+                    'date'                     => $er['invoice_date'],
+                    'account_name'             => (string)($er['customer_name'] ?? ''),
+                    'inv_no'                   => (string)($er['invoice_no'] ?? ''),
+                    'total_amount'             => $er['total_amount'],
+                    'payment_status'           => (string)($er['status'] ?? 'Unpaid'),
+                    'notes'                    => 'OneUp ERP Invoice',
+                    'uploaded_by'              => '',
+                    'is_deleted'               => 0,
+                    'needs_review'             => 0,
+                    'review_reason'            => null,
+                    'terms_days_applied'       => $er['payment_terms_days'] ?? null,
+                    'terms_label_applied'      => $er['payment_terms_label'] ?? null,
+                    'due_date'                 => $er['due_date'] ?? null,
+                    'due_date_override'        => null,
+                    'due_date_override_by'     => null,
+                    'due_date_override_at'     => null,
+                    'due_date_override_reason' => null,
+                    'invoice_file'             => null,
+                ];
+            }
+            $erpRes->free();
+        }
+    }
+
     $payments = [];
     $paySql = "
-        SELECT proc_trackerid, customer_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, trans_number, status, notes
+        SELECT proc_trackerid, customer_id, date, '' AS ccdigit, pharmacy_name, inv_number, processed_amount, trans_number, status, notes
         FROM process_tracker
         ORDER BY date DESC, proc_trackerid DESC
     ";
@@ -412,7 +486,6 @@ function agingFetchCreditApplicationsFromDb(mysqli $conn): array
         SELECT a.*, cm.credit_no, cm.pharmacy_name
         FROM erp_credit_memo_applications a
         LEFT JOIN credit_memo cm ON cm.creditmemo_id = a.creditmemo_id
-        WHERE a.is_reversed = 0
         ORDER BY a.app_id ASC
     ";
     if ($res = $conn->query($sql)) {
@@ -514,7 +587,8 @@ function agingEnrichRowsWithCreditMemos(
         }
 
         $cmStatus = (string)($cm['status'] ?? 'Legacy');
-        if (strcasecmp($cmStatus, 'Void') === 0) {
+        $cmStatusUpper = strtoupper(trim($cmStatus));
+        if (in_array($cmStatusUpper, ['VOID', 'PENDING APPROVAL', 'REJECTED'], true)) {
             continue;
         }
         $amt = round((float)str_replace(',', '', (string)($cm['balance_credit'] ?? 0)), 2);
@@ -596,11 +670,18 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
     $month = $period['month'];
     $rows = [];
     $snapById = [];
+    $hasArchiveCol = agingHasColumn($conn, 'aging_report_snapshot', 'is_archived');
+    $hasLineArchiveCol = agingHasColumn($conn, 'aging_report_snapshot_line', 'is_archived');
+    $hasFrozenCmCols = agingHasColumn($conn, 'aging_report_snapshot', 'credit_memos_json');
+    $hasCreditAppliedCol = agingHasColumn($conn, 'aging_report_snapshot_line', 'credit_applied');
+    $hasBaseDueCol = agingHasColumn($conn, 'aging_report_snapshot_line', 'base_due_date');
+    $allHaveFrozenCms = $hasFrozenCmCols;
 
+    $snapWhere = $hasArchiveCol ? 'WHERE period_id = ? AND is_archived = 0' : 'WHERE period_id = ?';
     $stmtSnap = $conn->prepare("
         SELECT *
         FROM aging_report_snapshot
-        WHERE period_id = ?
+        {$snapWhere}
         ORDER BY pharmacy_name ASC
     ");
     $stmtSnap->bind_param('i', $periodId);
@@ -636,6 +717,18 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
         $row['row_notes_text'] = (string)($s['row_notes'] ?? '');
         $row['row_notes'] = $row['row_notes_text'] !== '' ? explode('; ', $row['row_notes_text']) : [];
 
+        if ($hasFrozenCmCols && isset($s['credit_memos_json']) && $s['credit_memos_json'] !== null) {
+            $decodedCms = json_decode((string)$s['credit_memos_json'], true);
+            $row['credit_memo_total'] = round((float)($s['credit_memo_total'] ?? 0.0), 2);
+            $row['available_store_credit_total'] = round((float)($s['available_store_credit_total'] ?? 0.0), 2);
+            $row['net_balance_after_cm'] = round((float)($s['net_balance_after_cm'] ?? ($row['balance'] - $row['available_store_credit_total'])), 2);
+            $row['credit_memo_count'] = (int)($s['credit_memo_count'] ?? (is_array($decodedCms) ? count($decodedCms) : 0));
+            $row['credit_memos'] = is_array($decodedCms) ? $decodedCms : [];
+        } else {
+            $allHaveFrozenCms = false;
+            $row['net_balance_after_cm'] = $row['balance'];
+        }
+
         $snapId = (int)$s['id'];
         $snapById[$snapId] = count($rows);
         $rows[] = $row;
@@ -646,10 +739,11 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
         if (empty($fileMap)) {
             $fileMap = agingLoadInvoiceFileMap($conn);
         }
+        $lineWhere = $hasLineArchiveCol ? 'WHERE period_id = ? AND is_archived = 0' : 'WHERE period_id = ?';
         $stmtLines = $conn->prepare("
             SELECT *
             FROM aging_report_snapshot_line
-            WHERE period_id = ?
+            {$lineWhere}
             ORDER BY id ASC
         ");
         $stmtLines->bind_param('i', $periodId);
@@ -683,23 +777,28 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
                     'inv_number'     => $ln['inv_no'] ?? '',
                     'invoice_file'   => $lineFile,
                     'amount'         => round((float)$ln['paid_amount'], 2),
-                    'ccdigit'        => $ln['ccdigit'] ?? '',
                     'trans_number'   => $ln['trans_number'] ?? '',
                     'status'         => $ln['raw_status'] ?? '',
                 ];
             } else {
+                $lnTermsMeta = agingNormalizeTerms(
+                    $ln['terms_label'] ?? null,
+                    $ln['terms_days'] !== null ? (int)$ln['terms_days'] : null
+                );
                 $item = [
                     'mgptracker_id'            => (int)($ln['mgptracker_id'] ?? 0),
                     'inv_no'                   => $ln['inv_no'] ?? '',
                     'normalized_inv_no'        => $ln['normalized_inv_no'] ?? '',
                     'date'                     => $ln['invoice_date'] ?? '',
-                    'terms_label'              => $ln['terms_label'] ?? AGING_DEFAULT_TERMS_LABEL,
-                    'terms_days'               => $ln['terms_days'] !== null ? (int)$ln['terms_days'] : AGING_DEFAULT_TERMS_DAYS,
-                    'terms_display'            => trim((string)($ln['terms_label'] ?? 'NET30')) . ($ln['terms_days'] !== null ? " ({$ln['terms_days']}d)" : ''),
+                    'terms_label'              => $lnTermsMeta['label'],
+                    'terms_days'               => $lnTermsMeta['days'],
+                    'terms_display'            => $lnTermsMeta['display'],
                     'due_date'                 => $ln['due_date'] ?? '',
+                    'base_due_date'            => $hasBaseDueCol ? ($ln['base_due_date'] ?? ($ln['due_date'] ?? '')) : ($ln['due_date'] ?? ''),
                     'due_date_override'        => $ln['due_date_override'] ?? null,
                     'is_due_overridden'        => !empty($ln['due_date_override']),
                     'amount'                   => round((float)$ln['amount'], 2),
+                    'credit_applied'           => $hasCreditAppliedCol ? round((float)($ln['credit_applied'] ?? 0), 2) : 0.0,
                     'open_amount'              => round((float)$ln['open_amount'], 2),
                     'paid_in_month'            => round((float)$ln['paid_amount'], 2),
                     'remaining_balance'        => round((float)$ln['open_amount'] - (float)$ln['paid_amount'], 2),
@@ -724,16 +823,38 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
         $stmtLines->close();
     }
 
-    if (!empty($liveNeedsReview) && !empty($rows)) {
+    $frozenNeedsReview = null;
+    if (!empty($period['needs_review_json'])) {
+        $decodedRev = json_decode((string)$period['needs_review_json'], true);
+        if (is_array($decodedRev)) {
+            $frozenNeedsReview = $decodedRev;
+        }
+    }
+    $resolvedNeedsReview = $frozenNeedsReview ?? (!empty($liveNeedsReview) ? $liveNeedsReview : [
+        'count'                 => 0,
+        'total_amount'          => 0.0,
+        'unapplied_count'       => 0,
+        'unapplied_total'       => 0.0,
+        'terms_not_set_count'   => 0,
+        'duplicate_count'       => 0,
+        'total_attention_count' => 0,
+        'items'                 => [],
+        'invoices'              => [],
+        'unapplied_payments'    => [],
+        'terms_not_set'         => [],
+        'duplicates'            => [],
+    ]);
+
+    if (!empty($resolvedNeedsReview) && !empty($rows)) {
         $revByKey = [];
-        foreach ((array)($liveNeedsReview['items'] ?? []) as $revItem) {
+        foreach ((array)($resolvedNeedsReview['items'] ?? []) as $revItem) {
             $pk = agingNormalizePharmacyName($revItem['account_name'] ?? '');
             if ($pk !== '') {
                 $revByKey[$pk] = ($revByKey[$pk] ?? 0) + 1;
             }
         }
         $unappByKey = [];
-        foreach ((array)($liveNeedsReview['unapplied_payments'] ?? []) as $uItem) {
+        foreach ((array)($resolvedNeedsReview['unapplied_payments'] ?? []) as $uItem) {
             $pk = agingNormalizePharmacyName($uItem['pharmacy_key'] ?? ($uItem['pharmacy_name'] ?? ''));
             if ($pk !== '') {
                 $unappByKey[$pk] = ($unappByKey[$pk] ?? 0) + 1;
@@ -747,30 +868,25 @@ function agingLoadClosedSnapshotFromDb(mysqli $conn, array $period, array $liveN
         unset($r);
     }
 
+    if (!$allHaveFrozenCms && !empty($rows)) {
+        $legacyCms = agingFetchCreditMemosFromDb($conn);
+        agingEnrichRowsWithCreditMemos($rows, $legacyCms, (string)($period['as_of_date'] ?? ''), $month);
+    }
+
     $grandTotals = agingComputeGrandTotals($rows);
 
     return [
-        'month'             => $month,
-        'month_label'       => agingFormatMonthLabel($month),
-        'as_of_date'        => $period['as_of_date'],
-        'default_as_of_day' => agingGetDefaultAsOfDay($conn),
-        'timezone'          => AGING_TIMEZONE,
-        'period'            => $period,
-        'rows'              => $rows,
-        'grand_totals'      => $grandTotals,
-        'summary_report'    => agingComputeSummaryReport($grandTotals, $month),
-        'needs_review'      => $liveNeedsReview ?: [
-            'count'                 => 0,
-            'total_amount'          => 0.0,
-            'unapplied_count'       => 0,
-            'unapplied_total'       => 0.0,
-            'terms_not_set_count'   => 0,
-            'total_attention_count' => 0,
-            'items'                 => [],
-            'invoices'              => [],
-            'unapplied_payments'    => [],
-            'terms_not_set'         => [],
-        ],
+        'month'                   => $month,
+        'month_label'             => agingFormatMonthLabel($month),
+        'as_of_date'              => $period['as_of_date'],
+        'default_as_of_day'       => agingGetDefaultAsOfDay($conn),
+        'timezone'                => AGING_TIMEZONE,
+        'period'                  => $period,
+        'rows'                    => $rows,
+        'grand_totals'            => $grandTotals,
+        'summary_report'          => agingComputeSummaryReport($grandTotals, $month),
+        'duplicate_skipped_count' => (int)($resolvedNeedsReview['duplicate_count'] ?? 0),
+        'needs_review'            => $resolvedNeedsReview,
     ];
 }
 
@@ -784,6 +900,8 @@ function agingSyncPaymentApplications(mysqli $conn, array $applications): void
     if (!agingHasTable($conn, 'payment_application') || empty($applications)) {
         return;
     }
+
+    $hasNnKeyCol = agingHasColumn($conn, 'payment_application', 'mgptracker_id_key');
 
     // Load existing rows once so unchanged records are skipped cleanly
     $existingByProc = [];
@@ -805,7 +923,24 @@ function agingSyncPaymentApplications(mysqli $conn, array $applications): void
             status = ?, notes = ?
         WHERE id = ?
     ");
-    $ins = $conn->prepare("
+    $insSql = $hasNnKeyCol
+        ? "
+        INSERT INTO payment_application
+            (proc_trackerid, mgptracker_id, mgptracker_id_key, customer_id, pharmacy_key, normalized_inv_no, payment_date, payment_month, applied_month, amount_applied, unapplied_amount, status, applied_date, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)
+        ON DUPLICATE KEY UPDATE
+            customer_id = VALUES(customer_id),
+            pharmacy_key = VALUES(pharmacy_key),
+            normalized_inv_no = VALUES(normalized_inv_no),
+            payment_date = VALUES(payment_date),
+            payment_month = VALUES(payment_month),
+            applied_month = VALUES(applied_month),
+            amount_applied = VALUES(amount_applied),
+            unapplied_amount = VALUES(unapplied_amount),
+            status = VALUES(status),
+            notes = VALUES(notes)
+        "
+        : "
         INSERT INTO payment_application
             (proc_trackerid, mgptracker_id, customer_id, pharmacy_key, normalized_inv_no, payment_date, payment_month, applied_month, amount_applied, unapplied_amount, status, applied_date, notes)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)
@@ -820,7 +955,8 @@ function agingSyncPaymentApplications(mysqli $conn, array $applications): void
             unapplied_amount = VALUES(unapplied_amount),
             status = VALUES(status),
             notes = VALUES(notes)
-    ");
+        ";
+    $ins = $conn->prepare($insSql);
 
     if (!$ins) {
         if ($delById) $delById->close();
@@ -931,22 +1067,42 @@ function agingSyncPaymentApplications(mysqli $conn, array $applications): void
             }
         }
 
-        $ins->bind_param(
-            'iiisssssddss',
-            $procId,
-            $mgpId,
-            $custId,
-            $pk,
-            $normInv,
-            $pDate,
-            $pMonth,
-            $aMonth,
-            $amtApplied,
-            $amtUnapplied,
-            $status,
-            $notes
-        );
-        @$ins->execute();
+        if ($hasNnKeyCol) {
+            $mgpKey = $mgpId ?? 0;
+            $ins->bind_param(
+                'iiiisssssddss',
+                $procId,
+                $mgpId,
+                $mgpKey,
+                $custId,
+                $pk,
+                $normInv,
+                $pDate,
+                $pMonth,
+                $aMonth,
+                $amtApplied,
+                $amtUnapplied,
+                $status,
+                $notes
+            );
+        } else {
+            $ins->bind_param(
+                'iiisssssddss',
+                $procId,
+                $mgpId,
+                $custId,
+                $pk,
+                $normInv,
+                $pDate,
+                $pMonth,
+                $aMonth,
+                $amtApplied,
+                $amtUnapplied,
+                $status,
+                $notes
+            );
+        }
+        $ins->execute();
     }
 
     $ins->close();
@@ -991,6 +1147,19 @@ function agingFetchMonthlyReportFromDb(
             }
         }
         $targetMonth = $parsedCustom->format('Y-m');
+        $periodForCustom = agingGetOrCreatePeriod($conn, $targetMonth, false);
+
+        // Enforce closed period immutability when querying the closed month's full EOM snapshot
+        if (
+            $cleanRangeStart === null
+            && ($periodForCustom['status'] ?? 'open') === 'closed'
+            && !empty($periodForCustom['id'])
+            && $customDateStr === (string)($periodForCustom['as_of_date'] ?? '')
+            && agingHasTable($conn, 'aging_report_snapshot')
+        ) {
+            return agingLoadClosedSnapshotFromDb($conn, $periodForCustom);
+        }
+
         $inputs = agingFetchLiveInputsFromDb($conn);
         $fileMap = $inputs['file_map'] ?? [];
         $customPeriod = [
@@ -1024,6 +1193,11 @@ function agingFetchMonthlyReportFromDb(
     $targetMonth = agingParseMonth($month) ?? $todayObj->format('Y-m');
     $period = agingGetOrCreatePeriod($conn, $targetMonth, false);
 
+    // Return immutable frozen snapshot for closed periods without live recalculation or live CM mutation
+    if (($period['status'] ?? 'open') === 'closed' && !empty($period['id']) && agingHasTable($conn, 'aging_report_snapshot')) {
+        return agingLoadClosedSnapshotFromDb($conn, $period);
+    }
+
     $inputs = agingFetchLiveInputsFromDb($conn);
     $fileMap = $inputs['file_map'] ?? [];
     $creditMemos = $inputs['credit_memos'] ?? [];
@@ -1043,17 +1217,6 @@ function agingFetchMonthlyReportFromDb(
         $inputs['credit_applications'] ?? []
     );
 
-    if (($period['status'] ?? 'open') === 'closed' && !empty($period['id']) && agingHasTable($conn, 'aging_report_snapshot')) {
-        $closedReport = agingLoadClosedSnapshotFromDb($conn, $period, $liveReport['needs_review'], $fileMap);
-        agingEnrichRowsWithCreditMemos(
-            $closedReport['rows'],
-            $creditMemos,
-            (string)($closedReport['as_of_date'] ?? ''),
-            (string)($closedReport['month'] ?? $targetMonth)
-        );
-        return $closedReport;
-    }
-
     if ($syncPayments) {
         agingSyncPaymentApplications($conn, $liveReport['payment_applications_log']);
     }
@@ -1072,13 +1235,16 @@ function agingListAvailableMonths(mysqli $conn, ?DateTimeImmutable $today = null
     $maxMonth = $todayObj->modify('first day of +2 months')->format('Y-m');
     $minMonth = $todayObj->modify('first day of -12 months')->format('Y-m');
 
-    if ($res = @$conn->query("SELECT MIN(DATE_FORMAT(date, '%Y-%m')) AS min_m, MAX(DATE_FORMAT(date, '%Y-%m')) AS max_m FROM mgp_maintracker WHERE (is_deleted = 0 OR is_deleted IS NULL) AND date IS NOT NULL AND CAST(date AS CHAR(10)) != '0000-00-00'")) {
+    // Sargable MIN(date)/MAX(date) scan using idx_date instead of DATE_FORMAT(date, ...)
+    if ($res = @$conn->query("SELECT MIN(date) AS min_d, MAX(date) AS max_d FROM mgp_maintracker WHERE (is_deleted = 0 OR is_deleted IS NULL) AND date >= '1970-01-01'")) {
         if ($r = $res->fetch_assoc()) {
-            if (!empty($r['min_m']) && agingParseMonth($r['min_m'])) {
-                $minMonth = min($minMonth, $r['min_m']);
+            $minYm = !empty($r['min_d']) ? substr((string)$r['min_d'], 0, 7) : '';
+            $maxYm = !empty($r['max_d']) ? substr((string)$r['max_d'], 0, 7) : '';
+            if ($minYm !== '' && agingParseMonth($minYm)) {
+                $minMonth = min($minMonth, $minYm);
             }
-            if (!empty($r['max_m']) && agingParseMonth($r['max_m'])) {
-                $maxMonth = max($maxMonth, $r['max_m']);
+            if ($maxYm !== '' && agingParseMonth($maxYm)) {
+                $maxMonth = max($maxMonth, $maxYm);
             }
         }
         $res->free();

@@ -122,24 +122,43 @@ function agingResolveMonthFromTimestamp(?string $timestampStr = null): string
 }
 
 /**
- * Parse a Y-m-d date string strictly in America/New_York at 00:00:00.
+ * Parse a Y-m-d or Y-m-d H:i:s date/datetime string strictly in America/New_York at 00:00:00.
  * Returns null for empty, '0000-00-00', pre-2000, or invalid calendar dates.
  */
 function agingParseDate(?string $dateStr): ?DateTimeImmutable
 {
     $trimmed = trim((string)$dateStr);
-    if ($trimmed === '' || $trimmed === '0000-00-00') {
+    if ($trimmed === '' || strpos($trimmed, '0000-00-00') === 0) {
         return null;
     }
 
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
+    if (!preg_match('/^(\d{4}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/', $trimmed, $m)) {
         return null;
     }
 
+    $ymd = $m[1];
     $tz = new DateTimeZone(AGING_TIMEZONE);
-    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $trimmed, $tz);
-    if ($dt === false || $dt->format('Y-m-d') !== $trimmed) {
-        return null;
+    if (!empty($m[2])) {
+        $timePart = strlen($m[2]) === 5 ? ($m[2] . ':00') : $m[2];
+        $tzSuffix = $m[3] ?? '';
+        if ($tzSuffix !== '') {
+            $parsed = DateTimeImmutable::createFromFormat('Y-m-d H:i:sP', $ymd . ' ' . $timePart . ($tzSuffix === 'Z' ? '+00:00' : $tzSuffix));
+            if ($parsed === false) {
+                return null;
+            }
+            $dt = $parsed->setTimezone($tz)->setTime(0, 0, 0);
+        } else {
+            $parsed = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $ymd . ' ' . $timePart, $tz);
+            if ($parsed === false || $parsed->format('Y-m-d') !== $ymd) {
+                return null;
+            }
+            $dt = $parsed->setTime(0, 0, 0);
+        }
+    } else {
+        $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $ymd, $tz);
+        if ($dt === false || $dt->format('Y-m-d') !== $ymd) {
+            return null;
+        }
     }
 
     if ((int)$dt->format('Y') < 2000) {
@@ -455,8 +474,8 @@ function agingNormalizePaidAlias(?string $status): string
 
 /**
  * Determine if a process_tracker status counts toward Collected.
- * Confirmed Collected: PAID, COMPLETED, WEBSITE PAID, PAYLINK PAID, PAID IN ONE UP, SENT, WEBSITE, PAYLINK.
- * Never counted: Pending, DECLINED, DECLINE, Cancelled, TO PROCESS, PAST DUE, EMAILED, card errors, etc.
+ * Settled statuses only: PAID, COMPLETED, WEBSITE PAID, PAYLINK PAID, PAID IN ONE UP.
+ * Never counted: Pending, SENT, WEBSITE, PAYLINK, DECLINED, DECLINE, Cancelled, TO PROCESS, etc.
  */
 function agingIsCollectedPaymentStatus(?string $status): bool
 {
@@ -471,9 +490,6 @@ function agingIsCollectedPaymentStatus(?string $status): bool
         'WEBSITE PAID',
         'PAYLINK PAID',
         'PAID IN ONE UP',
-        'SENT',
-        'WEBSITE',
-        'PAYLINK',
     ];
 
     return in_array($st, $collectedStatuses, true);

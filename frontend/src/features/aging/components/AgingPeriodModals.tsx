@@ -12,6 +12,8 @@ interface AgingPeriodModalsProps {
   reopenOpen: boolean;
   universalPwd: string;
   onUniversalPwdChange: (val: string) => void;
+  reopenReason: string;
+  onReopenReasonChange: (val: string) => void;
   onCloseReopenModal: () => void;
   onConfirmReopenMonth: (e: React.FormEvent) => void;
   overrideModal: OverrideModalState;
@@ -31,6 +33,8 @@ export const AgingPeriodModals: React.FC<AgingPeriodModalsProps> = ({
   reopenOpen,
   universalPwd,
   onUniversalPwdChange,
+  reopenReason,
+  onReopenReasonChange,
   onCloseReopenModal,
   onConfirmReopenMonth,
   overrideModal,
@@ -130,6 +134,21 @@ export const AgingPeriodModals: React.FC<AgingPeriodModalsProps> = ({
               onChange={(e) => onUniversalPwdChange(e.target.value)}
               className="cust-input"
               autoFocus
+            />
+          </div>
+
+          <div>
+            <label htmlFor="ar-reopen-reason" className="cust-label">
+              Reason for Audit Log <span className="cust-req">*</span>
+            </label>
+            <input
+              id="ar-reopen-reason"
+              type="text"
+              required
+              placeholder="Reason for reopening period *"
+              value={reopenReason}
+              onChange={(e) => onReopenReasonChange(e.target.value)}
+              className="cust-input"
             />
           </div>
         </form>

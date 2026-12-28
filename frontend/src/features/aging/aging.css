@@ -1296,3 +1296,45 @@
         transition: none;
     }
 }
+
+/* ---------- Print Styles (Matches Summary & Schedule Exports) ---------- */
+@media print {
+    @page {
+        size: letter landscape;
+        margin: 0.35in;
+    }
+
+    .ar-topbar,
+    .ar-header__actions,
+    .cust-toolbar,
+    .ar-period-bar .cust-btn,
+    .ar-review-banner .cust-btn,
+    .ar-summary-card__head a,
+    .ar-summary-card__head button,
+    .cust-row-actions,
+    th:last-child,
+    td:last-child {
+        display: none !important;
+    }
+
+    .ar-page .cust-inner {
+        max-width: 100%;
+        padding: 0;
+    }
+
+    .ar-page .ar-table-scroll {
+        overflow: visible !important;
+        max-height: none !important;
+    }
+
+    .ar-page .cust-table {
+        font-size: 9.5px;
+    }
+
+    .ar-page .ar-overview-row,
+    .ar-page .ar-summary-card,
+    .ar-page .cust-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+}

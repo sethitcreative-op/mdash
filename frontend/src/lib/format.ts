@@ -12,25 +12,32 @@ export function fmtDate(val: string | null | undefined): string {
   return String(val).slice(0, 10);
 }
 
+function easternParts(): { year: string; month: string; day: string } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value || '';
+  return {
+    year: pick('year') || String(new Date().getFullYear()),
+    month: pick('month') || String(new Date().getMonth() + 1).padStart(2, '0'),
+    day: pick('day') || String(new Date().getDate()).padStart(2, '0'),
+  };
+}
+
 export function todayYmd(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  const { year, month, day } = easternParts();
+  return `${year}-${month}-${day}`;
 }
 
 export function todayMdy(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${m}/${day}/${y}`;
+  const { year, month, day } = easternParts();
+  return `${month}/${day}/${year}`;
 }
 
 export function currentMonthYm(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
+  const { year, month } = easternParts();
+  return `${year}-${month}`;
 }

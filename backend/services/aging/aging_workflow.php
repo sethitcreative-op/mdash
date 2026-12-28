@@ -78,13 +78,30 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
         );
 
         $closedBy = mb_substr((string)($actor['name'] ?? 'User'), 0, 150);
+        $hasSnapArch = agingHasColumn($conn, 'aging_report_snapshot', 'is_archived');
+        $hasLineArch = agingHasColumn($conn, 'aging_report_snapshot_line', 'is_archived');
+        $hasSnapCm = agingHasColumn($conn, 'aging_report_snapshot', 'credit_memos_json');
+        $hasLineExt = agingHasColumn($conn, 'aging_report_snapshot_line', 'credit_applied');
+        $hasPeriodMeta = agingHasColumn($conn, 'aging_report_period', 'needs_review_json');
+        $nextSnapVersion = max(1, (int)($lockedPeriod['snapshot_version'] ?? 0) + 1);
 
-        $updPeriod = $conn->prepare("
-            UPDATE aging_report_period
-            SET status = 'closed', closed_at = NOW(), closed_by = ?, as_of_date = ?
-            WHERE id = ? AND status != 'closed'
-        ");
-        $updPeriod->bind_param('ssi', $closedBy, $report['as_of_date'], $periodId);
+        if ($hasPeriodMeta) {
+            $revJson = json_encode($report['needs_review'] ?? []);
+            $updPeriod = $conn->prepare("
+                UPDATE aging_report_period
+                SET status = 'closed', closed_at = NOW(), closed_by = ?, as_of_date = ?,
+                    snapshot_version = ?, needs_review_json = ?
+                WHERE id = ? AND status != 'closed'
+            ");
+            $updPeriod->bind_param('ssisi', $closedBy, $report['as_of_date'], $nextSnapVersion, $revJson, $periodId);
+        } else {
+            $updPeriod = $conn->prepare("
+                UPDATE aging_report_period
+                SET status = 'closed', closed_at = NOW(), closed_by = ?, as_of_date = ?
+                WHERE id = ? AND status != 'closed'
+            ");
+            $updPeriod->bind_param('ssi', $closedBy, $report['as_of_date'], $periodId);
+        }
         if (!$updPeriod->execute()) {
             throw new RuntimeException('Failed to update period status: ' . $updPeriod->error);
         }
@@ -94,32 +111,68 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
         }
         $updPeriod->close();
 
-        $delLines = $conn->prepare("DELETE FROM aging_report_snapshot_line WHERE period_id = ?");
-        $delLines->bind_param('i', $periodId);
-        $delLines->execute();
-        $delLines->close();
+        if ($hasLineArch) {
+            $archL = $conn->prepare("UPDATE aging_report_snapshot_line SET is_archived = 1, archived_at = NOW(), archived_by = ? WHERE period_id = ? AND is_archived = 0");
+            $archL->bind_param('si', $closedBy, $periodId);
+            $archL->execute();
+            $archL->close();
+        } else {
+            $delLines = $conn->prepare("DELETE FROM aging_report_snapshot_line WHERE period_id = ?");
+            $delLines->bind_param('i', $periodId);
+            $delLines->execute();
+            $delLines->close();
+        }
 
-        $delSnap = $conn->prepare("DELETE FROM aging_report_snapshot WHERE period_id = ?");
-        $delSnap->bind_param('i', $periodId);
-        $delSnap->execute();
-        $delSnap->close();
+        if ($hasSnapArch) {
+            $archS = $conn->prepare("UPDATE aging_report_snapshot SET is_archived = 1, archived_at = NOW(), archived_by = ? WHERE period_id = ? AND is_archived = 0");
+            $archS->bind_param('si', $closedBy, $periodId);
+            $archS->execute();
+            $archS->close();
+        } else {
+            $delSnap = $conn->prepare("DELETE FROM aging_report_snapshot WHERE period_id = ?");
+            $delSnap->bind_param('i', $periodId);
+            $delSnap->execute();
+            $delSnap->close();
+        }
 
-        $insSnap = $conn->prepare("
-            INSERT INTO aging_report_snapshot
-                (period_id, customerID, pharmacy_key, pharmacy_name, terms_label, terms_days, terms_is_set,
-                 current_amt, bucket_1_10, bucket_11_30, bucket_31_60, bucket_61_90, bucket_90_plus,
-                 total_due, collected, balance, invoice_count, payment_count, has_multi_buckets, row_notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
+        if ($hasSnapCm) {
+            $insSnap = $conn->prepare("
+                INSERT INTO aging_report_snapshot
+                    (period_id, snapshot_version, is_archived, customerID, pharmacy_key, pharmacy_name, terms_label, terms_days, terms_is_set,
+                     current_amt, bucket_1_10, bucket_11_30, bucket_31_60, bucket_61_90, bucket_90_plus,
+                     total_due, collected, balance, invoice_count, payment_count, has_multi_buckets, row_notes,
+                     credit_memo_total, available_store_credit_total, net_balance_after_cm, credit_memo_count, credit_memos_json)
+                VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+        } else {
+            $insSnap = $conn->prepare("
+                INSERT INTO aging_report_snapshot
+                    (period_id, customerID, pharmacy_key, pharmacy_name, terms_label, terms_days, terms_is_set,
+                     current_amt, bucket_1_10, bucket_11_30, bucket_31_60, bucket_61_90, bucket_90_plus,
+                     total_due, collected, balance, invoice_count, payment_count, has_multi_buckets, row_notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+        }
 
-        $insLine = $conn->prepare("
-            INSERT INTO aging_report_snapshot_line
-                (period_id, snapshot_id, line_type, mgptracker_id, proc_trackerid, inv_no, normalized_inv_no,
-                 invoice_date, terms_label, terms_days, due_date, due_date_override, orig_month,
-                 amount, open_amount, paid_amount, age_days, bucket, bucket_label, paid_status, payment_date,
-                 tags_json, invoice_file, ccdigit, trans_number, raw_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
+        if ($hasLineExt) {
+            $insLine = $conn->prepare("
+                INSERT INTO aging_report_snapshot_line
+                    (period_id, snapshot_id, snapshot_version, is_archived, line_type, mgptracker_id, proc_trackerid, inv_no, normalized_inv_no,
+                     invoice_date, terms_label, terms_days, due_date, base_due_date, due_date_override, orig_month,
+                     amount, credit_applied, open_amount, paid_amount, age_days, bucket, bucket_label, paid_status, payment_date,
+                     tags_json, invoice_file, ccdigit, trans_number, raw_status)
+                VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+        } else {
+            $insLine = $conn->prepare("
+                INSERT INTO aging_report_snapshot_line
+                    (period_id, snapshot_id, line_type, mgptracker_id, proc_trackerid, inv_no, normalized_inv_no,
+                     invoice_date, terms_label, terms_days, due_date, due_date_override, orig_month,
+                     amount, open_amount, paid_amount, age_days, bucket, bucket_label, paid_status, payment_date,
+                     tags_json, invoice_file, ccdigit, trans_number, raw_status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+        }
 
         foreach ($report['rows'] as $row) {
             $custId = (int)$row['primary_customer_id'];
@@ -133,29 +186,66 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
             $multiB = $row['has_multi_buckets'] ? 1 : 0;
             $rNotes = mb_substr((string)$row['row_notes_text'], 0, 255);
 
-            $insSnap->bind_param(
-                'iisssiidddddddddiiis',
-                $periodId,
-                $custId,
-                $pk,
-                $pName,
-                $tLabel,
-                $tDays,
-                $tIsSet,
-                $row['current'],
-                $row['1_10'],
-                $row['11_30'],
-                $row['31_60'],
-                $row['61_90'],
-                $row['90_plus'],
-                $row['total_due'],
-                $row['collected'],
-                $row['balance'],
-                $invCnt,
-                $payCnt,
-                $multiB,
-                $rNotes
-            );
+            if ($hasSnapCm) {
+                $cmTot = round((float)($row['credit_memo_total'] ?? 0.0), 2);
+                $availCmTot = round((float)($row['available_store_credit_total'] ?? 0.0), 2);
+                $netAfterCm = round((float)($row['net_balance_after_cm'] ?? ($row['balance'] - $availCmTot)), 2);
+                $cmCount = (int)($row['credit_memo_count'] ?? 0);
+                $cmJson = json_encode($row['credit_memos'] ?? []);
+                $insSnap->bind_param(
+                    'iiisssiidddddddddiiisdddis',
+                    $periodId,
+                    $nextSnapVersion,
+                    $custId,
+                    $pk,
+                    $pName,
+                    $tLabel,
+                    $tDays,
+                    $tIsSet,
+                    $row['current'],
+                    $row['1_10'],
+                    $row['11_30'],
+                    $row['31_60'],
+                    $row['61_90'],
+                    $row['90_plus'],
+                    $row['total_due'],
+                    $row['collected'],
+                    $row['balance'],
+                    $invCnt,
+                    $payCnt,
+                    $multiB,
+                    $rNotes,
+                    $cmTot,
+                    $availCmTot,
+                    $netAfterCm,
+                    $cmCount,
+                    $cmJson
+                );
+            } else {
+                $insSnap->bind_param(
+                    'iisssiidddddddddiiis',
+                    $periodId,
+                    $custId,
+                    $pk,
+                    $pName,
+                    $tLabel,
+                    $tDays,
+                    $tIsSet,
+                    $row['current'],
+                    $row['1_10'],
+                    $row['11_30'],
+                    $row['31_60'],
+                    $row['61_90'],
+                    $row['90_plus'],
+                    $row['total_due'],
+                    $row['collected'],
+                    $row['balance'],
+                    $invCnt,
+                    $payCnt,
+                    $multiB,
+                    $rNotes
+                );
+            }
             if (!$insSnap->execute()) {
                 throw new RuntimeException('Failed to write snapshot row: ' . $insSnap->error);
             }
@@ -171,9 +261,11 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
                 $invTLabel = mb_substr((string)$inv['terms_label'], 0, 50);
                 $invTDays = (int)$inv['terms_days'];
                 $dueDate = $inv['due_date'] ?: null;
+                $baseDueDate = ($inv['base_due_date'] ?? $dueDate) ?: null;
                 $dueOv = $inv['due_date_override'] ?: null;
                 $origM = $inv['orig_month'] ?: null;
                 $amt = (float)$inv['amount'];
+                $crApp = (float)($inv['credit_applied'] ?? 0.0);
                 $openAmt = (float)$inv['open_amount'];
                 $paidAmt = (float)$inv['paid_in_month'];
                 $age = $inv['age_days'] !== null ? (int)$inv['age_days'] : null;
@@ -187,35 +279,70 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
                 $trNull = null;
                 $rsNull = null;
 
-                $insLine->bind_param(
-                    'iisiissssisssdddisssssssss',
-                    $periodId,
-                    $snapId,
-                    $lineType,
-                    $mgpId,
-                    $procId,
-                    $invNo,
-                    $normInv,
-                    $invDate,
-                    $invTLabel,
-                    $invTDays,
-                    $dueDate,
-                    $dueOv,
-                    $origM,
-                    $amt,
-                    $openAmt,
-                    $paidAmt,
-                    $age,
-                    $bKey,
-                    $bLabel,
-                    $pStat,
-                    $pDate,
-                    $tagsJson,
-                    $invFile,
-                    $ccNull,
-                    $trNull,
-                    $rsNull
-                );
+                if ($hasLineExt) {
+                    $insLine->bind_param(
+                        'iiisiissssissssddddisssssssss',
+                        $periodId,
+                        $snapId,
+                        $nextSnapVersion,
+                        $lineType,
+                        $mgpId,
+                        $procId,
+                        $invNo,
+                        $normInv,
+                        $invDate,
+                        $invTLabel,
+                        $invTDays,
+                        $dueDate,
+                        $baseDueDate,
+                        $dueOv,
+                        $origM,
+                        $amt,
+                        $crApp,
+                        $openAmt,
+                        $paidAmt,
+                        $age,
+                        $bKey,
+                        $bLabel,
+                        $pStat,
+                        $pDate,
+                        $tagsJson,
+                        $invFile,
+                        $ccNull,
+                        $trNull,
+                        $rsNull
+                    );
+                } else {
+                    $insLine->bind_param(
+                        'iisiissssisssdddisssssssss',
+                        $periodId,
+                        $snapId,
+                        $lineType,
+                        $mgpId,
+                        $procId,
+                        $invNo,
+                        $normInv,
+                        $invDate,
+                        $invTLabel,
+                        $invTDays,
+                        $dueDate,
+                        $dueOv,
+                        $origM,
+                        $amt,
+                        $openAmt,
+                        $paidAmt,
+                        $age,
+                        $bKey,
+                        $bLabel,
+                        $pStat,
+                        $pDate,
+                        $tagsJson,
+                        $invFile,
+                        $ccNull,
+                        $trNull,
+                        $rsNull
+                    );
+                }
                 if (!$insLine->execute()) {
                     throw new RuntimeException('Failed to write snapshot invoice line: ' . $insLine->error);
                 }
@@ -231,9 +358,11 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
                 $invTLabel = mb_substr((string)$finv['terms_label'], 0, 50);
                 $invTDays = (int)$finv['terms_days'];
                 $dueDate = $finv['due_date'] ?: null;
+                $baseDueDate = ($finv['base_due_date'] ?? $dueDate) ?: null;
                 $dueOv = $finv['due_date_override'] ?: null;
                 $origM = $finv['orig_month'] ?: null;
                 $amt = (float)$finv['amount'];
+                $crApp = 0.0;
                 $openAmt = (float)$finv['open_amount'];
                 $paidAmt = 0.0;
                 $age = $finv['age_days'] !== null ? (int)$finv['age_days'] : null;
@@ -247,35 +376,70 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
                 $trNull = null;
                 $rsNull = null;
 
-                $insLine->bind_param(
-                    'iisiissssisssdddisssssssss',
-                    $periodId,
-                    $snapId,
-                    $lineType,
-                    $mgpId,
-                    $procId,
-                    $invNo,
-                    $normInv,
-                    $invDate,
-                    $invTLabel,
-                    $invTDays,
-                    $dueDate,
-                    $dueOv,
-                    $origM,
-                    $amt,
-                    $openAmt,
-                    $paidAmt,
-                    $age,
-                    $bKey,
-                    $bLabel,
-                    $pStat,
-                    $pDate,
-                    $tagsJson,
-                    $invFile,
-                    $ccNull,
-                    $trNull,
-                    $rsNull
-                );
+                if ($hasLineExt) {
+                    $insLine->bind_param(
+                        'iiisiissssissssddddisssssssss',
+                        $periodId,
+                        $snapId,
+                        $nextSnapVersion,
+                        $lineType,
+                        $mgpId,
+                        $procId,
+                        $invNo,
+                        $normInv,
+                        $invDate,
+                        $invTLabel,
+                        $invTDays,
+                        $dueDate,
+                        $baseDueDate,
+                        $dueOv,
+                        $origM,
+                        $amt,
+                        $crApp,
+                        $openAmt,
+                        $paidAmt,
+                        $age,
+                        $bKey,
+                        $bLabel,
+                        $pStat,
+                        $pDate,
+                        $tagsJson,
+                        $invFile,
+                        $ccNull,
+                        $trNull,
+                        $rsNull
+                    );
+                } else {
+                    $insLine->bind_param(
+                        'iisiissssisssdddisssssssss',
+                        $periodId,
+                        $snapId,
+                        $lineType,
+                        $mgpId,
+                        $procId,
+                        $invNo,
+                        $normInv,
+                        $invDate,
+                        $invTLabel,
+                        $invTDays,
+                        $dueDate,
+                        $dueOv,
+                        $origM,
+                        $amt,
+                        $openAmt,
+                        $paidAmt,
+                        $age,
+                        $bKey,
+                        $bLabel,
+                        $pStat,
+                        $pDate,
+                        $tagsJson,
+                        $invFile,
+                        $ccNull,
+                        $trNull,
+                        $rsNull
+                    );
+                }
                 $insLine->execute();
             }
 
@@ -289,9 +453,11 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
                 $invTLabel = null;
                 $invTDays = null;
                 $dueDate = null;
+                $baseDueDate = null;
                 $dueOv = null;
                 $origM = null;
                 $amt = (float)$pay['amount'];
+                $crApp = 0.0;
                 $openAmt = 0.0;
                 $paidAmt = (float)$pay['amount'];
                 $age = null;
@@ -301,39 +467,74 @@ function agingClosePeriod(mysqli $conn, string $month, array $actor, ?DateTimeIm
                 $pDate = $pay['date'] !== '' ? $pay['date'] : null;
                 $tagsJson = null;
                 $invFile = !empty($pay['invoice_file']) ? $pay['invoice_file'] : null;
-                $cc = mb_substr((string)($pay['ccdigit'] ?? ''), 0, 255);
+                $cc = '';
                 $tr = mb_substr((string)($pay['trans_number'] ?? ''), 0, 100);
                 $rs = mb_substr((string)($pay['status'] ?? ''), 0, 100);
 
-                $insLine->bind_param(
-                    'iisiissssisssdddisssssssss',
-                    $periodId,
-                    $snapId,
-                    $lineType,
-                    $mgpId,
-                    $procId,
-                    $invNo,
-                    $normInv,
-                    $invDate,
-                    $invTLabel,
-                    $invTDays,
-                    $dueDate,
-                    $dueOv,
-                    $origM,
-                    $amt,
-                    $openAmt,
-                    $paidAmt,
-                    $age,
-                    $bKey,
-                    $bLabel,
-                    $pStat,
-                    $pDate,
-                    $tagsJson,
-                    $invFile,
-                    $cc,
-                    $tr,
-                    $rs
-                );
+                if ($hasLineExt) {
+                    $insLine->bind_param(
+                        'iiisiissssissssddddisssssssss',
+                        $periodId,
+                        $snapId,
+                        $nextSnapVersion,
+                        $lineType,
+                        $mgpId,
+                        $procId,
+                        $invNo,
+                        $normInv,
+                        $invDate,
+                        $invTLabel,
+                        $invTDays,
+                        $dueDate,
+                        $baseDueDate,
+                        $dueOv,
+                        $origM,
+                        $amt,
+                        $crApp,
+                        $openAmt,
+                        $paidAmt,
+                        $age,
+                        $bKey,
+                        $bLabel,
+                        $pStat,
+                        $pDate,
+                        $tagsJson,
+                        $invFile,
+                        $cc,
+                        $tr,
+                        $rs
+                    );
+                } else {
+                    $insLine->bind_param(
+                        'iisiissssisssdddisssssssss',
+                        $periodId,
+                        $snapId,
+                        $lineType,
+                        $mgpId,
+                        $procId,
+                        $invNo,
+                        $normInv,
+                        $invDate,
+                        $invTLabel,
+                        $invTDays,
+                        $dueDate,
+                        $dueOv,
+                        $origM,
+                        $amt,
+                        $openAmt,
+                        $paidAmt,
+                        $age,
+                        $bKey,
+                        $bLabel,
+                        $pStat,
+                        $pDate,
+                        $tagsJson,
+                        $invFile,
+                        $cc,
+                        $tr,
+                        $rs
+                    );
+                }
                 if (!$insLine->execute()) {
                     throw new RuntimeException('Failed to write snapshot payment line: ' . $insLine->error);
                 }
@@ -463,16 +664,30 @@ function agingReopenPeriod(mysqli $conn, string $month, string $auditNote, array
         $upd->close();
 
         if (agingHasTable($conn, 'aging_report_snapshot_line')) {
-            $delL = $conn->prepare("DELETE FROM aging_report_snapshot_line WHERE period_id = ?");
-            $delL->bind_param('i', $periodId);
-            $delL->execute();
-            $delL->close();
+            if (agingHasColumn($conn, 'aging_report_snapshot_line', 'is_archived')) {
+                $archL = $conn->prepare("UPDATE aging_report_snapshot_line SET is_archived = 1, archived_at = NOW(), archived_by = ? WHERE period_id = ? AND is_archived = 0");
+                $archL->bind_param('si', $reopenedBy, $periodId);
+                $archL->execute();
+                $archL->close();
+            } else {
+                $delL = $conn->prepare("DELETE FROM aging_report_snapshot_line WHERE period_id = ?");
+                $delL->bind_param('i', $periodId);
+                $delL->execute();
+                $delL->close();
+            }
         }
         if (agingHasTable($conn, 'aging_report_snapshot')) {
-            $delS = $conn->prepare("DELETE FROM aging_report_snapshot WHERE period_id = ?");
-            $delS->bind_param('i', $periodId);
-            $delS->execute();
-            $delS->close();
+            if (agingHasColumn($conn, 'aging_report_snapshot', 'is_archived')) {
+                $archS = $conn->prepare("UPDATE aging_report_snapshot SET is_archived = 1, archived_at = NOW(), archived_by = ? WHERE period_id = ? AND is_archived = 0");
+                $archS->bind_param('si', $reopenedBy, $periodId);
+                $archS->execute();
+                $archS->close();
+            } else {
+                $delS = $conn->prepare("DELETE FROM aging_report_snapshot WHERE period_id = ?");
+                $delS->bind_param('i', $periodId);
+                $delS->execute();
+                $delS->close();
+            }
         }
 
         agingWriteAuditLog(

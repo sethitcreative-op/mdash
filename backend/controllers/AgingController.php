@@ -20,7 +20,7 @@ class AgingController extends BaseController
             || in_array(trim((string)($_REQUEST['action'] ?? '')), ['invoice_file', 'credit_memo_file', 'incident_report_file'], true);
 
         AuthGuard::requireAuth(!$isBinary);
-        RoleGuard::requireRole(RoleGuard::ALL_ROLES, !$isBinary);
+        RoleGuard::requireRole(RoleGuard::ACCOUNTING_MANAGERS, !$isBinary);
 
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         if ($method === 'POST') {

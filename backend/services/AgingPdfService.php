@@ -295,11 +295,11 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
         $pdf->Cell($colSpanAmt, 10.0, agingPdfSafeText($bVal), 1, 1, 'C', true);
     }
 
-    // Row 6: Total AR (MMM)
-    $pdf->SetFillColor(246, 216, 216); // #F6D8D8
-    $pdf->SetFont('Helvetica', 'B', 10.5);
-    $pdf->Cell($colLabelW, 10.5, agingPdfSafeText('   ' . $totalArLabel), 1, 0, 'L', true);
-    $pdf->Cell($colSpanAmt, 10.5, agingPdfSafeText($totalArStr), 1, 1, 'C', true);
+    // Row 6: AR Balance (= Current + 1-30 + 30+)
+    $pdf->SetFillColor(227, 154, 154); // #E39A9A
+    $pdf->SetFont('Helvetica', 'B', 11.0);
+    $pdf->Cell($colLabelW, 11.0, agingPdfSafeText('   AR Balance'), 1, 0, 'L', true);
+    $pdf->Cell($colSpanAmt, 11.0, agingPdfSafeText($arBalanceStr), 1, 1, 'C', true);
 
     // Row 7: Collections + Collection Rate %
     $pdf->SetFillColor(255, 255, 255);
@@ -308,11 +308,11 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     $pdf->Cell($colAmtW, 10.5, agingPdfSafeText($collectionsStr), 1, 0, 'C', true);
     $pdf->Cell($colPctW, 10.5, agingPdfSafeText($rateStr), 1, 1, 'C', true);
 
-    // Row 8: AR Balance
-    $pdf->SetFillColor(227, 154, 154); // #E39A9A
-    $pdf->SetFont('Helvetica', 'B', 11.0);
-    $pdf->Cell($colLabelW, 11.0, agingPdfSafeText('   AR Balance'), 1, 0, 'L', true);
-    $pdf->Cell($colSpanAmt, 11.0, agingPdfSafeText($arBalanceStr), 1, 1, 'C', true);
+    // Row 8: Total Due (Period Exposure = AR Balance + Collections)
+    $pdf->SetFillColor(246, 216, 216); // #F6D8D8
+    $pdf->SetFont('Helvetica', 'B', 10.5);
+    $pdf->Cell($colLabelW, 10.5, agingPdfSafeText('   ' . $totalArLabel), 1, 0, 'L', true);
+    $pdf->Cell($colSpanAmt, 10.5, agingPdfSafeText($totalArStr), 1, 1, 'C', true);
 
     $pdf->Ln(5.0);
 

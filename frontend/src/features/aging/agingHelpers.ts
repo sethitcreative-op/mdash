@@ -24,9 +24,6 @@ export const PAYMENT_STATUS_OPTIONS = [
   'COMPLETED',
   'WEBSITE PAID',
   'PAYLINK PAID',
-  'SENT',
-  'WEBSITE',
-  'PAYLINK',
   'Pending',
   'Unpaid',
   'DECLINED',
@@ -77,7 +74,12 @@ export function isMultiBucketRow(r: any): boolean {
 export function getRowStatus(r: any): string {
   const bal = Number(r?.balance || 0);
   const due = Number(r?.total_due || 0);
-  const overdue = Number(r?.['31_60'] || 0) + Number(r?.['61_90'] || 0) + Number(r?.['90_plus'] || 0);
+  const overdue =
+    Number(r?.['1_10'] || 0) +
+    Number(r?.['11_30'] || 0) +
+    Number(r?.['31_60'] || 0) +
+    Number(r?.['61_90'] || 0) +
+    Number(r?.['90_plus'] || 0);
   if (bal < -0.004) return 'CREDIT';
   if (due > 0.004 && bal <= 0.004) return 'PAID';
   if (bal > 0.004 && overdue > 0.004) return 'PAST DUE';

@@ -36,10 +36,11 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
 }) => {
   const detailCmCount = Number(detailPharmacy?.credit_memo_count || 0);
   const detailCmTotal = Number(detailPharmacy?.credit_memo_total || 0);
+  const detailAvailCm = Number(detailPharmacy?.available_store_credit_total ?? 0);
   const detailNetAfterCm =
     detailPharmacy?.net_balance_after_cm != null
       ? Number(detailPharmacy.net_balance_after_cm)
-      : Number(detailPharmacy?.balance || 0) - detailCmTotal;
+      : Number(detailPharmacy?.balance || 0) - detailAvailCm;
   const hasExtraDetailTabs = Boolean(
     detailPharmacy &&
       (Array.isArray(detailPharmacy.future_invoices) ||
@@ -113,11 +114,11 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                 <span>Balance</span>
                 <strong>{fmtMoney(detailPharmacy.balance)}</strong>
               </div>
-              {detailCmCount > 0 && (
+              {(detailCmCount > 0 || detailAvailCm > 0.004) && (
                 <>
                   <div className="ar-mini-stat ar-mini-stat--cm">
-                    <span>Credit Memos</span>
-                    <strong>-{fmtMoney(detailCmTotal)}</strong>
+                    <span>Avail. CM Credit</span>
+                    <strong>-{fmtMoney(detailAvailCm)}</strong>
                   </div>
                   <div className="ar-mini-stat ar-mini-stat--net">
                     <span>Net After CM</span>
@@ -128,7 +129,7 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
             </div>
           )}
 
-          {detailCmCount > 0 && (
+          {(detailCmCount > 0 || detailAvailCm > 0.004) && (
             <div className="ar-cm-banner">
               <div className="ar-cm-banner__left">
                 <span className="ar-cm-banner__icon" aria-hidden="true">
@@ -136,12 +137,12 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                 </span>
                 <div>
                   <div className="ar-cm-banner__title">
-                    {detailCmCount} Credit {detailCmCount === 1 ? 'Memo' : 'Memos'} on file totaling -
-                    {fmtMoney(detailCmTotal)}
+                    {detailCmCount} Active/Legacy Credit {detailCmCount === 1 ? 'Memo' : 'Memos'} on file (
+                    {fmtMoney(detailCmTotal)} issued; {fmtMoney(detailAvailCm)} unapplied store credit)
                   </div>
                   <div className="ar-cm-banner__sub">
-                    AR Balance ({fmtMoney(detailPharmacy?.balance)}) minus Credit Memos (-
-                    {fmtMoney(detailCmTotal)}) = Net Balance {fmtMoney(detailNetAfterCm)}
+                    AR Balance ({fmtMoney(detailPharmacy?.balance)}) minus Available CM Credit (-
+                    {fmtMoney(detailAvailCm)}) = Net Balance {fmtMoney(detailNetAfterCm)}
                   </div>
                 </div>
               </div>
@@ -341,7 +342,6 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                     <th>Payment Date</th>
                     <th>Invoice #</th>
                     <th className="cust-right">Amount</th>
-                    <th>Card / Digits</th>
                     <th>Transaction #</th>
                     <th className="cust-center">Status</th>
                   </tr>
@@ -349,7 +349,7 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                 <tbody>
                   {!(detailPharmacy?.payments || []).length ? (
                     <tr>
-                      <td colSpan={6} className="cust-empty-cell">
+                      <td colSpan={5} className="cust-empty-cell">
                         <div className="cust-empty-box">No collected payments applied in this month.</div>
                       </td>
                     </tr>
@@ -361,7 +361,6 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                           <span className="cust-no-chip cust-mono">{pay.inv_number || '—'}</span>
                         </td>
                         <td className="cust-right cust-num ar-cell-collected">{fmtMoney(pay.amount)}</td>
-                        <td>{pay.ccdigit || '—'}</td>
                         <td className="cust-mono">{pay.trans_number || '—'}</td>
                         <td className="cust-center">
                           <StatusBadge status={pay.status || 'PAID'} />
@@ -382,14 +381,16 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                     <th>Credit No.</th>
                     <th>Date</th>
                     <th>Recorded Pharmacy</th>
-                    <th className="cust-right">Credit Amount</th>
+                    <th>Status</th>
+                    <th className="cust-right">Original Credit</th>
+                    <th className="cust-right">Avail. Remaining</th>
                     <th>Uploaded By</th>
                   </tr>
                 </thead>
                 <tbody>
                   {!(detailPharmacy?.credit_memos || []).length ? (
                     <tr>
-                      <td colSpan={5} className="cust-empty-cell">
+                      <td colSpan={7} className="cust-empty-cell">
                         <div className="cust-empty-box">No credit memos recorded for this period.</div>
                       </td>
                     </tr>
@@ -403,7 +404,13 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                         </td>
                         <td>{cm.date || '—'}</td>
                         <td>{cm.pharmacy_name || detailPharmacy?.pharmacy_name || '—'}</td>
+                        <td>
+                          <StatusBadge status={cm.status || 'Legacy'} />
+                        </td>
                         <td className="cust-right cust-num">-{fmtMoney(cm.balance_credit)}</td>
+                        <td className="cust-right cust-num ar-cell-collected">
+                          -{fmtMoney(cm.remaining_credit ?? 0)}
+                        </td>
                         <td>{cm.uploaded_by || '—'}</td>
                       </tr>
                     ))

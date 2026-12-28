@@ -253,7 +253,11 @@ class AgingExportService
     {
         $bal = (float)($row['balance'] ?? 0);
         $due = (float)($row['total_due'] ?? 0);
-        $overdue = (float)($row['31_60'] ?? 0) + (float)($row['61_90'] ?? 0) + (float)($row['90_plus'] ?? 0);
+        $overdue = (float)($row['1_10'] ?? 0)
+            + (float)($row['11_30'] ?? 0)
+            + (float)($row['31_60'] ?? 0)
+            + (float)($row['61_90'] ?? 0)
+            + (float)($row['90_plus'] ?? 0);
 
         if ($bal < -0.004) {
             return 'CREDIT';
@@ -290,9 +294,9 @@ class AgingExportService
             $d31_60 = round((float)($r['31_60'] ?? 0), 2);
             $d61_90 = round((float)($r['61_90'] ?? 0), 2);
             $d90p = round((float)($r['90_plus'] ?? 0), 2);
-            $totalDue = round($cur + $d1_10 + $d11_30 + $d31_60 + $d61_90 + $d90p, 2);
+            $balance = round($cur + $d1_10 + $d11_30 + $d31_60 + $d61_90 + $d90p, 2);
             $collected = round((float)($r['collected'] ?? 0), 2);
-            $balance = round($totalDue - $collected, 2);
+            $totalDue = round($balance + $collected, 2);
             $availCm = round(max(0.0, (float)($r['available_store_credit_total'] ?? 0)), 2);
             $netAfterCm = round($balance - $availCm, 2);
 
@@ -351,7 +355,11 @@ class AgingExportService
         foreach ($acc as $k => $v) {
             $acc[$k] = round($v, 2);
         }
-        $acc['balance'] = round($acc['total_due'] - $acc['collected'], 2);
+        $acc['balance'] = round(
+            $acc['current'] + $acc['1_10'] + $acc['11_30'] + $acc['31_60'] + $acc['61_90'] + $acc['90_plus'],
+            2
+        );
+        $acc['total_due'] = round($acc['balance'] + $acc['collected'], 2);
         $acc['net_after_cm'] = round($acc['balance'] - $acc['available_cm'], 2);
 
         if (empty($rows) && !empty($totals)) {
@@ -636,12 +644,12 @@ class AgingExportService
                         $val = (float)$item[$key];
                         $style = $isOdd ? 15 : 14;
                         $numStr = number_format($val, 2, '.', '');
-                        $cellsXml .= "<c r=\"{$ref}\" s=\"{$style}\"><f>SUM({$curLet}{$excelRow}:{$n90Let}{$excelRow})</f><v>{$numStr}</v></c>";
+                        $cellsXml .= "<c r=\"{$ref}\" s=\"{$style}\"><f>{$balLet}{$excelRow}+{$colLetMoney}{$excelRow}</f><v>{$numStr}</v></c>";
                     } elseif ($type === 'formula_balance') {
                         $val = (float)$item[$key];
                         $style = self::balanceStyleIndex($val, $isOdd);
                         $numStr = number_format($val, 2, '.', '');
-                        $cellsXml .= "<c r=\"{$ref}\" s=\"{$style}\"><f>{$dueLet}{$excelRow}-{$colLetMoney}{$excelRow}</f><v>{$numStr}</v></c>";
+                        $cellsXml .= "<c r=\"{$ref}\" s=\"{$style}\"><f>SUM({$curLet}{$excelRow}:{$n90Let}{$excelRow})</f><v>{$numStr}</v></c>";
                     } elseif ($type === 'formula_net_cm') {
                         $val = (float)$item[$key];
                         $style = self::balanceStyleIndex($val, $isOdd);
@@ -762,12 +770,15 @@ class AgingExportService
         $curVal = round((float)($summary['current'] ?? $totals['current'] ?? 0), 2);
         $d1_30Val = round((float)($summary['days_1_30'] ?? (($totals['1_10'] ?? 0) + ($totals['11_30'] ?? 0))), 2);
         $d30pVal = round((float)($summary['days_30_plus'] ?? (($totals['31_60'] ?? 0) + ($totals['61_90'] ?? 0) + ($totals['90_plus'] ?? 0))), 2);
-        $totalArVal = round($curVal + $d1_30Val + $d30pVal, 2);
+        $arBalVal = round($curVal + $d1_30Val + $d30pVal, 2);
         $collVal = round((float)($summary['collections'] ?? $totals['collected'] ?? 0), 2);
-        $arBalVal = round($totalArVal - $collVal, 2);
-        $totalArLabel = (string)($summary['total_ar_label'] ?? 'Total AR');
+        $totalArVal = round($arBalVal + $collVal, 2);
+        $totalArLabel = (string)($summary['total_ar_label'] ?? 'Total Due');
 
-        $pct = static fn(float $num): string => $totalArVal > 0.004
+        $pctOfAr = static fn(float $num): string => abs($arBalVal) > 0.004
+            ? number_format($num / $arBalVal, 6, '.', '')
+            : '0';
+        $pctOfDue = static fn(float $num): string => $totalArVal > 0.004
             ? number_format($num / $totalArVal, 6, '.', '')
             : '0';
 
@@ -794,7 +805,7 @@ class AgingExportService
         // Row 4: Headers
         $h1 = $internStr('Aging Category');
         $h2 = $internStr('Amount');
-        $h3 = $internStr('% of Total AR');
+        $h3 = $internStr('% Share / Rate');
         $rowsXml[] = "<row r=\"4\" ht=\"26\" customHeight=\"1\">"
             . "<c r=\"A4\" t=\"s\" s=\"3\"><v>{$h1}</v></c>"
             . "<c r=\"B4\" t=\"s\" s=\"4\"><v>{$h2}</v></c>"
@@ -811,12 +822,12 @@ class AgingExportService
         $fColl = $hasTotRow ? "<f>{$schedRef}{$lm['collected']}{$totalRowNum}</f>" : '';
 
         $summaryLines = [
-            ['r' => 5,  'lbl' => 'Current',      'ls' => 6,  'vs' => 14, 'ps' => 48, 'f' => $fCur,          'v' => $curVal,     'pf' => '<f>IF($B$8&gt;0,B5/$B$8,0)</f>',  'pv' => $pct($curVal)],
-            ['r' => 6,  'lbl' => '1-30',         'ls' => 7,  'vs' => 15, 'ps' => 49, 'f' => $f1_30,         'v' => $d1_30Val,   'pf' => '<f>IF($B$8&gt;0,B6/$B$8,0)</f>',  'pv' => $pct($d1_30Val)],
-            ['r' => 7,  'lbl' => '30 +',         'ls' => 6,  'vs' => 14, 'ps' => 48, 'f' => $f30p,          'v' => $d30pVal,    'pf' => '<f>IF($B$8&gt;0,B7/$B$8,0)</f>',  'pv' => $pct($d30pVal)],
-            ['r' => 8,  'lbl' => $totalArLabel,  'ls' => 39, 'vs' => 40, 'ps' => 41, 'f' => '<f>SUM(B5:B7)</f>', 'v' => $totalArVal, 'pf' => '<f>IF($B$8&gt;0,B8/$B$8,0)</f>', 'pv' => $pct($totalArVal)],
-            ['r' => 9,  'lbl' => 'Collections',  'ls' => 42, 'vs' => 43, 'ps' => 44, 'f' => $fColl,         'v' => $collVal,    'pf' => '<f>IF($B$8&gt;0,B9/$B$8,0)</f>',  'pv' => $pct($collVal)],
-            ['r' => 10, 'lbl' => 'AR Balance',   'ls' => 45, 'vs' => 46, 'ps' => 47, 'f' => '<f>B8-B9</f>',   'v' => $arBalVal,   'pf' => '<f>IF($B$8&gt;0,B10/$B$8,0)</f>', 'pv' => $pct($arBalVal)],
+            ['r' => 5,  'lbl' => 'Current',      'ls' => 6,  'vs' => 14, 'ps' => 48, 'f' => $fCur,            'v' => $curVal,     'pf' => '<f>IF(ABS($B$8)&gt;0,B5/$B$8,0)</f>',  'pv' => $pctOfAr($curVal)],
+            ['r' => 6,  'lbl' => '1-30',         'ls' => 7,  'vs' => 15, 'ps' => 49, 'f' => $f1_30,           'v' => $d1_30Val,   'pf' => '<f>IF(ABS($B$8)&gt;0,B6/$B$8,0)</f>',  'pv' => $pctOfAr($d1_30Val)],
+            ['r' => 7,  'lbl' => '30 +',         'ls' => 6,  'vs' => 14, 'ps' => 48, 'f' => $f30p,            'v' => $d30pVal,    'pf' => '<f>IF(ABS($B$8)&gt;0,B7/$B$8,0)</f>',  'pv' => $pctOfAr($d30pVal)],
+            ['r' => 8,  'lbl' => 'AR Balance',   'ls' => 45, 'vs' => 46, 'ps' => 47, 'f' => '<f>SUM(B5:B7)</f>', 'v' => $arBalVal,   'pf' => '<f>IF(ABS($B$8)&gt;0,B8/$B$8,0)</f>',  'pv' => $pctOfAr($arBalVal)],
+            ['r' => 9,  'lbl' => 'Collections',  'ls' => 42, 'vs' => 43, 'ps' => 44, 'f' => $fColl,           'v' => $collVal,    'pf' => '<f>IF($B$10&gt;0,B9/$B$10,0)</f>',     'pv' => $pctOfDue($collVal)],
+            ['r' => 10, 'lbl' => $totalArLabel,  'ls' => 39, 'vs' => 40, 'ps' => 41, 'f' => '<f>B8+B9</f>',     'v' => $totalArVal, 'pf' => '<f>IF($B$10&gt;0,B10/$B$10,0)</f>',    'pv' => $pctOfDue($totalArVal)],
         ];
 
         foreach ($summaryLines as $ln) {
@@ -1028,13 +1039,13 @@ class AgingExportService
                         $rowsXml .= "  <Cell ss:StyleID=\"{$stName}\"><Data ss:Type=\"Number\">{$num}</Data></Cell>\n";
                     } elseif ($type === 'formula_due') {
                         $num = number_format((float)$item[$k], 2, '.', '');
-                        $f = "=SUM(R{$excelRow}C{$cCur}:R{$excelRow}C{$c90p})";
+                        $f = "=R{$excelRow}C{$cBal}+R{$excelRow}C{$cCol}";
                         $rowsXml .= "  <Cell ss:StyleID=\"sMoney{$sfx}\" ss:Formula=\"{$f}\"><Data ss:Type=\"Number\">{$num}</Data></Cell>\n";
                     } elseif ($type === 'formula_balance') {
                         $val = (float)$item[$k];
                         $num = number_format($val, 2, '.', '');
                         $stName = self::balanceSmlStyleName($val, $sfx);
-                        $f = "=R{$excelRow}C{$cDue}-R{$excelRow}C{$cCol}";
+                        $f = "=SUM(R{$excelRow}C{$cCur}:R{$excelRow}C{$c90p})";
                         $rowsXml .= "  <Cell ss:StyleID=\"{$stName}\" ss:Formula=\"{$f}\"><Data ss:Type=\"Number\">{$num}</Data></Cell>\n";
                     } elseif ($type === 'formula_net_cm') {
                         $val = (float)$item[$k];
@@ -1127,12 +1138,15 @@ class AgingExportService
         $curVal = round((float)($summary['current'] ?? $totals['current'] ?? 0), 2);
         $d1_30Val = round((float)($summary['days_1_30'] ?? (($totals['1_10'] ?? 0) + ($totals['11_30'] ?? 0))), 2);
         $d30pVal = round((float)($summary['days_30_plus'] ?? (($totals['31_60'] ?? 0) + ($totals['61_90'] ?? 0) + ($totals['90_plus'] ?? 0))), 2);
-        $totalArVal = round($curVal + $d1_30Val + $d30pVal, 2);
+        $arBalVal = round($curVal + $d1_30Val + $d30pVal, 2);
         $collVal = round((float)($summary['collections'] ?? $totals['collected'] ?? 0), 2);
-        $arBalVal = round($totalArVal - $collVal, 2);
-        $totalArLabel = (string)($summary['total_ar_label'] ?? 'Total AR');
+        $totalArVal = round($arBalVal + $collVal, 2);
+        $totalArLabel = (string)($summary['total_ar_label'] ?? 'Total Due');
 
-        $pct = static fn(float $num): string => $totalArVal > 0.004
+        $pctOfAr = static fn(float $num): string => abs($arBalVal) > 0.004
+            ? number_format($num / $arBalVal, 6, '.', '')
+            : '0';
+        $pctOfDue = static fn(float $num): string => $totalArVal > 0.004
             ? number_format($num / $totalArVal, 6, '.', '')
             : '0';
 
@@ -1157,16 +1171,16 @@ class AgingExportService
             . "<Row ss:Height=\"26\">\n"
             . "  <Cell ss:StyleID=\"sHdrLeft\"><Data ss:Type=\"String\">Aging Category</Data></Cell>\n"
             . "  <Cell ss:StyleID=\"sHdrRight\"><Data ss:Type=\"String\">Amount</Data></Cell>\n"
-            . "  <Cell ss:StyleID=\"sHdrRight\"><Data ss:Type=\"String\">% of Total AR</Data></Cell>\n"
+            . "  <Cell ss:StyleID=\"sHdrRight\"><Data ss:Type=\"String\">% Share / Rate</Data></Cell>\n"
             . "</Row>\n";
 
         $lines = [
-            ['ht' => 22, 'lbl' => 'Current',     'ls' => 'sBoldEven',   'vs' => 'sMoneyEven',     'ps' => 'sPctEven',     'f' => $fCur,           'v' => $curVal,     'pf' => '=IF(R8C2>0,RC[-1]/R8C2,0)', 'pv' => $pct($curVal)],
-            ['ht' => 22, 'lbl' => '1-30',        'ls' => 'sBoldOdd',    'vs' => 'sMoneyOdd',      'ps' => 'sPctOdd',      'f' => $f1_30,          'v' => $d1_30Val,   'pf' => '=IF(R8C2>0,RC[-1]/R8C2,0)', 'pv' => $pct($d1_30Val)],
-            ['ht' => 22, 'lbl' => '30 +',        'ls' => 'sBoldEven',   'vs' => 'sMoneyEven',     'ps' => 'sPctEven',     'f' => $f30p,           'v' => $d30pVal,    'pf' => '=IF(R8C2>0,RC[-1]/R8C2,0)', 'pv' => $pct($d30pVal)],
-            ['ht' => 24, 'lbl' => $totalArLabel, 'ls' => 'sSubTotLeft', 'vs' => 'sSubTotMoney',   'ps' => 'sSubTotPct',   'f' => '=SUM(R5C2:R7C2)', 'v' => $totalArVal, 'pf' => '=IF(R8C2>0,RC[-1]/R8C2,0)', 'pv' => $pct($totalArVal)],
-            ['ht' => 24, 'lbl' => 'Collections', 'ls' => 'sCollLeft',   'vs' => 'sCollMoney',     'ps' => 'sCollPct',     'f' => $fColl,          'v' => $collVal,    'pf' => '=IF(R8C2>0,RC[-1]/R8C2,0)', 'pv' => $pct($collVal)],
-            ['ht' => 26, 'lbl' => 'AR Balance',  'ls' => 'sArBalLeft',  'vs' => 'sArBalMoney',    'ps' => 'sArBalPct',    'f' => '=R8C2-R9C2',    'v' => $arBalVal,   'pf' => '=IF(R8C2>0,RC[-1]/R8C2,0)', 'pv' => $pct($arBalVal)],
+            ['ht' => 22, 'lbl' => 'Current',     'ls' => 'sBoldEven',   'vs' => 'sMoneyEven',     'ps' => 'sPctEven',     'f' => $fCur,           'v' => $curVal,     'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($curVal)],
+            ['ht' => 22, 'lbl' => '1-30',        'ls' => 'sBoldOdd',    'vs' => 'sMoneyOdd',      'ps' => 'sPctOdd',      'f' => $f1_30,          'v' => $d1_30Val,   'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($d1_30Val)],
+            ['ht' => 22, 'lbl' => '30 +',        'ls' => 'sBoldEven',   'vs' => 'sMoneyEven',     'ps' => 'sPctEven',     'f' => $f30p,           'v' => $d30pVal,    'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($d30pVal)],
+            ['ht' => 26, 'lbl' => 'AR Balance',  'ls' => 'sArBalLeft',  'vs' => 'sArBalMoney',    'ps' => 'sArBalPct',    'f' => '=SUM(R5C2:R7C2)', 'v' => $arBalVal, 'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($arBalVal)],
+            ['ht' => 24, 'lbl' => 'Collections', 'ls' => 'sCollLeft',   'vs' => 'sCollMoney',     'ps' => 'sCollPct',     'f' => $fColl,          'v' => $collVal,    'pf' => '=IF(R10C2>0,RC[-1]/R10C2,0)',     'pv' => $pctOfDue($collVal)],
+            ['ht' => 24, 'lbl' => $totalArLabel, 'ls' => 'sSubTotLeft', 'vs' => 'sSubTotMoney',   'ps' => 'sSubTotPct',   'f' => '=R8C2+R9C2',    'v' => $totalArVal, 'pf' => '=IF(R10C2>0,RC[-1]/R10C2,0)',     'pv' => $pctOfDue($totalArVal)],
         ];
 
         foreach ($lines as $ln) {

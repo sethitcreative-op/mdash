@@ -617,8 +617,10 @@ class AccountingReportsService
         string $asOfDate = ''
     ): array {
         InvoiceSyncService::ensureAccountingSchema($conn);
-        $asOf = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($asOfDate)) ? trim($asOfDate) : date('Y-m-d');
-        $asOfTs = strtotime($asOf);
+        $tz = new \DateTimeZone('America/New_York');
+        $nowNy = new \DateTimeImmutable('now', $tz);
+        $asOf = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($asOfDate)) ? trim($asOfDate) : $nowNy->format('Y-m-d');
+        $asOfDt = \DateTimeImmutable::createFromFormat('!Y-m-d', $asOf, $tz) ?: $nowNy->setTime(0, 0, 0);
 
         $rows = [];
         $byVendor = [];
@@ -670,8 +672,12 @@ class AccountingReportsService
                 $paid = round((float)($r['amount_paid'] ?? 0), 2);
                 $bal = max(0.0, round($tot - $paid, 2));
                 $dueStr = (string)($r['due_date'] ?: InvoiceSyncService::resolveTermsAndDueDate((string)$r['receive_date'], (string)($r['payment_terms'] ?? ''))['due_date']);
-                $dueTs = strtotime($dueStr);
-                $daysPastDue = ($dueTs && $asOfTs) ? (int)floor(($asOfTs - $dueTs) / 86400) : 0;
+                $dueDt = preg_match('/^\d{4}-\d{2}-\d{2}$/', substr($dueStr, 0, 10))
+                    ? \DateTimeImmutable::createFromFormat('!Y-m-d', substr($dueStr, 0, 10), $tz)
+                    : false;
+                $daysPastDue = ($dueDt !== false)
+                    ? (int)$dueDt->diff($asOfDt)->format('%r%a')
+                    : 0;
 
                 $bucket = 'Paid';
                 if ($bal > 0.004) {
@@ -1218,41 +1224,30 @@ class AccountingReportsService
 
     private static function computeOpenAccountsReceivableAsOf(mysqli $conn, string $asOfDate): float
     {
-        $erpBal = 0.0;
-        if (Connection::tableExists($conn, 'erp_invoices')) {
-            $hasBal = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
-            $expr = $hasBal ? 'balance_due' : 'total_amount';
-            $row = Connection::fetchOne(
-                $conn,
-                "SELECT COALESCE(SUM({$expr}), 0) AS tot FROM erp_invoices WHERE status = 'Unpaid' AND invoice_date <= ?",
-                's',
-                [$asOfDate]
-            );
-            $erpBal = round((float)($row['tot'] ?? 0), 2);
-        }
+        require_once MDASH_BACKEND_ROOT . '/services/AgingReportService.php';
+        agingSyncMysqlTimezone($conn);
 
-        $mtBal = 0.0;
-        if (Connection::tableExists($conn, 'mgp_maintracker')) {
-            $hasMtErp = Connection::columnExists($conn, 'mgp_maintracker', 'erp_invoice_id');
-            $hasMtBal = Connection::columnExists($conn, 'mgp_maintracker', 'balance_due');
-            $erpFilter = $hasMtErp ? ' AND (erp_invoice_id IS NULL OR erp_invoice_id = 0)' : '';
-            $balExpr = $hasMtBal ? 'COALESCE(balance_due, total_amount)' : 'total_amount';
-            $row = Connection::fetchOne(
-                $conn,
-                "SELECT COALESCE(SUM({$balExpr}), 0) AS tot
-                 FROM mgp_maintracker
-                 WHERE (is_deleted = 0 OR is_deleted IS NULL)
-                   {$erpFilter}
-                   AND UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('PAID', 'PAID IN ONE UP', 'WEBSITE PAID', 'PAYLINK PAID', 'CANCELLED', 'DECLINE', 'DRAFT')
-                   AND UPPER(TRIM(COALESCE(inv_no, ''))) NOT IN ('', 'PENDING', 'N/A', '0')
-                   AND UPPER(TRIM(COALESCE(inv_no, ''))) NOT LIKE '#SORD%'
-                   AND date IS NOT NULL AND DATE(date) <= ?",
-                's',
-                [$asOfDate]
-            );
-            $mtBal = round((float)($row['tot'] ?? 0), 2);
-        }
+        $parsedAsOf = agingParseDate($asOfDate) ?? agingGetToday();
+        $cleanAsOf = $parsedAsOf->format('Y-m-d');
+        $targetMonth = substr($cleanAsOf, 0, 7);
 
-        return round($erpBal + $mtBal, 2);
+        $inputs = agingFetchLiveInputsFromDb($conn);
+        $report = agingBuildMonthlyReportData(
+            $inputs['customers'],
+            $inputs['invoices'],
+            $inputs['payments'],
+            $targetMonth,
+            $cleanAsOf,
+            $parsedAsOf,
+            [],
+            agingGetDefaultAsOfDay($conn),
+            $inputs['file_map'] ?? [],
+            $cleanAsOf,
+            null,
+            $inputs['credit_memos'] ?? [],
+            $inputs['credit_applications'] ?? []
+        );
+
+        return round((float)($report['grand_totals']['balance'] ?? 0.0), 2);
     }
 }

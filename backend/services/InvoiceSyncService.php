@@ -18,9 +18,6 @@ class InvoiceSyncService
         'WEBSITE PAID',
         'PAYLINK PAID',
         'PAID IN ONE UP',
-        'SENT',
-        'WEBSITE',
-        'PAYLINK',
     ];
 
     public const PAID_TRIGGER_STATUSES = [

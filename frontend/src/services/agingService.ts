@@ -15,8 +15,13 @@ export const agingService = {
   closeMonth: (month: string) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, { action: 'close_month', month }),
 
-  reopenMonth: (month: string, password: string) =>
-    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, { action: 'reopen_month', month, password }),
+  reopenMonth: (month: string, password: string, reason = '') =>
+    apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
+      action: 'reopen_month',
+      month,
+      password,
+      reason,
+    }),
 
   overrideDueDate: (trackerId: number, dueDate: string, reason: string) =>
     apiPostFormUrlEncoded<any>(API_ENDPOINTS.aging.base, {
@@ -161,6 +166,34 @@ export const agingService = {
   exportCsvUrl: (month: string) =>
     `${API_ENDPOINTS.aging.base}?export=csv&month=${encodeURIComponent(month)}`,
 
-  summaryPdfUrl: (month: string, mode: 'preview' | 'download' = 'preview') =>
-    `${API_ENDPOINTS.aging.base}?export=summary_pdf&mode=${mode}&month=${encodeURIComponent(month)}`,
+  summaryPdfUrl: (options: {
+    month: string;
+    mode?: 'preview' | 'download';
+    search?: string;
+    quickFilter?: string;
+    onlyNeedsReview?: boolean;
+    sortCol?: string;
+    sortDir?: 'asc' | 'desc';
+  }) => {
+    const params = new URLSearchParams();
+    params.set('export', 'summary_pdf');
+    params.set('mode', options.mode || 'preview');
+    params.set('month', options.month);
+    if (options.search && options.search.trim() !== '') {
+      params.set('search', options.search.trim());
+    }
+    if (options.quickFilter && options.quickFilter !== 'all') {
+      params.set('quick_filter', options.quickFilter);
+    }
+    if (options.onlyNeedsReview) {
+      params.set('only_needs_review', '1');
+    }
+    if (options.sortCol && options.sortCol !== 'pharmacy_name') {
+      params.set('sort_col', options.sortCol);
+    }
+    if (options.sortDir && options.sortDir !== 'asc') {
+      params.set('sort_dir', options.sortDir);
+    }
+    return `${API_ENDPOINTS.aging.base}?${params.toString()}`;
+  },
 };
