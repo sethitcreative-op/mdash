@@ -131,7 +131,7 @@ class ErpInvoiceService
              {$mtJoinSql}
              LEFT JOIN erp_sales_orders so ON i.source_so_id = so.so_header_id
              {$whereSql}
-             ORDER BY i.invoice_date DESC, i.erp_invoice_id DESC LIMIT 500",
+             ORDER BY i.invoice_date DESC, i.erp_invoice_id DESC",
             $types,
             $params
         );
@@ -155,43 +155,47 @@ class ErpInvoiceService
 
         $erpItemsSet = [];
         if (!empty($invIds) && Connection::tableExists($conn, 'erp_invoice_items')) {
-            $idPh = implode(', ', array_fill(0, count($invIds), '?'));
-            foreach (Connection::fetchAll(
-                $conn,
-                "SELECT DISTINCT erp_invoice_id FROM erp_invoice_items WHERE erp_invoice_id IN ({$idPh})",
-                str_repeat('i', count($invIds)),
-                $invIds
-            ) as $itemRow) {
-                $erpItemsSet[(int)$itemRow['erp_invoice_id']] = true;
+            foreach (array_chunk($invIds, 500) as $idChunk) {
+                $idPh = implode(', ', array_fill(0, count($idChunk), '?'));
+                foreach (Connection::fetchAll(
+                    $conn,
+                    "SELECT DISTINCT erp_invoice_id FROM erp_invoice_items WHERE erp_invoice_id IN ({$idPh})",
+                    str_repeat('i', count($idChunk)),
+                    $idChunk
+                ) as $itemRow) {
+                    $erpItemsSet[(int)$itemRow['erp_invoice_id']] = true;
+                }
             }
         }
 
         $legacyByCustAndNo = [];
         $legacyByNo = [];
         if (!empty($candNos) && Connection::tableExists($conn, 'invoice')) {
-            $noList = array_keys($candNos);
-            $noPh = implode(', ', array_fill(0, count($noList), '?'));
-            foreach (Connection::fetchAll(
-                $conn,
-                "SELECT invoice_id, customerID, invoice_no
-                 FROM invoice
-                 WHERE (is_deleted = 0 OR is_deleted IS NULL)
-                   AND invoice_file IS NOT NULL AND TRIM(invoice_file) != ''
-                   AND invoice_no IN ({$noPh})
-                 ORDER BY invoice_id DESC",
-                str_repeat('s', count($noList)),
-                $noList
-            ) as $leg) {
-                $k = self::normalizeInvoiceNoKey((string)($leg['invoice_no'] ?? ''));
-                if ($k === '') {
-                    continue;
-                }
-                $ck = (int)($leg['customerID'] ?? 0) . '|' . $k;
-                if (!isset($legacyByCustAndNo[$ck])) {
-                    $legacyByCustAndNo[$ck] = (int)$leg['invoice_id'];
-                }
-                if (!isset($legacyByNo[$k])) {
-                    $legacyByNo[$k] = (int)$leg['invoice_id'];
+            foreach (array_chunk(array_keys($candNos), 500) as $noChunk) {
+                $noPh = implode(', ', array_fill(0, count($noChunk), '?'));
+                foreach (Connection::fetchAll(
+                    $conn,
+                    "SELECT invoice_id, customerID, invoice_no
+                     FROM invoice
+                     WHERE (is_deleted = 0 OR is_deleted IS NULL)
+                       AND invoice_file IS NOT NULL AND TRIM(invoice_file) != ''
+                       AND invoice_no IN ({$noPh})
+                     ORDER BY invoice_id DESC",
+                    str_repeat('s', count($noChunk)),
+                    $noChunk
+                ) as $leg) {
+                    $k = self::normalizeInvoiceNoKey((string)($leg['invoice_no'] ?? ''));
+                    if ($k === '') {
+                        continue;
+                    }
+                    $ck = (int)($leg['customerID'] ?? 0) . '|' . $k;
+                    $legId = (int)$leg['invoice_id'];
+                    if (!isset($legacyByCustAndNo[$ck]) || $legId > $legacyByCustAndNo[$ck]) {
+                        $legacyByCustAndNo[$ck] = $legId;
+                    }
+                    if (!isset($legacyByNo[$k]) || $legId > $legacyByNo[$k]) {
+                        $legacyByNo[$k] = $legId;
+                    }
                 }
             }
         }
