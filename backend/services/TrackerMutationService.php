@@ -115,9 +115,13 @@ class TrackerMutationService
                 $canVerifyPaid
                 && InvoiceSyncService::isTrackerPaidStatus($paymentStatus)
                 && $syncedErpId > 0
-                && Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by')
             ) {
-                self::stampVerifiedPayment($conn, $syncedErpId);
+                if (Connection::columnExists($conn, 'erp_invoices', 'payment_verified_by')) {
+                    self::stampVerifiedPayment($conn, $syncedErpId);
+                }
+                InvoiceSyncService::ensurePaidProcessTrackerCoverage($conn, $syncedErpId, [
+                    'source' => 'Main Tracker',
+                ]);
             }
         } catch (\Throwable $e) {
             error_log('TrackerMutationService::addMainTrackerEntry ERP sync skipped: ' . $e->getMessage());
@@ -393,6 +397,9 @@ class TrackerMutationService
                         if ($hasPayVerified) {
                             self::stampVerifiedPayment($conn, $syncedErpId);
                         }
+                        InvoiceSyncService::ensurePaidProcessTrackerCoverage($conn, $syncedErpId, [
+                            'source' => 'Main Tracker',
+                        ]);
                     }
                 }
             }
