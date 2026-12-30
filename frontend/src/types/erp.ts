@@ -129,6 +129,7 @@ export interface ErpDocumentPayload {
   uploadedFileUrl?: string;
   uploadedDownloadUrl?: string;
   uploadedIsPdfExt?: boolean;
+  uploadedFileMissing?: boolean;
   legacyInvoiceId?: number;
   isLegacyInvoice?: boolean;
   hasOwnItems?: boolean;

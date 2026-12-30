@@ -255,14 +255,14 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                         (highlightTrackerId > 0 && Number(inv.mgptracker_id) === highlightTrackerId) ||
                         (highlightInvNo !== '' && normInv(inv.inv_no) === normInv(highlightInvNo));
                       const erpInvoiceId = Number(inv.erp_invoice_id || 0);
-                      const hasErpItems = Boolean(inv.has_erp_items);
                       const invoiceFile = String(inv.invoice_file || '').trim();
+                      const invoiceFileMissing = invoiceFile !== '' && inv.invoice_file_exists === false;
                       const invLabel =
                         inv.inv_no || (erpInvoiceId > 0 ? `INV-${erpInvoiceId}` : `#${inv.mgptracker_id || ''}`);
-                      const useErpViewer = erpInvoiceId > 0 && (hasErpItems || invoiceFile === '');
-                      const hasUploadedFile = invoiceFile !== '';
+                      const useErpViewer = erpInvoiceId > 0;
+                      const hasUploadedFile = invoiceFile !== '' && inv.invoice_file_exists !== false;
                       const canOverride = Boolean(canOverrideDueDate && inv.mgptracker_id);
-                      const hasAnyAction = useErpViewer || hasUploadedFile || canOverride;
+                      const hasAnyAction = useErpViewer || hasUploadedFile || invoiceFileMissing || canOverride;
 
                       return (
                         <tr
@@ -295,8 +295,16 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                                       type="button"
                                       onClick={() => setDocViewer({ type: 'inv', id: erpInvoiceId })}
                                       className="cust-icon-btn"
-                                      title={`View Invoice PDF (${invLabel})`}
-                                      aria-label={`View invoice PDF for ${invLabel}`}
+                                      title={
+                                        invoiceFileMissing
+                                          ? `View Editable Invoice Template (${invLabel}) — uploaded file not found`
+                                          : `View Invoice (${invLabel})`
+                                      }
+                                      aria-label={
+                                        invoiceFileMissing
+                                          ? `View editable invoice template for ${invLabel}`
+                                          : `View invoice PDF for ${invLabel}`
+                                      }
                                     >
                                       <FileText className="ar-pdf-icon" />
                                     </button>
@@ -322,8 +330,7 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                                       </a>
                                     )}
                                   </>
-                                ) : (
-                                  hasUploadedFile && (
+                                ) : hasUploadedFile ? (
                                     <>
                                       <a
                                         href={agingService.invoiceFileUrl(invoiceFile, 'preview')}
@@ -345,6 +352,17 @@ export const AgingDetailModal: React.FC<AgingDetailModalProps> = ({
                                         <FileDown />
                                       </a>
                                     </>
+                                ) : (
+                                  invoiceFileMissing && (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="cust-icon-btn opacity-40 cursor-not-allowed"
+                                      title={`Uploaded file not found on server (${invLabel}) and no ERP invoice record is linked`}
+                                      aria-label={`Uploaded file not found for ${invLabel}`}
+                                    >
+                                      <FileText className="ar-pdf-icon" />
+                                    </button>
                                   )
                                 )}
                                 {canOverride && (

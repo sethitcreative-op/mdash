@@ -1141,6 +1141,7 @@ class AgingEndpointService
         $erpIds = [];
         $candNos = [];
 
+        $fileExistsCache = [];
         foreach ($sections as $sec) {
             if (empty($matched[$sec]) || !is_array($matched[$sec])) {
                 continue;
@@ -1148,6 +1149,21 @@ class AgingEndpointService
             foreach ($matched[$sec] as &$row) {
                 $row['erp_invoice_id'] = (int)($row['erp_invoice_id'] ?? 0);
                 $row['has_erp_items'] = false;
+                $invFileRaw = trim((string)($row['invoice_file'] ?? ''));
+                if ($invFileRaw !== '') {
+                    $cleanInvFile = basename(str_replace('\\', '/', $invFileRaw));
+                    if ($cleanInvFile !== '' && $cleanInvFile !== '.' && $cleanInvFile !== '..') {
+                        if (!array_key_exists($cleanInvFile, $fileExistsCache)) {
+                            $resolvedInvPath = mdash_resolve_storage_file('invoices', $cleanInvFile, ['uploads/invoices', 'uploads', 'invoices']);
+                            $fileExistsCache[$cleanInvFile] = ($resolvedInvPath !== null && is_file($resolvedInvPath) && is_readable($resolvedInvPath));
+                        }
+                        $row['invoice_file_exists'] = $fileExistsCache[$cleanInvFile];
+                    } else {
+                        $row['invoice_file_exists'] = false;
+                    }
+                } else {
+                    $row['invoice_file_exists'] = false;
+                }
                 $mtId = (int)($row['mgptracker_id'] ?? 0);
                 if ($row['erp_invoice_id'] <= 0 && $mtId > 0) {
                     $mtIdsNeedErp[$mtId] = true;

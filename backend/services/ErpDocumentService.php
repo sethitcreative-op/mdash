@@ -224,16 +224,32 @@ class ErpDocumentService
             $hasOwnItems = !empty($inv['has_own_items']);
             $hasCustomSettings = !empty($inv['has_custom_settings']);
             $legacyPdfUrl = (string)($inv['legacy_pdf_url'] ?? '');
-            $uploadedExtras = $uploadedInfo ? [
-                'isUploadedPdf'       => true,
-                'uploadedFileUrl'     => $uploadedInfo['view_url'],
-                'uploadedDownloadUrl' => $uploadedInfo['download_url'],
-                'uploadedIsPdfExt'    => $uploadedInfo['is_pdf'],
-            ] : ($legacyPdfUrl !== '' ? [
-                'uploadedFileUrl'     => $legacyPdfUrl,
-                'uploadedDownloadUrl' => '/table_settings/download_invoice.php?invoice_id=' . $legacyInvoiceId,
-                'uploadedIsPdfExt'    => true,
-            ] : []);
+            if ($uploadedInfo) {
+                $uploadedExtras = [
+                    'isUploadedPdf'       => true,
+                    'uploadedFileUrl'     => $uploadedInfo['view_url'],
+                    'uploadedDownloadUrl' => $uploadedInfo['download_url'],
+                    'uploadedIsPdfExt'    => $uploadedInfo['is_pdf'],
+                    'uploadedFileMissing' => false,
+                ];
+            } elseif ($legacyInvoiceId > 0) {
+                $legacyDiskPath = FileStreamService::resolveInvoiceFilePath($conn, $legacyInvoiceId);
+                if ($legacyDiskPath !== null && is_file($legacyDiskPath) && is_readable($legacyDiskPath) && $legacyPdfUrl !== '') {
+                    $legacyExt = strtolower(pathinfo($legacyDiskPath, PATHINFO_EXTENSION));
+                    $uploadedExtras = [
+                        'uploadedFileUrl'     => $legacyPdfUrl,
+                        'uploadedDownloadUrl' => '/table_settings/download_invoice.php?invoice_id=' . $legacyInvoiceId,
+                        'uploadedIsPdfExt'    => ($legacyExt === 'pdf'),
+                        'uploadedFileMissing' => false,
+                    ];
+                } else {
+                    $uploadedExtras = [
+                        'uploadedFileMissing' => true,
+                    ];
+                }
+            } else {
+                $uploadedExtras = [];
+            }
 
             return array_merge([
                 'docType'              => 'inv',

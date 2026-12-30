@@ -283,6 +283,9 @@ export const ErpDocumentViewerModal: React.FC<{
   };
 
   const hasLegacyOriginal = Boolean(doc?.docType === 'inv' && doc?.isLegacyInvoice && doc?.uploadedFileUrl);
+  const isLegacyFileMissing = Boolean(
+    doc?.docType === 'inv' && doc?.isLegacyInvoice && !doc?.uploadedFileUrl && doc?.uploadedFileMissing
+  );
   const isShowingOriginalFile = Boolean(previewTab === 'original' && hasLegacyOriginal);
   const uploadedIsPdf = doc?.uploadedIsPdfExt !== false;
   const effectiveMode = mode;
@@ -460,6 +463,19 @@ export const ErpDocumentViewerModal: React.FC<{
                   <strong className={doc.isPaid ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}>
                     {doc.isPaid ? 'PAID' : doc.status || 'Pending'}
                   </strong>
+                  {!doc.hasOwnItems && ' • Not imported yet'}
+                </span>
+              </div>
+            )}
+
+            {isLegacyFileMissing && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 dark:bg-amber-950/40 rounded-lg px-3 py-2 border border-amber-200 dark:border-amber-800/70">
+                <span className="text-xs font-medium text-amber-800 dark:text-amber-200">
+                  Original uploaded file not found on server — showing Editable Template.
+                </span>
+                <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                  Legacy invoice • Status:{' '}
+                  <strong>{doc.isPaid ? 'PAID' : doc.status || 'Pending'}</strong>
                   {!doc.hasOwnItems && ' • Not imported yet'}
                 </span>
               </div>
