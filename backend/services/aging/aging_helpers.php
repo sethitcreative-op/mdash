@@ -450,7 +450,7 @@ function agingNormalizeInvoiceNo(?string $invNo): string
 
     $s = mb_strtoupper($s, 'UTF-8');
     $s = preg_replace('/^#+\s*/u', '', $s);
-    $s = preg_replace('/\s+/u', ' ', trim((string)$s));
+    $s = preg_replace('/\s+/u', '', trim((string)$s));
     $s = preg_replace('/^CINV[\s\-]*(\d+)$/u', 'CINV-$1', $s);
 
     if ($s === '' || $s === 'PENDING' || $s === 'N/A' || $s === '0') {

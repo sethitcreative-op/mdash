@@ -449,9 +449,13 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
         }
     }
 
+    $payErpCol = agingHasColumn($conn, 'process_tracker', 'erp_invoice_id')
+        ? 'erp_invoice_id'
+        : '0 AS erp_invoice_id';
+
     $payments = [];
     $paySql = "
-        SELECT proc_trackerid, customer_id, date, '' AS ccdigit, pharmacy_name, inv_number, processed_amount, trans_number, status, notes
+        SELECT proc_trackerid, customer_id, {$payErpCol}, date, '' AS ccdigit, pharmacy_name, inv_number, processed_amount, trans_number, status, notes
         FROM process_tracker
         ORDER BY date DESC, proc_trackerid DESC
     ";

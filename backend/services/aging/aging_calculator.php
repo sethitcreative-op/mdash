@@ -313,6 +313,7 @@ function agingBuildMonthlyReportData(
     };
 
     $validInvoices = [];
+    $validInvKeyByErpId = [];
     $needsReviewInvoices = [];
     $needsReviewTotalAmount = 0.0;
     $duplicateSkippedCount = 0;
@@ -445,10 +446,11 @@ function agingBuildMonthlyReportData(
         $effectiveDueStr = $isDueOverridden ? $overrideDueObj->format('Y-m-d') : $baseDueDateStr;
         $entryMonth = substr($invDateStr, 0, 7);
 
+        $invErpId = (int)($inv['erp_invoice_id'] ?? 0);
         $validInvoices[$dedupeKey] = [
             'dedupe_key'               => $dedupeKey,
             'mgptracker_id'            => (int)($inv['mgptracker_id'] ?? 0),
-            'erp_invoice_id'           => (int)($inv['erp_invoice_id'] ?? 0),
+            'erp_invoice_id'           => $invErpId,
             'customer_id'              => $custId,
             'pharmacy_key'             => $pharmacyKey,
             'inv_no'                   => $rawInvNo,
@@ -471,9 +473,12 @@ function agingBuildMonthlyReportData(
             'uploaded_by'              => $inv['uploaded_by'] ?? '',
             'invoice_file'             => $resolvedFile,
         ];
+        if ($invErpId > 0 && !isset($validInvKeyByErpId[$invErpId])) {
+            $validInvKeyByErpId[$invErpId] = $dedupeKey;
+        }
     }
 
-    // 3. Match collected payments by (pharmacy_key, normalized_inv_no)
+    // 3. Match collected payments by erp_invoice_id first, falling back to (pharmacy_key, normalized_inv_no)
     $matchedPaymentsByInv = [];
     $unappliedPayments = [];
     $paymentApplicationsLog = [];
@@ -542,8 +547,19 @@ function agingBuildMonthlyReportData(
             continue;
         }
 
-        $matchKey = ($pharmacyKey !== '' && $normPayInv !== '') ? ($pharmacyKey . '||' . $normPayInv) : '';
-        $matchedInv = ($matchKey !== '' && isset($validInvoices[$matchKey])) ? $validInvoices[$matchKey] : null;
+        $payErpId = (int)($pay['erp_invoice_id'] ?? 0);
+        $matchedKey = '';
+        $matchedInv = null;
+        if ($payErpId > 0 && isset($validInvKeyByErpId[$payErpId])) {
+            $matchedKey = $validInvKeyByErpId[$payErpId];
+            $matchedInv = $validInvoices[$matchedKey];
+        } else {
+            $matchKey = ($pharmacyKey !== '' && $normPayInv !== '') ? ($pharmacyKey . '||' . $normPayInv) : '';
+            if ($matchKey !== '' && isset($validInvoices[$matchKey])) {
+                $matchedKey = $matchKey;
+                $matchedInv = $validInvoices[$matchKey];
+            }
+        }
 
         if ($matchedInv === null) {
             $reason = ($normPayInv === '')
@@ -590,15 +606,16 @@ function agingBuildMonthlyReportData(
         $effAppMonth = ($payMonth !== '' && $payMonth > $invEntryMonth) ? $payMonth : $invEntryMonth;
         $isPrepaid = ($payDateStr < $matchedInv['invoice_date'] || ($payMonth !== '' && $payMonth < $invEntryMonth));
         $isLate = ($payDateStr > $matchedInv['effective_due_date']);
+        $appliedNormInv = $normPayInv !== '' ? $normPayInv : $matchedInv['normalized_inv_no'];
 
-        $matchedPaymentsByInv[$matchKey][] = [
+        $matchedPaymentsByInv[$matchedKey][] = [
             'proc_trackerid'    => $procId,
             'customer_id'       => $custId,
             'date'              => $payDateStr,
             'payment_month'     => $payMonth,
             'eff_app_month'     => $effAppMonth,
             'inv_number'        => $rawPayInv !== '' ? $rawPayInv : $matchedInv['inv_no'],
-            'normalized_inv_no' => $normPayInv,
+            'normalized_inv_no' => $appliedNormInv,
             'invoice_file'      => $matchedInv['invoice_file'] ?? '',
             'amount'            => $paidAmt,
             'trans_number'      => $pay['trans_number'] ?? '',
@@ -612,7 +629,7 @@ function agingBuildMonthlyReportData(
             'mgptracker_id'     => $matchedInv['mgptracker_id'],
             'customer_id'       => $custId > 0 ? $custId : $matchedInv['customer_id'],
             'pharmacy_key'      => $matchedInv['pharmacy_key'],
-            'normalized_inv_no' => $normPayInv,
+            'normalized_inv_no' => $appliedNormInv,
             'payment_date'      => $payDateStr !== '' ? $payDateStr : $matchedInv['effective_due_date'],
             'payment_month'     => $payMonth !== '' ? $payMonth : $effAppMonth,
             'applied_month'     => $effAppMonth,
