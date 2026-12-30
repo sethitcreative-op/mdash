@@ -330,10 +330,29 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
         $custRes->free();
     }
 
+    $hasErpTable = agingHasTable($conn, 'erp_invoices');
+    $hasMtErpId = agingHasColumn($conn, 'mgp_maintracker', 'erp_invoice_id');
+    $canJoinErp = $hasErpTable && $hasMtErpId;
+    $hasErpPaidCol = $hasErpTable && agingHasColumn($conn, 'erp_invoices', 'amount_paid');
+    $hasErpPaidAtCol = $hasErpTable && agingHasColumn($conn, 'erp_invoices', 'paid_at');
+
     $selectExtra = [];
-    $selectExtra[] = agingHasColumn($conn, 'mgp_maintracker', 'erp_invoice_id')
+    $selectExtra[] = $hasMtErpId
         ? 'm.erp_invoice_id'
         : '0 AS erp_invoice_id';
+    if ($canJoinErp) {
+        $custIdSelect = 'COALESCE(NULLIF(m.customerID, 0), ei.customer_id, 0) AS customerID';
+        $selectExtra[] = "COALESCE(ei.status, '') AS erp_status";
+        $selectExtra[] = $hasErpPaidCol ? 'COALESCE(ei.amount_paid, 0.00) AS erp_amount_paid' : '0.00 AS erp_amount_paid';
+        $selectExtra[] = $hasErpPaidAtCol ? 'ei.paid_at AS erp_paid_at' : 'NULL AS erp_paid_at';
+        $erpJoinSql = 'LEFT JOIN erp_invoices ei ON ei.erp_invoice_id = m.erp_invoice_id';
+    } else {
+        $custIdSelect = 'm.customerID';
+        $selectExtra[] = "'' AS erp_status";
+        $selectExtra[] = '0.00 AS erp_amount_paid';
+        $selectExtra[] = 'NULL AS erp_paid_at';
+        $erpJoinSql = '';
+    }
     $selectExtra[] = agingTrackerHasReviewColumns($conn)
         ? 'm.needs_review, m.review_reason'
         : '0 AS needs_review, NULL AS review_reason';
@@ -350,7 +369,7 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
     $invSql = "
         SELECT
             m.mgptracker_id,
-            m.customerID,
+            {$custIdSelect},
             m.date,
             m.account_name,
             m.inv_no,
@@ -362,6 +381,7 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
             {$extraSql},
             inv_files.invoice_file
         FROM mgp_maintracker m
+        {$erpJoinSql}
         LEFT JOIN (
             SELECT customerID, invoice_no, MAX(invoice_file) AS invoice_file
             FROM invoice
@@ -392,7 +412,9 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
     }
 
     // Merge unlinked OneUp ERP invoices so Aging AR reconciles with ERP & Balance Sheet AR
-    if (agingHasTable($conn, 'erp_invoices')) {
+    if ($hasErpTable) {
+        $unlinkedPaidSelect = $hasErpPaidCol ? 'COALESCE(ei.amount_paid, 0.00) AS amount_paid' : '0.00 AS amount_paid';
+        $unlinkedPaidAtSelect = $hasErpPaidAtCol ? 'ei.paid_at' : 'NULL AS paid_at';
         $erpSql = "
             SELECT
                 ei.erp_invoice_id,
@@ -402,6 +424,8 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
                 ei.invoice_no,
                 ei.total_amount,
                 ei.status,
+                {$unlinkedPaidSelect},
+                {$unlinkedPaidAtSelect},
                 COALESCE(c.customer_name, '') AS customer_name,
                 c.payment_terms_days,
                 c.payment_terms_label
@@ -430,6 +454,9 @@ function agingFetchLiveInputsFromDb(mysqli $conn): array
                     'inv_no'                   => (string)($er['invoice_no'] ?? ''),
                     'total_amount'             => $er['total_amount'],
                     'payment_status'           => (string)($er['status'] ?? 'Unpaid'),
+                    'erp_status'               => (string)($er['status'] ?? ''),
+                    'erp_amount_paid'          => (float)($er['amount_paid'] ?? 0.0),
+                    'erp_paid_at'              => $er['paid_at'] ?? null,
                     'notes'                    => 'OneUp ERP Invoice',
                     'uploaded_by'              => '',
                     'is_deleted'               => 0,

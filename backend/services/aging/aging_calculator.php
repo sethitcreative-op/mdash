@@ -326,6 +326,18 @@ function agingBuildMonthlyReportData(
             continue;
         }
 
+        $erpStatusUpper = strtoupper(trim((string)($inv['erp_status'] ?? '')));
+        if (
+            $erpStatusUpper !== ''
+            && (
+                strpos($erpStatusUpper, 'CANCEL') !== false
+                || strpos($erpStatusUpper, 'DECLIN') !== false
+                || in_array($erpStatusUpper, ['DRAFT', 'VOID'], true)
+            )
+        ) {
+            continue;
+        }
+
         $paymentStatus = strtoupper(trim((string)($inv['payment_status'] ?? '')));
         if (
             $paymentStatus !== ''
@@ -470,6 +482,9 @@ function agingBuildMonthlyReportData(
             'entry_month'              => $entryMonth,
             'amount'                   => $amount,
             'raw_payment_status'       => agingNormalizePaidAlias($inv['payment_status'] ?? ''),
+            'erp_status'               => $erpStatusUpper,
+            'erp_amount_paid'          => round((float)($inv['erp_amount_paid'] ?? 0.0), 2),
+            'erp_paid_at'              => $inv['erp_paid_at'] ?? null,
             'uploaded_by'              => $inv['uploaded_by'] ?? '',
             'invoice_file'             => $resolvedFile,
         ];
@@ -783,6 +798,50 @@ function agingBuildMonthlyReportData(
 
         $paidBefore = round($paidBefore, 2);
         $paidInMonth = round($paidInMonth, 2);
+
+        // Reflect Paid status directly from erp_invoices (or unlinked tracker payment_status)
+        // when no matching Process Tracker row covers the invoice balance.
+        $invErpStatus = strtoupper(trim((string)($inv['erp_status'] ?? '')));
+        $isMarkedPaidInInvoice = ($invErpStatus === 'PAID')
+            || ($invErpStatus === '' && agingIsCollectedPaymentStatus($inv['raw_payment_status'] ?? ''));
+        $invSettledGap = 0.0;
+        if ($isMarkedPaidInInvoice && $inv['amount'] > 0.004) {
+            $coveredSoFar = round($paidBefore + $paidInMonth + $creditBefore + $creditInMonth, 2);
+            $uncovered = round($inv['amount'] - $coveredSoFar, 2);
+            if ($uncovered > 0.004) {
+                $paidAtObj = agingParseDate($inv['erp_paid_at'] ?? null);
+                $paidAtStr = $paidAtObj ? $paidAtObj->format('Y-m-d') : '';
+                $paidAtMonth = $paidAtObj ? $paidAtObj->format('Y-m') : '';
+
+                // Respect paid_at cutoffs when present; if NULL (historical imported Paid), anchor to invoice date.
+                if ($paidAtStr === '' || $paidAtStr <= $asOfDateStr) {
+                    $effInvPayDate = $paidAtStr !== '' ? $paidAtStr : $inv['invoice_date'];
+                    $effInvPayMonth = $paidAtMonth !== ''
+                        ? (($paidAtMonth > $entryMonth) ? $paidAtMonth : $entryMonth)
+                        : $entryMonth;
+
+                    if ($rangeStart !== null) {
+                        if ($effInvPayDate < $rangeStart) {
+                            $paidBefore = round($paidBefore + $uncovered, 2);
+                        } else {
+                            $paidInMonth = round($paidInMonth + $uncovered, 2);
+                            if ($latestPayDate === '' || strcmp($effInvPayDate, $latestPayDate) > 0) {
+                                $latestPayDate = $effInvPayDate;
+                            }
+                        }
+                    } elseif ($effInvPayMonth < $validMonth) {
+                        $paidBefore = round($paidBefore + $uncovered, 2);
+                    } elseif ($effInvPayMonth === $validMonth) {
+                        $paidInMonth = round($paidInMonth + $uncovered, 2);
+                        if ($latestPayDate === '' || strcmp($effInvPayDate, $latestPayDate) > 0) {
+                            $latestPayDate = $effInvPayDate;
+                        }
+                    }
+                    $invSettledGap = $uncovered;
+                }
+            }
+        }
+
         $openAtStart = round($inv['amount'] - $paidBefore - $creditBefore, 2);
         $isPriorCarry = ($rangeStart !== null)
             ? ($inv['invoice_date'] < $rangeStart)
@@ -837,6 +896,9 @@ function agingBuildMonthlyReportData(
         }
         if ($inv['is_due_overridden']) {
             $tags[] = 'Due Date Overridden';
+        }
+        if ($invSettledGap > 0.004) {
+            $tags[] = 'Marked Paid in Invoice ($' . number_format($invSettledGap, 2) . ' — no Process Tracker row)';
         }
 
         if ($remainingAtEom < -0.004) {
