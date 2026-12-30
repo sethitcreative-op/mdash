@@ -259,7 +259,8 @@ export const erpService = {
       cc_emails?: string;
       email_subject?: string;
       email_message?: string;
-    }
+    },
+    paidDate = ''
   ) =>
     apiPostJson<any>(`${API_ENDPOINTS.erp.api}?action=verify_invoice_paid`, {
       action: 'verify_invoice_paid',
@@ -267,8 +268,98 @@ export const erpService = {
       payment_method: paymentMethod,
       notes,
       payment_ref: paymentRef,
+      paid_date: paidDate,
       ...(emailOptions || {}),
     }),
+
+  previewBulkInvoiceStatus: (payload: {
+    target_status: 'Paid' | 'Cancelled';
+    invoice_ids?: number[];
+    invoice_nos_text?: string;
+  }) =>
+    apiPostJson<{
+      success: boolean;
+      message?: string;
+      data: {
+        target_status: 'Paid' | 'Cancelled';
+        rows: Array<{
+          input: string;
+          classification: 'ready' | 'skip' | 'blocked' | 'not_found' | 'duplicate';
+          reason: string;
+          invoice_id: number;
+          invoice_no: string;
+          customer_id: number;
+          customer_name: string;
+          source_so_code: string;
+          invoice_date: string;
+          total_amount: number;
+          balance_due: number;
+          current_status: string;
+          tracker_id: number;
+          candidates: Array<{
+            input: string;
+            classification: 'ready' | 'skip' | 'blocked' | 'not_found' | 'duplicate';
+            reason: string;
+            invoice_id: number;
+            invoice_no: string;
+            customer_id: number;
+            customer_name: string;
+            source_so_code: string;
+            invoice_date: string;
+            total_amount: number;
+            balance_due: number;
+            current_status: string;
+            tracker_id: number;
+          }>;
+        }>;
+        counts: {
+          ready: number;
+          skip: number;
+          blocked: number;
+          not_found: number;
+          duplicate: number;
+        };
+      };
+    }>(`${API_ENDPOINTS.erp.api}?action=bulk_invoice_status_preview`, {
+      action: 'bulk_invoice_status_preview',
+      ...payload,
+    }),
+
+  bulkUpdateInvoiceStatus: (payload: {
+    target_status: 'Paid' | 'Cancelled';
+    invoice_ids: number[];
+    payment_method?: string;
+    paid_date?: string;
+    payment_ref?: string;
+    notes?: string;
+    reason?: string;
+    send_email?: boolean;
+  }) =>
+    apiPostJson<{
+      success: boolean;
+      message?: string;
+      data: {
+        batch_id: string;
+        target_status: 'Paid' | 'Cancelled';
+        updated: Array<{
+          invoice_id: number;
+          invoice_no: string;
+          previous_status: string;
+          new_status: string;
+          total_amount: number;
+        }>;
+        skipped: Array<{ invoice_id: number; invoice_no: string; reason: string }>;
+        failed: Array<{ invoice_id: number; invoice_no: string; reason: string }>;
+        counts: { updated: number; skipped: number; failed: number };
+      };
+    }>(
+      `${API_ENDPOINTS.erp.api}?action=bulk_invoice_status_update`,
+      {
+        action: 'bulk_invoice_status_update',
+        ...payload,
+      },
+      120000
+    ),
 
   listPurchaseOrders: (q = '', status = 'All') =>
     apiGet<{ success: boolean; data: any[] }>(API_ENDPOINTS.erp.api, { action: 'purchase_orders', q, status }),

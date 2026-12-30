@@ -381,6 +381,18 @@ class ErpController extends BaseController
                         ),
                         strtolower(trim($dec)) === 'approve' ? 'Cancellation approved and synced.' : 'Cancellation request declined.'
                     );
+                case 'bulk_invoice_status_preview':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_PAYMENT_VERIFIERS, true);
+                    self::jsonSuccess(ErpService::previewBulkInvoiceStatus($conn, $input), 'Preview ready.');
+                case 'bulk_invoice_status_update':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_PAYMENT_VERIFIERS, true);
+                    $bulkRes = ErpService::bulkUpdateInvoiceStatus($conn, $input);
+                    $c = $bulkRes['counts'] ?? ['updated' => 0, 'skipped' => 0, 'failed' => 0];
+                    $bulkMsg = "Bulk update ({$bulkRes['target_status']}): {$c['updated']} updated"
+                        . ($c['skipped'] > 0 ? ", {$c['skipped']} skipped" : '')
+                        . ($c['failed'] > 0 ? ", {$c['failed']} failed" : '')
+                        . '.';
+                    self::jsonSuccess($bulkRes, $bulkMsg);
                 case 'cancel_invoice':
                     RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
                     self::jsonSuccess(

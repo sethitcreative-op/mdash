@@ -222,9 +222,20 @@ class ErpService
         string $paymentMethod = '',
         string $notes = '',
         string $paymentRef = '',
-        array $emailOptions = []
+        array $emailOptions = [],
+        string $paidDate = ''
     ): array {
-        return ErpInvoiceService::verifyInvoicePaid($conn, $invoiceId, $paymentMethod, $notes, $paymentRef, $emailOptions);
+        return ErpInvoiceService::verifyInvoicePaid($conn, $invoiceId, $paymentMethod, $notes, $paymentRef, $emailOptions, $paidDate);
+    }
+
+    public static function previewBulkInvoiceStatus(mysqli $conn, array $input): array
+    {
+        return ErpInvoiceService::previewBulkInvoiceStatus($conn, $input);
+    }
+
+    public static function bulkUpdateInvoiceStatus(mysqli $conn, array $input): array
+    {
+        return ErpInvoiceService::bulkUpdateInvoiceStatus($conn, $input);
     }
 
     public static function cancelInvoice(mysqli $conn, int $invoiceId, string $reason): array

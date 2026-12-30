@@ -68,6 +68,7 @@ import { ErpVendorsView } from './ErpDirectoryViews';
 import { ErpQuoteEditorView, ErpQuotesListView } from './ErpQuotesViews';
 import { ErpSalesOrderEditorView, ErpSalesOrdersListView } from './ErpSalesOrdersViews';
 import { ErpInvoiceEditorView, ErpInvoicesListView } from './ErpInvoicesViews';
+import { ErpBulkInvoiceStatusModal } from './ErpBulkInvoiceStatusModal';
 import {
   ErpPurchaseOrderEditorView,
   ErpPurchaseOrdersListView,
@@ -215,6 +216,12 @@ export const OneUpErpPage: React.FC = () => {
   const [verifyPaidCcEmails, setVerifyPaidCcEmails] = useState('');
   const [verifyPaidSubject, setVerifyPaidSubject] = useState('');
   const [verifyPaidMessage, setVerifyPaidMessage] = useState('');
+  const [selectedInvIds, setSelectedInvIds] = useState<number[]>([]);
+  const [bulkInvStatusModal, setBulkInvStatusModal] = useState<{
+    open: boolean;
+    targetStatus: 'Paid' | 'Cancelled';
+    invoiceIds: number[];
+  }>({ open: false, targetStatus: 'Paid', invoiceIds: [] });
   const [invDetailMeta, setInvDetailMeta] = useState<{
     amountPaid: number;
     creditApplied: number;
@@ -2189,6 +2196,25 @@ export const OneUpErpPage: React.FC = () => {
             }}
             onOpenInvoiceDetail={openInvoiceDetail}
             onViewPdf={(docType, docId) => setDocViewer({ open: true, docType, docId })}
+            selectedIds={selectedInvIds}
+            onToggleSelect={(id) =>
+              setSelectedInvIds((prev) =>
+                prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+              )
+            }
+            onToggleSelectAllPage={(pageIds, checked) =>
+              setSelectedInvIds((prev) => {
+                if (checked) {
+                  return Array.from(new Set([...prev, ...pageIds]));
+                }
+                const pageSet = new Set(pageIds);
+                return prev.filter((id) => !pageSet.has(id));
+              })
+            }
+            onClearSelection={() => setSelectedInvIds([])}
+            onOpenBulkStatus={(targetStatus, ids) =>
+              setBulkInvStatusModal({ open: true, targetStatus, invoiceIds: ids })
+            }
           />
         )}
 
@@ -2657,6 +2683,20 @@ export const OneUpErpPage: React.FC = () => {
           onVerifyPaidSubjectChange={setVerifyPaidSubject}
           onVerifyPaidMessageChange={setVerifyPaidMessage}
           onVerifyInvoicePaid={handleVerifyInvoicePaid}
+        />
+
+        <ErpBulkInvoiceStatusModal
+          open={bulkInvStatusModal.open}
+          initialTargetStatus={bulkInvStatusModal.targetStatus}
+          initialInvoiceIds={bulkInvStatusModal.invoiceIds}
+          onClose={() =>
+            setBulkInvStatusModal((prev) => ({ ...prev, open: false }))
+          }
+          onCompleted={() => {
+            setSelectedInvIds([]);
+            loadSummary();
+            loadInvoices();
+          }}
         />
       </div>
     </div>

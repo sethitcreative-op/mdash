@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
+  ClipboardList,
   Eye,
   FileDown,
   FileSpreadsheet,
@@ -66,6 +67,11 @@ interface ErpInvoicesListViewProps {
   onOpenVerifyPaid: (row: any, balDue: number) => void;
   onOpenInvoiceDetail: (invoiceId: number) => void;
   onViewPdf: (docType: ErpDocKind, docId: number) => void;
+  selectedIds?: number[];
+  onToggleSelect?: (invoiceId: number) => void;
+  onToggleSelectAllPage?: (pageIds: number[], checked: boolean) => void;
+  onClearSelection?: () => void;
+  onOpenBulkStatus?: (target: 'Paid' | 'Cancelled', ids: number[]) => void;
 }
 
 export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
@@ -86,9 +92,18 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
   onOpenVerifyPaid,
   onOpenInvoiceDetail,
   onViewPdf,
+  selectedIds = [],
+  onToggleSelect,
+  onToggleSelectAllPage,
+  onClearSelection,
+  onOpenBulkStatus,
 }) => {
   const invRows = invData.rows || [];
   const invPaged = paginateItems(invRows, invPage);
+  const showBulkSelect = canVerifyPaid && Boolean(onOpenBulkStatus);
+  const selectedSet = new Set(selectedIds);
+  const pageIds = invPaged.pageItems.map((r) => Number(r.invoice_id));
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedSet.has(id));
   const normInv = (val: unknown) => String(val ?? '').trim().replace(/^#/, '').toUpperCase();
   const targetInvNo = normInv(highlightInvoiceNo);
   const hasHighlight = highlightInvoiceId > 0 || targetInvNo !== '';
@@ -164,6 +179,16 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
             )}
           </div>
           <div className="cust-card-head__right">
+            {showBulkSelect && (
+              <button
+                type="button"
+                onClick={() => onOpenBulkStatus?.('Paid', selectedIds)}
+                className="cust-btn cust-btn--secondary"
+                title="Bulk mark invoices Paid or Cancelled (also supports pasting invoice #s)"
+              >
+                <ClipboardList /> Bulk Update Status
+              </button>
+            )}
             {canConvert && (
               <button type="button" onClick={onOpenConvertSo} className="cust-btn cust-btn--primary">
                 <RefreshCw /> Convert Sales Orders to Invoices
@@ -186,15 +211,53 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
               className="cust-input"
             />
           </div>
-          <span className="cust-count-pill cust-count-pill--amber">
-            Filter: {invBucket.charAt(0).toUpperCase() + invBucket.slice(1)}
-          </span>
+          {showBulkSelect && selectedIds.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="cust-count-pill">{selectedIds.length} selected</span>
+              <button
+                type="button"
+                onClick={() => onOpenBulkStatus?.('Paid', selectedIds)}
+                className="cust-btn cust-btn--teal"
+              >
+                <CheckCircle2 /> Mark Paid
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenBulkStatus?.('Cancelled', selectedIds)}
+                className="cust-btn cust-btn--danger"
+              >
+                <XCircle /> Cancel Selected
+              </button>
+              <button
+                type="button"
+                onClick={() => onClearSelection?.()}
+                className="cust-btn cust-btn--secondary"
+              >
+                Clear
+              </button>
+            </div>
+          ) : (
+            <span className="cust-count-pill cust-count-pill--amber">
+              Filter: {invBucket.charAt(0).toUpperCase() + invBucket.slice(1)}
+            </span>
+          )}
         </div>
 
         <div className="cust-table-scroll">
           <table className="cust-table">
             <thead>
               <tr className="cust-col-row">
+                {showBulkSelect && (
+                  <th className="w-10">
+                    <input
+                      type="checkbox"
+                      checked={allPageSelected}
+                      disabled={pageIds.length === 0}
+                      onChange={(e) => onToggleSelectAllPage?.(pageIds, e.target.checked)}
+                      aria-label="Select all invoices on this page"
+                    />
+                  </th>
+                )}
                 <th>Invoice #</th>
                 <th>Customer</th>
                 <th>Source SO</th>
@@ -211,7 +274,7 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
             <tbody>
               {!invPaged.pageItems.length ? (
                 <tr>
-                  <td colSpan={11} className="cust-empty-cell">
+                  <td colSpan={showBulkSelect ? 12 : 11} className="cust-empty-cell">
                     <div className="cust-empty-box">No matching invoices found.</div>
                   </td>
                 </tr>
@@ -235,6 +298,16 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
                       data-notif-row-id={`inv-${r.invoice_id}`}
                       className={isHighlighted ? 'cust-row--notif-highlight' : undefined}
                     >
+                      {showBulkSelect && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={selectedSet.has(Number(r.invoice_id))}
+                            onChange={() => onToggleSelect?.(Number(r.invoice_id))}
+                            aria-label={`Select invoice ${r.invoice_no || r.invoice_id}`}
+                          />
+                        </td>
+                      )}
                       <td>
                         <span className="cust-no-chip">{r.invoice_no}</span>
                       </td>

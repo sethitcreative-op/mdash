@@ -1451,6 +1451,17 @@ export const TrackersPage: React.FC = () => {
                 <span>Export SO CSV</span>
               </a>
             )}
+            {canAccessCreditCards && (isMainTab || isSalesOrdersView) && (
+              <button
+                type="button"
+                onClick={() => void runVaultProtectedAction({ type: 'manual_auth' })}
+                className="cust-btn cust-btn--primary"
+                title="Add payment process or payment method, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
+              >
+                <ShieldCheck />
+                <span>Add Payment Process</span>
+              </button>
+            )}
             {tab === 'transactions' && (
               <>
                 <a

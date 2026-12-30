@@ -9,7 +9,6 @@ use mysqli;
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
 
-
 /**
  * ERP Invoices, Payment Verification, Cancellation & Main Tracker Sync Service
  */
@@ -759,7 +758,8 @@ class ErpInvoiceService
         string $paymentMethod = '',
         string $notes = '',
         string $paymentRef = '',
-        array $emailOptions = []
+        array $emailOptions = [],
+        string $paidDate = ''
     ): array {
         if (!RoleGuard::canVerifyInvoicePayment()) {
             throw new \RuntimeException('Only Accounting and Admin can verify an invoice as Paid.', 403);
@@ -829,7 +829,10 @@ class ErpInvoiceService
             $userId = (int)($_SESSION['user_id'] ?? 0);
             $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
             $actorRole = (string)($_SESSION['user_type'] ?? '');
-            $payDate = date('Y-m-d');
+            $cleanPaidDate = trim($paidDate);
+            $hasCustomPaidDate = (bool)preg_match('/^\d{4}-\d{2}-\d{2}$/', $cleanPaidDate);
+            $payDate = $hasCustomPaidDate ? $cleanPaidDate : date('Y-m-d');
+            $paidAtValue = $hasCustomPaidDate ? ($payDate . ' ' . date('H:i:s')) : null;
 
             $custRow = $custId > 0
                 ? Connection::fetchOne($conn, 'SELECT customer_name, customer_email FROM customer WHERE customer_id = ? LIMIT 1', 'i', [$custId])
@@ -838,14 +841,25 @@ class ErpInvoiceService
             $custEmail = !empty($custRow['customer_email']) ? normalize_email((string)$custRow['customer_email']) : '';
 
             if ($hasBalCol) {
-                Connection::execute(
-                    $conn,
-                    "UPDATE erp_invoices
-                     SET status = 'Paid', amount_paid = ?, balance_due = 0.00, payment_method = ?, paid_at = COALESCE(paid_at, NOW()), updated_by = ?
-                     WHERE erp_invoice_id = ?",
-                    'dsii',
-                    [$nextPaid, $methodClean, $userId, $invoiceId]
-                );
+                if ($paidAtValue !== null) {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE erp_invoices
+                         SET status = 'Paid', amount_paid = ?, balance_due = 0.00, payment_method = ?, paid_at = ?, updated_by = ?
+                         WHERE erp_invoice_id = ?",
+                        'dssii',
+                        [$nextPaid, $methodClean, $paidAtValue, $userId, $invoiceId]
+                    );
+                } else {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE erp_invoices
+                         SET status = 'Paid', amount_paid = ?, balance_due = 0.00, payment_method = ?, paid_at = COALESCE(paid_at, NOW()), updated_by = ?
+                         WHERE erp_invoice_id = ?",
+                        'dsii',
+                        [$nextPaid, $methodClean, $userId, $invoiceId]
+                    );
+                }
             } else {
                 Connection::execute(
                     $conn,
@@ -1298,6 +1312,415 @@ class ErpInvoiceService
             'id'   => (int)($_SESSION['user_id'] ?? 0),
             'name' => (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'),
         ]);
+    }
+
+    /**
+     * Resolve and classify invoice IDs or pasted invoice numbers for Bulk Status Update preview.
+     * Strictly update-only: never creates new invoices or alters database state except backfilling
+     * missing Main Tracker links into erp_invoices when matching by invoice number.
+     */
+    public static function previewBulkInvoiceStatus(mysqli $conn, array $input): array
+    {
+        if (!RoleGuard::canVerifyInvoicePayment()) {
+            throw new \RuntimeException('Only Accounting and Admin can bulk-update invoice statuses.', 403);
+        }
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if (!Connection::tableExists($conn, 'erp_invoices')) {
+            throw new \RuntimeException('ERP tables are not initialized.');
+        }
+
+        $targetRaw = strtolower(trim((string)($input['target_status'] ?? 'paid')));
+        $targetStatus = match ($targetRaw) {
+            'cancelled', 'canceled' => 'Cancelled',
+            'paid'                  => 'Paid',
+            default                 => throw new \InvalidArgumentException('Target status must be Paid or Cancelled.'),
+        };
+
+        $rawIds = is_array($input['invoice_ids'] ?? null) ? $input['invoice_ids'] : [];
+        $invoiceIds = [];
+        foreach ($rawIds as $rid) {
+            $nid = (int)$rid;
+            if ($nid > 0 && !in_array($nid, $invoiceIds, true)) {
+                $invoiceIds[] = $nid;
+            }
+        }
+
+        $tokens = [];
+        $rawNos = is_array($input['invoice_nos'] ?? null) ? $input['invoice_nos'] : [];
+        foreach ($rawNos as $rn) {
+            $clean = trim((string)$rn);
+            if ($clean !== '') {
+                $tokens[] = $clean;
+            }
+        }
+        $nosText = trim((string)($input['invoice_nos_text'] ?? ''));
+        if ($nosText !== '') {
+            $split = preg_split('/[\r\n,;]+/', $nosText) ?: [];
+            foreach ($split as $part) {
+                $clean = trim($part);
+                if ($clean !== '') {
+                    $tokens[] = $clean;
+                }
+            }
+        }
+
+        $dedupTokens = [];
+        $seenKeys = [];
+        foreach ($tokens as $tok) {
+            $k = self::normalizeInvoiceNoKey($tok);
+            if ($k === '' || isset($seenKeys[$k])) {
+                continue;
+            }
+            $seenKeys[$k] = true;
+            $dedupTokens[] = ['raw' => $tok, 'key' => $k];
+        }
+
+        if (empty($invoiceIds) && empty($dedupTokens)) {
+            throw new \InvalidArgumentException('Select invoices or enter at least one invoice number to preview.');
+        }
+        if ((count($invoiceIds) + count($dedupTokens)) > 200) {
+            throw new \InvalidArgumentException('Maximum 200 invoices per bulk preview batch.');
+        }
+
+        $hasBalCol = Connection::columnExists($conn, 'erp_invoices', 'balance_due');
+        $hasMtCol = Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id');
+        $balSelect = $hasBalCol
+            ? 'i.balance_due, i.amount_paid, i.credit_applied'
+            : "CASE WHEN LOWER(i.status)='unpaid' THEN i.total_amount ELSE 0.00 END AS balance_due, 0.00 AS amount_paid, 0.00 AS credit_applied";
+        $mtSelect = $hasMtCol ? 'i.main_tracker_id' : 'NULL AS main_tracker_id';
+        $custExpr = ($hasMtCol && Connection::tableExists($conn, 'mgp_maintracker'))
+            ? "COALESCE(NULLIF(TRIM(c.customer_name), ''), NULLIF(TRIM(mt.account_name), ''), 'Unknown')"
+            : "COALESCE(NULLIF(TRIM(c.customer_name), ''), 'Unknown')";
+        $mtJoin = ($hasMtCol && Connection::tableExists($conn, 'mgp_maintracker'))
+            ? 'LEFT JOIN mgp_maintracker mt ON mt.mgptracker_id = i.main_tracker_id'
+            : '';
+
+        $baseSelect = "SELECT i.erp_invoice_id AS invoice_id, i.invoice_no, i.customer_id,
+                              {$custExpr} AS customer_name, i.source_so_code, i.invoice_date,
+                              i.total_amount, {$balSelect}, i.status, {$mtSelect}
+                       FROM erp_invoices i
+                       LEFT JOIN customer c ON c.customer_id = i.customer_id
+                       {$mtJoin}";
+
+        $classify = static function (array $row, string $inputLabel) use ($targetStatus): array {
+            $currStatus = trim((string)($row['status'] ?? 'Unpaid'));
+            $currLower = strtolower($currStatus);
+            $invId = (int)$row['invoice_id'];
+            $total = round((float)($row['total_amount'] ?? 0), 2);
+            $bal = isset($row['balance_due'])
+                ? round((float)$row['balance_due'], 2)
+                : (in_array($currLower, ['paid', 'cancelled'], true) ? 0.0 : $total);
+
+            if ($targetStatus === 'Paid') {
+                if ($currLower === 'paid') {
+                    $class = 'skip';
+                    $reason = 'Already Paid';
+                } elseif ($currLower === 'cancelled') {
+                    $class = 'blocked';
+                    $reason = 'Cancelled invoice cannot be marked Paid';
+                } elseif ($currLower === 'draft') {
+                    $class = 'blocked';
+                    $reason = 'Draft invoice — finalize to Unpaid first';
+                } else {
+                    $class = 'ready';
+                    $reason = 'Unpaid → Paid';
+                }
+            } else {
+                if ($currLower === 'cancelled') {
+                    $class = 'skip';
+                    $reason = 'Already Cancelled';
+                } elseif ($currLower === 'paid') {
+                    $class = 'blocked';
+                    $reason = 'Paid invoice — revert/refund manually first';
+                } else {
+                    $class = 'ready';
+                    $reason = ($currStatus ?: 'Unpaid') . ' → Cancelled';
+                }
+            }
+
+            return [
+                'input'          => $inputLabel,
+                'classification' => $class,
+                'reason'         => $reason,
+                'invoice_id'     => $invId,
+                'invoice_no'     => (string)($row['invoice_no'] ?? ''),
+                'customer_id'    => (int)($row['customer_id'] ?? 0),
+                'customer_name'  => (string)($row['customer_name'] ?? 'Unknown'),
+                'source_so_code' => (string)($row['source_so_code'] ?? ''),
+                'invoice_date'   => (string)($row['invoice_date'] ?? ''),
+                'total_amount'   => $total,
+                'balance_due'    => $bal,
+                'current_status' => $currStatus,
+                'tracker_id'     => (int)($row['main_tracker_id'] ?? 0),
+                'candidates'     => [],
+            ];
+        };
+
+        $previewRows = [];
+        $seenInvIds = [];
+
+        if (!empty($invoiceIds)) {
+            $ph = implode(', ', array_fill(0, count($invoiceIds), '?'));
+            $foundById = [];
+            foreach (Connection::fetchAll($conn, "{$baseSelect} WHERE i.erp_invoice_id IN ({$ph})", str_repeat('i', count($invoiceIds)), $invoiceIds) as $r) {
+                $foundById[(int)$r['invoice_id']] = $r;
+            }
+            foreach ($invoiceIds as $reqId) {
+                if (!isset($foundById[$reqId])) {
+                    $previewRows[] = [
+                        'input'          => '#' . $reqId,
+                        'classification' => 'not_found',
+                        'reason'         => 'Invoice record not found',
+                        'invoice_id'     => 0,
+                        'invoice_no'     => '#' . $reqId,
+                        'customer_id'    => 0,
+                        'customer_name'  => '',
+                        'source_so_code' => '',
+                        'invoice_date'   => '',
+                        'total_amount'   => 0.0,
+                        'balance_due'    => 0.0,
+                        'current_status' => '',
+                        'tracker_id'     => 0,
+                        'candidates'     => [],
+                    ];
+                    continue;
+                }
+                $seenInvIds[$reqId] = true;
+                $previewRows[] = $classify($foundById[$reqId], (string)$foundById[$reqId]['invoice_no']);
+            }
+        }
+
+        $lookupByNo = static function (string $raw, string $normKey) use ($conn, $baseSelect): array {
+            return Connection::fetchAll(
+                $conn,
+                "{$baseSelect}
+                 WHERE UPPER(TRIM(i.invoice_no)) = ?
+                    OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(i.invoice_no))), ' ', '') = ?
+                 ORDER BY i.erp_invoice_id DESC
+                 LIMIT 20",
+                'ss',
+                [strtoupper(trim($raw)), $normKey]
+            );
+        };
+
+        $trackerSyncBudget = 50;
+        foreach ($dedupTokens as $tok) {
+            $matches = $lookupByNo($tok['raw'], $tok['key']);
+            if (empty($matches) && $trackerSyncBudget > 0) {
+                $trackerSyncBudget--;
+                try {
+                    $synced = InvoiceSyncService::syncMissingTrackerInvoicesToErp($conn, $tok['key'], 10);
+                    if ($synced > 0) {
+                        $matches = $lookupByNo($tok['raw'], $tok['key']);
+                    }
+                } catch (\Throwable $e) {
+                    error_log('previewBulkInvoiceStatus tracker sync skipped: ' . $e->getMessage());
+                }
+            }
+
+            if (empty($matches)) {
+                $previewRows[] = [
+                    'input'          => $tok['raw'],
+                    'classification' => 'not_found',
+                    'reason'         => 'No matching invoice found in ERP or Main Tracker',
+                    'invoice_id'     => 0,
+                    'invoice_no'     => $tok['raw'],
+                    'customer_id'    => 0,
+                    'customer_name'  => '',
+                    'source_so_code' => '',
+                    'invoice_date'   => '',
+                    'total_amount'   => 0.0,
+                    'balance_due'    => 0.0,
+                    'current_status' => '',
+                    'tracker_id'     => 0,
+                    'candidates'     => [],
+                ];
+                continue;
+            }
+
+            if (count($matches) === 1) {
+                $m = $matches[0];
+                $mid = (int)$m['invoice_id'];
+                if (isset($seenInvIds[$mid])) {
+                    continue;
+                }
+                $seenInvIds[$mid] = true;
+                $previewRows[] = $classify($m, $tok['raw']);
+                continue;
+            }
+
+            // Multiple matches for same normalized invoice number — require user selection
+            $candidates = [];
+            foreach ($matches as $m) {
+                $candidates[] = $classify($m, $tok['raw']);
+            }
+            $previewRows[] = [
+                'input'          => $tok['raw'],
+                'classification' => 'duplicate',
+                'reason'         => 'Matches ' . count($matches) . ' invoices — select the exact customer',
+                'invoice_id'     => 0,
+                'invoice_no'     => $tok['raw'],
+                'customer_id'    => 0,
+                'customer_name'  => '',
+                'source_so_code' => '',
+                'invoice_date'   => '',
+                'total_amount'   => 0.0,
+                'balance_due'    => 0.0,
+                'current_status' => '',
+                'tracker_id'     => 0,
+                'candidates'     => $candidates,
+            ];
+        }
+
+        $counts = ['ready' => 0, 'skip' => 0, 'blocked' => 0, 'not_found' => 0, 'duplicate' => 0];
+        foreach ($previewRows as $pr) {
+            $c = $pr['classification'];
+            if (isset($counts[$c])) {
+                $counts[$c]++;
+            }
+        }
+
+        return [
+            'target_status' => $targetStatus,
+            'rows'          => $previewRows,
+            'counts'        => $counts,
+        ];
+    }
+
+    /**
+     * Bulk update existing Unpaid invoices to canonical Paid or Cancelled.
+     * Reuses verifyInvoicePaid() and cancelInvoice() per row so one blocked invoice
+     * never rolls back the rest of the batch, keeping all trackers & audit logs in sync.
+     */
+    public static function bulkUpdateInvoiceStatus(mysqli $conn, array $input): array
+    {
+        if (!RoleGuard::canVerifyInvoicePayment()) {
+            throw new \RuntimeException('Only Accounting and Admin can bulk-update invoice statuses.', 403);
+        }
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if (!Connection::tableExists($conn, 'erp_invoices')) {
+            throw new \RuntimeException('ERP tables are not initialized.');
+        }
+
+        $targetRaw = strtolower(trim((string)($input['target_status'] ?? '')));
+        $targetStatus = match ($targetRaw) {
+            'cancelled', 'canceled' => 'Cancelled',
+            'paid'                  => 'Paid',
+            default                 => throw new \InvalidArgumentException('Target status must be Paid or Cancelled.'),
+        };
+
+        $rawIds = is_array($input['invoice_ids'] ?? null) ? $input['invoice_ids'] : [];
+        $invoiceIds = [];
+        foreach ($rawIds as $rid) {
+            $nid = (int)$rid;
+            if ($nid > 0 && !in_array($nid, $invoiceIds, true)) {
+                $invoiceIds[] = $nid;
+            }
+        }
+        if (empty($invoiceIds)) {
+            throw new \InvalidArgumentException('Please select at least one invoice to update.');
+        }
+        if (count($invoiceIds) > 200) {
+            throw new \InvalidArgumentException('Maximum 200 invoices per bulk update batch.');
+        }
+
+        $batchId = 'BULK-' . date('Ymd-His') . '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
+        $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+        $paymentMethod = trim((string)($input['payment_method'] ?? '')) ?: 'Verified Paid';
+        $paymentRef = trim((string)($input['payment_ref'] ?? ''));
+        $paidDateRaw = trim((string)($input['paid_date'] ?? ''));
+        $paidDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $paidDateRaw) ? $paidDateRaw : '';
+        $notes = trim((string)($input['notes'] ?? ''));
+        $cancelReasonRaw = trim((string)($input['reason'] ?? ''));
+        $sendEmail = filter_var($input['send_email'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        if ($targetStatus === 'Cancelled' && $cancelReasonRaw === '') {
+            throw new \InvalidArgumentException('A cancellation reason is required when marking invoices Cancelled.');
+        }
+
+        $updated = [];
+        $skipped = [];
+        $failed = [];
+
+        foreach ($invoiceIds as $invId) {
+            $row = Connection::fetchOne(
+                $conn,
+                'SELECT erp_invoice_id, invoice_no, status, total_amount FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1',
+                'i',
+                [$invId]
+            );
+            if (!$row) {
+                $failed[] = ['invoice_id' => $invId, 'invoice_no' => '#' . $invId, 'reason' => 'Invoice not found'];
+                continue;
+            }
+            $invNo = trim((string)($row['invoice_no'] ?? ('#' . $invId)));
+            $currStatus = trim((string)($row['status'] ?? 'Unpaid'));
+            $currLower = strtolower($currStatus);
+
+            if ($currLower === strtolower($targetStatus)) {
+                $skipped[] = ['invoice_id' => $invId, 'invoice_no' => $invNo, 'reason' => "Already {$targetStatus}"];
+                continue;
+            }
+            if ($targetStatus === 'Paid' && $currLower === 'draft') {
+                $failed[] = ['invoice_id' => $invId, 'invoice_no' => $invNo, 'reason' => 'Draft invoice must be finalized first'];
+                continue;
+            }
+            if (($targetStatus === 'Paid' && $currLower === 'cancelled') || ($targetStatus === 'Cancelled' && $currLower === 'paid')) {
+                $failed[] = ['invoice_id' => $invId, 'invoice_no' => $invNo, 'reason' => "Cannot change {$currStatus} invoice to {$targetStatus} in bulk"];
+                continue;
+            }
+
+            try {
+                if ($targetStatus === 'Paid') {
+                    $paidNote = $notes !== ''
+                        ? "{$notes} [Batch: {$batchId}]"
+                        : "Bulk physical invoice update [Batch: {$batchId}]";
+                    self::verifyInvoicePaid(
+                        $conn,
+                        $invId,
+                        $paymentMethod,
+                        $paidNote,
+                        $paymentRef,
+                        ['send_email' => $sendEmail],
+                        $paidDate
+                    );
+                } else {
+                    $cReason = "{$cancelReasonRaw} [Batch: {$batchId}]";
+                    self::cancelInvoice($conn, $invId, $cReason);
+                }
+                $updated[] = [
+                    'invoice_id'      => $invId,
+                    'invoice_no'      => $invNo,
+                    'previous_status' => $currStatus,
+                    'new_status'      => $targetStatus,
+                    'total_amount'    => round((float)($row['total_amount'] ?? 0), 2),
+                ];
+            } catch (\Throwable $e) {
+                $failed[] = ['invoice_id' => $invId, 'invoice_no' => $invNo, 'reason' => $e->getMessage()];
+            }
+        }
+
+        $uCount = count($updated);
+        $sCount = count($skipped);
+        $fCount = count($failed);
+        AuditLogService::writeActivity(
+            $conn,
+            "{$actorName} ran Bulk Invoice Status Update ({$targetStatus}, {$batchId}): {$uCount} updated, {$sCount} skipped, {$fCount} failed.",
+            'Invoice'
+        );
+
+        return [
+            'batch_id'      => $batchId,
+            'target_status' => $targetStatus,
+            'updated'       => $updated,
+            'skipped'       => $skipped,
+            'failed'        => $failed,
+            'counts'        => [
+                'updated' => $uCount,
+                'skipped' => $sCount,
+                'failed'  => $fCount,
+            ],
+        ];
     }
 
     /**
