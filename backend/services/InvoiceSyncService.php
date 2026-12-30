@@ -654,40 +654,12 @@ class InvoiceSyncService
                 }
             }
         } elseif (strcasecmp($status, 'Paid') === 0 && Connection::tableExists($conn, 'process_tracker')) {
-            // Settle any open Pending/Unpaid Process Tracker queue row so Tracker never shows stale Pending
-            $hasPtErpId = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
-            $ptWhere = $hasPtErpId
-                ? "(erp_invoice_id = ? OR ((customer_id = ? OR UPPER(TRIM(pharmacy_name)) = ?) AND UPPER(TRIM(inv_number)) = ?))"
-                : "((customer_id = ? OR UPPER(TRIM(pharmacy_name)) = ?) AND UPPER(TRIM(inv_number)) = ?)";
-            $ptTypes = $hasPtErpId ? 'iiss' : 'iss';
-            $ptParams = $hasPtErpId
-                ? [$erpInvoiceId, $custId, $custName, strtoupper($invNo)]
-                : [$custId, $custName, strtoupper($invNo)];
-            $openPtRows = Connection::fetchAll(
-                $conn,
-                "SELECT proc_trackerid, status FROM process_tracker
-                 WHERE {$ptWhere}
-                   AND UPPER(TRIM(COALESCE(status, ''))) IN ('', 'PENDING', 'UNPAID', 'TO PROCESS')",
-                $ptTypes,
-                $ptParams
-            );
-            foreach ($openPtRows as $opr) {
-                $oprId = (int)$opr['proc_trackerid'];
-                Connection::execute(
-                    $conn,
-                    "UPDATE process_tracker SET status = 'PAID', processed_amount = ? WHERE proc_trackerid = ?",
-                    'si',
-                    [number_format($amountPaid > 0.004 ? $amountPaid : $totalAmount, 2, '.', ''), $oprId]
-                );
-                if (Connection::tableExists($conn, 'process_tracker_logs')) {
-                    Connection::execute(
-                        $conn,
-                        'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
-                        'is',
-                        [$oprId, "{$actorUpper} synced {$invNo} status to PAID from OneUp ERP Invoice."]
-                    );
-                }
-            }
+            self::ensurePaidProcessTrackerCoverage($conn, $erpInvoiceId, [
+                'source'         => 'OneUp ERP Invoice',
+                'payment_method' => (string)($inv['payment_method'] ?? ''),
+                'actor_name'     => (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'OneUp ERP'),
+                'actor_id'       => (int)($_SESSION['user_id'] ?? 0),
+            ]);
         }
 
         // Keep legacy `invoice` table status aligned with OneUp ERP
@@ -723,6 +695,373 @@ class InvoiceSyncService
             'balance_due'     => $balanceDue,
             'status'          => $status,
             'tracker_status'  => $mtStatus,
+        ];
+    }
+
+    /**
+     * Ensures a Paid ERP invoice has matching collected coverage in `process_tracker`
+     * (accounting for already-collected rows and active credit memos) so Aging Report
+     * never shows UNPAID/PAST DUE for a Paid invoice and never double-counts partial payments.
+     */
+    public static function ensurePaidProcessTrackerCoverage(mysqli $conn, int $erpInvoiceId, array $context = []): array
+    {
+        if ($erpInvoiceId <= 0 || !Connection::tableExists($conn, 'erp_invoices') || !Connection::tableExists($conn, 'process_tracker')) {
+            return ['action' => 'skipped_unavailable', 'cash_delta' => 0.0, 'proc_trackerid' => null];
+        }
+
+        $inv = Connection::fetchOne(
+            $conn,
+            "SELECT i.*,
+                    COALESCE(c.customer_name, '') AS customer_name,
+                    COALESCE(c.customer_email, '') AS customer_email
+             FROM erp_invoices i
+             LEFT JOIN customer c ON c.customer_id = i.customer_id
+             WHERE i.erp_invoice_id = ? LIMIT 1",
+            'i',
+            [$erpInvoiceId]
+        );
+        if (!$inv || strcasecmp((string)($inv['status'] ?? ''), 'Paid') !== 0) {
+            return ['action' => 'skipped_not_paid', 'cash_delta' => 0.0, 'proc_trackerid' => null];
+        }
+
+        $totalAmount = max(0.0, round((float)($inv['total_amount'] ?? 0), 2));
+        if ($totalAmount <= 0.004) {
+            return ['action' => 'skipped_zero_total', 'cash_delta' => 0.0, 'proc_trackerid' => null];
+        }
+
+        $invNo = trim((string)($inv['invoice_no'] ?? ''));
+        $invNoUpper = strtoupper($invNo);
+        $invNormCompact = str_replace([' ', '-'], '', strtoupper(ltrim($invNo, "# \t")));
+        $custId = (int)($inv['customer_id'] ?? 0);
+        $custName = strtoupper(trim((string)($inv['customer_name'] ?? '')));
+        if ($custName === '' && !empty($inv['main_tracker_id']) && Connection::tableExists($conn, 'mgp_maintracker')) {
+            $mtNameRow = Connection::fetchOne(
+                $conn,
+                'SELECT account_name FROM mgp_maintracker WHERE mgptracker_id = ? LIMIT 1',
+                'i',
+                [(int)$inv['main_tracker_id']]
+            );
+            $custName = strtoupper(trim((string)($mtNameRow['account_name'] ?? '')));
+        }
+        $custEmail = strtolower(trim((string)($inv['customer_email'] ?? '')));
+
+        // Sum non-reversed Credit Memo applications (use the higher of live ledger vs stored column to prevent fake cash rows)
+        $colCredit = Connection::columnExists($conn, 'erp_invoices', 'credit_applied')
+            ? max(0.0, round((float)($inv['credit_applied'] ?? 0), 2))
+            : 0.0;
+        $liveCredit = 0.0;
+        if (Connection::tableExists($conn, 'erp_credit_memo_applications')) {
+            $cmWhere = ['erp_invoice_id = ?'];
+            $cmTypes = 'i';
+            $cmParams = [$erpInvoiceId];
+            $mtId = (int)($inv['main_tracker_id'] ?? 0);
+            if ($mtId > 0) {
+                $cmWhere[] = 'mgptracker_id = ?';
+                $cmTypes .= 'i';
+                $cmParams[] = $mtId;
+            }
+            $cmSum = Connection::fetchOne(
+                $conn,
+                'SELECT COALESCE(SUM(applied_amount), 0) AS tot FROM erp_credit_memo_applications WHERE is_reversed = 0 AND (' . implode(' OR ', $cmWhere) . ')',
+                $cmTypes,
+                $cmParams
+            );
+            $liveCredit = max(0.0, round((float)($cmSum['tot'] ?? 0), 2));
+        }
+        $creditApplied = max($colCredit, $liveCredit);
+        $targetCashPaid = max(0.0, round($totalAmount - $creditApplied, 2));
+
+        $hasPtErpId = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+        $hasPtMethod = Connection::columnExists($conn, 'process_tracker', 'payment_method');
+        $hasPtIdem = Connection::columnExists($conn, 'process_tracker', 'idempotency_key');
+        $hasPtChargedBy = Connection::columnExists($conn, 'process_tracker', 'charged_by')
+            && Connection::columnExists($conn, 'process_tracker', 'charged_by_name');
+
+        // Match existing process_tracker rows by erp_invoice_id OR normalized (customer/pharmacy, inv_number)
+        $ptWhere = [];
+        $ptTypes = '';
+        $ptParams = [];
+        if ($hasPtErpId) {
+            $ptWhere[] = 'erp_invoice_id = ?';
+            $ptTypes .= 'i';
+            $ptParams[] = $erpInvoiceId;
+        }
+        if ($invNormCompact !== '') {
+            $invExpr = "REPLACE(REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(COALESCE(inv_number, '')))), ' ', ''), '-', '') = ?";
+            if ($custId > 0 && $custName !== '') {
+                $ptWhere[] = "((customer_id = ? OR UPPER(TRIM(COALESCE(pharmacy_name, ''))) = ?) AND {$invExpr})";
+                $ptTypes .= 'iss';
+                array_push($ptParams, $custId, $custName, $invNormCompact);
+            } elseif ($custId > 0) {
+                $ptWhere[] = "(customer_id = ? AND {$invExpr})";
+                $ptTypes .= 'is';
+                array_push($ptParams, $custId, $invNormCompact);
+            } elseif ($custName !== '') {
+                $ptWhere[] = "(UPPER(TRIM(COALESCE(pharmacy_name, ''))) = ? AND {$invExpr})";
+                $ptTypes .= 'ss';
+                array_push($ptParams, $custName, $invNormCompact);
+            } else {
+                $ptWhere[] = $invExpr;
+                $ptTypes .= 's';
+                $ptParams[] = $invNormCompact;
+            }
+        }
+
+        $ptRows = [];
+        if (!empty($ptWhere)) {
+            $ptCols = 'proc_trackerid, customer_id, pharmacy_name, inv_number, processed_amount, status, notes'
+                . ($hasPtErpId ? ', erp_invoice_id' : ', NULL AS erp_invoice_id')
+                . ($hasPtMethod ? ', payment_method' : ", '' AS payment_method");
+            $ptRows = Connection::fetchAll(
+                $conn,
+                "SELECT {$ptCols} FROM process_tracker WHERE (" . implode(' OR ', $ptWhere) . ') ORDER BY proc_trackerid ASC',
+                $ptTypes,
+                $ptParams
+            );
+        }
+
+        $paidViaPt = 0.0;
+        $openPtRows = [];
+        foreach ($ptRows as $pr) {
+            $stUpper = strtoupper(trim((string)($pr['status'] ?? '')));
+            if (in_array($stUpper, self::COLLECTED_STATUSES, true)) {
+                $amt = round((float)($pr['processed_amount'] ?? 0), 2);
+                if ($amt > 0.0) {
+                    $paidViaPt = round($paidViaPt + $amt, 2);
+                }
+            } elseif (in_array($stUpper, ['', 'PENDING', 'UNPAID', 'TO PROCESS'], true)) {
+                $openPtRows[] = $pr;
+            }
+        }
+
+        $cashDelta = max(0.0, round($targetCashPaid - $paidViaPt, 2));
+        if ($cashDelta <= 0.004) {
+            return [
+                'action'         => 'already_covered',
+                'cash_delta'     => 0.0,
+                'paid_via_pt'    => $paidViaPt,
+                'credit_applied' => $creditApplied,
+                'proc_trackerid' => null,
+            ];
+        }
+
+        // Resolve honest payment date: explicit context -> paid_at date -> today in America/New_York
+        $payDate = '';
+        $ctxDate = trim((string)($context['payment_date'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ctxDate) && $ctxDate !== '0000-00-00') {
+            $payDate = $ctxDate;
+        } elseif (!empty($inv['paid_at']) && preg_match('/^(\d{4}-\d{2}-\d{2})/', trim((string)$inv['paid_at']), $dm) && $dm[1] !== '0000-00-00') {
+            $payDate = $dm[1];
+        } else {
+            $payDate = (new \DateTimeImmutable('now', new \DateTimeZone('America/New_York')))->format('Y-m-d');
+        }
+
+        $sourceLabel = trim((string)($context['source'] ?? 'OneUp ERP Invoice')) ?: 'OneUp ERP Invoice';
+        $payMethod = trim((string)($context['payment_method'] ?? ($inv['payment_method'] ?? '')));
+        $actorName = trim((string)($context['actor_name'] ?? ($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'System'))) ?: 'System';
+        $actorUpper = strtoupper($actorName);
+        $actorId = (int)($context['actor_id'] ?? ($_SESSION['user_id'] ?? 0));
+        $syncNote = "Auto-synced Paid from {$sourceLabel}" . ($payMethod !== '' ? " ({$payMethod})" : '');
+        $cashStr = number_format($cashDelta, 2, '.', '');
+        $custIdParam = $custId > 0 ? $custId : null;
+
+        // If an open queue row exists, settle ONLY the first open row with the uncovered $cashDelta (never double-count)
+        if (!empty($openPtRows)) {
+            $opr = $openPtRows[0];
+            $oprId = (int)$opr['proc_trackerid'];
+            $existingNotes = trim((string)($opr['notes'] ?? ''));
+            $nextNotes = $existingNotes !== '' ? ($existingNotes . ' | ' . $syncNote) : $syncNote;
+            $nextPharm = trim((string)($opr['pharmacy_name'] ?? '')) !== '' ? (string)$opr['pharmacy_name'] : $custName;
+            $nextInv = trim((string)($opr['inv_number'] ?? '')) !== '' ? (string)$opr['inv_number'] : $invNoUpper;
+            $nextCid = (int)($opr['customer_id'] ?? 0) > 0 ? (int)$opr['customer_id'] : $custIdParam;
+            $nextMethod = trim((string)($opr['payment_method'] ?? '')) !== '' ? (string)$opr['payment_method'] : ($payMethod !== '' ? $payMethod : null);
+
+            if ($hasPtErpId && $hasPtMethod && $hasPtChargedBy) {
+                Connection::execute(
+                    $conn,
+                    "UPDATE process_tracker
+                     SET status = 'PAID', processed_amount = ?, date = ?, customer_id = ?, erp_invoice_id = ?,
+                         pharmacy_name = ?, inv_number = ?, payment_method = ?, charged_by = COALESCE(charged_by, ?),
+                         charged_by_name = COALESCE(NULLIF(charged_by_name, ''), ?), notes = ?
+                     WHERE proc_trackerid = ?",
+                    'ssiisssissi',
+                    [
+                        $cashStr,
+                        $payDate,
+                        $nextCid,
+                        $erpInvoiceId,
+                        $nextPharm,
+                        $nextInv,
+                        $nextMethod,
+                        $actorId > 0 ? $actorId : null,
+                        $actorName,
+                        $nextNotes,
+                        $oprId,
+                    ]
+                );
+            } elseif ($hasPtErpId && $hasPtMethod) {
+                Connection::execute(
+                    $conn,
+                    "UPDATE process_tracker
+                     SET status = 'PAID', processed_amount = ?, date = ?, customer_id = ?, erp_invoice_id = ?,
+                         pharmacy_name = ?, inv_number = ?, payment_method = ?, notes = ?
+                     WHERE proc_trackerid = ?",
+                    'ssiissssi',
+                    [$cashStr, $payDate, $nextCid, $erpInvoiceId, $nextPharm, $nextInv, $nextMethod, $nextNotes, $oprId]
+                );
+            } else {
+                Connection::execute(
+                    $conn,
+                    "UPDATE process_tracker
+                     SET status = 'PAID', processed_amount = ?, date = ?, pharmacy_name = ?, inv_number = ?, notes = ?
+                     WHERE proc_trackerid = ?",
+                    'sssssi',
+                    [$cashStr, $payDate, $nextPharm, $nextInv, $nextNotes, $oprId]
+                );
+            }
+
+            if (Connection::tableExists($conn, 'process_tracker_logs')) {
+                Connection::execute(
+                    $conn,
+                    'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                    'is',
+                    [$oprId, "{$actorUpper} synced {$invNoUpper} status to PAID ($" . number_format($cashDelta, 2) . ") from {$sourceLabel}."]
+                );
+            }
+
+            return [
+                'action'         => 'updated_open_pt',
+                'cash_delta'     => $cashDelta,
+                'paid_via_pt'    => $paidViaPt,
+                'credit_applied' => $creditApplied,
+                'proc_trackerid' => $oprId,
+            ];
+        }
+
+        // No open queue row exists (e.g. saved directly as Paid in ERP or Main Tracker): insert idempotently
+        $idemKey = 'SYNC_PAID_ERP_' . $erpInvoiceId;
+        if ($hasPtIdem) {
+            $existingByIdem = Connection::fetchOne(
+                $conn,
+                'SELECT proc_trackerid, status FROM process_tracker WHERE idempotency_key = ? LIMIT 1',
+                's',
+                [$idemKey]
+            );
+            if ($existingByIdem) {
+                $exId = (int)$existingByIdem['proc_trackerid'];
+                $exSt = strtoupper(trim((string)($existingByIdem['status'] ?? '')));
+                if (!in_array($exSt, self::COLLECTED_STATUSES, true)) {
+                    Connection::execute(
+                        $conn,
+                        "UPDATE process_tracker SET status = 'PAID', processed_amount = ?, date = ?, notes = ? WHERE proc_trackerid = ?",
+                        'sssi',
+                        [$cashStr, $payDate, $syncNote, $exId]
+                    );
+                    if (Connection::tableExists($conn, 'process_tracker_logs')) {
+                        Connection::execute(
+                            $conn,
+                            'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                            'is',
+                            [$exId, "{$actorUpper} re-synced {$invNoUpper} status to PAID ($" . number_format($cashDelta, 2) . ") from {$sourceLabel}."]
+                        );
+                    }
+                    return [
+                        'action'         => 'updated_idem_pt',
+                        'cash_delta'     => $cashDelta,
+                        'paid_via_pt'    => $paidViaPt,
+                        'credit_applied' => $creditApplied,
+                        'proc_trackerid' => $exId,
+                    ];
+                }
+                return [
+                    'action'         => 'already_covered_idem',
+                    'cash_delta'     => 0.0,
+                    'paid_via_pt'    => $paidViaPt,
+                    'credit_applied' => $creditApplied,
+                    'proc_trackerid' => $exId,
+                ];
+            }
+        }
+
+        $newPtId = null;
+        if ($hasPtIdem && $hasPtErpId && $hasPtMethod && $hasPtChargedBy) {
+            $newPtId = Connection::insert(
+                $conn,
+                "INSERT IGNORE INTO process_tracker
+                    (customer_id, idempotency_key, erp_invoice_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, charged_by, charged_by_name, status, email, notes)
+                 VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, '0', ?, ?, 'PAID', ?, ?)",
+                'isissssssisss',
+                [
+                    $custIdParam,
+                    $idemKey,
+                    $erpInvoiceId,
+                    $payDate,
+                    $custName,
+                    $invNoUpper,
+                    $cashStr,
+                    $actorUpper,
+                    $payMethod !== '' ? $payMethod : null,
+                    $actorId > 0 ? $actorId : null,
+                    $actorName,
+                    $custEmail,
+                    $syncNote,
+                ]
+            );
+        } elseif ($hasPtErpId && $hasPtMethod) {
+            $newPtId = Connection::insert(
+                $conn,
+                "INSERT INTO process_tracker
+                    (customer_id, erp_invoice_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, payment_method, trans_number, status, email, notes)
+                 VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, '0', 'PAID', ?, ?)",
+                'iissssssss',
+                [
+                    $custIdParam,
+                    $erpInvoiceId,
+                    $payDate,
+                    $custName,
+                    $invNoUpper,
+                    $cashStr,
+                    $actorUpper,
+                    $payMethod !== '' ? $payMethod : null,
+                    $custEmail,
+                    $syncNote,
+                ]
+            );
+        } else {
+            $newPtId = Connection::insert(
+                $conn,
+                "INSERT INTO process_tracker
+                    (customer_id, date, ccdigit, pharmacy_name, inv_number, processed_amount, authorization_form, trans_number, status, email, notes)
+                 VALUES (?, ?, '', ?, ?, ?, ?, '0', 'PAID', ?, ?)",
+                'isssssss',
+                [
+                    $custIdParam,
+                    $payDate,
+                    $custName,
+                    $invNoUpper,
+                    $cashStr,
+                    $actorUpper,
+                    $custEmail,
+                    $syncNote,
+                ]
+            );
+        }
+
+        if ($newPtId > 0 && Connection::tableExists($conn, 'process_tracker_logs')) {
+            Connection::execute(
+                $conn,
+                'INSERT INTO process_tracker_logs (proc_trackerid, description) VALUES (?, ?)',
+                'is',
+                [$newPtId, "{$actorUpper} auto-created PAID payment row for {$invNoUpper} ($" . number_format($cashDelta, 2) . ") from {$sourceLabel}."]
+            );
+        }
+
+        return [
+            'action'         => $newPtId > 0 ? 'inserted_pt' : 'insert_ignored',
+            'cash_delta'     => $cashDelta,
+            'paid_via_pt'    => $paidViaPt,
+            'credit_applied' => $creditApplied,
+            'proc_trackerid' => $newPtId > 0 ? $newPtId : null,
         ];
     }
 
