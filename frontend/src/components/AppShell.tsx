@@ -57,7 +57,7 @@ const inferDestinationLabel = (target: string): string => {
     if (tab === 'process') return 'Payments Tracker';
     if (tab === 'cards' || tab === 'vault') return 'Credit Cards';
     if (tab === 'transactions') return 'Transactions';
-    return 'Orders Tracker';
+    return 'Process Tracker';
   }
   if (path === '/aging') return 'Aging Report';
   if (path === '/customers') return 'Customers';
@@ -283,7 +283,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/erp', label: 'Operations Hub', icon: Grid, show: true },
     { to: '/products', label: 'Products', icon: Tag, show: true },
     { to: '/customers', label: 'Customers', icon: Users, show: true },
-    { to: '/trackers', label: 'Trackers', icon: ClipboardList, show: true },
+    { to: '/trackers', label: 'Process Tracker', icon: ClipboardList, show: true },
     { to: '/aging', label: 'Aging Report', icon: BarChart3, show: role === 'ADMIN' || role === 'ACCOUNTING' },
     { to: '/credit-memos', label: 'Credit Memos', icon: FileMinus, show: role !== 'EMPLOYEE' },
     { to: '/training', label: 'Training', icon: GraduationCap, show: true },
@@ -413,7 +413,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               onClick={() => setTrackersOpen((v) => !v)}
               aria-expanded={trackersOpen}
               aria-controls={submenuId}
-              aria-label={trackersOpen ? 'Collapse Trackers menu' : 'Expand Trackers menu'}
+              aria-label={trackersOpen ? 'Collapse Process Tracker menu' : 'Expand Process Tracker menu'}
               className={`p-1 rounded-md transition-colors cursor-pointer ${isTrackersRoute
                 ? 'text-white/80 hover:text-white hover:bg-white/15'
                 : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'

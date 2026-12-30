@@ -1304,7 +1304,7 @@ export const TrackersPage: React.FC = () => {
       <div className="cust-inner">
         <header className="cust-header">
           <div className="cust-header__titles">
-            <h1 className="cust-title">Trackers &amp; Order Logs</h1>
+            <h1 className="cust-title">Process Tracker</h1>
             <p className="cust-subtitle">
               {canAccessCreditCards
                 ? 'Orders & Delivery, Payments, Credit Cards & Transaction History'
@@ -1313,6 +1313,17 @@ export const TrackersPage: React.FC = () => {
           </div>
 
           <div className="cust-actions">
+            {canAccessCreditCards && (isMainTab || isSalesOrdersView) && (
+              <button
+                type="button"
+                onClick={() => void runVaultProtectedAction({ type: 'manual_auth' })}
+                className="cust-btn cust-btn--primary"
+                title="Add process for unpaid invoices, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
+              >
+                <Plus />
+                <span>Add Process</span>
+              </button>
+            )}
             {isMainTab && (
               <div className="cust-split-btn" ref={exportMenuRef}>
                 <button
@@ -1450,17 +1461,6 @@ export const TrackersPage: React.FC = () => {
                 <Download />
                 <span>Export SO CSV</span>
               </a>
-            )}
-            {canAccessCreditCards && (isMainTab || isSalesOrdersView) && (
-              <button
-                type="button"
-                onClick={() => void runVaultProtectedAction({ type: 'manual_auth' })}
-                className="cust-btn cust-btn--primary"
-                title="Add payment process or payment method, sync Process Tracker / ERP Invoices, and auto-email CC & Invoice PDFs"
-              >
-                <ShieldCheck />
-                <span>Add Payment Process</span>
-              </button>
             )}
             {tab === 'transactions' && (
               <>
