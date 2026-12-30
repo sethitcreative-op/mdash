@@ -27,6 +27,9 @@ const DOC_LABEL: Record<ErpDocKind, string> = {
   cm: 'Credit Memo',
 };
 
+const appendCacheBust = (url: string, nonce: number | string) =>
+  `${url}${url.includes('?') ? '&' : '?'}_t=${nonce}`;
+
 const OnOffSwitch: React.FC<{ checked: boolean; onChange: (val: boolean) => void; label?: string }> = ({
   checked,
   onChange,
@@ -95,6 +98,7 @@ export const ErpDocumentViewerModal: React.FC<{
   const [draft, setDraft] = useState<ErpDocCustomization | null>(null);
   const [saveScope, setSaveScope] = useState<'document' | 'doc_type'>('document');
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [uploadImgFailed, setUploadImgFailed] = useState(false);
 
   // Accordion state inside Customize mode
   const [globalOpen, setGlobalOpen] = useState<'appearance' | 'header' | 'bottom' | null>('appearance');
@@ -138,6 +142,7 @@ export const ErpDocumentViewerModal: React.FC<{
     setMode('view');
     setEmailOpen(false);
     setSaveScope('document');
+    setUploadImgFailed(false);
     loadDocument();
   }, [open, loadDocument]);
 
@@ -180,8 +185,16 @@ export const ErpDocumentViewerModal: React.FC<{
     }
   };
 
+  const isUploadedFile = Boolean(doc?.isUploadedPdf && doc?.uploadedFileUrl);
+  const uploadedIsPdf = doc?.uploadedIsPdfExt !== false;
+  const effectiveMode = isUploadedFile ? 'view' : mode;
+
   const handlePrint = () => {
-    const pdfUrl = `${erpService.documentPdfUrl(docType, docId, false)}&_t=${Date.now()}`;
+    const rawUrl =
+      isUploadedFile && doc?.uploadedFileUrl
+        ? doc.uploadedFileUrl
+        : erpService.documentPdfUrl(docType, docId, false);
+    const pdfUrl = appendCacheBust(rawUrl, Date.now());
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.width = '0';
@@ -218,27 +231,35 @@ export const ErpDocumentViewerModal: React.FC<{
     }
   };
 
-  const activeCustom = mode === 'customize' ? draft : savedSettings;
+  const activeCustom = effectiveMode === 'customize' ? draft : savedSettings;
   const docLabel = DOC_LABEL[docType] || 'Document';
   const cleanNum = String(doc?.docNumber || '').replace(/^[#\s]+/, '');
-  const pdfInlineUrl = `${erpService.documentPdfUrl(docType, docId, false)}&_t=${refreshNonce}`;
-  const pdfDownloadUrl = `${erpService.documentPdfUrl(docType, docId, true)}&_t=${refreshNonce}`;
+  const pdfInlineUrl =
+    isUploadedFile && doc?.uploadedFileUrl
+      ? appendCacheBust(doc.uploadedFileUrl, refreshNonce)
+      : appendCacheBust(erpService.documentPdfUrl(docType, docId, false), refreshNonce);
+  const pdfDownloadUrl =
+    isUploadedFile && doc?.uploadedDownloadUrl
+      ? appendCacheBust(doc.uploadedDownloadUrl, refreshNonce)
+      : appendCacheBust(erpService.documentPdfUrl(docType, docId, true), refreshNonce);
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={mode === 'customize' ? `Customize ${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}` : `${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
+      title={effectiveMode === 'customize' ? `Customize ${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}` : `${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
       subtitle={
-        mode === 'customize'
+        effectiveMode === 'customize'
           ? 'Customize appearance, logo, table columns, and footer notes with live preview'
-          : 'View, print, download, email, or customize PDF document layout'
+          : isUploadedFile
+            ? 'Preview, print, download, or email the uploaded invoice document'
+            : 'View, print, download, email, or customize PDF document layout'
       }
-      icon={mode === 'customize' ? <Pencil /> : <FileText />}
+      icon={effectiveMode === 'customize' ? <Pencil /> : <FileText />}
       tone="indigo"
       size="2xl"
       footer={
-        mode === 'customize' ? (
+        effectiveMode === 'customize' ? (
           <div className="flex items-center justify-end gap-2.5 w-full">
             <button
               type="button"
@@ -271,38 +292,62 @@ export const ErpDocumentViewerModal: React.FC<{
         <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
           Loading document preview...
         </div>
-      ) : mode === 'view' ? (
+      ) : effectiveMode === 'view' ? (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_250px] gap-4 items-start">
-          <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-4 overflow-y-auto max-h-[75vh] erp-scroll-thin">
-            <ErpDocumentSheet
-              docType={doc.docType}
-              docTitle={doc.title}
-              docNumber={doc.docNumber}
-              date={doc.date}
-              terms={doc.terms}
-              blocks={doc.blocks}
-              refLabel={doc.refLabel}
-              refValue={doc.refValue}
-              items={doc.items}
-              subtotal={doc.subtotal}
-              discRate={doc.discRate}
-              discAmt={doc.discAmt}
-              total={doc.total}
-              totalDue={doc.totalDue}
-              amountDueLabel={doc.amountDueLabel}
-              creditApplied={doc.creditApplied}
-              plannedCredit={doc.plannedCredit}
-              amountPaid={doc.amountPaid}
-              balanceDue={doc.balanceDue}
-              creditIssued={doc.creditIssued}
-              creditUsed={doc.creditUsed}
-              creditRemaining={doc.creditRemaining}
-              note={doc.note}
-              isPaid={doc.isPaid}
-              stampText={doc.stampText}
-              custom={activeCustom}
-            />
-          </div>
+          {isUploadedFile ? (
+            <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-2 overflow-hidden max-h-[75vh] flex items-center justify-center">
+              {uploadedIsPdf ? (
+                <iframe
+                  src={pdfInlineUrl}
+                  title={`${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
+                  className="w-full h-[72vh] rounded-lg border-0 bg-white"
+                />
+              ) : !uploadImgFailed ? (
+                <img
+                  src={pdfInlineUrl}
+                  alt={`${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
+                  onError={() => setUploadImgFailed(true)}
+                  className="max-w-full max-h-[72vh] object-contain rounded-lg bg-white shadow"
+                />
+              ) : (
+                <div className="py-16 px-6 text-center text-sm text-slate-600 dark:text-slate-300 space-y-2">
+                  <div className="font-semibold">Inline preview is unavailable for this file type.</div>
+                  <div>Use Download or Open original file in new tab to view it.</div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-4 overflow-y-auto max-h-[75vh] erp-scroll-thin">
+              <ErpDocumentSheet
+                docType={doc.docType}
+                docTitle={doc.title}
+                docNumber={doc.docNumber}
+                date={doc.date}
+                terms={doc.terms}
+                blocks={doc.blocks}
+                refLabel={doc.refLabel}
+                refValue={doc.refValue}
+                items={doc.items}
+                subtotal={doc.subtotal}
+                discRate={doc.discRate}
+                discAmt={doc.discAmt}
+                total={doc.total}
+                totalDue={doc.totalDue}
+                amountDueLabel={doc.amountDueLabel}
+                creditApplied={doc.creditApplied}
+                plannedCredit={doc.plannedCredit}
+                amountPaid={doc.amountPaid}
+                balanceDue={doc.balanceDue}
+                creditIssued={doc.creditIssued}
+                creditUsed={doc.creditUsed}
+                creditRemaining={doc.creditRemaining}
+                note={doc.note}
+                isPaid={doc.isPaid}
+                stampText={doc.stampText}
+                custom={activeCustom}
+              />
+            </div>
+          )}
 
           <div className="space-y-3">
             <button
@@ -377,7 +422,7 @@ export const ErpDocumentViewerModal: React.FC<{
               <span>Download</span>
             </a>
 
-            {doc.uploadedFileUrl && (
+            {doc.uploadedFileUrl && !isUploadedFile && (
               <a
                 href={doc.uploadedFileUrl}
                 target="_blank"
@@ -389,7 +434,7 @@ export const ErpDocumentViewerModal: React.FC<{
               </a>
             )}
 
-            {canCustomize && (
+            {canCustomize && !isUploadedFile && (
               <>
                 <hr className="border-slate-200 dark:border-slate-800 my-1" />
 
@@ -414,7 +459,7 @@ export const ErpDocumentViewerModal: React.FC<{
               className="flex items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 pt-1"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Open raw PDF in new tab</span>
+              <span>{isUploadedFile && !uploadedIsPdf ? 'Open original file in new tab' : 'Open raw PDF in new tab'}</span>
             </a>
           </div>
         </div>

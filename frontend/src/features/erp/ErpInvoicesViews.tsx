@@ -34,7 +34,6 @@ import {
   avatarToneClass,
   computeTotals,
   getInitials,
-  isUploadedLegacyUrl,
   paginateItems,
 } from './erpHelpers';
 
@@ -416,28 +415,15 @@ export const ErpInvoicesListView: React.FC<ErpInvoicesListViewProps> = ({
                               <Truck />
                             </Link>
                           )}
-                          {isUploadedLegacyUrl(r.view_url) ? (
-                            <a
-                              href={r.view_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="cust-icon-btn"
-                              title="View Invoice PDF"
-                              aria-label="View Invoice PDF"
-                            >
-                              <FileText />
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onViewPdf('inv', r.invoice_id)}
-                              className="cust-icon-btn"
-                              title="View Invoice PDF"
-                              aria-label="View Invoice PDF"
-                            >
-                              <FileText />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => onViewPdf('inv', r.invoice_id)}
+                            className="cust-icon-btn"
+                            title="View Invoice PDF"
+                            aria-label="View Invoice PDF"
+                          >
+                            <FileText />
+                          </button>
                           <a
                             href={r.download_url || erpService.documentPdfUrl('inv', r.invoice_id, true)}
                             download
@@ -489,7 +475,6 @@ interface ErpInvoiceEditorViewProps {
   invPaymentVerifiedAt: string;
   invTrackerId: number;
   invTrackerUrl: string;
-  invViewUrl: string;
   invDownloadUrl: string;
   invDetailMeta: InvoiceDetailMeta;
   onCustomerChange: (cid: number | '') => void;
@@ -542,7 +527,6 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
   invPaymentVerifiedAt,
   invTrackerId,
   invTrackerUrl,
-  invViewUrl,
   invDownloadUrl,
   invDetailMeta,
   onCustomerChange,
@@ -608,15 +592,9 @@ export const ErpInvoiceEditorView: React.FC<ErpInvoiceEditorViewProps> = ({
           )}
           {invId > 0 && (
             <>
-              {isUploadedLegacyUrl(invViewUrl) ? (
-                <a href={invViewUrl} target="_blank" rel="noreferrer" className="cust-btn cust-btn--secondary">
-                  <FileText /> View PDF
-                </a>
-              ) : (
-                <button type="button" onClick={() => onViewPdf(invId)} className="cust-btn cust-btn--secondary">
-                  <FileText /> View PDF
-                </button>
-              )}
+              <button type="button" onClick={() => onViewPdf(invId)} className="cust-btn cust-btn--secondary">
+                <FileText /> View PDF
+              </button>
               <a
                 href={invDownloadUrl || erpService.documentPdfUrl('inv', invId, true)}
                 download

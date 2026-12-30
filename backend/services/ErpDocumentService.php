@@ -8,6 +8,7 @@ use mysqli;
 
 require_once MDASH_BACKEND_ROOT . '/access/TextNormalizer.php';
 require_once MDASH_BACKEND_ROOT . '/access/UploadGuard.php';
+require_once __DIR__ . '/FileStreamService.php';
 
 
 /**
@@ -67,7 +68,7 @@ class ErpDocumentService
     /**
      * Builds the normalized payload shared between live document previews and FPDF rendering.
      */
-    private static function buildStructuredDocumentPayload(mysqli $conn, string $cleanType, int $id, bool $verifiedOnly = false): array
+    private static function buildStructuredDocumentPayload(mysqli $conn, string $cleanType, int $id, bool $verifiedOnly = false, ?array $preloadedInv = null): array
     {
         if ($cleanType === 'quote') {
             $doc = ErpQuoteSalesService::getQuoteDetail($conn, $id);
@@ -170,7 +171,7 @@ class ErpDocumentService
         }
 
         if ($cleanType === 'inv') {
-            $inv = ErpInvoiceService::getInvoiceDetail($conn, $id, $verifiedOnly);
+            $inv = $preloadedInv ?? ErpInvoiceService::getInvoiceDetail($conn, $id, $verifiedOnly);
             if (!$inv) {
                 throw new \RuntimeException('Invoice not found.', 404);
             }
@@ -218,9 +219,18 @@ class ErpDocumentService
                 ];
             }
 
+            $uploadedInfo = self::resolveUploadedInvoiceInfo($conn, $inv);
+            $uploadedExtras = $uploadedInfo ? [
+                'isUploadedPdf'       => true,
+                'uploadedFileUrl'     => $uploadedInfo['view_url'],
+                'uploadedDownloadUrl' => $uploadedInfo['download_url'],
+                'uploadedIsPdfExt'    => $uploadedInfo['is_pdf'],
+            ] : [];
+
             return array_merge([
                 'docType'        => 'inv',
                 'docId'          => $id,
+                'customerId'     => (int)($inv['customer_id'] ?? 0),
                 'filename'       => $inv['invoice_no'] . '.pdf',
                 'title'          => 'INVOICE',
                 'docNumber'      => (string)$inv['invoice_no'],
@@ -243,7 +253,7 @@ class ErpDocumentService
                 'refValue'       => $dueDate . ($srcSo !== '' ? '  |  Source SO: ' . $srcSo : ''),
                 'items'          => self::docItemsForPdf($inv['items'] ?? []),
                 'note'           => $combinedNote,
-            ], self::docMoneyBlock((float)$inv['subtotal'], (float)($inv['discount_rate'] ?? 0), (float)$inv['discount_amount'], (float)$inv['total_amount']));
+            ], self::docMoneyBlock((float)$inv['subtotal'], (float)($inv['discount_rate'] ?? 0), (float)$inv['discount_amount'], (float)$inv['total_amount']), $uploadedExtras);
         }
 
         if ($cleanType === 'cm') {
@@ -359,11 +369,63 @@ class ErpDocumentService
         throw new \InvalidArgumentException('Unsupported document type.');
     }
 
+    /**
+     * Resolve validated disk file metadata when an invoice uses a pre-uploaded legacy file.
+     *
+     * @param mysqli $conn Database connection.
+     * @param array<string, mixed> $inv Result from ErpInvoiceService::getInvoiceDetail().
+     * @return array{path: string, is_pdf: bool, filename: string, view_url: string, download_url: string}|null
+     */
+    private static function resolveUploadedInvoiceInfo(mysqli $conn, array $inv): ?array
+    {
+        $legacyId = (int)($inv['legacy_invoice_id'] ?? 0);
+        if (!empty($inv['has_own_items']) || $legacyId <= 0) {
+            return null;
+        }
+
+        $path = FileStreamService::resolveInvoiceFilePath($conn, $legacyId);
+        if ($path === null || !is_file($path) || !is_readable($path)) {
+            return null;
+        }
+
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $isPdf = ($ext === 'pdf');
+        $rawInvNo = preg_replace('/[^A-Za-z0-9._-]+/', '_', trim((string)($inv['invoice_no'] ?? '')));
+        $baseName = ($rawInvNo !== '' && $rawInvNo !== null)
+            ? $rawInvNo
+            : ('invoice_' . (int)($inv['invoice_id'] ?? $legacyId));
+
+        return [
+            'path'         => $path,
+            'is_pdf'       => $isPdf,
+            'filename'     => $baseName . ($isPdf ? '.pdf' : ($ext !== '' ? '.' . $ext : '')),
+            'view_url'     => (string)($inv['view_url'] ?? ('/table_settings/download_invoice.php?invoice_id=' . $legacyId . '&inline=1')),
+            'download_url' => (string)($inv['download_url'] ?? ('/table_settings/download_invoice.php?invoice_id=' . $legacyId)),
+        ];
+    }
+
     public static function generateDocumentPdf(mysqli $conn, string $type, int $id, bool $verifiedOnly = false, array $params = []): array
     {
         $cleanType = strtolower(trim($type));
         if (in_array($cleanType, ['quote', 'so', 'po', 'inv', 'cm'], true)) {
-            $pdfDoc = self::buildStructuredDocumentPayload($conn, $cleanType, $id, $verifiedOnly);
+            $preloadedInv = null;
+            if ($cleanType === 'inv') {
+                $preloadedInv = ErpInvoiceService::getInvoiceDetail($conn, $id, $verifiedOnly);
+                if (!$preloadedInv) {
+                    throw new \RuntimeException('Invoice not found.', 404);
+                }
+                $uploadedInfo = self::resolveUploadedInvoiceInfo($conn, $preloadedInv);
+                if ($uploadedInfo !== null && $uploadedInfo['is_pdf']) {
+                    $binary = @file_get_contents($uploadedInfo['path']);
+                    if ($binary !== false && $binary !== '') {
+                        return [
+                            'filename' => $uploadedInfo['filename'],
+                            'binary'   => $binary,
+                        ];
+                    }
+                }
+            }
+            $pdfDoc = self::buildStructuredDocumentPayload($conn, $cleanType, $id, $verifiedOnly, $preloadedInv);
             $custRes = self::getDocumentCustomization($conn, $cleanType, $id, false);
             $pdfDoc['custom'] = $custRes['settings'];
             $pdfDoc['custom']['logoPath'] = CompanySettingsService::getLogoFilePath($conn);

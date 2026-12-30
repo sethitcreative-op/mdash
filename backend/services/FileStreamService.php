@@ -129,6 +129,71 @@ class FileStreamService
         mdash_stream_safe_file($safePath, $downloadName ?: basename($safePath), $inline);
     }
 
+    private static function lookupInvoiceFileName(
+        mysqli $conn,
+        int $invoiceId,
+        string $invoiceNo,
+        string $fileParam
+    ): ?string {
+        if ($invoiceId > 0) {
+            $invoiceData = Connection::fetchOne(
+                $conn,
+                'SELECT invoice_file FROM invoice WHERE invoice_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+                'i',
+                [$invoiceId]
+            );
+        } elseif ($invoiceNo !== '') {
+            $invoiceData = Connection::fetchOne(
+                $conn,
+                'SELECT invoice_file FROM invoice WHERE invoice_no = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY invoice_id DESC LIMIT 1',
+                's',
+                [$invoiceNo]
+            );
+        } else {
+            $cleanFileParam = basename(str_replace('\\', '/', $fileParam));
+            if ($cleanFileParam === '' || $cleanFileParam === '.' || $cleanFileParam === '..') {
+                return null;
+            }
+            $invoiceData = Connection::fetchOne(
+                $conn,
+                "SELECT invoice_file FROM invoice WHERE (invoice_file = ? OR SUBSTRING_INDEX(REPLACE(invoice_file, '\\\\', '/'), '/', -1) = ?) AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY invoice_id DESC LIMIT 1",
+                'ss',
+                [$cleanFileParam, $cleanFileParam]
+            );
+        }
+
+        if (!$invoiceData || empty($invoiceData['invoice_file'])) {
+            return null;
+        }
+
+        $fileName = basename(str_replace('\\', '/', (string)$invoiceData['invoice_file']));
+        return $fileName !== '' ? $fileName : null;
+    }
+
+    /**
+     * Resolve the safe on-disk path for a legacy uploaded invoice file, or null if absent.
+     */
+    public static function resolveInvoiceFilePath(
+        mysqli $conn,
+        int $invoiceId,
+        string $invoiceNo = '',
+        string $fileParam = ''
+    ): ?string {
+        if ($invoiceId <= 0 && $invoiceNo === '' && $fileParam === '') {
+            return null;
+        }
+        if (strlen($invoiceNo) > 100 || strlen($fileParam) > 255) {
+            return null;
+        }
+
+        $fileName = self::lookupInvoiceFileName($conn, $invoiceId, $invoiceNo, $fileParam);
+        if ($fileName === null) {
+            return null;
+        }
+
+        return mdash_resolve_storage_file('invoices', $fileName, ['uploads/invoices', 'uploads', 'invoices']);
+    }
+
     public static function streamInvoice(
         mysqli $conn,
         int $invoiceId,
@@ -145,36 +210,12 @@ class FileStreamService
             exit('Invalid invoice parameter length.');
         }
 
-        if ($invoiceId > 0) {
-            $invoiceData = Connection::fetchOne(
-                $conn,
-                'SELECT invoice_file FROM invoice WHERE invoice_id = ? AND is_deleted = 0 LIMIT 1',
-                'i',
-                [$invoiceId]
-            );
-        } elseif ($invoiceNo !== '') {
-            $invoiceData = Connection::fetchOne(
-                $conn,
-                'SELECT invoice_file FROM invoice WHERE invoice_no = ? AND is_deleted = 0 ORDER BY invoice_id DESC LIMIT 1',
-                's',
-                [$invoiceNo]
-            );
-        } else {
-            $cleanFileParam = basename(str_replace('\\', '/', $fileParam));
-            $invoiceData = Connection::fetchOne(
-                $conn,
-                "SELECT invoice_file FROM invoice WHERE (invoice_file = ? OR SUBSTRING_INDEX(REPLACE(invoice_file, '\\\\', '/'), '/', -1) = ?) AND is_deleted = 0 ORDER BY invoice_id DESC LIMIT 1",
-                'ss',
-                [$cleanFileParam, $cleanFileParam]
-            );
-        }
-
-        if (!$invoiceData || empty($invoiceData['invoice_file'])) {
+        $fileName = self::lookupInvoiceFileName($conn, $invoiceId, $invoiceNo, $fileParam);
+        if ($fileName === null) {
             http_response_code(404);
             exit('Invoice not found.');
         }
 
-        $fileName = basename(str_replace('\\', '/', (string)$invoiceData['invoice_file']));
         $filePath = mdash_resolve_storage_file('invoices', $fileName, ['uploads/invoices', 'uploads', 'invoices']);
         if ($filePath === null) {
             http_response_code(404);

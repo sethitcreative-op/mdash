@@ -391,6 +391,8 @@ class ErpInvoiceService
         $inv['tracker_url'] = $trackerId > 0
             ? ('/trackers?tab=all&q=' . urlencode((string)$inv['invoice_no']))
             : '';
+        $inv['legacy_invoice_id'] = $legacyId;
+        $inv['has_own_items'] = $hasOwnItems ? 1 : 0;
         $inv['is_tracker_origin'] = ($trackerId > 0 && !$hasOwnItems) ? 1 : 0;
         if (!$hasOwnItems && $legacyId > 0) {
             $base = '/table_settings/download_invoice.php?invoice_id=' . $legacyId;

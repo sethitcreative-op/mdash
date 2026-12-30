@@ -125,7 +125,10 @@ export interface ErpDocumentPayload {
   creditIssued?: number;
   creditUsed?: number;
   creditRemaining?: number;
+  isUploadedPdf?: boolean;
   uploadedFileUrl?: string;
+  uploadedDownloadUrl?: string;
+  uploadedIsPdfExt?: boolean;
   appliedCredits?: Array<{ credit_no: string; amount: number }>;
 }
 
