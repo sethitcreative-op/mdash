@@ -27,7 +27,7 @@ class LegacyInvoicePdfParserService
         if (!Connection::tableExists($conn, 'invoice')) {
             return null;
         }
-        $normKey = ErpDirectoryService::normalizeInvoiceNoKey($invoiceNo);
+        $normKey = ErpInvoiceService::normalizeInvoiceNoKey($invoiceNo);
         if ($normKey === '') {
             return null;
         }
