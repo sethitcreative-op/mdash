@@ -13,6 +13,22 @@ require_once __DIR__ . '/CsrfGuard.php';
  */
 class AuthGuard
 {
+    public const DEFAULT_INACTIVITY_TIMEOUT_SECONDS = 1800; // 30 minutes
+
+    /** @var array<string, int> Role-specific inactivity timeouts in seconds */
+    public const ROLE_INACTIVITY_TIMEOUTS = [
+        'ACCOUNTING' => 7200, // 2 hours
+    ];
+
+    /**
+     * Resolve the inactivity timeout (in seconds) for the given role or active session role.
+     */
+    public static function inactivityTimeoutForRole(?string $role = null): int
+    {
+        $resolvedRole = strtoupper(trim((string)($role ?? ($_SESSION['user_type'] ?? ''))));
+        return self::ROLE_INACTIVITY_TIMEOUTS[$resolvedRole] ?? self::DEFAULT_INACTIVITY_TIMEOUT_SECONDS;
+    }
+
     public static function checkSessionStatus(): array
     {
         mdash_start_session();
@@ -38,7 +54,7 @@ class AuthGuard
                 $sessionExpired = true;
             }
 
-            $inactivityTimeout = 1800;
+            $inactivityTimeout = self::inactivityTimeoutForRole();
             if (!$sessionExpired && isset($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity'] > $inactivityTimeout)) {
                 $sessionExpired = true;
             }
