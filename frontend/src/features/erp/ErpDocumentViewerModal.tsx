@@ -525,6 +525,7 @@ export const ErpDocumentViewerModal: React.FC<{
                   plannedCredit={doc.plannedCredit}
                   amountPaid={doc.amountPaid}
                   balanceDue={doc.balanceDue}
+                  paymentTransactions={doc.paymentTransactions}
                   creditIssued={doc.creditIssued}
                   creditUsed={doc.creditUsed}
                   creditRemaining={doc.creditRemaining}
@@ -693,6 +694,7 @@ export const ErpDocumentViewerModal: React.FC<{
               plannedCredit={doc.plannedCredit}
               amountPaid={doc.amountPaid}
               balanceDue={doc.balanceDue}
+              paymentTransactions={doc.paymentTransactions}
               creditIssued={doc.creditIssued}
               creditUsed={doc.creditUsed}
               creditRemaining={doc.creditRemaining}

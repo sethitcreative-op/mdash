@@ -138,6 +138,14 @@ export interface ErpDocumentPayload {
   trackerPaymentStatus?: string;
   canVerifyPaid?: boolean;
   appliedCredits?: Array<{ credit_no: string; amount: number }>;
+  paymentTransactions?: Array<{
+    id: number;
+    date: string;
+    amount: number;
+    method?: string;
+    trans_number?: string;
+    status?: string;
+  }>;
 }
 
 export interface LegacyInvoiceParseResult {

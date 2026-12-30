@@ -769,16 +769,28 @@ class PdfGeneratorService
 
         // ---------- Totals box ----------
         $totY = $pdf->GetY() + 5.0;
-        $totW = 82.0;
-        $totX = $M + $W - $totW;
         $discAmt = (float)($doc['discAmt'] ?? 0);
         $discRate = (float)($doc['discRate'] ?? 0);
         $creditApplied = round((float)($doc['creditApplied'] ?? 0), 2);
         $plannedCredit = round((float)($doc['plannedCredit'] ?? 0), 2);
         $amountPaid = round((float)($doc['amountPaid'] ?? 0), 2);
+        $paymentTxs = [];
+        foreach ((array)($doc['paymentTransactions'] ?? []) as $tx) {
+            $txAmt = round((float)($tx['amount'] ?? 0), 2);
+            if ($txAmt > 0.004) {
+                $paymentTxs[] = [
+                    'date'         => trim((string)($tx['date'] ?? '')),
+                    'amount'       => $txAmt,
+                    'method'       => trim((string)($tx['method'] ?? '')),
+                    'trans_number' => trim((string)($tx['trans_number'] ?? '')),
+                ];
+            }
+        }
+        $totW = !empty($paymentTxs) ? 104.0 : 82.0;
+        $totX = $M + $W - $totW;
         $orderTotal = round((float)($doc['total'] ?? 0), 2);
         $docTypeLower = strtolower((string)($doc['docType'] ?? ''));
-        $hasSettlementRows = ($creditApplied > 0.004 || $amountPaid > 0.004);
+        $hasSettlementRows = ($creditApplied > 0.004 || $amountPaid > 0.004 || !empty($paymentTxs));
         $hasPlannedCredit = ($plannedCredit > 0.004 && !$hasSettlementRows);
 
         if ($docTypeLower === 'cm') {
@@ -812,7 +824,32 @@ class PdfGeneratorService
                 if ($creditApplied > 0.004) {
                     $totalsRows[] = ['Less: Store Credit Applied', '-' . $money($creditApplied), false];
                 }
-                if ($amountPaid > 0.004) {
+                if (!empty($paymentTxs)) {
+                    $txSum = 0.0;
+                    foreach ($paymentTxs as $tx) {
+                        $txSum = round($txSum + $tx['amount'], 2);
+                        $detailParts = [];
+                        if ($tx['date'] !== '' && $tx['date'] !== '--') {
+                            $detailParts[] = $tx['date'];
+                        }
+                        $refParts = [];
+                        if ($tx['method'] !== '') {
+                            $refParts[] = $tx['method'];
+                        }
+                        if ($tx['trans_number'] !== '') {
+                            $refParts[] = '#' . $tx['trans_number'];
+                        }
+                        if (!empty($refParts)) {
+                            $detailParts[] = implode(' ', $refParts);
+                        }
+                        $txLabel = 'Payment' . (!empty($detailParts) ? ' (' . implode(' - ', $detailParts) . ')' : '');
+                        $totalsRows[] = [$txLabel, '-' . $money($tx['amount']), false];
+                    }
+                    $unitemized = round($amountPaid - $txSum, 2);
+                    if ($unitemized > 0.004) {
+                        $totalsRows[] = ['Other Payment Applied', '-' . $money($unitemized), false];
+                    }
+                } elseif ($amountPaid > 0.004) {
                     $totalsRows[] = ['Payments Applied', '-' . $money($amountPaid), false];
                 }
                 $balDue = isset($doc['balanceDue'])
@@ -849,8 +886,8 @@ class PdfGeneratorService
                 $pdf->SetTextColor($fontRgb[0], $fontRgb[1], $fontRgb[2]);
             }
             $pdf->SetXY($totX + 3.0, $ty + 1.2);
-            $pdf->SetFont($baseFont, $grand ? 'B' : '', $grand ? $fs(10.0) : $fs(9.0));
-            $pdf->Cell($totW * 0.62, 4.5, $safe($lbl), 0, 0, 'L');
+            $pdf->SetFont($baseFont, $grand ? 'B' : '', $grand ? $fs(10.0) : $fs(8.6));
+            $pdf->Cell($totW - 28.0, 4.5, $safe($lbl), 0, 0, 'L');
             $pdf->SetXY($totX + 3.0, $ty + 1.2);
             $pdf->Cell($totW - 6.0, 4.5, $safe($val), 0, 0, 'R');
             $ty += $h;

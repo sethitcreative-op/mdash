@@ -11,6 +11,15 @@ export interface ErpDocBlock {
   address?: string;
 }
 
+export interface ErpDocPaymentTx {
+  id: number;
+  date: string;
+  amount: number;
+  method?: string;
+  trans_number?: string;
+  status?: string;
+}
+
 export interface ErpDocSheetProps {
   docType?: ErpDocKind;
   docTitle: string;
@@ -35,6 +44,7 @@ export interface ErpDocSheetProps {
   plannedCredit?: number;
   amountPaid?: number;
   balanceDue?: number;
+  paymentTransactions?: ErpDocPaymentTx[];
   creditIssued?: number;
   creditUsed?: number;
   creditRemaining?: number;
@@ -337,7 +347,7 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
 
       {globalDocNotes ? <div style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{globalDocNotes}</div> : null}
 
-      <div style={{ width: 290, marginLeft: 'auto', marginTop: 18, border: '1px solid #d1d5db' }}>
+      <div style={{ width: (p.paymentTransactions?.some((t) => Number(t.amount) > 0.004) ? 350 : 290), marginLeft: 'auto', marginTop: 18, border: '1px solid #d1d5db' }}>
         {p.docType !== 'cm' && (
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px' }}>
             <span>Subtotal</span>
@@ -404,12 +414,24 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
           const creditApplied = Number(p.creditApplied || 0);
           const plannedCredit = Number(p.plannedCredit || 0);
           const amountPaid = Number(p.amountPaid || 0);
-          const hasSettlement = creditApplied > 0.004 || amountPaid > 0.004;
+          const paymentTxs = (p.paymentTransactions || []).filter((tx) => Number(tx.amount) > 0.004);
+          const txSum = Math.round(paymentTxs.reduce((acc, tx) => acc + Number(tx.amount || 0), 0) * 100) / 100;
+          const unitemizedPaid = Math.round((amountPaid - txSum) * 100) / 100;
+          const hasSettlement = creditApplied > 0.004 || amountPaid > 0.004 || paymentTxs.length > 0;
           const hasPlanned = plannedCredit > 0.004 && !hasSettlement;
           const balDue = p.balanceDue !== undefined
             ? Math.max(0, Number(p.balanceDue))
             : Math.max(0, Number(p.total || 0) - creditApplied - amountPaid);
           const estBal = Math.max(0, Number(p.total || 0) - plannedCredit);
+          const formatPaymentTxLabel = (tx: ErpDocPaymentTx) => {
+            const detailParts: string[] = [];
+            if (tx.date && tx.date !== '--') detailParts.push(tx.date);
+            const refParts: string[] = [];
+            if (tx.method) refParts.push(tx.method);
+            if (tx.trans_number) refParts.push(`#${tx.trans_number}`);
+            if (refParts.length > 0) detailParts.push(refParts.join(' '));
+            return `Payment${detailParts.length > 0 ? ` (${detailParts.join(' - ')})` : ''}`;
+          };
           if (hasSettlement) {
             return (
               <>
@@ -418,16 +440,36 @@ export const ErpDocumentSheet: React.FC<ErpDocSheetProps> = (p) => {
                   <span>{fmtMoney(p.total)}</span>
                 </div>
                 {creditApplied > 0.004 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', color: '#047857' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 8px', color: '#047857' }}>
                     <span>Less: Store Credit Applied</span>
-                    <span>-{fmtMoney(creditApplied)}</span>
+                    <span style={{ whiteSpace: 'nowrap' }}>-{fmtMoney(creditApplied)}</span>
                   </div>
                 )}
-                {amountPaid > 0.004 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', color: '#047857' }}>
-                    <span>Payments Applied</span>
-                    <span>-{fmtMoney(amountPaid)}</span>
-                  </div>
+                {paymentTxs.length > 0 ? (
+                  <>
+                    {paymentTxs.map((tx, idx) => (
+                      <div
+                        key={tx.id || `${tx.date}-${tx.trans_number || idx}`}
+                        style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 8px', color: '#047857' }}
+                      >
+                        <span>{formatPaymentTxLabel(tx)}</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>-{fmtMoney(Number(tx.amount))}</span>
+                      </div>
+                    ))}
+                    {unitemizedPaid > 0.004 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 8px', color: '#047857' }}>
+                        <span>Other Payment Applied</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>-{fmtMoney(unitemizedPaid)}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  amountPaid > 0.004 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 8px', color: '#047857' }}>
+                      <span>Payments Applied</span>
+                      <span style={{ whiteSpace: 'nowrap' }}>-{fmtMoney(amountPaid)}</span>
+                    </div>
+                  )
                 )}
                 <div
                   style={{

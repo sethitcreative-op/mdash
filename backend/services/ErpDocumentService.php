@@ -196,17 +196,35 @@ class ErpDocumentService
                     $paidAmt = $totalAmt;
                 }
             }
-            $displayStatus = $isPaid ? 'Paid' : (string)$inv['status'];
+            $isCancelled = ($invStatusUpper === 'CANCELLED');
+            $isPartiallyPaid = (!$isPaid && !$isCancelled && $balDue > 0.004 && ($paidAmt > 0.004 || $creditAmt > 0.004));
+            if ($isPaid) {
+                $displayStatus = 'Paid';
+            } elseif ($isPartiallyPaid) {
+                $displayStatus = 'Partially Paid';
+            } else {
+                $displayStatus = (string)$inv['status'];
+            }
             $baseNote = trim((string)($inv['document_note'] ?? ''));
-            $settlementParts = ['Status: ' . $displayStatus];
-            if ($paidAmt > 0.004) {
-                $settlementParts[] = 'Paid: $' . number_format($paidAmt, 2);
+            $settledAmt = round($paidAmt + $creditAmt, 2);
+            if ($isPaid) {
+                $paidNoteAmt = $settledAmt > 0.004 ? $settledAmt : $totalAmt;
+                $statusText = 'Status: Paid, $' . number_format($paidNoteAmt, 2);
+            } elseif ($isPartiallyPaid) {
+                $statusText = 'Status: Partially Paid, $' . number_format($settledAmt, 2);
+            } else {
+                $statusText = 'Status: ' . $displayStatus;
             }
-            if ($creditAmt > 0.004) {
-                $settlementParts[] = 'Credit Applied: $' . number_format($creditAmt, 2);
-            }
-            $settlementParts[] = 'Balance Due: $' . number_format($balDue, 2);
-            $combinedNote = trim($baseNote !== '' ? ($baseNote . ' | ' . implode(' | ', $settlementParts)) : implode(' | ', $settlementParts));
+            $settlementNote = $statusText . ' | Balance Due: $' . number_format($balDue, 2);
+            $combinedNote = trim($baseNote !== '' ? ($baseNote . ' | ' . $settlementNote) : $settlementNote);
+
+            $paymentTransactions = self::fetchInvoicePaymentTransactions(
+                $conn,
+                $id,
+                (int)($inv['customer_id'] ?? 0),
+                (string)($inv['customer_name'] ?? ''),
+                (string)($inv['invoice_no'] ?? '')
+            );
 
             $appliedCredits = [];
             foreach ((array)($inv['credit_applications'] ?? []) as $app) {
@@ -266,6 +284,7 @@ class ErpDocumentService
                 'balanceDue'           => round($balDue, 2),
                 'plannedCredit'        => 0.0,
                 'appliedCredits'       => $appliedCredits,
+                'paymentTransactions'  => $paymentTransactions,
                 'isPaid'               => $isPaid,
                 'stampText'            => $isPaid ? 'PAID' : '',
                 'status'               => $displayStatus,
@@ -398,6 +417,88 @@ class ErpDocumentService
         }
 
         throw new \InvalidArgumentException('Unsupported document type.');
+    }
+
+    /**
+     * Fetch individual collected payment transactions linked to an invoice from `process_tracker`
+     * using the same matching and collected-status rules as InvoiceSyncService.
+     *
+     * @return array<int, array{id:int,date:string,amount:float,method:string,trans_number:string,status:string}>
+     */
+    private static function fetchInvoicePaymentTransactions(
+        mysqli $conn,
+        int $erpInvoiceId,
+        int $custId,
+        string $rawCustName,
+        string $rawInvNo
+    ): array {
+        if (!Connection::tableExists($conn, 'process_tracker')) {
+            return [];
+        }
+
+        $hasPtErpId = Connection::columnExists($conn, 'process_tracker', 'erp_invoice_id');
+        $hasPtMethod = Connection::columnExists($conn, 'process_tracker', 'payment_method');
+        $hasPtTransNo = Connection::columnExists($conn, 'process_tracker', 'trans_number');
+        $custName = strtoupper(trim($rawCustName));
+        $normInv = strtoupper(trim($rawInvNo));
+
+        $ptWhere = [];
+        $ptTypes = '';
+        $ptParams = [];
+        if ($erpInvoiceId > 0 && $hasPtErpId) {
+            $ptWhere[] = 'erp_invoice_id = ?';
+            $ptTypes .= 'i';
+            $ptParams[] = $erpInvoiceId;
+        }
+        if ($normInv !== '') {
+            if ($custId > 0 && $custName !== '') {
+                $ptWhere[] = '((customer_id = ? OR UPPER(TRIM(pharmacy_name)) = ?) AND UPPER(TRIM(inv_number)) = ?)';
+                $ptTypes .= 'iss';
+                array_push($ptParams, $custId, $custName, $normInv);
+            } elseif ($custId > 0) {
+                $ptWhere[] = '(customer_id = ? AND UPPER(TRIM(inv_number)) = ?)';
+                $ptTypes .= 'is';
+                array_push($ptParams, $custId, $normInv);
+            } else {
+                $ptWhere[] = 'UPPER(TRIM(inv_number)) = ?';
+                $ptTypes .= 's';
+                $ptParams[] = $normInv;
+            }
+        }
+        if (empty($ptWhere)) {
+            return [];
+        }
+
+        $ptSql = 'SELECT proc_trackerid, processed_amount, status, date'
+            . ($hasPtMethod ? ', payment_method' : ", '' AS payment_method")
+            . ($hasPtTransNo ? ', trans_number' : ", '' AS trans_number")
+            . ' FROM process_tracker WHERE (' . implode(' OR ', $ptWhere) . ') ORDER BY date ASC, proc_trackerid ASC';
+
+        $rows = [];
+        foreach (Connection::fetchAll($conn, $ptSql, $ptTypes, $ptParams) as $pt) {
+            $stUpper = strtoupper(trim((string)($pt['status'] ?? '')));
+            if (!in_array($stUpper, InvoiceSyncService::COLLECTED_STATUSES, true)) {
+                continue;
+            }
+            $amt = round((float)($pt['processed_amount'] ?? 0), 2);
+            if ($amt <= 0.004) {
+                continue;
+            }
+            $transNo = trim((string)($pt['trans_number'] ?? ''));
+            if ($transNo === '0') {
+                $transNo = '';
+            }
+            $rows[] = [
+                'id'           => (int)($pt['proc_trackerid'] ?? 0),
+                'date'         => self::pdfSafeDate($pt['date'] ?? ''),
+                'amount'       => $amt,
+                'method'       => trim((string)($pt['payment_method'] ?? '')),
+                'trans_number' => $transNo,
+                'status'       => $stUpper,
+            ];
+        }
+
+        return $rows;
     }
 
     /**
