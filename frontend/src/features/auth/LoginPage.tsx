@@ -134,7 +134,9 @@ export const LoginPage: React.FC = () => {
           <img
             src={hasCustomLogo ? customLogoSrc : '/pics/mgp-clearbg1.png'}
             onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+              const img = e.currentTarget;
+              if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+              img.src = '/pics/mgp-clear.png';
             }}
             alt={siteTitle}
             className={hasCustomLogo ? 'lg-logo-mgp rounded-xl bg-white/95 p-2 shadow-md' : 'lg-logo-mgp'}

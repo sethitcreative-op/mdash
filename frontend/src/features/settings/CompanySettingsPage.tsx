@@ -571,7 +571,9 @@ export const CompanySettingsPage: React.FC = () => {
                         src={displayedLogoUrl}
                         alt={form.company_name || form.website_name || 'Company Logo'}
                         onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                          const img = e.currentTarget;
+                          if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+                          img.src = '/pics/mgp-clear.png';
                         }}
                         className="max-w-full max-h-full object-contain"
                       />
@@ -1149,7 +1151,9 @@ export const CompanySettingsPage: React.FC = () => {
                         src={displayedLogoUrl}
                         alt=""
                         onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                          const img = e.currentTarget;
+                          if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+                          img.src = '/pics/mgp-clear.png';
                         }}
                         className="w-3.5 h-3.5 rounded-sm object-contain shrink-0"
                       />
@@ -1164,7 +1168,9 @@ export const CompanySettingsPage: React.FC = () => {
                       src={displayedLogoUrl}
                       alt=""
                       onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                        const img = e.currentTarget;
+                        if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+                        img.src = '/pics/mgp-clear.png';
                       }}
                       className="cs-sidebar-mock__logo"
                     />
@@ -1204,7 +1210,9 @@ export const CompanySettingsPage: React.FC = () => {
                       src={displayedLogoUrl}
                       alt=""
                       onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                        const img = e.currentTarget;
+                        if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+                        img.src = '/pics/mgp-clear.png';
                       }}
                       className="cs-paper-logo"
                     />

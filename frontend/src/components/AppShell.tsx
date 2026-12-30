@@ -477,7 +477,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               src={settings.logo_url || '/pics/mgp-clear.png'}
               alt={settings.website_name || settings.company_name || 'Logo'}
               onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                const img = e.currentTarget;
+                if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+                img.src = '/pics/mgp-clear.png';
               }}
               className="w-10 h-10 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm"
             />
@@ -507,7 +509,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     src={settings.logo_url || '/pics/mgp-clear.png'}
                     alt={settings.website_name || settings.company_name || 'Logo'}
                     onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = '/pics/mgp-clear.png';
+                      const img = e.currentTarget;
+                      if (img.getAttribute('src') === '/pics/mgp-clear.png') return;
+                      img.src = '/pics/mgp-clear.png';
                     }}
                     className="w-9 h-9 rounded-xl object-contain bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-700 p-1.5 shadow-sm"
                   />

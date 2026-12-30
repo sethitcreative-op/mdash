@@ -30,7 +30,15 @@ DirectoryIndex index.php index.html
     RewriteRule (^|/)\. - [F,L]
 
     # Serve logo as favicon (no .ico file needed)
+    RewriteCond %{DOCUMENT_ROOT}/pics/mgp-clear.png -f
     RewriteRule ^favicon\.ico$ /pics/mgp-clear.png [L]
+    RewriteCond %{DOCUMENT_ROOT}/dist/pics/mgp-clear.png -f
+    RewriteRule ^favicon\.ico$ /dist/pics/mgp-clear.png [L]
+
+    # Serve Vite public pics (/pics/*), falling back to /dist/pics/*
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{DOCUMENT_ROOT}/dist/pics/$1 -f
+    RewriteRule ^pics/(.*)$ /dist/pics/$1 [L]
 
     # Serve Vite production assets (/assets/*), falling back to /dist/assets/* or index.php
     RewriteCond %{REQUEST_FILENAME} !-f
