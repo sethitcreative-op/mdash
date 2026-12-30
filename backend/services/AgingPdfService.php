@@ -168,7 +168,12 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     $logoPath       = !empty($meta['logo_path']) && is_file((string)$meta['logo_path'])
         ? (string)$meta['logo_path']
         : null;
-    $totalArLabel   = (string)($summary['total_ar_label'] ?? 'Total AR');
+    $monthShort       = trim((string)($summary['month_short'] ?? ''));
+    $collectionsLabel = trim((string)($summary['collections_label'] ?? ''));
+    if ($collectionsLabel === '') {
+        $collectionsLabel = $monthShort !== '' ? "Collections ({$monthShort})" : 'Collections';
+    }
+    $totalArLabel     = trim((string)($summary['total_ar_label'] ?? '')) ?: 'Total Due';
     $currentStr     = agingPdfFmtCurrency($summary['current'] ?? 0.0);
     $days1To30Str   = agingPdfFmtCurrency($summary['days_1_30'] ?? 0.0);
     $days30PlusStr  = agingPdfFmtCurrency($summary['days_30_plus'] ?? 0.0);
@@ -304,7 +309,7 @@ function agingBuildSummaryReportPdf(array $report, array $summary, array $meta =
     // Row 7: Collections + Collection Rate %
     $pdf->SetFillColor(255, 255, 255);
     $pdf->SetFont('Helvetica', 'B', 10.5);
-    $pdf->Cell($colLabelW, 10.5, agingPdfSafeText('   Collections'), 1, 0, 'L', true);
+    $pdf->Cell($colLabelW, 10.5, agingPdfSafeText('   ' . $collectionsLabel), 1, 0, 'L', true);
     $pdf->Cell($colAmtW, 10.5, agingPdfSafeText($collectionsStr), 1, 0, 'C', true);
     $pdf->Cell($colPctW, 10.5, agingPdfSafeText($rateStr), 1, 1, 'C', true);
 

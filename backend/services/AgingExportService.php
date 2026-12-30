@@ -759,6 +759,28 @@ class AgingExportService
         );
     }
 
+    /**
+     * Resolve display labels for summary rows across XLSX and SpreadsheetML exports.
+     *
+     * @return array{collections: string, total_due: string}
+     */
+    private static function resolveSummaryLabels(array $summary): array
+    {
+        $monthShort = trim((string)($summary['month_short'] ?? ''));
+        $collectionsLabel = trim((string)($summary['collections_label'] ?? ''));
+        if ($collectionsLabel === '') {
+            $collectionsLabel = $monthShort !== '' ? "Collections ({$monthShort})" : 'Collections';
+        }
+        $totalArLabel = trim((string)($summary['total_ar_label'] ?? ''));
+        if ($totalArLabel === '') {
+            $totalArLabel = 'Total Due';
+        }
+        return [
+            'collections' => $collectionsLabel,
+            'total_due'   => $totalArLabel,
+        ];
+    }
+
     private static function buildSummaryXlsxSheet(
         array $meta,
         array $totals,
@@ -773,7 +795,9 @@ class AgingExportService
         $arBalVal = round($curVal + $d1_30Val + $d30pVal, 2);
         $collVal = round((float)($summary['collections'] ?? $totals['collected'] ?? 0), 2);
         $totalArVal = round($arBalVal + $collVal, 2);
-        $totalArLabel = (string)($summary['total_ar_label'] ?? 'Total Due');
+        $labels = self::resolveSummaryLabels($summary);
+        $collectionsLabel = $labels['collections'];
+        $totalArLabel = $labels['total_due'];
 
         $pctOfAr = static fn(float $num): string => abs($arBalVal) > 0.004
             ? number_format($num / $arBalVal, 6, '.', '')
@@ -826,8 +850,8 @@ class AgingExportService
             ['r' => 6,  'lbl' => '1-30',         'ls' => 7,  'vs' => 15, 'ps' => 49, 'f' => $f1_30,           'v' => $d1_30Val,   'pf' => '<f>IF(ABS($B$8)&gt;0,B6/$B$8,0)</f>',  'pv' => $pctOfAr($d1_30Val)],
             ['r' => 7,  'lbl' => '30 +',         'ls' => 6,  'vs' => 14, 'ps' => 48, 'f' => $f30p,            'v' => $d30pVal,    'pf' => '<f>IF(ABS($B$8)&gt;0,B7/$B$8,0)</f>',  'pv' => $pctOfAr($d30pVal)],
             ['r' => 8,  'lbl' => 'AR Balance',   'ls' => 45, 'vs' => 46, 'ps' => 47, 'f' => '<f>SUM(B5:B7)</f>', 'v' => $arBalVal,   'pf' => '<f>IF(ABS($B$8)&gt;0,B8/$B$8,0)</f>',  'pv' => $pctOfAr($arBalVal)],
-            ['r' => 9,  'lbl' => 'Collections',  'ls' => 42, 'vs' => 43, 'ps' => 44, 'f' => $fColl,           'v' => $collVal,    'pf' => '<f>IF($B$10&gt;0,B9/$B$10,0)</f>',     'pv' => $pctOfDue($collVal)],
-            ['r' => 10, 'lbl' => $totalArLabel,  'ls' => 39, 'vs' => 40, 'ps' => 41, 'f' => '<f>B8+B9</f>',     'v' => $totalArVal, 'pf' => '<f>IF($B$10&gt;0,B10/$B$10,0)</f>',    'pv' => $pctOfDue($totalArVal)],
+            ['r' => 9,  'lbl' => $collectionsLabel, 'ls' => 42, 'vs' => 43, 'ps' => 44, 'f' => $fColl,           'v' => $collVal,    'pf' => '<f>IF($B$10&gt;0,B9/$B$10,0)</f>',     'pv' => $pctOfDue($collVal)],
+            ['r' => 10, 'lbl' => $totalArLabel,     'ls' => 39, 'vs' => 40, 'ps' => 41, 'f' => '<f>B8+B9</f>',     'v' => $totalArVal, 'pf' => '<f>IF($B$10&gt;0,B10/$B$10,0)</f>',    'pv' => $pctOfDue($totalArVal)],
         ];
 
         foreach ($summaryLines as $ln) {
@@ -1141,7 +1165,9 @@ class AgingExportService
         $arBalVal = round($curVal + $d1_30Val + $d30pVal, 2);
         $collVal = round((float)($summary['collections'] ?? $totals['collected'] ?? 0), 2);
         $totalArVal = round($arBalVal + $collVal, 2);
-        $totalArLabel = (string)($summary['total_ar_label'] ?? 'Total Due');
+        $labels = self::resolveSummaryLabels($summary);
+        $collectionsLabel = $labels['collections'];
+        $totalArLabel = $labels['total_due'];
 
         $pctOfAr = static fn(float $num): string => abs($arBalVal) > 0.004
             ? number_format($num / $arBalVal, 6, '.', '')
@@ -1179,8 +1205,8 @@ class AgingExportService
             ['ht' => 22, 'lbl' => '1-30',        'ls' => 'sBoldOdd',    'vs' => 'sMoneyOdd',      'ps' => 'sPctOdd',      'f' => $f1_30,          'v' => $d1_30Val,   'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($d1_30Val)],
             ['ht' => 22, 'lbl' => '30 +',        'ls' => 'sBoldEven',   'vs' => 'sMoneyEven',     'ps' => 'sPctEven',     'f' => $f30p,           'v' => $d30pVal,    'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($d30pVal)],
             ['ht' => 26, 'lbl' => 'AR Balance',  'ls' => 'sArBalLeft',  'vs' => 'sArBalMoney',    'ps' => 'sArBalPct',    'f' => '=SUM(R5C2:R7C2)', 'v' => $arBalVal, 'pf' => '=IF(ABS(R8C2)>0,RC[-1]/R8C2,0)',  'pv' => $pctOfAr($arBalVal)],
-            ['ht' => 24, 'lbl' => 'Collections', 'ls' => 'sCollLeft',   'vs' => 'sCollMoney',     'ps' => 'sCollPct',     'f' => $fColl,          'v' => $collVal,    'pf' => '=IF(R10C2>0,RC[-1]/R10C2,0)',     'pv' => $pctOfDue($collVal)],
-            ['ht' => 24, 'lbl' => $totalArLabel, 'ls' => 'sSubTotLeft', 'vs' => 'sSubTotMoney',   'ps' => 'sSubTotPct',   'f' => '=R8C2+R9C2',    'v' => $totalArVal, 'pf' => '=IF(R10C2>0,RC[-1]/R10C2,0)',     'pv' => $pctOfDue($totalArVal)],
+            ['ht' => 24, 'lbl' => $collectionsLabel, 'ls' => 'sCollLeft',   'vs' => 'sCollMoney',     'ps' => 'sCollPct',     'f' => $fColl,          'v' => $collVal,    'pf' => '=IF(R10C2>0,RC[-1]/R10C2,0)',     'pv' => $pctOfDue($collVal)],
+            ['ht' => 24, 'lbl' => $totalArLabel,     'ls' => 'sSubTotLeft', 'vs' => 'sSubTotMoney',   'ps' => 'sSubTotPct',   'f' => '=R8C2+R9C2',    'v' => $totalArVal, 'pf' => '=IF(R10C2>0,RC[-1]/R10C2,0)',     'pv' => $pctOfDue($totalArVal)],
         ];
 
         foreach ($lines as $ln) {

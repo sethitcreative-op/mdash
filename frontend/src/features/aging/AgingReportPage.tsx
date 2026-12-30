@@ -929,12 +929,12 @@ export const AgingReportPage: React.FC = () => {
                     <td colSpan={2}>{fmtMoney(sumArBalance)}</td>
                   </tr>
                   <tr className="ar-sum-collections">
-                    <td>Collections</td>
+                    <td>Collections ({monthShort})</td>
                     <td>{fmtMoney(sumCollections)}</td>
                     <td>{sumCollectionPct.toFixed(2)}%</td>
                   </tr>
                   <tr className="ar-sum-total-ar">
-                    <td>Total Due ({monthShort})</td>
+                    <td>Total Due</td>
                     <td colSpan={2}>{fmtMoney(sumTotalAr)}</td>
                   </tr>
                 </tbody>

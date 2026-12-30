@@ -114,18 +114,19 @@ function agingComputeSummaryReport(
     $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $validMonth . '-01', $tz);
     $monthShort = $dt ? strtoupper($dt->format('M')) : strtoupper($validMonth);
 
-    $totalArLabel = 'Total Due (' . $monthShort . ')';
+    $collectionsLabel = 'Collections (' . $monthShort . ')';
     $startObj = ($rangeStartDate !== null && trim($rangeStartDate) !== '') ? agingParseDate($rangeStartDate) : null;
     $endObj = ($rangeEndDate !== null && trim($rangeEndDate) !== '') ? agingParseDate($rangeEndDate) : null;
     if ($startObj !== null && $endObj !== null) {
         $startShort = strtoupper($startObj->format('M'));
         $endShort = strtoupper($endObj->format('M'));
         if ($startObj->format('Y-m') !== $endObj->format('Y-m')) {
-            $totalArLabel = 'Total Due (' . $startShort . ' - ' . $endShort . ')';
+            $collectionsLabel = 'Collections (' . $startShort . ' - ' . $endShort . ')';
         } else {
-            $totalArLabel = 'Total Due (' . $endShort . ')';
+            $collectionsLabel = 'Collections (' . $endShort . ')';
         }
     }
+    $totalArLabel = 'Total Due';
 
     $current     = round((float)($grandTotals['current'] ?? 0.0), 2);
     $days1To30   = round((float)($grandTotals['1_10'] ?? 0.0) + (float)($grandTotals['11_30'] ?? 0.0), 2);
@@ -146,6 +147,7 @@ function agingComputeSummaryReport(
         'company_title'       => $cleanCompanyTitle,
         'month'               => $validMonth,
         'month_short'         => $monthShort,
+        'collections_label'   => $collectionsLabel,
         'total_ar_label'      => $totalArLabel,
         'current'             => $current,
         'days_1_30'           => $days1To30,
