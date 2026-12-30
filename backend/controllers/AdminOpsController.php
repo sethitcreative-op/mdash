@@ -6,6 +6,7 @@ use Mdash\Access\AuthGuard;
 use Mdash\Access\RoleGuard;
 use Mdash\Database\Connection;
 use Mdash\Services\AdminOpsService;
+use Mdash\Services\RecycleBinService;
 
 require_once MDASH_BACKEND_ROOT . '/access/CsrfGuard.php';
 
@@ -45,6 +46,54 @@ class AdminOpsController extends BaseController
                 case 'junk_files':
                     RoleGuard::requireRole(['ADMIN'], true);
                     self::jsonSuccess(AdminOpsService::listJunkFiles());
+
+                case 'recycle_bin_list':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::jsonSuccess(RecycleBinService::listItems($conn, [
+                        'q'           => (string)($_GET['q'] ?? ''),
+                        'entity_type' => (string)($_GET['entity_type'] ?? 'ALL'),
+                        'deleted_by'  => (string)($_GET['deleted_by'] ?? 'ALL'),
+                        'start_date'  => (string)($_GET['start_date'] ?? ''),
+                        'end_date'    => (string)($_GET['end_date'] ?? ''),
+                        'page'        => (int)($_GET['page'] ?? 1),
+                        'limit'       => (int)($_GET['limit'] ?? 25),
+                    ]));
+
+                case 'recycle_bin_detail':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::jsonSuccess(RecycleBinService::getItemDetail($conn, (int)($_GET['id'] ?? 0)));
+
+                case 'recycle_bin_restore':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::requirePost();
+                    verify_csrf_token();
+                    $res = RecycleBinService::restoreItem($conn, (int)($input['id'] ?? 0));
+                    self::jsonSuccess($res, 'Item restored successfully.');
+
+                case 'recycle_bin_bulk_restore':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::requirePost();
+                    verify_csrf_token();
+                    $ids = is_array($input['ids'] ?? null) ? $input['ids'] : [];
+                    $res = RecycleBinService::bulkRestore($conn, $ids);
+                    $msg = "Restored {$res['restored']} item(s)." . ($res['skipped'] > 0 ? " {$res['skipped']} skipped." : '');
+                    self::jsonSuccess($res, $msg);
+
+                case 'recycle_bin_delete':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::requirePost();
+                    verify_csrf_token();
+                    $res = RecycleBinService::permanentlyDeleteItem($conn, (int)($input['id'] ?? 0));
+                    self::jsonSuccess($res, 'Item permanently deleted.');
+
+                case 'recycle_bin_bulk_delete':
+                    RoleGuard::requireRole(['ADMIN'], true);
+                    self::requirePost();
+                    verify_csrf_token();
+                    $ids = is_array($input['ids'] ?? null) ? $input['ids'] : [];
+                    $res = RecycleBinService::bulkDelete($conn, $ids);
+                    $msg = "Permanently deleted {$res['deleted']} item(s)." . ($res['failed'] > 0 ? " {$res['failed']} failed." : '');
+                    self::jsonSuccess($res, $msg);
 
                 case 'training_list':
                     RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);

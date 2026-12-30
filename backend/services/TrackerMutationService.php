@@ -433,13 +433,14 @@ class TrackerMutationService
         }
 
         $debugLog = [];
+        RecycleBinService::ensureSchema($conn);
         $conn->begin_transaction();
         try {
             $debugLog[] = '=== Transaction started ===';
 
             $trackerData = Connection::fetchOne(
                 $conn,
-                'SELECT mgptracker_id, customerID, account_name, inv_no, date, payment_status, uploaded_by, notes
+                'SELECT mgptracker_id, customerID, account_name, inv_no, date, total_amount, payment_status, uploaded_by, notes
                  FROM mgp_maintracker
                  WHERE mgptracker_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)
                  LIMIT 1',
@@ -475,11 +476,28 @@ class TrackerMutationService
 
             $affectedTracker = Connection::execute($conn, 'UPDATE mgp_maintracker SET is_deleted = 1 WHERE mgptracker_id = ?', 'i', [$trackerId]);
             $debugLog[] = "\n✅ Tracker deleted: {$affectedTracker} row(s)";
+            if ($affectedTracker > 0) {
+                $tLabel = ($tInvNo !== '' ? "INV {$tInvNo}" : "Tracker #{$trackerId}")
+                    . (trim((string)($trackerData['account_name'] ?? '')) !== '' ? ' — ' . trim((string)$trackerData['account_name']) : '');
+                RecycleBinService::recordDeletion(
+                    $conn,
+                    'main_tracker',
+                    $trackerId,
+                    $tLabel,
+                    [
+                        'Invoice No'     => $tInvNo,
+                        'Account'        => $trackerData['account_name'] ?? '',
+                        'Amount'         => isset($trackerData['total_amount']) ? '$' . number_format((float)$trackerData['total_amount'], 2) : '',
+                        'Date'           => $tDate,
+                        'Payment Status' => $tStatus,
+                    ]
+                );
+            }
 
             if (Connection::tableExists($conn, 'erp_invoices') && Connection::columnExists($conn, 'erp_invoices', 'main_tracker_id')) {
                 $linkedErp = Connection::fetchOne(
                     $conn,
-                    'SELECT erp_invoice_id, source_so_id, amount_paid, credit_applied FROM erp_invoices WHERE main_tracker_id = ? LIMIT 1',
+                    'SELECT * FROM erp_invoices WHERE main_tracker_id = ? LIMIT 1',
                     'i',
                     [$trackerId]
                 );
@@ -491,6 +509,21 @@ class TrackerMutationService
                         && (bool)Connection::fetchOne($conn, 'SELECT 1 FROM erp_invoice_items WHERE erp_invoice_id = ? LIMIT 1', 'i', [$eid]);
                     if (!$hasSo && !$hasPaid && !$hasItems) {
                         Connection::execute($conn, 'DELETE FROM erp_invoices WHERE erp_invoice_id = ?', 'i', [$eid]);
+                        $erpInvLabel = trim((string)($linkedErp['invoice_no'] ?? '')) ?: ("ERP Invoice #{$eid}");
+                        RecycleBinService::recordDeletion(
+                            $conn,
+                            'erp_invoice',
+                            $eid,
+                            $erpInvLabel,
+                            [
+                                'Invoice No' => $linkedErp['invoice_no'] ?? '',
+                                'Customer'   => $linkedErp['customer_name'] ?? '',
+                                'Total'      => isset($linkedErp['total_amount']) ? '$' . number_format((float)$linkedErp['total_amount'], 2) : '',
+                                'Status'     => $linkedErp['status'] ?? '',
+                            ],
+                            $linkedErp,
+                            "Unlinked & removed with tracker INV {$tInvNo}"
+                        );
                     } else {
                         Connection::execute($conn, 'UPDATE erp_invoices SET main_tracker_id = NULL WHERE erp_invoice_id = ?', 'i', [$eid]);
                     }
@@ -534,6 +567,20 @@ class TrackerMutationService
                     if ($affInv > 0) {
                         $deletedCount++;
                         $debugLog[] = '    ✅ DELETED (exact match)';
+                        RecycleBinService::recordDeletion(
+                            $conn,
+                            'invoice',
+                            $invId,
+                            trim((string)($inv['invoice_no'] ?? '')) !== '' ? 'Invoice ' . trim((string)$inv['invoice_no']) : "Invoice #{$invId}",
+                            [
+                                'Invoice ID' => $invId,
+                                'Invoice No' => $inv['invoice_no'] ?? '',
+                                'Status'     => $inv['status'] ?? '',
+                                'Date'       => $inv['date_uploaded'] ?? '',
+                            ],
+                            null,
+                            "Deleted alongside tracker INV {$tInvNo}"
+                        );
                     } else {
                         $debugLog[] = '    ⚠️ Delete failed';
                     }
@@ -645,7 +692,7 @@ class TrackerMutationService
                     throw new \RuntimeException('Only Accounting and Admin can delete payment records.', 403);
                 }
                 $id = (int)($input['id'] ?? 0);
-                $oldDel = Connection::fetchOne($conn, "SELECT status, pharmacy_name, inv_number FROM {$table} WHERE {$primaryKey} = ? LIMIT 1", 'i', [$id]);
+                $oldDel = Connection::fetchOne($conn, "SELECT * FROM {$table} WHERE {$primaryKey} = ? LIMIT 1", 'i', [$id]);
                 if ($oldDel && InvoiceSyncService::isPaidOrCollectedStatus((string)($oldDel['status'] ?? '')) && !RoleGuard::canVerifyInvoicePayment()) {
                     throw new \RuntimeException('Only Accounting and Admin can delete or modify Paid payment records.', 403);
                 }
@@ -657,6 +704,24 @@ class TrackerMutationService
                 $ok = $stmt->execute();
                 $stmt->close();
                 if ($ok && $oldDel) {
+                    $ptLabel = trim(
+                        (trim((string)($oldDel['inv_number'] ?? '')) !== '' ? 'INV ' . trim((string)$oldDel['inv_number']) : "Payment #{$id}")
+                        . (trim((string)($oldDel['pharmacy_name'] ?? '')) !== '' ? ' — ' . trim((string)$oldDel['pharmacy_name']) : '')
+                    );
+                    RecycleBinService::recordDeletion(
+                        $conn,
+                        'process_tracker',
+                        $id,
+                        $ptLabel,
+                        [
+                            'Pharmacy' => $oldDel['pharmacy_name'] ?? '',
+                            'Invoice'  => $oldDel['inv_number'] ?? '',
+                            'Amount'   => isset($oldDel['processed_amount']) ? '$' . number_format((float)$oldDel['processed_amount'], 2) : '',
+                            'Status'   => $oldDel['status'] ?? '',
+                            'Date'     => $oldDel['date'] ?? '',
+                        ],
+                        $oldDel
+                    );
                     $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
                     AuditLogService::writeActivity(
                         $conn,

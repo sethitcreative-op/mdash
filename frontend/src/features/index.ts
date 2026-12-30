@@ -19,5 +19,5 @@ export { CreditMemosPage } from './credit-memos/CreditMemosPage';
 export { TrainingPage } from './training/TrainingPage';
 export { LogsPage } from './logs/LogsPage';
 export { UsersPage } from './users/UsersPage';
-export { JunkFilesPage } from './junk-files/JunkFilesPage';
+export { RecycleBinPage } from './recycle-bin/RecycleBinPage';
 export { CompanySettingsPage } from './settings/CompanySettingsPage';

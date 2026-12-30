@@ -54,10 +54,11 @@ class CompanySettingsService
             'website'              => 'www.mgpwholesale.com',
             'ein'                  => '81-2087521',
             'sales_tax_number'     => '',
-            'incorporation_status' => 'None',
-            'logo_filename'        => '',
-            'logo_updated_at'      => '',
-            'updated_at'           => '',
+            'incorporation_status'       => 'None',
+            'recycle_bin_retention_days' => 30,
+            'logo_filename'              => '',
+            'logo_updated_at'            => '',
+            'updated_at'                 => '',
         ];
     }
 
@@ -265,27 +266,36 @@ class CompanySettingsService
             self::verifyAdminEmailChangeStepUp($conn, $input, $priorEffectiveAdminEmail);
         }
 
+        $rawRetention = array_key_exists('recycle_bin_retention_days', $input)
+            ? (int)$input['recycle_bin_retention_days']
+            : (int)($current['recycle_bin_retention_days'] ?? 30);
+        if (!in_array($rawRetention, RecycleBinService::ALLOWED_RETENTION_DAYS, true)) {
+            $rawRetention = 30;
+        }
+        $priorRetention = (int)($current['recycle_bin_retention_days'] ?? 30);
+
         $next = [
-            'website_name'         => $websiteName,
-            'company_name'         => $companyName,
-            'address_line1'        => $str('address_line1', 200, (string)$current['address_line1']),
-            'address_line2'        => $str('address_line2', 200, (string)$current['address_line2']),
-            'address_line3'        => $str('address_line3', 200, (string)$current['address_line3']),
-            'city'                 => $str('city', 120, (string)$current['city']),
-            'state'                => $str('state', 120, (string)$current['state']),
-            'zip_code'             => $str('zip_code', 40, (string)$current['zip_code']),
-            'country'              => $country,
-            'phone'                => $str('phone', 60, (string)$current['phone']),
-            'fax'                  => $str('fax', 60, (string)$current['fax']),
-            'email'                => $email,
-            'support_email'        => $supportEmail,
-            'admin_email'          => $adminEmail,
-            'website'              => $str('website', 200, (string)$current['website']),
-            'ein'                  => $str('ein', 60, (string)$current['ein']),
-            'sales_tax_number'     => $str('sales_tax_number', 80, (string)$current['sales_tax_number']),
-            'incorporation_status' => $str('incorporation_status', 80, (string)$current['incorporation_status']) ?: 'None',
-            'logo_filename'        => (string)($current['logo_filename'] ?? ''),
-            'logo_updated_at'      => (string)($current['logo_updated_at'] ?? ''),
+            'website_name'               => $websiteName,
+            'company_name'               => $companyName,
+            'address_line1'              => $str('address_line1', 200, (string)$current['address_line1']),
+            'address_line2'              => $str('address_line2', 200, (string)$current['address_line2']),
+            'address_line3'              => $str('address_line3', 200, (string)$current['address_line3']),
+            'city'                       => $str('city', 120, (string)$current['city']),
+            'state'                      => $str('state', 120, (string)$current['state']),
+            'zip_code'                   => $str('zip_code', 40, (string)$current['zip_code']),
+            'country'                    => $country,
+            'phone'                      => $str('phone', 60, (string)$current['phone']),
+            'fax'                        => $str('fax', 60, (string)$current['fax']),
+            'email'                      => $email,
+            'support_email'              => $supportEmail,
+            'admin_email'                => $adminEmail,
+            'website'                    => $str('website', 200, (string)$current['website']),
+            'ein'                        => $str('ein', 60, (string)$current['ein']),
+            'sales_tax_number'           => $str('sales_tax_number', 80, (string)$current['sales_tax_number']),
+            'incorporation_status'       => $str('incorporation_status', 80, (string)$current['incorporation_status']) ?: 'None',
+            'recycle_bin_retention_days' => $rawRetention,
+            'logo_filename'              => (string)($current['logo_filename'] ?? ''),
+            'logo_updated_at'            => (string)($current['logo_updated_at'] ?? ''),
         ];
 
         $removeLogo = filter_var($input['remove_logo'] ?? false, FILTER_VALIDATE_BOOLEAN);
@@ -363,6 +373,13 @@ class CompanySettingsService
         }
 
         self::clearCache();
+        if ($rawRetention !== $priorRetention) {
+            try {
+                RecycleBinService::recalculateExpirations($conn, $rawRetention);
+            } catch (\Throwable $e) {
+                error_log('CompanySettingsService recycle bin retention recalc error: ' . $e->getMessage());
+            }
+        }
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Admin');
         AuditLogService::writeActivity($conn, "{$actor} updated website & company settings ({$websiteName} / {$companyName}).", 'Settings');
 
@@ -559,6 +576,13 @@ class CompanySettingsService
         $keys = array_keys($base);
         foreach ($keys as $key) {
             if ($key === 'updated_at') {
+                continue;
+            }
+            if ($key === 'recycle_bin_retention_days') {
+                if (array_key_exists($key, $decoded) && is_numeric($decoded[$key])) {
+                    $days = (int)$decoded[$key];
+                    $base[$key] = in_array($days, RecycleBinService::ALLOWED_RETENTION_DAYS, true) ? $days : 30;
+                }
                 continue;
             }
             if (array_key_exists($key, $decoded)) {

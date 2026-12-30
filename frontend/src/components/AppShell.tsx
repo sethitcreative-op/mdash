@@ -289,7 +289,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/training', label: 'Training', icon: GraduationCap, show: true },
     { to: '/logs', label: 'System Logs', icon: ScrollText, show: true },
     { to: '/users', label: 'Manage Users', icon: UserCog, show: role === 'ADMIN' },
-    { to: '/junk-files', label: 'Junk Files', icon: Trash2, show: role === 'ADMIN' },
+    { to: '/recycle-bin', label: 'Recycle Bin', icon: Trash2, show: role === 'ADMIN' },
     { to: '/company-settings', label: 'Company Settings', icon: Settings, show: role === 'ADMIN' },
   ].filter((item) => item.show);
 

@@ -827,7 +827,23 @@ class AccountingReportsService
         if ($id <= 0) {
             throw new \InvalidArgumentException('Invalid Expense ID.');
         }
+        $row = Connection::fetchOne($conn, 'SELECT * FROM erp_expenses WHERE expense_id = ? LIMIT 1', 'i', [$id]);
         Connection::execute($conn, 'UPDATE erp_expenses SET is_deleted = 1 WHERE expense_id = ?', 'i', [$id]);
+        if ($row) {
+            RecycleBinService::recordDeletion(
+                $conn,
+                'expense',
+                $id,
+                trim((string)($row['description'] ?? '')) ?: "Expense #{$id}",
+                [
+                    'Category' => $row['category'] ?? '',
+                    'Vendor'   => $row['vendor_name'] ?? '',
+                    'Amount'   => isset($row['amount']) ? '$' . number_format((float)$row['amount'], 2) : '',
+                    'Date'     => $row['expense_date'] ?? '',
+                    'Status'   => $row['status'] ?? '',
+                ]
+            );
+        }
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         AuditLogService::writeActivity($conn, "{$actor} deleted expense #{$id}.", 'Expense');
         return true;
@@ -889,7 +905,22 @@ class AccountingReportsService
         if ($id <= 0) {
             throw new \InvalidArgumentException('Invalid adjustment ID.');
         }
+        $row = Connection::fetchOne($conn, 'SELECT * FROM erp_cash_adjustments WHERE adj_id = ? LIMIT 1', 'i', [$id]);
         Connection::execute($conn, 'UPDATE erp_cash_adjustments SET is_deleted = 1 WHERE adj_id = ?', 'i', [$id]);
+        if ($row) {
+            RecycleBinService::recordDeletion(
+                $conn,
+                'cash_adjustment',
+                $id,
+                trim((string)($row['label'] ?? '')) ?: "Adjustment #{$id}",
+                [
+                    'Type'   => $row['entry_type'] ?? '',
+                    'Bucket' => $row['account_bucket'] ?? '',
+                    'Amount' => isset($row['amount']) ? '$' . number_format((float)$row['amount'], 2) : '',
+                    'Date'   => $row['adj_date'] ?? '',
+                ]
+            );
+        }
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         AuditLogService::writeActivity($conn, "{$actor} deleted cash/balance adjustment #{$id}.", 'Accounting Setup');
         return true;

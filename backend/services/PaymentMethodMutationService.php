@@ -584,11 +584,15 @@ class PaymentMethodMutationService
         }
         $payId = (int)$payIdRaw;
 
+        RecycleBinService::ensureSchema($conn);
         $conn->begin_transaction();
         try {
             $paymentData = Connection::fetchOne(
                 $conn,
-                'SELECT pay_id, customer_id, customer_cc_last4, customer_mop, payment_terms, customer_status FROM payment WHERE pay_id = ? LIMIT 1',
+                'SELECT p.pay_id, p.customer_id, c.customer_name, p.customer_cc_last4, p.customer_mop, p.payment_terms, p.customer_status
+                 FROM payment p
+                 LEFT JOIN customer c ON p.customer_id = c.customer_id
+                 WHERE p.pay_id = ? LIMIT 1',
                 'i',
                 [$payId]
             );
@@ -602,6 +606,27 @@ class PaymentMethodMutationService
                 $conn->rollback();
                 throw new \RuntimeException('Payment method not found or already deleted.', 404);
             }
+
+            // PCI-safe: store masked metadata ONLY (no card numbers, encrypted PAN, CVV, or vault hashes).
+            $last4 = trim((string)($paymentData['customer_cc_last4'] ?? ''));
+            $custLabel = trim((string)($paymentData['customer_name'] ?? '')) ?: ('Customer #' . (int)($paymentData['customer_id'] ?? 0));
+            $mopLabel = trim((string)($paymentData['customer_mop'] ?? 'Payment Method'));
+            RecycleBinService::recordDeletion(
+                $conn,
+                'payment',
+                $payId,
+                "{$mopLabel}" . ($last4 !== '' ? " •••• {$last4}" : '') . " — {$custLabel}",
+                [
+                    'Customer' => $custLabel,
+                    'Method'   => $mopLabel,
+                    'Last 4'   => $last4 !== '' ? "•••• {$last4}" : 'N/A',
+                    'Terms'    => $paymentData['payment_terms'] ?? 'N/A',
+                    'Status'   => $paymentData['customer_status'] ?? 'N/A',
+                    'Security' => 'Metadata only (PCI protected — non-restorable)',
+                ],
+                null,
+                'PCI-safe masked metadata log'
+            );
 
             $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'Unknown User');
             $logDescription = sprintf(

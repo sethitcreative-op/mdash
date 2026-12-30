@@ -316,7 +316,7 @@ class OperationsAccess
             throw new \InvalidArgumentException('Invalid training material ID.');
         }
 
-        $row = Connection::fetchOne($conn, 'SELECT uploaded_by, file_name FROM training_uploads WHERE id = ? LIMIT 1', 'i', [$id]);
+        $row = Connection::fetchOne($conn, 'SELECT * FROM training_uploads WHERE id = ? LIMIT 1', 'i', [$id]);
         if (!$row) {
             throw new \RuntimeException('Training material not found.');
         }
@@ -328,10 +328,32 @@ class OperationsAccess
         }
 
         Connection::execute($conn, 'DELETE FROM training_uploads WHERE id = ?', 'i', [$id]);
-        $safe = mdash_resolve_safe_path(mdash_storage_path('training'), (string)$row['file_name']);
-        if ($safe !== null) {
-            @unlink($safe);
+        $quarantinedFiles = [];
+        if (!empty($row['file_name'])) {
+            $qFile = \Mdash\Services\RecycleBinService::quarantineFile(
+                'training',
+                ['uploads/training', 'training', 'img', 'uploads/img'],
+                (string)$row['file_name'],
+                'training_' . $id
+            );
+            if ($qFile !== null) {
+                $quarantinedFiles[] = $qFile;
+            }
         }
+        \Mdash\Services\RecycleBinService::recordDeletion(
+            $conn,
+            'training',
+            $id,
+            trim((string)($row['title'] ?? '')) ?: ("Training #{$id}"),
+            [
+                'Title'       => $row['title'] ?? '',
+                'Description' => $row['description'] ?? '',
+                'File'        => $row['file_name'] ?? '',
+            ],
+            $row,
+            '',
+            $quarantinedFiles
+        );
         return true;
     }
 }
