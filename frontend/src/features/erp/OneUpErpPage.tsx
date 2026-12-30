@@ -2518,6 +2518,11 @@ export const OneUpErpPage: React.FC = () => {
           docType={docViewer.docType}
           docId={docViewer.docId}
           onClose={() => setDocViewer({ open: false, docType: 'inv', docId: 0 })}
+          onDocumentUpdated={() => {
+            if (docViewer.docType === 'inv') {
+              void loadInvoices();
+            }
+          }}
         />
 
         {canConvert && (

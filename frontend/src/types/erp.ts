@@ -129,7 +129,48 @@ export interface ErpDocumentPayload {
   uploadedFileUrl?: string;
   uploadedDownloadUrl?: string;
   uploadedIsPdfExt?: boolean;
+  legacyInvoiceId?: number;
+  isLegacyInvoice?: boolean;
+  hasOwnItems?: boolean;
+  hasCustomSettings?: boolean;
+  status?: string;
+  trackerPaymentStatus?: string;
+  canVerifyPaid?: boolean;
   appliedCredits?: Array<{ credit_no: string; amount: number }>;
+}
+
+export interface LegacyInvoiceParseResult {
+  erp_invoice_id: number;
+  invoice_no: string;
+  legacy_invoice_id: number;
+  legacy_pdf_url: string;
+  erp_total: number;
+  erp_status: string;
+  tracker_payment_status: string;
+  effective_status: 'Paid' | 'Unpaid' | 'Cancelled';
+  can_verify_paid: boolean;
+  invoice_date: string;
+  payment_terms: string;
+  source_so_code: string;
+  document_note: string;
+  parsed: {
+    invoice_no: string;
+    invoice_date: string;
+    due_date: string;
+    payment_terms: string;
+    sent_date: string;
+    source_so_code: string;
+    amount_due: number | null;
+    subtotal: number | null;
+    total: number | null;
+    items_sum: number;
+    items: ErpLineItem[];
+    warnings: string[];
+    has_text: boolean;
+  };
+  variance: number | null;
+  warnings: string[];
+  has_own_items: boolean;
 }
 
 export type SoCreditMode = 'use' | 'none' | 'decide_later';

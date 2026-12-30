@@ -199,10 +199,26 @@ class ErpInvoiceService
             }
         }
 
+        $erpCustomSet = [];
+        if (!empty($invIds) && Connection::tableExists($conn, 'erp_document_settings')) {
+            foreach (array_chunk($invIds, 500) as $idChunk) {
+                $idPh = implode(', ', array_fill(0, count($idChunk), '?'));
+                foreach (Connection::fetchAll(
+                    $conn,
+                    "SELECT doc_id FROM erp_document_settings WHERE scope_type = 'document' AND doc_type = 'inv' AND doc_id IN ({$idPh})",
+                    str_repeat('i', count($idChunk)),
+                    $idChunk
+                ) as $cRow) {
+                    $erpCustomSet[(int)$cRow['doc_id']] = true;
+                }
+            }
+        }
+
         foreach ($rows as &$r) {
             $invId = (int)$r['invoice_id'];
             $trackerId = (int)($r['main_tracker_id'] ?? 0);
             $hasOwnItems = !empty($erpItemsSet[$invId]) || !empty($r['source_so_id']);
+            $hasCustomSettings = !empty($erpCustomSet[$invId]);
             $k = self::normalizeInvoiceNoKey((string)($r['invoice_no'] ?? ''));
             $ck = (int)($r['customer_id'] ?? 0) . '|' . $k;
             $legacyId = $legacyByCustAndNo[$ck] ?? ($legacyByNo[$k] ?? 0);
@@ -212,10 +228,16 @@ class ErpInvoiceService
                 ? ('/trackers?tab=all&q=' . urlencode((string)$r['invoice_no']))
                 : '';
             $r['is_tracker_origin'] = ($trackerId > 0 && !$hasOwnItems) ? 1 : 0;
+            $r['has_own_items'] = $hasOwnItems ? 1 : 0;
+            $r['has_custom_settings'] = $hasCustomSettings ? 1 : 0;
+            $r['legacy_invoice_id'] = $legacyId;
+            $r['legacy_pdf_url'] = $legacyId > 0
+                ? ('/table_settings/download_invoice.php?invoice_id=' . $legacyId . '&inline=1')
+                : '';
             $r['tracker_payment_status'] = InvoiceSyncService::canonicalizePaidAlias((string)($r['tracker_payment_status'] ?? ''));
             $r['tracker_status'] = $r['tracker_payment_status'];
 
-            if (!$hasOwnItems && $legacyId > 0) {
+            if (!$hasOwnItems && !$hasCustomSettings && $legacyId > 0) {
                 $base = '/table_settings/download_invoice.php?invoice_id=' . $legacyId;
                 $r['view_url'] = $base . '&inline=1';
                 $r['download_url'] = $base;
@@ -307,31 +329,21 @@ class ErpInvoiceService
         }
 
         $hasOwnItems = !empty($items);
-        $legacyId = 0;
-        if (!$hasOwnItems && Connection::tableExists($conn, 'invoice')) {
-            $normKey = self::normalizeInvoiceNoKey((string)($inv['invoice_no'] ?? ''));
-            if ($normKey !== '') {
-                $custId = (int)($inv['customer_id'] ?? 0);
-                $legMatch = $custId > 0
-                    ? Connection::fetchOne(
-                        $conn,
-                        "SELECT invoice_id FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file IS NOT NULL AND TRIM(invoice_file) != '' AND customerID = ? AND (UPPER(TRIM(invoice_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?) ORDER BY invoice_id DESC LIMIT 1",
-                        'iss',
-                        [$custId, strtoupper(trim((string)$inv['invoice_no'])), $normKey]
-                    )
-                    : null;
-                if (!$legMatch) {
-                    $legMatch = Connection::fetchOne(
-                        $conn,
-                        "SELECT invoice_id FROM invoice WHERE (is_deleted = 0 OR is_deleted IS NULL) AND invoice_file IS NOT NULL AND TRIM(invoice_file) != '' AND (UPPER(TRIM(invoice_no)) = ? OR REPLACE(UPPER(TRIM(LEADING '#' FROM TRIM(invoice_no))), ' ', '') = ?) ORDER BY invoice_id DESC LIMIT 1",
-                        'ss',
-                        [strtoupper(trim((string)$inv['invoice_no'])), $normKey]
-                    );
-                }
-                if ($legMatch) {
-                    $legacyId = (int)$legMatch['invoice_id'];
-                }
-            }
+        $legacyRec = LegacyInvoicePdfParserService::resolveLegacyInvoiceRecord(
+            $conn,
+            (string)($inv['invoice_no'] ?? ''),
+            (int)($inv['customer_id'] ?? 0)
+        );
+        $legacyId = $legacyRec ? (int)$legacyRec['invoice_id'] : 0;
+        $hasCustomSettings = false;
+        if (Connection::tableExists($conn, 'erp_document_settings')) {
+            $customRow = Connection::fetchOne(
+                $conn,
+                "SELECT setting_id FROM erp_document_settings WHERE scope_type = 'document' AND doc_type = 'inv' AND doc_id = ? LIMIT 1",
+                'i',
+                [$id]
+            );
+            $hasCustomSettings = (bool)$customRow;
         }
 
         if (empty($items) && (float)($inv['total_amount'] ?? 0) > 0) {
@@ -393,8 +405,13 @@ class ErpInvoiceService
             : '';
         $inv['legacy_invoice_id'] = $legacyId;
         $inv['has_own_items'] = $hasOwnItems ? 1 : 0;
+        $inv['has_custom_settings'] = $hasCustomSettings ? 1 : 0;
+        $inv['legacy_pdf_url'] = $legacyId > 0
+            ? ('/table_settings/download_invoice.php?invoice_id=' . $legacyId . '&inline=1')
+            : '';
+        $inv['is_legacy_invoice'] = $legacyId > 0 ? 1 : 0;
         $inv['is_tracker_origin'] = ($trackerId > 0 && !$hasOwnItems) ? 1 : 0;
-        if (!$hasOwnItems && $legacyId > 0) {
+        if (!$hasOwnItems && !$hasCustomSettings && $legacyId > 0) {
             $base = '/table_settings/download_invoice.php?invoice_id=' . $legacyId;
             $inv['view_url'] = $base . '&inline=1';
             $inv['download_url'] = $base;
@@ -404,6 +421,183 @@ class ErpInvoiceService
         }
 
         return $inv;
+    }
+
+    /**
+     * Parses the attached legacy PDF for an ERP invoice into editable draft fields
+     * for review before committing into `erp_invoice_items`.
+     */
+    public static function parseLegacyInvoicePdf(mysqli $conn, int $erpInvoiceId): array
+    {
+        $inv = self::getInvoiceDetail($conn, $erpInvoiceId, false);
+        if (!$inv) {
+            throw new \RuntimeException('Invoice not found.', 404);
+        }
+
+        $legacyRec = LegacyInvoicePdfParserService::resolveLegacyInvoiceRecord(
+            $conn,
+            (string)($inv['invoice_no'] ?? ''),
+            (int)($inv['customer_id'] ?? 0)
+        );
+        if (!$legacyRec) {
+            throw new \RuntimeException('No legacy PDF file is attached to this invoice.', 404);
+        }
+
+        $warnings = [];
+        $parsed = [
+            'invoice_no'     => (string)$inv['invoice_no'],
+            'invoice_date'   => (string)($inv['invoice_date'] ?? ''),
+            'due_date'       => (string)($inv['due_date'] ?? ''),
+            'payment_terms'  => (string)($inv['payment_terms'] ?? 'Due on receipt'),
+            'sent_date'      => '',
+            'source_so_code' => (string)($inv['source_so_code'] ?? ''),
+            'amount_due'     => (float)($inv['balance_due'] ?? $inv['total_amount'] ?? 0),
+            'subtotal'       => (float)($inv['subtotal'] ?? $inv['total_amount'] ?? 0),
+            'total'          => (float)($inv['total_amount'] ?? 0),
+            'items_sum'      => 0.0,
+            'items'          => [],
+            'warnings'       => [],
+            'has_text'       => false,
+        ];
+
+        if (!empty($legacyRec['file_path']) && is_file((string)$legacyRec['file_path'])) {
+            try {
+                $parsed = LegacyInvoicePdfParserService::parsePdfFile((string)$legacyRec['file_path']);
+                $warnings = is_array($parsed['warnings'] ?? null) ? $parsed['warnings'] : [];
+            } catch (\Throwable $e) {
+                $warnings[] = 'Could not automatically parse PDF text: ' . $e->getMessage() . ' You can still enter line items manually below.';
+            }
+        } else {
+            $warnings[] = 'The legacy PDF file could not be located on disk. You can still enter line items manually below.';
+        }
+
+        if (empty($parsed['items']) && !empty($inv['has_own_items']) && !empty($inv['items'])) {
+            $parsed['items'] = $inv['items'];
+        }
+
+        $erpTotal = round((float)($inv['total_amount'] ?? 0), 2);
+        $parsedTotal = isset($parsed['total']) && $parsed['total'] !== null ? round((float)$parsed['total'], 2) : null;
+        $itemsSum = round((float)($parsed['items_sum'] ?? 0), 2);
+        $variance = $parsedTotal !== null ? round($itemsSum - $erpTotal, 2) : null;
+        if (!empty($parsed['items']) && $erpTotal > 0 && abs($itemsSum - $erpTotal) > 0.05) {
+            $warnings[] = sprintf(
+                'Parsed items total ($%s) differs from current invoice record ($%s). Review before saving.',
+                number_format($itemsSum, 2),
+                number_format($erpTotal, 2)
+            );
+        }
+
+        $invStatusUpper = strtoupper(trim((string)($inv['status'] ?? '')));
+        $mtStatusUpper = strtoupper(trim((string)($inv['tracker_payment_status'] ?? '')));
+        $effectivePaid = InvoiceSyncService::isPaidOrCollectedStatus($invStatusUpper)
+            || InvoiceSyncService::isPaidOrCollectedStatus($mtStatusUpper);
+
+        return [
+            'erp_invoice_id'         => $erpInvoiceId,
+            'invoice_no'             => (string)$inv['invoice_no'],
+            'legacy_invoice_id'      => (int)$legacyRec['invoice_id'],
+            'legacy_pdf_url'         => '/table_settings/download_invoice.php?invoice_id=' . (int)$legacyRec['invoice_id'] . '&inline=1',
+            'erp_total'              => $erpTotal,
+            'erp_status'             => (string)($inv['status'] ?? 'Unpaid'),
+            'tracker_payment_status' => (string)($inv['tracker_payment_status'] ?? ''),
+            'effective_status'       => $effectivePaid ? 'Paid' : ((strcasecmp((string)($inv['status'] ?? ''), 'Cancelled') === 0) ? 'Cancelled' : 'Unpaid'),
+            'can_verify_paid'        => RoleGuard::canVerifyInvoicePayment(),
+            'invoice_date'           => (string)($parsed['invoice_date'] ?: ($inv['invoice_date'] ?? date('Y-m-d'))),
+            'payment_terms'          => (string)($parsed['payment_terms'] ?: ($inv['payment_terms'] ?? 'Due on receipt')),
+            'source_so_code'         => (string)($parsed['source_so_code'] ?: ($inv['source_so_code'] ?? '')),
+            'document_note'          => (string)($inv['document_note'] ?? ''),
+            'parsed'                 => $parsed,
+            'variance'               => $variance,
+            'warnings'               => array_values(array_unique($warnings)),
+            'has_own_items'          => !empty($inv['has_own_items']),
+        ];
+    }
+
+    /**
+     * Commits reviewed legacy PDF line items & metadata into `erp_invoices` / `erp_invoice_items`
+     * while preserving the original uploaded PDF and keeping Paid/Pending status synced across
+     * Main Tracker, Process Tracker, and the legacy `invoice` table.
+     */
+    public static function importLegacyInvoiceData(mysqli $conn, int $erpInvoiceId, array $input): array
+    {
+        InvoiceSyncService::ensureAccountingSchema($conn);
+        if ($erpInvoiceId <= 0) {
+            throw new \InvalidArgumentException('Invalid invoice ID.');
+        }
+
+        $existing = Connection::fetchOne($conn, 'SELECT * FROM erp_invoices WHERE erp_invoice_id = ? LIMIT 1', 'i', [$erpInvoiceId]);
+        if (!$existing) {
+            throw new \RuntimeException('Invoice not found.', 404);
+        }
+
+        $rawItems = is_array($input['items'] ?? null) ? $input['items'] : [];
+        $items = array_values(array_filter($rawItems, static fn($it): bool => is_array($it) && trim((string)($it['description'] ?? '')) !== ''));
+        if (empty($items)) {
+            throw new \InvalidArgumentException('Please include at least one line item before saving.');
+        }
+
+        $canVerifyPaid = RoleGuard::canVerifyInvoicePayment();
+        $existingStatus = (string)($existing['status'] ?? 'Unpaid');
+        $requestedStatusRaw = trim((string)($input['status'] ?? ''));
+        if ($requestedStatusRaw !== '') {
+            if (strcasecmp($requestedStatusRaw, 'Pending') === 0 || strcasecmp($requestedStatusRaw, 'Unpaid') === 0) {
+                $targetStatus = 'Unpaid';
+            } elseif (strcasecmp($requestedStatusRaw, 'Paid') === 0) {
+                $targetStatus = 'Paid';
+            } else {
+                $targetStatus = $existingStatus;
+            }
+        } else {
+            $targetStatus = $existingStatus;
+        }
+
+        $wasPaid = strcasecmp($existingStatus, 'Paid') === 0;
+        if (($wasPaid || strcasecmp($targetStatus, 'Paid') === 0) && strcasecmp($existingStatus, $targetStatus) !== 0 && !$canVerifyPaid) {
+            throw new \RuntimeException('Only Accounting and Admin can change an invoice status between Paid and Pending/Unpaid.', 403);
+        }
+        if ($wasPaid && !$canVerifyPaid) {
+            throw new \RuntimeException('Paid invoices can only be modified by Accounting or Admin.', 403);
+        }
+
+        $sourceSoCode = array_key_exists('source_so_code', $input)
+            ? mb_substr(trim((string)$input['source_so_code']), 0, 80)
+            : (string)($existing['source_so_code'] ?? '');
+
+        $savePayload = [
+            'erp_invoice_id' => $erpInvoiceId,
+            'customer_id'    => (int)$existing['customer_id'],
+            'invoice_date'   => (string)($input['invoice_date'] ?? $existing['invoice_date'] ?? date('Y-m-d')),
+            'payment_terms'  => (string)($input['payment_terms'] ?? $existing['payment_terms'] ?? 'Due on receipt'),
+            'due_date'       => (string)($input['due_date'] ?? ''),
+            'discount_rate'  => (float)($input['discount_rate'] ?? $existing['discount_rate'] ?? 0),
+            'document_note'  => array_key_exists('document_note', $input)
+                ? (string)$input['document_note']
+                : (string)($existing['document_note'] ?? ''),
+            'status'         => $targetStatus,
+            'is_verified'    => (int)($existing['is_verified'] ?? 1),
+            'items'          => $items,
+        ];
+
+        $updated = self::saveInvoice($conn, $savePayload);
+
+        if ($sourceSoCode !== '' && Connection::columnExists($conn, 'erp_invoices', 'source_so_code')) {
+            Connection::execute(
+                $conn,
+                'UPDATE erp_invoices SET source_so_code = ? WHERE erp_invoice_id = ?',
+                'si',
+                [$sourceSoCode, $erpInvoiceId]
+            );
+        }
+
+        $actorName = trim((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User')) ?: 'User';
+        $invNo = (string)($existing['invoice_no'] ?? ('#' . $erpInvoiceId));
+        AuditLogService::writeActivity(
+            $conn,
+            "{$actorName} imported legacy invoice {$invNo} into editable ERP format (" . count($items) . " items, status: {$targetStatus}).",
+            'Invoice'
+        );
+
+        return self::getInvoiceDetail($conn, $erpInvoiceId, false) ?: $updated;
     }
 
     public static function saveInvoice(mysqli $conn, array $input): array

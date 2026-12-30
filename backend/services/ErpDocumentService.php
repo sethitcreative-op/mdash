@@ -220,39 +220,54 @@ class ErpDocumentService
             }
 
             $uploadedInfo = self::resolveUploadedInvoiceInfo($conn, $inv);
+            $legacyInvoiceId = (int)($inv['legacy_invoice_id'] ?? 0);
+            $hasOwnItems = !empty($inv['has_own_items']);
+            $hasCustomSettings = !empty($inv['has_custom_settings']);
+            $legacyPdfUrl = (string)($inv['legacy_pdf_url'] ?? '');
             $uploadedExtras = $uploadedInfo ? [
                 'isUploadedPdf'       => true,
                 'uploadedFileUrl'     => $uploadedInfo['view_url'],
                 'uploadedDownloadUrl' => $uploadedInfo['download_url'],
                 'uploadedIsPdfExt'    => $uploadedInfo['is_pdf'],
-            ] : [];
+            ] : ($legacyPdfUrl !== '' ? [
+                'uploadedFileUrl'     => $legacyPdfUrl,
+                'uploadedDownloadUrl' => '/table_settings/download_invoice.php?invoice_id=' . $legacyInvoiceId,
+                'uploadedIsPdfExt'    => true,
+            ] : []);
 
             return array_merge([
-                'docType'        => 'inv',
-                'docId'          => $id,
-                'customerId'     => (int)($inv['customer_id'] ?? 0),
-                'filename'       => $inv['invoice_no'] . '.pdf',
-                'title'          => 'INVOICE',
-                'docNumber'      => (string)$inv['invoice_no'],
-                'date'           => self::pdfSafeDate($inv['invoice_date'] ?? ''),
-                'terms'          => (string)($inv['payment_terms'] ?? ''),
-                'totalDue'       => $balDue,
-                'creditApplied'  => round($creditAmt, 2),
-                'amountPaid'     => round($paidAmt, 2),
-                'balanceDue'     => round($balDue, 2),
-                'plannedCredit'  => 0.0,
-                'appliedCredits' => $appliedCredits,
-                'isPaid'         => $isPaid,
-                'stampText'      => $isPaid ? 'PAID' : '',
-                'recipientEmail' => trim((string)($cust['customer_email'] ?? '')),
-                'blocks'         => [
+                'docType'              => 'inv',
+                'docId'                => $id,
+                'customerId'           => (int)($inv['customer_id'] ?? 0),
+                'filename'             => $inv['invoice_no'] . '.pdf',
+                'title'                => 'INVOICE',
+                'docNumber'            => (string)$inv['invoice_no'],
+                'date'                 => self::pdfSafeDate($inv['invoice_date'] ?? ''),
+                'terms'                => (string)($inv['payment_terms'] ?? ''),
+                'totalDue'             => $balDue,
+                'creditApplied'        => round($creditAmt, 2),
+                'amountPaid'           => round($paidAmt, 2),
+                'balanceDue'           => round($balDue, 2),
+                'plannedCredit'        => 0.0,
+                'appliedCredits'       => $appliedCredits,
+                'isPaid'               => $isPaid,
+                'stampText'            => $isPaid ? 'PAID' : '',
+                'status'               => $displayStatus,
+                'trackerPaymentStatus' => (string)($inv['tracker_payment_status'] ?? ''),
+                'canVerifyPaid'        => RoleGuard::canVerifyInvoicePayment(),
+                'legacyInvoiceId'      => $legacyInvoiceId,
+                'isLegacyInvoice'      => $legacyInvoiceId > 0,
+                'hasOwnItems'          => $hasOwnItems,
+                'hasCustomSettings'    => $hasCustomSettings,
+                'recipientEmail'       => trim((string)($cust['customer_email'] ?? '')),
+                'blocks'               => [
                     ['label' => 'Billing address', 'name' => (string)$inv['customer_name'], 'address' => $billing !== '' ? $billing : $shipping],
                     ['label' => 'Shipping address', 'name' => (string)$inv['customer_name'], 'address' => $shipping],
                 ],
-                'refLabel'       => 'Due Date',
-                'refValue'       => $dueDate . ($srcSo !== '' ? '  |  Source SO: ' . $srcSo : ''),
-                'items'          => self::docItemsForPdf($inv['items'] ?? []),
-                'note'           => $combinedNote,
+                'refLabel'             => 'Due Date',
+                'refValue'             => $dueDate . ($srcSo !== '' ? '  |  Source SO: ' . $srcSo : ''),
+                'items'                => self::docItemsForPdf($inv['items'] ?? []),
+                'note'                 => $combinedNote,
             ], self::docMoneyBlock((float)$inv['subtotal'], (float)($inv['discount_rate'] ?? 0), (float)$inv['discount_amount'], (float)$inv['total_amount']), $uploadedExtras);
         }
 
@@ -379,7 +394,7 @@ class ErpDocumentService
     private static function resolveUploadedInvoiceInfo(mysqli $conn, array $inv): ?array
     {
         $legacyId = (int)($inv['legacy_invoice_id'] ?? 0);
-        if (!empty($inv['has_own_items']) || $legacyId <= 0) {
+        if (!empty($inv['has_own_items']) || !empty($inv['has_custom_settings']) || $legacyId <= 0) {
             return null;
         }
 

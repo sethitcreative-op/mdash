@@ -211,6 +211,16 @@ class ErpService
         return ErpInvoiceService::getInvoiceDetail($conn, $id, $verifiedOnly);
     }
 
+    public static function parseLegacyInvoicePdf(mysqli $conn, int $erpInvoiceId): array
+    {
+        return ErpInvoiceService::parseLegacyInvoicePdf($conn, $erpInvoiceId);
+    }
+
+    public static function importLegacyInvoiceData(mysqli $conn, int $erpInvoiceId, array $input): array
+    {
+        return ErpInvoiceService::importLegacyInvoiceData($conn, $erpInvoiceId, $input);
+    }
+
     public static function saveInvoice(mysqli $conn, array $input): array
     {
         return ErpInvoiceService::saveInvoice($conn, $input);

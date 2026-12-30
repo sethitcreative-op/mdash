@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  FileEdit,
   FileText,
   Mail,
   Pencil,
@@ -16,8 +17,17 @@ import { erpService } from '../../services';
 import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useToast } from '../../context/ToastContext';
-import type { ErpDocCustomization, ErpDocKind, ErpDocumentPayload } from '../../types';
+import type {
+  ErpDocCustomization,
+  ErpDocKind,
+  ErpDocumentPayload,
+  LegacyInvoiceParseResult,
+} from '../../types';
 import { ErpDocumentSheet } from './ErpDocPreview';
+import {
+  LegacyInvoiceImportPanel,
+  type LegacyImportDraft,
+} from './LegacyInvoiceImportPanel';
 
 const DOC_LABEL: Record<ErpDocKind, string> = {
   inv: 'Invoice',
@@ -84,7 +94,8 @@ export const ErpDocumentViewerModal: React.FC<{
   docType: ErpDocKind;
   docId: number;
   onClose: () => void;
-}> = ({ open, docType, docId, onClose }) => {
+  onDocumentUpdated?: () => void;
+}> = ({ open, docType, docId, onClose, onDocumentUpdated }) => {
   const { user } = useAuth();
   const canCustomize = user?.role !== 'EMPLOYEE';
   const { notify } = useToast();
@@ -92,13 +103,19 @@ export const ErpDocumentViewerModal: React.FC<{
   const companyDisplay = (siteCompany.company_name || 'Medical General Products, LLC').trim();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [mode, setMode] = useState<'view' | 'customize'>('view');
+  const [mode, setMode] = useState<'view' | 'customize' | 'import'>('view');
+  const [previewTab, setPreviewTab] = useState<'template' | 'original'>('template');
   const [doc, setDoc] = useState<ErpDocumentPayload | null>(null);
   const [savedSettings, setSavedSettings] = useState<ErpDocCustomization | null>(null);
   const [draft, setDraft] = useState<ErpDocCustomization | null>(null);
   const [saveScope, setSaveScope] = useState<'document' | 'doc_type'>('document');
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [uploadImgFailed, setUploadImgFailed] = useState(false);
+
+  // Legacy PDF import review state
+  const [parsingLegacy, setParsingLegacy] = useState(false);
+  const [legacyMeta, setLegacyMeta] = useState<LegacyInvoiceParseResult | null>(null);
+  const [legacyDraft, setLegacyDraft] = useState<LegacyImportDraft | null>(null);
 
   // Accordion state inside Customize mode
   const [globalOpen, setGlobalOpen] = useState<'appearance' | 'header' | 'bottom' | null>('appearance');
@@ -122,6 +139,13 @@ export const ErpDocumentViewerModal: React.FC<{
         setDraft(data.settings);
         if (data.document) {
           setDoc(data.document);
+          const isUnimportedLegacyInv =
+            data.document.docType === 'inv' &&
+            Boolean(data.document.isLegacyInvoice) &&
+            Boolean(data.document.uploadedFileUrl) &&
+            !data.document.hasOwnItems &&
+            !data.document.hasCustomSettings;
+          setPreviewTab(isUnimportedLegacyInv ? 'original' : 'template');
           setEmailTo(data.document.recipientEmail || '');
           setEmailSubject(`${DOC_LABEL[docType]} #${String(data.document.docNumber || '').replace(/^[#\s]+/, '')} - ${companyDisplay}`);
           setEmailBody(
@@ -143,8 +167,77 @@ export const ErpDocumentViewerModal: React.FC<{
     setEmailOpen(false);
     setSaveScope('document');
     setUploadImgFailed(false);
+    setLegacyMeta(null);
+    setLegacyDraft(null);
     loadDocument();
   }, [open, loadDocument]);
+
+  const handleOpenLegacyImport = async () => {
+    if (!docId || docType !== 'inv') return;
+    setParsingLegacy(true);
+    try {
+      const res = await erpService.parseLegacyInvoice(docId);
+      const data = res?.data;
+      if (!data) {
+        notify('Unable to parse legacy invoice PDF.', 'error');
+        return;
+      }
+      setLegacyMeta(data);
+      setLegacyDraft({
+        invoice_date: data.invoice_date || '',
+        payment_terms: data.payment_terms || 'Due on receipt',
+        source_so_code: data.source_so_code || '',
+        document_note: data.document_note || '',
+        status: data.effective_status === 'Paid' ? 'Paid' : 'Unpaid',
+        items: (data.parsed?.items || []).map((it) => ({
+          product_id: it.product_id ?? null,
+          sku: it.sku || '',
+          description: it.description || '',
+          pack_qty: Number(it.pack_qty || 1),
+          qty: Number(it.qty || 1),
+          unit_price: Number(it.unit_price || 0),
+          discount_pct: Number(it.discount_pct || 0),
+          location: it.location || 'MAIN WAREHOUSE',
+        })),
+      });
+      setMode('import');
+    } catch (err: any) {
+      notify(err?.message || 'Unable to parse legacy invoice PDF.', 'error');
+    } finally {
+      setParsingLegacy(false);
+    }
+  };
+
+  const handleSaveLegacyImport = async () => {
+    if (!legacyDraft || !docId) return;
+    const validItems = legacyDraft.items.filter((it) => (it.description || '').trim() !== '');
+    if (validItems.length === 0) {
+      notify('Please include at least one line item with a description.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await erpService.importLegacyInvoice({
+        erp_invoice_id: docId,
+        invoice_date: legacyDraft.invoice_date,
+        payment_terms: legacyDraft.payment_terms,
+        source_so_code: legacyDraft.source_so_code,
+        document_note: legacyDraft.document_note,
+        status: legacyMeta?.can_verify_paid && legacyMeta.erp_status !== 'Cancelled' ? legacyDraft.status : undefined,
+        items: validItems,
+      });
+      notify(res?.message || 'Legacy invoice imported and saved.', 'success');
+      setMode('view');
+      setRefreshNonce((n) => n + 1);
+      await loadDocument();
+      setPreviewTab('template');
+      onDocumentUpdated?.();
+    } catch (err: any) {
+      notify(err?.message || 'Failed to save imported legacy invoice.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const setField = <K extends keyof ErpDocCustomization>(key: K, value: ErpDocCustomization[K]) => {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
@@ -160,6 +253,10 @@ export const ErpDocumentViewerModal: React.FC<{
       setDraft(next);
       setRefreshNonce((n) => n + 1);
       setMode('view');
+      setPreviewTab('template');
+      await loadDocument();
+      setPreviewTab('template');
+      onDocumentUpdated?.();
       notify(res?.message || 'Document customization saved.', 'success');
     } catch (err: any) {
       notify(err?.message || 'Failed to save document customization.', 'error');
@@ -185,13 +282,14 @@ export const ErpDocumentViewerModal: React.FC<{
     }
   };
 
-  const isUploadedFile = Boolean(doc?.isUploadedPdf && doc?.uploadedFileUrl);
+  const hasLegacyOriginal = Boolean(doc?.docType === 'inv' && doc?.isLegacyInvoice && doc?.uploadedFileUrl);
+  const isShowingOriginalFile = Boolean(previewTab === 'original' && hasLegacyOriginal);
   const uploadedIsPdf = doc?.uploadedIsPdfExt !== false;
-  const effectiveMode = isUploadedFile ? 'view' : mode;
+  const effectiveMode = mode;
 
   const handlePrint = () => {
     const rawUrl =
-      isUploadedFile && doc?.uploadedFileUrl
+      isShowingOriginalFile && doc?.uploadedFileUrl
         ? doc.uploadedFileUrl
         : erpService.documentPdfUrl(docType, docId, false);
     const pdfUrl = appendCacheBust(rawUrl, Date.now());
@@ -235,11 +333,11 @@ export const ErpDocumentViewerModal: React.FC<{
   const docLabel = DOC_LABEL[docType] || 'Document';
   const cleanNum = String(doc?.docNumber || '').replace(/^[#\s]+/, '');
   const pdfInlineUrl =
-    isUploadedFile && doc?.uploadedFileUrl
+    isShowingOriginalFile && doc?.uploadedFileUrl
       ? appendCacheBust(doc.uploadedFileUrl, refreshNonce)
       : appendCacheBust(erpService.documentPdfUrl(docType, docId, false), refreshNonce);
   const pdfDownloadUrl =
-    isUploadedFile && doc?.uploadedDownloadUrl
+    isShowingOriginalFile && doc?.uploadedDownloadUrl
       ? appendCacheBust(doc.uploadedDownloadUrl, refreshNonce)
       : appendCacheBust(erpService.documentPdfUrl(docType, docId, true), refreshNonce);
 
@@ -247,15 +345,23 @@ export const ErpDocumentViewerModal: React.FC<{
     <Modal
       open={open}
       onClose={onClose}
-      title={effectiveMode === 'customize' ? `Customize ${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}` : `${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
+      title={
+        effectiveMode === 'customize'
+          ? `Customize ${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`
+          : effectiveMode === 'import'
+            ? `Import & Edit Legacy ${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`
+            : `${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`
+      }
       subtitle={
         effectiveMode === 'customize'
           ? 'Customize appearance, logo, table columns, and footer notes with live preview'
-          : isUploadedFile
-            ? 'Preview, print, download, or email the uploaded invoice document'
-            : 'View, print, download, email, or customize PDF document layout'
+          : effectiveMode === 'import'
+            ? 'Verify extracted PDF line items and synced payment status before saving'
+            : isShowingOriginalFile
+              ? 'Preview, print, download, email, import, or customize the legacy invoice document'
+              : 'View, print, download, email, or customize PDF document layout'
       }
-      icon={effectiveMode === 'customize' ? <Pencil /> : <FileText />}
+      icon={effectiveMode === 'customize' ? <Pencil /> : effectiveMode === 'import' ? <FileEdit /> : <FileText />}
       tone="indigo"
       size="2xl"
       footer={
@@ -281,6 +387,25 @@ export const ErpDocumentViewerModal: React.FC<{
               {saving ? 'Saving...' : 'Save'}
             </button>
           </div>
+        ) : effectiveMode === 'import' ? (
+          <div className="flex items-center justify-end gap-2.5 w-full">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setMode('view')}
+              className="cust-btn cust-btn--secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving || !legacyDraft}
+              onClick={handleSaveLegacyImport}
+              className="cust-btn cust-btn--primary"
+            >
+              {saving ? 'Saving...' : 'Save & Use Editable Invoice'}
+            </button>
+          </div>
         ) : (
           <button type="button" onClick={onClose} className="cust-btn cust-btn--secondary">
             Close
@@ -292,62 +417,109 @@ export const ErpDocumentViewerModal: React.FC<{
         <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
           Loading document preview...
         </div>
+      ) : effectiveMode === 'import' && legacyMeta && legacyDraft ? (
+        <div className="max-h-[75vh] overflow-y-auto pr-1 erp-scroll-thin">
+          <LegacyInvoiceImportPanel
+            parseMeta={legacyMeta}
+            draft={legacyDraft}
+            saving={saving}
+            onChange={setLegacyDraft}
+          />
+        </div>
       ) : effectiveMode === 'view' ? (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_250px] gap-4 items-start">
-          {isUploadedFile ? (
-            <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-2 overflow-hidden max-h-[75vh] flex items-center justify-center">
-              {uploadedIsPdf ? (
-                <iframe
-                  src={pdfInlineUrl}
-                  title={`${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
-                  className="w-full h-[72vh] rounded-lg border-0 bg-white"
-                />
-              ) : !uploadImgFailed ? (
-                <img
-                  src={pdfInlineUrl}
-                  alt={`${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
-                  onError={() => setUploadImgFailed(true)}
-                  className="max-w-full max-h-[72vh] object-contain rounded-lg bg-white shadow"
-                />
-              ) : (
-                <div className="py-16 px-6 text-center text-sm text-slate-600 dark:text-slate-300 space-y-2">
-                  <div className="font-semibold">Inline preview is unavailable for this file type.</div>
-                  <div>Use Download or Open original file in new tab to view it.</div>
+          <div className="space-y-2.5 min-w-0">
+            {hasLegacyOriginal && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 dark:bg-slate-800/70 rounded-lg p-1.5 border border-slate-200 dark:border-slate-700">
+                <div className="inline-flex rounded-md bg-white dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTab('original')}
+                    className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                      previewTab === 'original'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Original PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTab('template')}
+                    className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                      previewTab === 'template'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Editable Template
+                  </button>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-4 overflow-y-auto max-h-[75vh] erp-scroll-thin">
-              <ErpDocumentSheet
-                docType={doc.docType}
-                docTitle={doc.title}
-                docNumber={doc.docNumber}
-                date={doc.date}
-                terms={doc.terms}
-                blocks={doc.blocks}
-                refLabel={doc.refLabel}
-                refValue={doc.refValue}
-                items={doc.items}
-                subtotal={doc.subtotal}
-                discRate={doc.discRate}
-                discAmt={doc.discAmt}
-                total={doc.total}
-                totalDue={doc.totalDue}
-                amountDueLabel={doc.amountDueLabel}
-                creditApplied={doc.creditApplied}
-                plannedCredit={doc.plannedCredit}
-                amountPaid={doc.amountPaid}
-                balanceDue={doc.balanceDue}
-                creditIssued={doc.creditIssued}
-                creditUsed={doc.creditUsed}
-                creditRemaining={doc.creditRemaining}
-                note={doc.note}
-                isPaid={doc.isPaid}
-                stampText={doc.stampText}
-                custom={activeCustom}
-              />
-            </div>
-          )}
+                <span className="text-[11px] text-slate-600 dark:text-slate-300 px-2">
+                  Legacy invoice • Status:{' '}
+                  <strong className={doc.isPaid ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}>
+                    {doc.isPaid ? 'PAID' : doc.status || 'Pending'}
+                  </strong>
+                  {!doc.hasOwnItems && ' • Not imported yet'}
+                </span>
+              </div>
+            )}
+
+            {isShowingOriginalFile ? (
+              <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-2 overflow-hidden max-h-[75vh] flex items-center justify-center">
+                {uploadedIsPdf ? (
+                  <iframe
+                    src={pdfInlineUrl}
+                    title={`${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
+                    className="w-full h-[72vh] rounded-lg border-0 bg-white"
+                  />
+                ) : !uploadImgFailed ? (
+                  <img
+                    src={pdfInlineUrl}
+                    alt={`${docLabel}${cleanNum ? ` # ${cleanNum}` : ''}`}
+                    onError={() => setUploadImgFailed(true)}
+                    className="max-w-full max-h-[72vh] object-contain rounded-lg bg-white shadow"
+                  />
+                ) : (
+                  <div className="py-16 px-6 text-center text-sm text-slate-600 dark:text-slate-300 space-y-2">
+                    <div className="font-semibold">Inline preview is unavailable for this file type.</div>
+                    <div>Use Download or Open original file in new tab to view it.</div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="bg-slate-200 dark:bg-slate-800/80 rounded-xl p-4 overflow-y-auto max-h-[75vh] erp-scroll-thin">
+                <ErpDocumentSheet
+                  docType={doc.docType}
+                  docTitle={doc.title}
+                  docNumber={doc.docNumber}
+                  date={doc.date}
+                  terms={doc.terms}
+                  blocks={doc.blocks}
+                  refLabel={doc.refLabel}
+                  refValue={doc.refValue}
+                  items={doc.items}
+                  subtotal={doc.subtotal}
+                  discRate={doc.discRate}
+                  discAmt={doc.discAmt}
+                  total={doc.total}
+                  totalDue={doc.totalDue}
+                  amountDueLabel={doc.amountDueLabel}
+                  creditApplied={doc.creditApplied}
+                  plannedCredit={doc.plannedCredit}
+                  amountPaid={doc.amountPaid}
+                  balanceDue={doc.balanceDue}
+                  creditIssued={doc.creditIssued}
+                  creditUsed={doc.creditUsed}
+                  creditRemaining={doc.creditRemaining}
+                  note={doc.note}
+                  isPaid={doc.isPaid}
+                  stampText={doc.stampText}
+                  custom={activeCustom}
+                />
+              </div>
+            )}
+          </div>
 
           <div className="space-y-3">
             <button
@@ -422,7 +594,7 @@ export const ErpDocumentViewerModal: React.FC<{
               <span>Download</span>
             </a>
 
-            {doc.uploadedFileUrl && !isUploadedFile && (
+            {doc.uploadedFileUrl && !isShowingOriginalFile && (
               <a
                 href={doc.uploadedFileUrl}
                 target="_blank"
@@ -434,14 +606,33 @@ export const ErpDocumentViewerModal: React.FC<{
               </a>
             )}
 
-            {canCustomize && !isUploadedFile && (
+            {canCustomize && (
               <>
                 <hr className="border-slate-200 dark:border-slate-800 my-1" />
+
+                {doc.docType === 'inv' && doc.isLegacyInvoice && (
+                  <button
+                    type="button"
+                    disabled={parsingLegacy}
+                    onClick={handleOpenLegacyImport}
+                    className="w-full py-2.5 px-4 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    <FileEdit className="w-4 h-4" />
+                    <span>
+                      {parsingLegacy
+                        ? 'Parsing PDF...'
+                        : doc.hasOwnItems
+                          ? 'Re-import / Edit Items'
+                          : 'Import & Edit Items'}
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={() => {
                     setDraft(savedSettings);
+                    setPreviewTab('template');
                     setMode('customize');
                   }}
                   className="w-full py-2.5 px-4 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
@@ -459,7 +650,7 @@ export const ErpDocumentViewerModal: React.FC<{
               className="flex items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 pt-1"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>{isUploadedFile && !uploadedIsPdf ? 'Open original file in new tab' : 'Open raw PDF in new tab'}</span>
+              <span>{isShowingOriginalFile && !uploadedIsPdf ? 'Open original file in new tab' : 'Open raw PDF in new tab'}</span>
             </a>
           </div>
         </div>

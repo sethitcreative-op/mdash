@@ -130,6 +130,9 @@ class ErpController extends BaseController
                             self::jsonError('Invoice not found.', 404);
                         }
                         self::jsonSuccess($inv);
+                    case 'parse_legacy_invoice':
+                        RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                        self::jsonSuccess(ErpService::parseLegacyInvoicePdf($conn, (int)($_GET['id'] ?? 0)));
                     case 'purchase_orders':
                         RoleGuard::requireRole(RoleGuard::PURCHASING_MANAGERS, true);
                         self::jsonSuccess(ErpService::listPurchaseOrders($conn, (string)($_GET['q'] ?? ''), (string)($_GET['status'] ?? 'All')));
@@ -402,6 +405,16 @@ class ErpController extends BaseController
                             (string)($input['reason'] ?? '')
                         ),
                         'Invoice and linked records cancelled.'
+                    );
+                case 'import_legacy_invoice':
+                    RoleGuard::requireRole(RoleGuard::INVOICE_MANAGERS, true);
+                    self::jsonSuccess(
+                        ErpService::importLegacyInvoiceData(
+                            $conn,
+                            (int)($input['erp_invoice_id'] ?? $input['invoice_id'] ?? 0),
+                            $input
+                        ),
+                        'Legacy invoice imported and saved as editable invoice.'
                     );
                 case 'save_credit_memo':
                     RoleGuard::requireRole(RoleGuard::ALL_ROLES, true);

@@ -5,8 +5,10 @@ import type {
   ErpDocCustomization,
   ErpDocKind,
   ErpDocumentPayload,
+  ErpLineItem,
   ErpProduct,
   ErpVendor,
+  LegacyInvoiceParseResult,
   ProductImportCommitResult,
   ProductImportParseResponse,
   ProductImportPreviewRow,
@@ -652,6 +654,30 @@ export const erpService = {
       id,
       section,
     }),
+
+  parseLegacyInvoice: (erpInvoiceId: number) =>
+    apiGet<{ success: boolean; data: LegacyInvoiceParseResult }>(API_ENDPOINTS.erp.api, {
+      action: 'parse_legacy_invoice',
+      id: erpInvoiceId,
+    }),
+
+  importLegacyInvoice: (payload: {
+    erp_invoice_id: number;
+    invoice_date: string;
+    payment_terms: string;
+    source_so_code: string;
+    document_note: string;
+    status?: 'Paid' | 'Unpaid';
+    discount_rate?: number;
+    items: ErpLineItem[];
+  }) =>
+    apiPostJson<{ success: boolean; message?: string; data: any }>(
+      `${API_ENDPOINTS.erp.api}?action=import_legacy_invoice`,
+      {
+        action: 'import_legacy_invoice',
+        ...payload,
+      }
+    ),
 
   emailDocument: (type: ErpDocKind, id: number, to_email: string, subject: string, message: string) =>
     apiPostJson<{ success: boolean; message?: string; data?: { sent_to: string; filename: string } }>(
