@@ -305,7 +305,7 @@ class CustomerService
         }
         $cust = Connection::fetchOne(
             $conn,
-            'SELECT customer_id, customer_name FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
+            'SELECT customer_id, customer_name, customer_email, customer_number FROM customer WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1',
             'i',
             [$customerId]
         );
@@ -314,6 +314,20 @@ class CustomerService
         }
 
         Connection::execute($conn, 'UPDATE customer SET is_deleted = 1 WHERE customer_id = ?', 'i', [$customerId]);
+        RecycleBinService::recordDeletion(
+            $conn,
+            'customer',
+            $customerId,
+            (string)$cust['customer_name'],
+            [
+                'Customer ID' => $customerId,
+                'Name'        => $cust['customer_name'] ?? '',
+                'Email'       => $cust['customer_email'] ?? '',
+                'Phone'       => $cust['customer_number'] ?? '',
+            ],
+            null,
+            $reason
+        );
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         $why = trim($reason) !== '' ? (' Reason: ' . trim($reason)) : '';
         AuditLogService::writeActivity($conn, "{$actor} archived customer {$cust['customer_name']} (ID {$customerId}).{$why}", 'Customer');
@@ -336,6 +350,7 @@ class CustomerService
         }
 
         Connection::execute($conn, 'UPDATE customer SET is_deleted = 0 WHERE customer_id = ?', 'i', [$customerId]);
+        RecycleBinService::removeEntryForEntity($conn, 'customer', $customerId);
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         AuditLogService::writeActivity($conn, "{$actor} restored archived customer {$cust['customer_name']} (ID {$customerId}).", 'Customer');
         return true;

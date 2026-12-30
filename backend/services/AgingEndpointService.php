@@ -714,6 +714,24 @@ class AgingEndpointService
                 : 'UPDATE mgp_maintracker SET is_deleted = 1, notes = ? WHERE mgptracker_id = ?';
             Connection::execute($conn, $sql, 'si', [$updatedNotes, $trackerId]);
 
+            $rbInv = trim((string)($origRow['inv_no'] ?? ''));
+            $rbAcct = trim((string)($origRow['account_name'] ?? ''));
+            RecycleBinService::recordDeletion(
+                $conn,
+                'main_tracker',
+                $trackerId,
+                ($rbInv !== '' ? "INV {$rbInv}" : "Tracker #{$trackerId}") . ($rbAcct !== '' ? " — {$rbAcct}" : ''),
+                [
+                    'Invoice No'     => $rbInv,
+                    'Account'        => $rbAcct,
+                    'Amount'         => isset($origRow['total_amount']) ? '$' . number_format((float)$origRow['total_amount'], 2) : '',
+                    'Date'           => $origRow['date'] ?? '',
+                    'Payment Status' => $origRow['payment_status'] ?? '',
+                ],
+                null,
+                $reason !== '' ? $reason : 'Removed from Aging Needs Review'
+            );
+
             try {
                 if (agingHasTable($conn, 'erp_invoices') && agingHasColumn($conn, 'erp_invoices', 'main_tracker_id')) {
                     Connection::execute($conn, 'UPDATE erp_invoices SET main_tracker_id = NULL WHERE main_tracker_id = ?', 'i', [$trackerId]);

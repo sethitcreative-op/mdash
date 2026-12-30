@@ -60,6 +60,17 @@ const INCORPORATION_STATUSES = [
   'Non-Profit Corporation',
 ];
 
+const RETENTION_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 7, label: '7 days' },
+  { value: 14, label: '14 days' },
+  { value: 30, label: '30 days (Recommended)' },
+  { value: 60, label: '60 days' },
+  { value: 90, label: '90 days' },
+  { value: 180, label: '180 days' },
+  { value: 365, label: '1 year (365 days)' },
+  { value: 0, label: 'Never auto-delete' },
+];
+
 type FormFields = {
   website_name: string;
   company_name: string;
@@ -79,6 +90,7 @@ type FormFields = {
   ein: string;
   sales_tax_number: string;
   incorporation_status: string;
+  recycle_bin_retention_days: number;
 };
 
 function toFormFields(s: CompanySettings): FormFields {
@@ -101,6 +113,9 @@ function toFormFields(s: CompanySettings): FormFields {
     ein: s.ein || '',
     sales_tax_number: s.sales_tax_number || '',
     incorporation_status: s.incorporation_status || 'None',
+    recycle_bin_retention_days: Number.isFinite(Number(s.recycle_bin_retention_days))
+      ? Number(s.recycle_bin_retention_days)
+      : 30,
   };
 }
 
@@ -259,6 +274,7 @@ export const CompanySettingsPage: React.FC = () => {
         fd.append('ein', form.ein.trim());
         fd.append('sales_tax_number', form.sales_tax_number.trim());
         fd.append('incorporation_status', form.incorporation_status || 'None');
+        fd.append('recycle_bin_retention_days', String(form.recycle_bin_retention_days));
         if (currentPassword) {
           fd.append('current_password', currentPassword);
         }
@@ -1080,6 +1096,52 @@ export const CompanySettingsPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Card 5: Recycle Bin Retention Policy */}
+            <section className="cust-card" aria-labelledby="cs-rb-heading">
+              <div className="cust-card-head">
+                <div className="cust-card-head__left">
+                  <span className="cust-card-icon cust-card-icon--rose">
+                    <Trash2 />
+                  </span>
+                  <div>
+                    <h2 id="cs-rb-heading" className="cust-card-title">
+                      Recycle Bin Retention Policy
+                    </h2>
+                    <p className="cust-card-sub">
+                      Control how long deleted items remain recoverable before automatic permanent deletion
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="cs-card-section">
+                <div className="cs-grid-2">
+                  <div className="cs-field">
+                    <label htmlFor="cs-rb-retention" className="cs-label">
+                      Auto-Purge After
+                    </label>
+                    <select
+                      id="cs-rb-retention"
+                      value={form.recycle_bin_retention_days}
+                      onChange={(e) =>
+                        updateField('recycle_bin_retention_days', Number(e.target.value))
+                      }
+                      className="cust-select cs-select-full"
+                    >
+                      {RETENTION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="cs-hint">
+                      Updating this recalculates expiration dates for all items currently in the Recycle Bin.
+                    </span>
                   </div>
                 </div>
               </div>

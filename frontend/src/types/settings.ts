@@ -17,6 +17,7 @@ export interface CompanySettings {
   ein: string;
   sales_tax_number: string;
   incorporation_status: string;
+  recycle_bin_retention_days?: number;
   has_custom_logo: boolean;
   logo_version: string;
   logo_url: string;
@@ -44,6 +45,7 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   ein: '81-2087521',
   sales_tax_number: '',
   incorporation_status: 'None',
+  recycle_bin_retention_days: 30,
   has_custom_logo: false,
   logo_version: 'default',
   logo_url: '/pics/mgp-clear.png',

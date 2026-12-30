@@ -154,11 +154,12 @@ class AccAccess
         }
 
         $target = null;
+        \Mdash\Services\RecycleBinService::ensureSchema($conn);
         $conn->begin_transaction();
         try {
             $target = Connection::fetchOne(
                 $conn,
-                'SELECT emp_id, emp_name, emp_user, emp_type, is_blocked FROM user WHERE emp_id = ? LIMIT 1 FOR UPDATE',
+                'SELECT * FROM user WHERE emp_id = ? LIMIT 1 FOR UPDATE',
                 'i',
                 [$empId]
             );
@@ -181,6 +182,20 @@ class AccAccess
             if ($affected <= 0) {
                 throw new \RuntimeException('Member account not found.', 404);
             }
+            \Mdash\Services\RecycleBinService::recordDeletion(
+                $conn,
+                'user',
+                $empId,
+                trim((string)($target['emp_name'] ?? '')) . ' (@' . trim((string)($target['emp_user'] ?? '')) . ')',
+                [
+                    'Employee ID' => $empId,
+                    'Name'        => $target['emp_name'] ?? '',
+                    'Username'    => $target['emp_user'] ?? '',
+                    'Email'       => $target['email'] ?? '',
+                    'Role'        => $target['emp_type'] ?? '',
+                ],
+                $target
+            );
             $conn->commit();
         } catch (\Throwable $e) {
             $conn->rollback();

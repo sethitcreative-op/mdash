@@ -21,7 +21,7 @@ const CreditMemosPage = lazy(() => import('./features/credit-memos/CreditMemosPa
 const LogsPage = lazy(() => import('./features/logs/LogsPage').then((m) => ({ default: m.LogsPage })));
 const TrainingPage = lazy(() => import('./features/training/TrainingPage').then((m) => ({ default: m.TrainingPage })));
 const UsersPage = lazy(() => import('./features/users/UsersPage').then((m) => ({ default: m.UsersPage })));
-const JunkFilesPage = lazy(() => import('./features/junk-files/JunkFilesPage').then((m) => ({ default: m.JunkFilesPage })));
+const RecycleBinPage = lazy(() => import('./features/recycle-bin/RecycleBinPage').then((m) => ({ default: m.RecycleBinPage })));
 const CompanySettingsPage = lazy(() => import('./features/settings/CompanySettingsPage').then((m) => ({ default: m.CompanySettingsPage })));
 const NotFoundPage = lazy(() => import('./features/erp/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
@@ -83,7 +83,8 @@ export const App: React.FC = () => {
                 <Route path="/logs" element={<Guard><LogsPage /></Guard>} />
                 <Route path="/training" element={<Guard><TrainingPage /></Guard>} />
                 <Route path="/users" element={<Guard roles={['ADMIN']}><UsersPage /></Guard>} />
-                <Route path="/junk-files" element={<Guard roles={['ADMIN']}><JunkFilesPage /></Guard>} />
+                <Route path="/recycle-bin" element={<Guard roles={['ADMIN']}><RecycleBinPage /></Guard>} />
+                <Route path="/junk-files" element={<Navigate to="/recycle-bin" replace />} />
                 <Route path="/company-settings" element={<Guard roles={['ADMIN']}><CompanySettingsPage /></Guard>} />
                 <Route path="*" element={<Guard><NotFoundPage /></Guard>} />
               </Routes>

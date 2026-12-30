@@ -334,7 +334,7 @@ class CreditMemoPdfMutationService
 
         $row = Connection::fetchOne(
             $conn,
-            'SELECT creditfile, IRfile, credit_no, pharmacy_name FROM credit_memo WHERE creditmemo_id = ? LIMIT 1',
+            'SELECT * FROM credit_memo WHERE creditmemo_id = ? LIMIT 1',
             'i',
             [$creditMemoId]
         );
@@ -356,18 +356,48 @@ class CreditMemoPdfMutationService
 
         Connection::execute($conn, 'DELETE FROM credit_memo WHERE creditmemo_id = ?', 'i', [$creditMemoId]);
 
+        $quarantinedFiles = [];
         if (!empty($row['creditfile'])) {
-            $cmPath = mdash_resolve_safe_path(mdash_storage_path('credit_memos'), (string)$row['creditfile']);
-            if ($cmPath !== null) {
-                @unlink($cmPath);
+            $qCm = RecycleBinService::quarantineFile(
+                'credit_memos',
+                ['uploads/credit_memos', 'credit_memos'],
+                (string)$row['creditfile'],
+                'cm_' . $creditMemoId
+            );
+            if ($qCm !== null) {
+                $quarantinedFiles[] = $qCm;
             }
         }
         if (!empty($row['IRfile'])) {
-            $irPath = mdash_resolve_safe_path(mdash_storage_path('incident_reports'), (string)$row['IRfile']);
-            if ($irPath !== null) {
-                @unlink($irPath);
+            $qIr = RecycleBinService::quarantineFile(
+                'incident_reports',
+                ['uploads/incident_reports', 'incident_reports'],
+                (string)$row['IRfile'],
+                'ir_' . $creditMemoId
+            );
+            if ($qIr !== null) {
+                $quarantinedFiles[] = $qIr;
             }
         }
+
+        $cmNo = trim((string)($row['credit_no'] ?? ''));
+        $cmPharm = trim((string)($row['pharmacy_name'] ?? ''));
+        RecycleBinService::recordDeletion(
+            $conn,
+            'credit_memo',
+            $creditMemoId,
+            ($cmNo !== '' ? "CM {$cmNo}" : "Credit Memo #{$creditMemoId}") . ($cmPharm !== '' ? " — {$cmPharm}" : ''),
+            [
+                'Credit No' => $cmNo,
+                'Pharmacy'  => $cmPharm,
+                'Balance'   => isset($row['balance_credit']) ? '$' . number_format((float)$row['balance_credit'], 2) : '',
+                'Date'      => $row['date'] ?? '',
+                'Status'    => $row['status'] ?? '',
+            ],
+            $row,
+            '',
+            $quarantinedFiles
+        );
 
         $actor = (string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User');
         AuditLogService::writeActivity(
